@@ -49,12 +49,12 @@ public class ExportConfigurationToXmlToolTest
         {
             Path root = seedRoot(attempt);
             FileTime before = Files.getLastModifiedTime(root);
-            Files.writeString(attempt.output.resolve("obsolete.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.writeString(attempt.output.resolve("ConfigDumpInfo.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
             String result = attempt.execute();
             assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
             assertEquals("<Metadata/>", Files.readString(root)); //$NON-NLS-1$
             assertTrue(Files.getLastModifiedTime(root).compareTo(before) > 0);
-            assertFalse(Files.exists(attempt.output.resolve("obsolete.xml"))); //$NON-NLS-1$
+            assertFalse(Files.exists(attempt.output.resolve("ConfigDumpInfo.xml"))); //$NON-NLS-1$
             assertEquals(1, attempt.api.calls);
         }
     }
@@ -382,6 +382,12 @@ public class ExportConfigurationToXmlToolTest
 
                     @Override
                     boolean outsideWorkspace(Path path) { return false; }
+
+                    @Override
+                    List<Path> workspaceLocations() { return List.of(); }
+
+                    @Override
+                    Path userHome() { return null; }
                 }, (name, budgetMs) -> {
                 events.add("settle:" + budgetMs);
                 onSettle.run();
@@ -446,7 +452,8 @@ public class ExportConfigurationToXmlToolTest
         var compacted = InputSchemaCompactor.compact(ExportConfigurationToXmlTool.NAME, schema).getAsJsonObject();
         String warning = compacted.getAsJsonObject("properties").getAsJsonObject("outputPath") //$NON-NLS-1$ //$NON-NLS-2$
             .get("description").getAsString(); //$NON-NLS-1$
-        assertTrue(warning, warning.contains("overwrites its entire contents")); //$NON-NLS-1$
+        assertTrue(warning, warning.contains("replaces its entire contents")); //$NON-NLS-1$
+        assertTrue(warning, warning.contains("previous XML export")); //$NON-NLS-1$
     }
 
     @Test

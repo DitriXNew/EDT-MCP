@@ -555,7 +555,8 @@ def test_invalid_wait_seconds_refuses_before_writing():
 
 @e2e_test(tool="export_configuration_to_xml", kind="action")
 def test_populated_destination_is_completely_replaced():
-    """A fresh dump replaces old root/children, with no obsolete files from the previous export."""
+    """A fresh dump replaces a pure previous export (root plus a metadata-type folder the new dump does not
+    write), with no obsolete files from the previous export."""
     import xml.etree.ElementTree as ET
     parent = tempfile.mkdtemp(prefix="edt_export_populated_e2e_")
     out_dir = os.path.join(parent, "out")
@@ -563,8 +564,9 @@ def test_populated_destination_is_completely_replaced():
     try:
         with open(os.path.join(out_dir, "Configuration.xml"), "wb") as fh:
             fh.write(b"<OldConfiguration/>")
-        os.mkdir(os.path.join(out_dir, "obsolete"))
-        with open(os.path.join(out_dir, "obsolete", "orphan.xml"), "wb") as fh:
+        # Bots is an XML export folder name the fixture configuration does not export.
+        os.mkdir(os.path.join(out_dir, "Bots"))
+        with open(os.path.join(out_dir, "Bots", "OldBot.xml"), "wb") as fh:
             fh.write(b"old child")
         r = export_call({"projectName": PROJECT, "outputPath": out_dir})
         assert_ok(r, "replace a populated export destination")
@@ -576,9 +578,62 @@ def test_populated_destination_is_completely_replaced():
             assert os.path.isfile(path), "replacement export must write " + relative
             root = ET.parse(path).getroot()
             assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
-        assert not os.path.exists(os.path.join(out_dir, "obsolete")), "old children must not survive"
+        assert not os.path.exists(os.path.join(out_dir, "Bots")), "old children must not survive"
         assert os.listdir(parent) == ["out"], "publication must clean staging and the retired export"
         assert_no_diff("replacing an external dump must not modify the source fixture")
+    finally:
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)
+
+
+def _tree_snapshot(root):
+    """Every path under root with its bytes (directories as None), for a byte-identical comparison."""
+    snapshot = {}
+    for current, dirs, files in os.walk(root):
+        for name in dirs:
+            snapshot[os.path.relpath(os.path.join(current, name), root)] = None
+        for name in files:
+            path = os.path.join(current, name)
+            with open(path, "rb") as fh:
+                snapshot[os.path.relpath(path, root)] = fh.read()
+    return snapshot
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_foreign_destination_content_refuses_publication_and_stays_intact():
+    """A destination holding non-export entries (README.txt, a .git directory) beside a previous export is
+    never replaced: the export is refused as a settled error and the old content stays byte-identical."""
+    parent = tempfile.mkdtemp(prefix="edt_export_foreign_e2e_")
+    out_dir = os.path.join(parent, "out")
+    os.mkdir(out_dir)
+    try:
+        with open(os.path.join(out_dir, "Configuration.xml"), "wb") as fh:
+            fh.write(b"<OldConfiguration/>")
+        with open(os.path.join(out_dir, "README.txt"), "wb") as fh:
+            fh.write(b"repository readme")
+        os.makedirs(os.path.join(out_dir, ".git", "refs"))
+        with open(os.path.join(out_dir, ".git", "HEAD"), "wb") as fh:
+            fh.write(b"ref: refs/heads/main")
+        before = _tree_snapshot(out_dir)
+        for attempt in range(3):
+            r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+            error = assert_error(r, "export over a destination with foreign content")
+            if _API_ABSENT_MARKER in error:
+                assert_error_quality(error, names=["IExportConfigurationFilesApi"],
+                                     ctx="API-absent sentinel")
+                return
+            if not _is_transient_teardown_race(error) or attempt == 2:
+                break
+            time.sleep(3)
+        assert_contains(error, "not part of a 1C XML export", "foreign-content refusal")
+        assert_contains(error, ".git", "names the hidden entry")
+        assert_contains(error, "README.txt", "names the foreign file")
+        assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
+        assert_error_quality(error, names=[out_dir], suggests=["empty or new directory"],
+                             ctx="foreign-content refusal names the path and the fix")
+        assert _tree_snapshot(out_dir) == before, "the destination must stay byte-identical"
+        assert os.listdir(parent) == ["out"], "refusal must discard staging and leave no retired directory"
+        assert_no_diff("a refused export must not modify the source fixture")
     finally:
         if export_output_settled(out_dir):
             shutil.rmtree(parent, ignore_errors=True)

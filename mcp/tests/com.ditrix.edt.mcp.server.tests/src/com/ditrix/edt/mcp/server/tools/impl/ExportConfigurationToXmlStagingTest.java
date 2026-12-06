@@ -6,18 +6,22 @@ import static org.junit.Assert.*;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
@@ -121,7 +125,7 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
             assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals("child", Files.readString(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertFalse(Files.exists(f.output.resolve("obsolete"))); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output.resolve("Documents"))); //$NON-NLS-1$
             assertEquals(2, f.moves.get());
             assertTrue(f.observedGap);
             f.assertOnlyOutput();
@@ -139,6 +143,7 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains("Cannot atomically rename existing outputPath")); //$NON-NLS-1$
             assertTrue(result, result.contains(f.output.toString()));
             assertTrue(result, result.contains("Use a regular directory")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
             assertEquals(1, f.moves.get());
             f.assertOnlyOutput();
@@ -155,7 +160,7 @@ public class ExportConfigurationToXmlStagingTest
             String result = f.done(f.call());
             assertTrue(result, result.contains("previous output was restored")); //$NON-NLS-1$
             assertTrue(result, result.contains(f.output.toString()));
-            assertFalse(result, result.contains("status: success")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
             assertFalse(Files.exists(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$
             assertEquals(3, f.moves.get());
@@ -174,6 +179,8 @@ public class ExportConfigurationToXmlStagingTest
             f.rejectRollback = true;
             String result = f.done(f.call());
             assertTrue(result, result.contains("restore it manually before retrying")); //$NON-NLS-1$
+            // Old data away from outputPath is a partially known state: it stays unknown.
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
             assertTrue(result, result.contains(f.output.toString()));
             assertTrue(result, result.contains(f.previous.toString()));
             assertTrue(result, result.contains("operationError")); //$NON-NLS-1$
@@ -311,6 +318,7 @@ public class ExportConfigurationToXmlStagingTest
             f.release.countDown();
             String result = f.done(pending);
             assertTrue(result, result.contains("outputPath changed during export")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
             assertEquals("preserve", Files.readString(sentinel)); //$NON-NLS-1$
             f.assertPrevious(f.output);
             assertEquals(0, f.moves.get());
@@ -337,6 +345,155 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(Files.isRegularFile(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
             assertEquals(result, f.jobs.get(id).getResult());
         }
+    }
+
+    @Test
+    public void foreignDestinationEntriesRefusePublicationAndKeepOldContentByteIdentical() throws Exception
+    {
+        for (String foreign : List.of("README.txt", ".git", "both")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            try (Fixture f = new Fixture(30_000))
+            {
+                f.seedPrevious();
+                if (!foreign.equals(".git")) //$NON-NLS-1$
+                {
+                    Files.writeString(f.output.resolve("README.txt"), "readme"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                if (!foreign.equals("README.txt")) //$NON-NLS-1$
+                {
+                    Files.createDirectories(f.output.resolve(".git/refs")); //$NON-NLS-1$
+                    Files.writeString(f.output.resolve(".git/HEAD"), "ref: refs/heads/main"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                Map<String, String> before = snapshot(f.output);
+                String result = f.done(f.call());
+                assertTrue(result, result.contains("not part of a 1C XML export")); //$NON-NLS-1$
+                assertTrue(result, result.contains(foreign.equals("both") ? ".git, README.txt" : foreign)); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(result, result.contains("Configuration.xml,")); //$NON-NLS-1$
+                f.assertSettledRefusal(result);
+                assertEquals(before, snapshot(f.output));
+                assertEquals(0, f.moves.get());
+                assertEquals(1, f.calls.get());
+                assertFalse(Files.exists(f.staging));
+                f.assertOnlyOutput();
+            }
+        }
+    }
+
+    @Test
+    public void previousExportWithStagedNamesAndExportFolderNamesIsReplaced() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            // Staged now (an unknown name the new export writes) and a dump name absent from the new export.
+            Files.writeString(f.output.resolve("Catalog.xml"), "old staged name"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.writeString(f.output.resolve("ConfigDumpInfo.xml"), "old dump info"); //$NON-NLS-1$ //$NON-NLS-2$
+            Files.createDirectories(f.output.resolve("Ext")); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals("child", Files.readString(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(Files.exists(f.output.resolve("ConfigDumpInfo.xml"))); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output.resolve("Documents"))); //$NON-NLS-1$
+            f.assertOnlyOutput();
+        }
+    }
+
+    @Test
+    public void exportEntryNamesComeFromTheTypeCatalogue()
+    {
+        for (String name : List.of("Configuration.xml", "ConfigDumpInfo.xml", "Ext", "Catalogs", "CommonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "Languages", "ChartsOfCharacteristicTypes", "XDTOPackages")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertTrue(name, ExportConfigurationToXmlTool.EXPORT_ENTRY_NAMES.contains(name));
+        }
+        for (String name : List.of(".git", "README.txt", "ExternalDataProcessors", "src", ".metadata")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            assertFalse(name, ExportConfigurationToXmlTool.EXPORT_ENTRY_NAMES.contains(name));
+        }
+    }
+
+    @Test
+    public void workspaceProjectAndHomeDestinationsAreRefusedBeforeHandoff() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            Path workspace = Files.createDirectories(f.parent.resolve("ws")); //$NON-NLS-1$
+            Path project = Files.createDirectories(workspace.resolve("Proj")); //$NON-NLS-1$
+            Files.writeString(project.resolve("keep.txt"), "project"); //$NON-NLS-1$ //$NON-NLS-2$
+            Path external = Files.createDirectories(f.parent.resolve("repos/ext/Ext1")); //$NON-NLS-1$
+            Path home = Files.createDirectories(f.parent.resolve("home")); //$NON-NLS-1$
+            f.guarded = List.of(workspace, project, external);
+            f.home = home;
+            Path link = Files.createSymbolicLink(f.parent.resolve("alias"), workspace).resolve("Proj"); //$NON-NLS-1$ //$NON-NLS-2$
+            for (Path destination : List.of(workspace, project, workspace.resolve("inside"), f.parent.resolve("repos"), //$NON-NLS-1$ //$NON-NLS-2$
+                external, f.parent, link, home))
+            {
+                String result = f.done(f.call(destination));
+                assertTrue(destination + ": " + result, result.contains("lies inside the EDT workspace")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            }
+            assertEquals(0, f.calls.get());
+            assertNull(f.staging);
+            assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(Files.exists(workspace.resolve("inside"))); //$NON-NLS-1$
+            // Inside home (not home itself) and beside the workspace remain valid destinations.
+            String allowed = f.done(f.call(home.resolve("export"))); //$NON-NLS-1$
+            assertTrue(allowed, allowed.contains("status: success")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void notPermittedOwnerCopyIsSkippedAndExportSucceeds() throws Exception
+    {
+        for (String attribute : List.of("owner", "group")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            try (Fixture f = new Fixture(30_000))
+            {
+                f.seedPrevious();
+                f.deniedAccess = attribute;
+                f.accessFailure = new FileSystemException(f.output.toString(), null, "Operation not permitted"); //$NON-NLS-1$
+                String result = f.done(f.call());
+                assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+                assertTrue(f.accessCopies.toString(), f.accessCopies.contains(attribute));
+                assertTrue(f.accessCopies.toString(), f.accessCopies.contains("permissions") //$NON-NLS-1$
+                    || !Files.getFileStore(f.parent).supportsFileAttributeView("posix")); //$NON-NLS-1$
+                assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+                f.assertOnlyOutput();
+            }
+        }
+    }
+
+    @Test
+    public void otherAccessCopyFailureIsASettledRefusalWithOldOutputIntact() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.seedPrevious();
+            f.deniedAccess = "owner"; //$NON-NLS-1$
+            f.accessFailure = new java.io.IOException("attribute store unavailable"); //$NON-NLS-1$
+            String result = f.done(f.call());
+            assertTrue(result, result.contains("attribute store unavailable")); //$NON-NLS-1$
+            f.assertSettledRefusal(result);
+            f.assertPrevious(f.output);
+            assertEquals(0, f.moves.get());
+            assertFalse(Files.exists(f.staging));
+            f.assertOnlyOutput();
+        }
+    }
+
+    private static Map<String, String> snapshot(Path root) throws IOException
+    {
+        Map<String, String> files = new TreeMap<>();
+        try (var walk = Files.walk(root))
+        {
+            for (Path p : walk.toList())
+            {
+                files.put(root.relativize(p).toString(), Files.isDirectory(p) ? "<dir>" //$NON-NLS-1$
+                    : java.util.Base64.getEncoder().encodeToString(Files.readAllBytes(p)));
+            }
+        }
+        return files;
     }
 
     private static String jobId(String pending)
@@ -413,6 +570,11 @@ public class ExportConfigurationToXmlStagingTest
         boolean failCleanup;
         boolean throwCleanup;
         boolean holdCleanup;
+        List<Path> guarded = List.of();
+        Path home;
+        String deniedAccess;
+        java.io.IOException accessFailure;
+        final List<String> accessCopies = new ArrayList<>();
 
         Fixture(long timeoutMs) throws IOException
         {
@@ -423,6 +585,16 @@ public class ExportConfigurationToXmlStagingTest
                     @Override void requireProject(String name) { }
                     @Override Object exportApi() { return new Api(Fixture.this); }
                     @Override boolean outsideWorkspace(Path path) { return false; }
+                    @Override List<Path> workspaceLocations() { return guarded; }
+                    @Override Path userHome() { return home; }
+
+                    @Override void copyAccess(String attribute, ExportConfigurationToXmlTool.AccessCopy copy)
+                        throws IOException
+                    {
+                        accessCopies.add(attribute);
+                        if (attribute.equals(deniedAccess)) { throw accessFailure; }
+                        super.copyAccess(attribute, copy);
+                    }
 
                     @Override Path prepareStage(Path path, Runnable prepared) throws IOException
                     {
@@ -486,14 +658,15 @@ public class ExportConfigurationToXmlStagingTest
             seeded = true;
             Files.createDirectory(output);
             Files.writeString(output.resolve("Configuration.xml"), "old root"); //$NON-NLS-1$ //$NON-NLS-2$
-            Files.createDirectory(output.resolve("obsolete")); //$NON-NLS-1$
-            Files.writeString(output.resolve("obsolete/child.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
+            // A type folder of the previous export that the new export no longer writes.
+            Files.createDirectory(output.resolve("Documents")); //$NON-NLS-1$
+            Files.writeString(output.resolve("Documents/child.xml"), "old child"); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         void assertPrevious(Path directory) throws IOException
         {
             assertEquals("old root", Files.readString(directory.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals("old child", Files.readString(directory.resolve("obsolete/child.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("old child", Files.readString(directory.resolve("Documents/child.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         void assertOnlyOutput() throws IOException
@@ -506,8 +679,21 @@ public class ExportConfigurationToXmlStagingTest
 
         String call()
         {
-            return tool.execute(Map.of("projectName", "Test", "outputPath", output.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return call(output);
+        }
+
+        String call(Path destination)
+        {
+            return tool.execute(Map.of("projectName", "Test", "outputPath", destination.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /** A publication failure with a fully known state: settled, never unknown, never success. */
+        void assertSettledRefusal(String result)
+        {
+            assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(result, result.contains("status: success")); //$NON-NLS-1$
+            assertTrue(result, result.contains(McpConstants.EXPORT_NOT_PUBLISHED));
         }
 
         String done(String pending)

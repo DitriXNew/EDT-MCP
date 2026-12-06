@@ -10,7 +10,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -21,13 +23,17 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileOwnerAttributeView;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -55,6 +61,7 @@ import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterruptiblePause;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -96,6 +103,27 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     private static final int DEFAULT_WAIT_SECONDS = 20;
     private static final int MAX_WAIT_SECONDS = 45;
     private static final String ACCEPTED = McpConstants.EXPORT_ACCEPTED;
+
+    /**
+     * Top-level names a 1C XML export writes: the root files, the configuration's {@code Ext} folder and one folder
+     * per top-level metadata type (the shared type catalogue's plural names, which are the dump's folder names). A
+     * populated destination is replaced only when every entry is one of these or is written by the new export, so a
+     * previous export may lose a type folder while foreign content (.git, README, CI files) is never deleted.
+     */
+    static final Set<String> EXPORT_ENTRY_NAMES = exportEntryNames();
+
+    private static Set<String> exportEntryNames()
+    {
+        Set<String> names = new LinkedHashSet<>(List.of("Configuration.xml", "ConfigDumpInfo.xml", "Ext")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (MetadataTypeUtils.MetadataTypeInfo type : MetadataTypeUtils.MetadataTypeInfo.values())
+        {
+            if (!type.isStandalone())
+            {
+                names.add(type.getEnglishPlural());
+            }
+        }
+        return Set.copyOf(names);
+    }
 
     private final BackgroundJobAdmission submissions;
     private final Support support;
@@ -139,8 +167,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name to export (required)", true) //$NON-NLS-1$
-            .stringProperty(KEY_OUTPUT_PATH,
-                "XML directory; success overwrites its entire contents (required)", true) //$NON-NLS-1$
+            .stringProperty(KEY_OUTPUT_PATH, "XML directory: new, empty or a previous XML export; " //$NON-NLS-1$
+                + "success replaces its entire contents (required)", true) //$NON-NLS-1$
             .integerProperty("waitSeconds", //$NON-NLS-1$
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel export") //$NON-NLS-1$
             .build();
@@ -267,6 +295,16 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
             }
 
+            // Publication replaces outputPath as a whole directory, so it must never be (or hold) the workspace,
+            // a project or the home directory; refused before EDT handoff while a retry is still safe.
+            Path guarded = WorkspacePaths.protectedOverlap(outputPath, support.workspaceLocations(),
+                support.userHome());
+            if (guarded != null)
+            {
+                return ToolResult.error(String.format(Locale.ROOT, McpConstants.EXPORT_PROTECTED_DESTINATION,
+                    outputPath, guarded) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+            }
+
             // Defense-in-depth: export can write to ANY absolute path. With the
             // server bound to loopback + optional token this is trusted-caller-only; // NOSONAR explanatory comment, not commented-out code
             // still flag writes outside the workspace so an injected/erroneous call
@@ -331,6 +369,17 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
+            return state.finish(e);
+        }
+        catch (Error e)
+        {
+            // After entry an Error (e.g. a LinkageError from the native call) leaves the outcome unknown like any
+            // other failure; before entry it keeps propagating as it always did.
+            if (!state.isEntered())
+            {
+                throw e;
+            }
+            Activator.logError("export_configuration_to_xml failed after EDT handoff", e); //$NON-NLS-1$
             return state.finish(e);
         }
     }
@@ -435,6 +484,17 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 }
             }
         }
+        catch (PublicationRefusedException refused)
+        {
+            // The filesystem state is fully known (nothing moved, or the previous output restored): a settled error.
+            state.observeSettled(ToolResult.error(refused.getMessage() + " " //$NON-NLS-1$
+                + McpConstants.EXPORT_NOT_PUBLISHED).toJson());
+        }
+        catch (Error e)
+        {
+            state.failure = e;
+            throw e;
+        }
         catch (Exception e)
         {
             if (e instanceof InterruptedException)
@@ -491,6 +551,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
             entered = true;
             return true;
+        }
+
+        synchronized boolean isEntered()
+        {
+            return entered;
         }
 
         synchronized boolean allowPublication(IProgressMonitor monitor)
@@ -605,8 +670,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             BasicFileAttributes current = readDestination(outputPath);
             if (!sameDestination(expected, current))
             {
-                throw new IOException("outputPath changed during export: " + outputPath //$NON-NLS-1$
-                    + ". Use a fresh outputPath; staged files were not published."); //$NON-NLS-1$
+                throw new PublicationRefusedException("outputPath changed during export: " + outputPath //$NON-NLS-1$
+                    + ". Use a fresh outputPath.", null); //$NON-NLS-1$
             }
             if (current == null)
             {
@@ -616,7 +681,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 }
                 catch (IOException failure)
                 {
-                    throw new IOException("Cannot atomically publish outputPath '" + outputPath //$NON-NLS-1$
+                    throw new PublicationRefusedException("Cannot atomically publish outputPath '" + outputPath //$NON-NLS-1$
                         + "'. Use a regular directory on the staging filesystem: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
                 }
@@ -624,9 +689,27 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return null;
             }
 
-            preserveDestinationAccess(outputPath, staging);
+            requireOnlyExportEntries(outputPath, staging);
+            try
+            {
+                preserveDestinationAccess(outputPath, staging);
+            }
+            catch (IOException failure)
+            {
+                throw new PublicationRefusedException("Cannot copy the access settings of outputPath '" + outputPath //$NON-NLS-1$
+                    + "' to the staged export: " + PlatformFailures.describe(failure), failure); //$NON-NLS-1$
+            }
             // A unique container gives the old directory an absent rename target on the same filesystem.
-            Path retired = Files.createTempDirectory(outputPath.getParent(), ".edtmcp-export-old-"); //$NON-NLS-1$
+            Path retired;
+            try
+            {
+                retired = Files.createTempDirectory(outputPath.getParent(), ".edtmcp-export-old-"); //$NON-NLS-1$
+            }
+            catch (IOException failure)
+            {
+                throw new PublicationRefusedException("Cannot create a retirement directory beside outputPath '" //$NON-NLS-1$
+                    + outputPath + "': " + PlatformFailures.describe(failure), failure); //$NON-NLS-1$
+            }
             Path previous = retired.resolve("previous"); //$NON-NLS-1$
             boolean oldRetained = false;
             try
@@ -637,7 +720,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 }
                 catch (IOException failure)
                 {
-                    throw new IOException("Cannot atomically rename existing outputPath '" + outputPath //$NON-NLS-1$
+                    throw new PublicationRefusedException("Cannot atomically rename existing outputPath '" + outputPath //$NON-NLS-1$
                         + "' (it may be a mount point). Use a regular directory on the staging filesystem: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
                 }
@@ -666,7 +749,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                         recovery.addSuppressed(rollbackFailure);
                         throw recovery;
                     }
-                    throw new IOException("Cannot publish outputPath '" + outputPath //$NON-NLS-1$
+                    throw new PublicationRefusedException("Cannot publish outputPath '" + outputPath //$NON-NLS-1$
                         + "'; previous output was restored. Check permissions and retry: " //$NON-NLS-1$
                         + PlatformFailures.describe(failure), failure);
                 }
@@ -689,28 +772,123 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             return BinaryToXmlConverter.deleteQuietly(retired);
         }
 
-        private static void preserveDestinationAccess(Path outputPath, Path staging) throws IOException
+        /**
+         * Refuses, before anything moves, a populated destination holding an entry the new export would not rewrite:
+         * a hidden entry, or a name that is neither staged now nor an XML export name.
+         */
+        private static void requireOnlyExportEntries(Path outputPath, Path staging) throws IOException
+        {
+            Set<String> staged = new LinkedHashSet<>();
+            List<String> foreign = new ArrayList<>();
+            try
+            {
+                try (Stream<Path> entries = Files.list(staging))
+                {
+                    entries.forEach(entry -> staged.add(entry.getFileName().toString()));
+                }
+                try (Stream<Path> entries = Files.list(outputPath))
+                {
+                    entries.map(entry -> entry.getFileName().toString()).sorted().forEach(name -> {
+                        if (name.startsWith(".") || !staged.contains(name) && !EXPORT_ENTRY_NAMES.contains(name)) //$NON-NLS-1$
+                        {
+                            foreign.add(name);
+                        }
+                    });
+                }
+            }
+            catch (IOException | UncheckedIOException failure)
+            {
+                throw new PublicationRefusedException("Cannot list outputPath '" + outputPath //$NON-NLS-1$
+                    + "' before replacing it: " + PlatformFailures.describe(failure), failure); //$NON-NLS-1$
+            }
+            if (!foreign.isEmpty())
+            {
+                List<String> shown = foreign.size() > 10 ? foreign.subList(0, 10) : foreign;
+                String names = String.join(", ", shown) + (foreign.size() > 10 ? ", ..." : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                throw new PublicationRefusedException(String.format(Locale.ROOT,
+                    McpConstants.EXPORT_FOREIGN_DESTINATION, outputPath, names), null);
+            }
+        }
+
+        /** Copies the destination's access to staging; a copy the filesystem does not permit is skipped. */
+        private void preserveDestinationAccess(Path outputPath, Path staging) throws IOException
         {
             var owner = Files.getFileAttributeView(outputPath, FileOwnerAttributeView.class);
             var stagedOwner = Files.getFileAttributeView(staging, FileOwnerAttributeView.class);
-            if (owner != null && stagedOwner != null && !owner.getOwner().equals(stagedOwner.getOwner()))
+            if (owner != null && stagedOwner != null)
             {
-                stagedOwner.setOwner(owner.getOwner());
+                bestEffort("owner", () -> { //$NON-NLS-1$
+                    if (!owner.getOwner().equals(stagedOwner.getOwner()))
+                    {
+                        stagedOwner.setOwner(owner.getOwner());
+                    }
+                }, staging);
             }
             var posix = Files.getFileAttributeView(outputPath, PosixFileAttributeView.class);
             var stagedPosix = Files.getFileAttributeView(staging, PosixFileAttributeView.class);
             if (posix != null && stagedPosix != null)
             {
                 var attributes = posix.readAttributes();
-                if (!attributes.group().equals(stagedPosix.readAttributes().group()))
-                {
-                    stagedPosix.setGroup(attributes.group());
-                }
-                stagedPosix.setPermissions(attributes.permissions());
+                bestEffort("group", () -> { //$NON-NLS-1$
+                    if (!attributes.group().equals(stagedPosix.readAttributes().group()))
+                    {
+                        stagedPosix.setGroup(attributes.group());
+                    }
+                }, staging);
+                bestEffort("permissions", () -> stagedPosix.setPermissions(attributes.permissions()), staging); //$NON-NLS-1$
             }
             var acl = Files.getFileAttributeView(outputPath, AclFileAttributeView.class);
             var stagedAcl = Files.getFileAttributeView(staging, AclFileAttributeView.class);
-            if (acl != null && stagedAcl != null) { stagedAcl.setAcl(acl.getAcl()); }
+            if (acl != null && stagedAcl != null)
+            {
+                bestEffort("acl", () -> stagedAcl.setAcl(acl.getAcl()), staging); //$NON-NLS-1$
+            }
+        }
+
+        private void bestEffort(String attribute, AccessCopy copy, Path staging) throws IOException
+        {
+            try
+            {
+                copyAccess(attribute, copy);
+            }
+            catch (IOException failure)
+            {
+                if (!notPermitted(failure))
+                {
+                    throw failure;
+                }
+                Activator.logWarning("export_configuration_to_xml: " + attribute //$NON-NLS-1$
+                    + " of the previous outputPath is not copied to " + staging + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                    + PlatformFailures.describe(failure));
+            }
+        }
+
+        /** Test seam: applies one access copy to staging. */
+        void copyAccess(String attribute, AccessCopy copy) throws IOException
+        {
+            copy.run();
+        }
+
+        /** EACCES maps to AccessDeniedException; EPERM (operation not permitted) to a plain FileSystemException. */
+        static boolean notPermitted(IOException failure)
+        {
+            if (failure instanceof AccessDeniedException)
+            {
+                return true;
+            }
+            String reason = failure instanceof FileSystemException fs ? fs.getReason() : null;
+            return reason != null && reason.toLowerCase(Locale.ROOT).contains("not permitted"); //$NON-NLS-1$
+        }
+
+        List<Path> workspaceLocations()
+        {
+            return WorkspacePaths.workspaceAndProjectLocations();
+        }
+
+        Path userHome()
+        {
+            String home = System.getProperty("user.home"); //$NON-NLS-1$
+            return home == null || home.isBlank() ? null : Paths.get(home);
         }
 
         private static boolean sameDestination(BasicFileAttributes expected, BasicFileAttributes current)
@@ -754,6 +932,24 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         boolean outsideWorkspace(Path outputPath)
         {
             return WorkspacePaths.isOutsideWorkspace(outputPath);
+        }
+    }
+
+    /** One access-copy step of publication. */
+    @FunctionalInterface
+    interface AccessCopy
+    {
+        void run() throws IOException;
+    }
+
+    /** A publication failure that left a fully known filesystem state: nothing moved, or the old output restored. */
+    static final class PublicationRefusedException extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        PublicationRefusedException(String message, Throwable cause)
+        {
+            super(message, cause);
         }
     }
 

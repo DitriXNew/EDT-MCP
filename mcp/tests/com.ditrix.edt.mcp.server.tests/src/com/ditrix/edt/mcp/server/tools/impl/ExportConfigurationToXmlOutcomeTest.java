@@ -43,7 +43,7 @@ public class ExportConfigurationToXmlOutcomeTest
                 cases.add(new Object[] {stage, outcome});
             }
         }
-        for (String stage : List.of("scheduler", "deadline", "commit", "project", "native")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        for (String stage : List.of("scheduler", "deadline", "commit", "project", "native", "native-linkage")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         {
             cases.add(new Object[] {stage, BoundedJob.Outcome.COMPLETED});
         }
@@ -105,6 +105,14 @@ public class ExportConfigurationToXmlOutcomeTest
                 for (String key : List.of("buildWait", "validation", "projectBuildFailed", "mutationCommitted")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 {
                     assertFalse(result, error.has(key));
+                }
+                if (stage.equals("native-linkage")) //$NON-NLS-1$
+                {
+                    // An Error after entry keeps the entered classification and its recovery guidance.
+                    assertTrue(result, result.contains("NoClassDefFoundError") //$NON-NLS-1$
+                        || result.contains("native class missing")); //$NON-NLS-1$
+                    assertTrue(result, result.contains("inspect outputPath")); //$NON-NLS-1$
+                    assertFalse(Files.exists(output));
                 }
                 if (stage.equals("native")) //$NON-NLS-1$
                 {
@@ -175,6 +183,8 @@ public class ExportConfigurationToXmlOutcomeTest
 
         @Override Object exportApi() { return api; }
         @Override boolean outsideWorkspace(Path path) { return false; }
+        @Override List<Path> workspaceLocations() { return List.of(); }
+        @Override Path userHome() { return null; }
 
         @Override Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected,
             java.util.function.Consumer<Path> published) throws java.io.IOException
@@ -242,6 +252,7 @@ public class ExportConfigurationToXmlOutcomeTest
             if (stage.equals("native-interrupt")) { throw new InterruptedException("native interrupted"); } //$NON-NLS-1$ //$NON-NLS-2$
             if (stage.equals("native-cancel")) { throw new org.eclipse.core.runtime.OperationCanceledException(); } //$NON-NLS-1$
             if (stage.equals("native")) { throw new IllegalStateException("native refused"); } //$NON-NLS-1$ //$NON-NLS-2$
+            if (stage.equals("native-linkage")) { throw new NoClassDefFoundError("native class missing"); } //$NON-NLS-1$ //$NON-NLS-2$
             if (!stage.equals("refusal")) //$NON-NLS-1$
             {
                 Files.writeString(output.resolve("Configuration.xml"), "<Metadata/>"); //$NON-NLS-1$ //$NON-NLS-2$

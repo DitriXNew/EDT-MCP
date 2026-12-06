@@ -338,6 +338,27 @@ public final class McpConstants
             + "Wait for EDT to settle, inspect outputPath and the EDT Error Log before retrying " //$NON-NLS-1$
             + "export_configuration_to_xml into a fresh directory."; //$NON-NLS-1$
 
+    /**
+     * A destination whose whole-directory replacement would destroy the workspace, a project or the home directory: a
+     * format of outputPath and the location it overlaps.
+     */
+    public static final String EXPORT_PROTECTED_DESTINATION =
+        "outputPath '%s' equals, contains or lies inside the EDT workspace, an EDT project or the user home " //$NON-NLS-1$
+            + "directory ('%s'). Pass a separate directory outside the workspace and projects."; //$NON-NLS-1$
+
+    /**
+     * The existing destination holds entries a new export would not rewrite: a format of outputPath and the entries.
+     * Publication replaces the directory as a whole, so it never removes content that is not part of an export.
+     */
+    public static final String EXPORT_FOREIGN_DESTINATION =
+        "outputPath '%s' holds entries that are not part of a 1C XML export: %s. " //$NON-NLS-1$
+            + "Export replaces the whole directory, so it publishes only over an empty directory or a previous XML " //$NON-NLS-1$
+            + "export. Use an empty or new directory."; //$NON-NLS-1$
+
+    /** Follows a publication failure whose filesystem state is fully known: nothing of the new export is visible. */
+    public static final String EXPORT_NOT_PUBLISHED =
+        "The new export was not published: staged files are discarded and outputPath keeps its previous content."; //$NON-NLS-1$
+
     /** Publication is known even when removing the retired output fails. */
     public static final String EXPORT_RETIRED_CLEANUP_WARNING =
         "Warning: export is published; previous-output cleanup is incomplete at '%s'. " //$NON-NLS-1$

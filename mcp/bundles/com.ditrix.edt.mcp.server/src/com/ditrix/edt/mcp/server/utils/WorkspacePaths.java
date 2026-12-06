@@ -12,6 +12,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.resources.IContainer;
@@ -278,5 +280,101 @@ public final class WorkspacePaths
     {
         IPath loc = ResourcesPlugin.getWorkspace().getRoot().getLocation();
         return loc == null ? null : loc.toFile().toPath().resolve(name);
+    }
+
+    /**
+     * The workspace root and every project location (open, closed or hidden): folders a destructive
+     * whole-directory write must never equal, contain or lie in.
+     *
+     * @return the local locations, the workspace root first
+     * @throws IllegalStateException when the workspace root has no local location
+     */
+    public static List<Path> workspaceAndProjectLocations()
+    {
+        IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+        Path rootPath = localPath(root.getLocation());
+        if (rootPath == null)
+        {
+            throw new IllegalStateException("The EDT workspace root has no local location"); //$NON-NLS-1$
+        }
+        List<Path> locations = new ArrayList<>();
+        locations.add(rootPath);
+        for (IProject project : root.getProjects(IContainer.INCLUDE_HIDDEN))
+        {
+            Path location = localPath(project.getLocation());
+            if (location != null)
+            {
+                locations.add(location);
+            }
+        }
+        return locations;
+    }
+
+    /**
+     * Finds what a whole-directory replacement of {@code destination} would destroy: a guarded location it equals,
+     * contains or lies in, or {@code home} itself. Real locations are compared (links cannot hide an overlap) and any
+     * resolution failure counts as an overlap.
+     *
+     * @param destination the requested directory
+     * @param guarded locations that must not overlap the destination
+     * @param home a location the destination must not equal, or {@code null}
+     * @return the first location hit, or {@code null} when the destination is clear of all of them
+     */
+    public static Path protectedOverlap(Path destination, List<Path> guarded, Path home)
+    {
+        boolean caseSensitive;
+        try
+        {
+            caseSensitive = projectFoldersAreCaseSensitive();
+        }
+        catch (RuntimeException | LinkageError unknownRule)
+        {
+            // Folding case can only report more overlaps, never hide one.
+            caseSensitive = false;
+        }
+        return protectedOverlap(destination, guarded, home, caseSensitive);
+    }
+
+    static Path protectedOverlap(Path destination, List<Path> guarded, Path home, boolean caseSensitive)
+    {
+        Path real;
+        try
+        {
+            real = realLocation(destination);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return destination;
+        }
+        for (Path location : guarded)
+        {
+            try
+            {
+                if (overlap(real, realLocation(location), caseSensitive))
+                {
+                    return location;
+                }
+            }
+            catch (IOException | RuntimeException e)
+            {
+                return location;
+            }
+        }
+        if (home != null)
+        {
+            try
+            {
+                Path realHome = realLocation(home);
+                if (real.getNameCount() == realHome.getNameCount() && overlap(real, realHome, caseSensitive))
+                {
+                    return home;
+                }
+            }
+            catch (IOException | RuntimeException e)
+            {
+                return home;
+            }
+        }
+        return null;
     }
 }

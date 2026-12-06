@@ -511,6 +511,12 @@ public class ExportConfigurationToXmlJobTest
 
                 @Override
                 boolean outsideWorkspace(Path path) { return false; }
+
+                @Override
+                List<Path> workspaceLocations() { return List.of(); }
+
+                @Override
+                Path userHome() { return null; }
             }, (name, budget) -> {
                 assertEquals(20_000L, budget.longValue());
                 settling.countDown();
