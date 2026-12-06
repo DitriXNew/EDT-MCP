@@ -1019,6 +1019,13 @@ public class RevalidateObjectsJobTest
                 {
                     assertTrue(result, result.contains("# Revalidation completed")); //$NON-NLS-1$
                 }
+                else if (stage.equals("watch-open")) //$NON-NLS-1$
+                {
+                    // The watch only observes; refresh was never entered, so the no-run is retry-safe.
+                    assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+                    assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+                    assertEquals(1L, platformDone.getCount());
+                }
                 else
                 {
                     var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
@@ -1047,6 +1054,11 @@ public class RevalidateObjectsJobTest
                 f.releaseBlocked.countDown();
                 assertTrue(stage, platformDone.await(5, TimeUnit.SECONDS));
                 assertEquals(stage, result, f.jobs.get(id).getResult());
+                if (stage.equals("watch-open")) //$NON-NLS-1$
+                {
+                    // Released after the owner's no-run result: the shared gate keeps refresh closed.
+                    verify(f.project, never()).refreshLocal(anyInt(), any());
+                }
                 assertEquals(stage, schedules, f.events.stream().filter("schedule"::equals).count()); //$NON-NLS-1$
             }
             finally

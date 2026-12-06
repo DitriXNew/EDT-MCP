@@ -7,6 +7,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -38,7 +39,9 @@ public class RevalidateObjectsOutcomeTest
     {
         List<Exit> exits = new ArrayList<>();
         for (String point : List.of("resolution", "commit-declined", "deadline-after-commit", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "scheduler-exception", "deadline-at-entry", "cancel-at-entry")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "scheduler-exception", "deadline-at-entry", "cancel-at-entry", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            // Opening the watch only observes: a failure or deadline before refresh is still a no-run.
+            "watch-open", "deadline-before-refresh", "cancel-before-refresh")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             exits.add(new Exit(point, BoundedJob.Outcome.COMPLETED, 0));
         }
@@ -46,7 +49,7 @@ public class RevalidateObjectsOutcomeTest
         {
             exits.add(new Exit("no-entry", outcome, 0)); //$NON-NLS-1$
         }
-        for (String point : List.of("watch-open", "join", "snapshot", "probe", "queue", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        for (String point : List.of("join", "snapshot", "probe", "queue", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "interrupt", "deadline", "cancel")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             exits.add(new Exit(point, BoundedJob.Outcome.COMPLETED, 1));
@@ -60,7 +63,7 @@ public class RevalidateObjectsOutcomeTest
             exits.add(new Exit("settled-build-failure", outcome, 2)); //$NON-NLS-1$
         }
         for (String point : List.of("close-exception", "close-deadline", "close-interrupt", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "post-settlement-exception")) //$NON-NLS-1$
+            "post-settlement-exception", "refresh-failure")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             exits.add(new Exit(point, BoundedJob.Outcome.COMPLETED, 2));
         }
@@ -113,10 +116,12 @@ public class RevalidateObjectsOutcomeTest
                 {
                     assertFalse(result, error.has(key));
                 }
-                assertEquals(0, f.opened);
+                int observedOnly = exit.point().endsWith("-before-refresh") //$NON-NLS-1$
+                    || exit.point().equals("watch-open") ? 1 : 0; //$NON-NLS-1$
+                assertEquals(observedOnly, f.opened);
                 // Exercise the retained job AFTER the caller classified and revoked its entry.
                 if (f.retained != null) { f.retained.run(null); }
-                assertEquals(0, f.opened);
+                assertEquals(observedOnly, f.opened);
                 verify(f.project, never()).refreshLocal(anyInt(), any());
                 verify(f.project, never()).build(anyInt(), any());
                 verify(f.scheduler, never()).scheduleValidation(any(), any(), any(), any());
@@ -142,6 +147,13 @@ public class RevalidateObjectsOutcomeTest
                 {
                     assertEquals(f.serviceError, result);
                 }
+                else if (exit.point().equals("refresh-failure")) //$NON-NLS-1$
+                {
+                    // Entered and settled: the operation error is a refusal, never an unknown outcome.
+                    assertTrue(result, result.contains("could not be confirmed: refresh failed")); //$NON-NLS-1$
+                    verify(f.project, never()).build(anyInt(), any());
+                    verify(f.scheduler, never()).scheduleValidation(any(), any(), any(), any());
+                }
                 else
                 {
                     assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
@@ -163,6 +175,7 @@ public class RevalidateObjectsOutcomeTest
     {
         private final AtomicLong budget;
         private BoundedJob.IBoundedWork retained;
+        private Runnable cancelEntry;
         private int opened;
 
         ScriptedSupport(AtomicLong budget) throws Exception
@@ -189,6 +202,10 @@ public class RevalidateObjectsOutcomeTest
                 repeatedBuild = BuildUtils.BuildWait.INTERRUPTED;
             }
             if (exit.point().equals("deadline")) { onProbe = () -> budget.set(0); } //$NON-NLS-1$
+            if (exit.point().equals("refresh-failure")) //$NON-NLS-1$
+            {
+                doThrow(new IllegalStateException("refresh failed")).when(project).refreshLocal(anyInt(), any()); //$NON-NLS-1$
+            }
             if (exit.point().equals("settled-refusal")) //$NON-NLS-1$
             {
                 serviceError = "{\"success\":false,\"error\":\"Missing scheduler\"}"; //$NON-NLS-1$
@@ -200,6 +217,7 @@ public class RevalidateObjectsOutcomeTest
             Runnable beforeCancellation)
         {
             retained = work;
+            cancelEntry = beforeCancellation;
             if (exit.point().equals("scheduler-exception")) //$NON-NLS-1$
             {
                 throw new IllegalStateException("schedule failed"); //$NON-NLS-1$
@@ -248,6 +266,8 @@ public class RevalidateObjectsOutcomeTest
             opened++;
             if (exit.point().equals("watch-open")) { throw new IllegalStateException("watch failed"); } //$NON-NLS-1$ //$NON-NLS-2$
             BuildUtils.BuildWatch watch = super.watchBuild(project);
+            if (exit.point().equals("deadline-before-refresh")) { budget.set(0); } //$NON-NLS-1$
+            if (exit.point().equals("cancel-before-refresh")) { cancelEntry.run(); } //$NON-NLS-1$
             return new BuildUtils.BuildWatch()
             {
                 @Override public Snapshot snapshot()

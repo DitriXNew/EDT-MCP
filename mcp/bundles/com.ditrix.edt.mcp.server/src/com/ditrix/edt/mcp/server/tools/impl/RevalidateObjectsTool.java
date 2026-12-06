@@ -63,12 +63,12 @@ import com.e1c.g5.v8.dt.check.ICheckScheduler;
  * <table>
  * <caption>Observed platform state and retry policy</caption>
  * <tr><th>Platform work entered</th><th>Settlement observed</th><th>Outcome</th></tr>
- * <tr><td>No</td><td>No</td><td>EDT_DID_NOT_START / NOTHING_RAN_RETRY_IS_SAFE</td></tr>
+ * <tr><td>No</td><td>No</td><td>Domain refusal or EDT_DID_NOT_START, with NOTHING_RAN_RETRY_IS_SAFE</td></tr>
  * <tr><td>Yes</td><td>No</td><td>Mutation outcome unknown; retain actual observations</td></tr>
  * <tr><td>Yes</td><td>Yes</td><td>Observed success or domain refusal</td></tr>
  * </table>
- * Entry is recorded immediately before the first platform boundary (opening the build watch).
- * Entry and abandonment share one gate: a queued job cannot enter after a no-run result.
+ * Entry is recorded immediately before the first handoff to EDT ({@code refreshLocal}); opening the build
+ * watch only observes. Entry and abandonment share one gate: work cannot enter after a no-run result.
  * Settlement requires the validated DD probe, stable watch snapshots and final empty build queue.
  * Publish it at the stable confirmation, before handling later exit signals. The latest observed target
  * FAILED/SUCCEEDED event determines the project build state, independently of Job identity; foreign or
@@ -218,7 +218,17 @@ public class RevalidateObjectsTool implements IMcpTool
         try
         {
             progress.add("Resolving project '" + projectName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
-            IProject project = support.resolveProject(projectName);
+            IProject project;
+            try
+            {
+                project = support.resolveProject(projectName);
+            }
+            catch (IllegalArgumentException refusal)
+            {
+                // A domain refusal names its own recovery; nothing reached EDT.
+                return ToolResult.error(refusal.getMessage() + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
+                    .toJson();
+            }
             if (!progress.tryCommit())
             {
                 return state.finish(projectName, null, progress.remainingMillis() <= 0);
@@ -233,7 +243,7 @@ public class RevalidateObjectsTool implements IMcpTool
                     progress.remainingMillis(), ignored -> {
                         try
                         {
-                            if (state.tryEnter(monitor))
+                            if (!monitor.isCanceled())
                             {
                                 runCommitted(projectName, project, objectFqns, progress, monitor, state);
                             }
@@ -277,10 +287,14 @@ public class RevalidateObjectsTool implements IMcpTool
             // hold the owner forever, and builds finishing during the operation leave evidence.
             try (BuildUtils.BuildWatch watch = support.watchBuild(project))
             {
+                progress.add("Refreshing project from disk."); //$NON-NLS-1$
+                if (!state.tryEnter(monitor))
+                {
+                    // Only observation happened: the owner has already reported a retry-safe no-run.
+                    return;
+                }
                 try
                 {
-                    checkBudget(monitor);
-                    progress.add("Refreshing project from disk."); //$NON-NLS-1$
                     project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
                     checkBudget(monitor);
                     if (objectFqns.isEmpty())
@@ -369,11 +383,12 @@ public class RevalidateObjectsTool implements IMcpTool
         synchronized String finish(String projectName, Throwable cause, boolean expired)
         {
             revoked = true;
+            Throwable failure = cause == null ? this.failure : cause;
             if (!enteredPlatformWork)
             {
-                String detail = cause == null
+                String detail = failure == null
                     ? "the owner deadline or admission ended before platform handoff" //$NON-NLS-1$
-                    : PlatformFailures.describe(cause);
+                    : PlatformFailures.describe(failure);
                 return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME, detail)
                     + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
                     + " Check EDT services and retry revalidate_objects.").toJson(); //$NON-NLS-1$
@@ -382,7 +397,6 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return settledResult;
             }
-            Throwable failure = cause == null ? this.failure : cause;
             SettlementObservation observed = observation;
             String unsettled = expired ? withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
                 "Revalidation settlement deadline expired for '" + projectName //$NON-NLS-1$
