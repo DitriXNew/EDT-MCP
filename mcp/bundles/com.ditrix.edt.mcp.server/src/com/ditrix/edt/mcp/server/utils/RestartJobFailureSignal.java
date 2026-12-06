@@ -334,7 +334,12 @@ public class RestartJobFailureSignal implements AutoCloseable
             List<String> names = new ArrayList<>();
             for (IDtProject dependent : manager.getDependentProjects(root))
             {
-                names.add(dependent.getName());
+                String name = dependent == null ? null : dependent.getName();
+                if (name == null)
+                {
+                    return null; // An unnamed graph entry may be any project of the scope.
+                }
+                names.add(name);
             }
             return names;
         }

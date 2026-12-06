@@ -448,60 +448,48 @@ public class CleanProjectTool implements IMcpTool
                 return report.lifecycleError();
             }
 
+            // I10: success is decided only on a reading of the scope that a later reading, taken after every read
+            // that can widen the scope or block (derived data, the P7 scan), repeats unchanged. A dependent that
+            // joined or a context that restarted meanwhile is read - and its derived data fenced - again.
             Map<RestartProject, RestartSnapshot> derivedFor = new LinkedHashMap<>();
             Map<RestartProject, DerivedDataState> derived = new LinkedHashMap<>();
-            for (RestartProject project : scope.all())
+            for (int round = 1;; round++)
             {
-                RestartSnapshot snapshot = snapshotWithin(project, scope, support, budget.getAsLong());
+                measureDerivedData(scope, support, budget, derivedFor, derived, report);
+                List<RestartSnapshot> decided = snapshotsWithin(scope, support, budget.getAsLong());
+                report.observe(decided);
                 checkInterrupted();
-                if (snapshot.incomplete())
+                judgeDerivedData(report, scope, derivedFor, derived);
+                if (report.incomplete() || Thread.currentThread().isInterrupted())
                 {
-                    continue;
+                    return report.lifecycleError();
                 }
-                DerivedDataState state = project.info.lifecycleApplicable
-                    ? probe(budget.getAsLong(), () -> support.awaitDerivedData(project.info.project,
-                        budget.getAsLong()), DerivedDataState.UNOBSERVABLE)
-                    : DerivedDataState.COMPUTED;
+                // A dependent that EDT unregistered before this call (a failed restart, a closed base) is in no
+                // restart this call can confirm, yet it is not available: the clean is not complete for it either.
+                Map<String, Boolean> unstarted = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
+                    null);
                 checkInterrupted();
-                derivedFor.put(project, snapshot);
-                derived.put(project, state);
-                report.derivedData.put(project.info.name, state.name());
-            }
-            report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
-            checkInterrupted();
-            for (RestartSnapshot snapshot : report.snapshots)
-            {
-                RestartProject project = snapshot.project;
-                // A derived-data answer counts only for the context generation that is confirmed NOW: a project
-                // that only came back at the final probe, or restarted since, still needs its DD verified.
-                DerivedDataState state = snapshot.sameConfirmedContext(derivedFor.get(project))
-                    ? derived.get(project) : DerivedDataState.UNOBSERVABLE;
-                report.derivedData.put(project.info.name, state.name());
-                if (scope.siblings.contains(project) && state != DerivedDataState.COMPUTED)
+                if (unstarted == null || !unstarted.isEmpty())
                 {
-                    report.dependentsStillBuilding.add(
-                        project.info.name + " (" + state.name() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                    return report.dependentsNotStarted(unstarted);
+                }
+                if (report.derivedData.values().stream()
+                    .anyMatch(state -> !DerivedDataState.COMPUTED.name().equals(state)))
+                {
+                    return report.derivedDataError();
+                }
+                List<RestartSnapshot> fence = snapshotsWithin(scope, support, budget.getAsLong());
+                checkInterrupted();
+                if (sameReading(decided, fence))
+                {
+                    return report.success();
+                }
+                report.observe(unsettled(decided, fence));
+                if (round >= SCOPE_READ_ROUNDS)
+                {
+                    return report.lifecycleError();
                 }
             }
-            if (report.incomplete() || Thread.currentThread().isInterrupted())
-            {
-                return report.lifecycleError();
-            }
-            // A dependent that EDT unregistered before this call (a failed restart, a closed base) is in no
-            // restart this call can confirm, yet it is not available: the clean is not complete for it either.
-            Map<String, Boolean> unstarted = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
-                null);
-            checkInterrupted();
-            if (unstarted == null || !unstarted.isEmpty())
-            {
-                return report.dependentsNotStarted(unstarted);
-            }
-            if (report.derivedData.values().stream()
-                .anyMatch(state -> !DerivedDataState.COMPUTED.name().equals(state)))
-            {
-                return report.derivedDataError();
-            }
-            return report.success();
         }
         catch (Exception e)
         {
@@ -548,6 +536,91 @@ public class CleanProjectTool implements IMcpTool
         {
             throw new InterruptedException("Project clean verification interrupted"); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * Waits for the derived data of every project of the scope whose context is confirmed now and was not yet
+     * measured in that same context generation; the generation fence ({@link #judgeDerivedData}) decides later
+     * whether the answer still belongs to the confirmed context.
+     */
+    private static void measureDerivedData(RestartScope scope, RestartSupport support, LongSupplier budget,
+        Map<RestartProject, RestartSnapshot> derivedFor, Map<RestartProject, DerivedDataState> derived,
+        CleanReport report) throws InterruptedException
+    {
+        for (RestartProject project : scope.all())
+        {
+            RestartSnapshot snapshot = snapshotWithin(project, scope, support, budget.getAsLong());
+            checkInterrupted();
+            if (snapshot.incomplete() || snapshot.sameConfirmedContext(derivedFor.get(project)))
+            {
+                continue;
+            }
+            DerivedDataState state = project.info.lifecycleApplicable
+                ? probe(budget.getAsLong(), () -> support.awaitDerivedData(project.info.project,
+                    budget.getAsLong()), DerivedDataState.UNOBSERVABLE)
+                : DerivedDataState.COMPUTED;
+            checkInterrupted();
+            derivedFor.put(project, snapshot);
+            derived.put(project, state);
+            report.derivedData.put(project.info.name, state.name());
+        }
+    }
+
+    /**
+     * A derived-data answer counts only for the context generation that is confirmed NOW: a project that only came
+     * back at the final probe, joined since, or restarted since, still needs its derived data verified.
+     */
+    private static void judgeDerivedData(CleanReport report, RestartScope scope,
+        Map<RestartProject, RestartSnapshot> derivedFor, Map<RestartProject, DerivedDataState> derived)
+    {
+        report.dependentsStillBuilding.clear();
+        for (RestartSnapshot snapshot : report.snapshots)
+        {
+            RestartProject project = snapshot.project;
+            DerivedDataState state = snapshot.sameConfirmedContext(derivedFor.get(project))
+                ? derived.get(project) : DerivedDataState.UNOBSERVABLE;
+            report.derivedData.put(project.info.name, state.name());
+            if (scope.siblings.contains(project) && state != DerivedDataState.COMPUTED)
+            {
+                report.dependentsStillBuilding.add(
+                    project.info.name + " (" + state.name() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    }
+
+    /**
+     * Whether {@code fence} repeats {@code decided}: the same projects, in the same order, each confirmed in the same
+     * context generation. Anything else means the scope grew or changed after the reading a verdict would rest on.
+     */
+    private static boolean sameReading(List<RestartSnapshot> decided, List<RestartSnapshot> fence)
+    {
+        if (decided.size() != fence.size())
+        {
+            return false;
+        }
+        for (int i = 0; i < decided.size(); i++)
+        {
+            if (decided.get(i).project != fence.get(i).project || !fence.get(i).sameConfirmedContext(decided.get(i)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The later reading, with every project that it does not repeat from {@code decided} marked unknown. */
+    private static List<RestartSnapshot> unsettled(List<RestartSnapshot> decided, List<RestartSnapshot> fence)
+    {
+        List<RestartSnapshot> result = new ArrayList<>();
+        for (RestartSnapshot later : fence)
+        {
+            RestartSnapshot earlier = decided.stream().filter(snapshot -> snapshot.project == later.project)
+                .findFirst().orElse(null);
+            result.add(later.sameConfirmedContext(earlier) ? later
+                : later.project.info.lifecycleApplicable ? RestartSnapshot.unknown(later.project)
+                    : later);
+        }
+        return result;
     }
 
     /**
@@ -1874,14 +1947,26 @@ public class CleanProjectTool implements IMcpTool
                     java.util.Set<String> currentNames = new java.util.LinkedHashSet<>();
                     for (IDtProject dependent : manager.getDependentProjects(current))
                     {
-                        currentNames.add(dependent.getName());
-                        dependents.putIfAbsent(dependent.getName(), new ProjectCleanInfo(
-                            dependent.getWorkspaceProject(), dependent, dependent.getName()));
+                        String name = graphName(dependent);
+                        currentNames.add(name);
+                        dependents.putIfAbsent(name, new ProjectCleanInfo(
+                            dependent.getWorkspaceProject(), dependent, name));
                     }
                     scope.restartedBy.put(target.info.name, currentNames);
                 }
             }
             return new ArrayList<>(dependents.values());
+        }
+
+        /** The name of a project EDT's graph returned; a graph entry without one is an unknown reading (I9). */
+        private static String graphName(IDtProject project)
+        {
+            String name = project == null ? null : project.getName();
+            if (name == null)
+            {
+                throw new IllegalStateException("EDT's project graph returned a project without a name"); //$NON-NLS-1$
+            }
+            return name;
         }
 
         private IDtProject registered(ProjectCleanInfo info)
@@ -1900,8 +1985,13 @@ public class CleanProjectTool implements IMcpTool
             if (current != null)
             {
                 IDtProject parent = manager.findParentProject(current);
-                return parent == null || known.containsKey(parent.getName()) ? null
-                    : new ProjectCleanInfo(parent.getWorkspaceProject(), parent, parent.getName());
+                if (parent == null)
+                {
+                    return null;
+                }
+                String name = graphName(parent);
+                return known.containsKey(name) ? null
+                    : new ProjectCleanInfo(parent.getWorkspaceProject(), parent, name);
             }
             if (info.project == null || !info.project.isAccessible())
             {
@@ -2006,8 +2096,10 @@ public class CleanProjectTool implements IMcpTool
         }
 
         /**
-         * The parent EDT's project graph names for a registered project; null when it is not registered, has no
-         * parent or cannot be read - then only its manifest can decide. A seam for the headless tests.
+         * The parent EDT's project graph names for a registered project; null only when the graph DEFINITELY
+         * answers that it is not registered or has no parent - then only its manifest can decide. A graph that
+         * cannot be read throws (I9): "unknown parent" is not "no parent", and falling back to the manifest then
+         * could trust a base the graph has not adopted yet. A seam for the headless tests.
          */
         String registeredParent(IProject project)
         {
@@ -2015,16 +2107,13 @@ public class CleanProjectTool implements IMcpTool
             {
                 return null;
             }
-            try
-            {
-                IDtProject current = manager.getDtProject(project);
-                IDtProject parent = current == null ? null : manager.findParentProject(current);
-                return parent == null ? null : parent.getName();
-            }
-            catch (RuntimeException e)
+            IDtProject current = manager.getDtProject(project);
+            IDtProject parent = current == null ? null : manager.findParentProject(current);
+            if (parent == null)
             {
                 return null;
             }
+            return graphName(parent);
         }
 
         /** Whether EDT's project graph is available (the DT project manager); a seam for the headless tests. */

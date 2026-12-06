@@ -420,7 +420,9 @@ public class CleanProjectToolRecoveryAdmissionTest
         /** Registered; EDT's graph names the EDT target as its parent; no running context. */
         REGISTERED_TARGET_PARENT_NOT_STARTED,
         /** Not BM at all (definite FALSE nature) with an unreadable manifest. */
-        NOT_BM_UNREADABLE
+        NOT_BM_UNREADABLE,
+        /** EDT's graph cannot be read for it; its manifest already names another base; no running context. */
+        GRAPH_UNREADABLE_MANIFEST_FOREIGN_NOT_STARTED
     }
 
     /**
@@ -443,7 +445,7 @@ public class CleanProjectToolRecoveryAdmissionTest
                 boolean edt = targets != Targets.PLAIN;
                 Boolean expectedState = switch (other)
                 {
-                    case UNREADABLE_MANIFEST -> null;
+                    case UNREADABLE_MANIFEST, GRAPH_UNREADABLE_MANIFEST_FOREIGN_NOT_STARTED -> null;
                     case DECLARES_EDT_TARGET_NOT_STARTED, REGISTERED_TARGET_PARENT_NOT_STARTED -> Boolean.FALSE;
                     default -> Boolean.TRUE; // not a dependent of a cleaned EDT target, or running
                 };
@@ -507,7 +509,7 @@ public class CleanProjectToolRecoveryAdmissionTest
                 new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Target");
             case DECLARES_PLAIN_TARGET_NOT_STARTED ->
                 new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Plain");
-            case FOREIGN_BASE_NOT_STARTED ->
+            case FOREIGN_BASE_NOT_STARTED, GRAPH_UNREADABLE_MANIFEST_FOREIGN_NOT_STARTED ->
                 new ExtensionOriginUtils.DeclaredBase(ExtensionOriginUtils.DeclaredBaseProject.DECLARED, "Elsewhere");
         };
         Platform platform = new Platform(work)
@@ -525,6 +527,10 @@ public class CleanProjectToolRecoveryAdmissionTest
             }
             @Override String registeredParent(IProject candidate)
             {
+                if (candidate == project && other == Other.GRAPH_UNREADABLE_MANIFEST_FOREIGN_NOT_STARTED)
+                {
+                    throw new IllegalStateException("project graph unreadable"); // I9: not "no parent"
+                }
                 if (candidate != project || !registered)
                 {
                     return null;
