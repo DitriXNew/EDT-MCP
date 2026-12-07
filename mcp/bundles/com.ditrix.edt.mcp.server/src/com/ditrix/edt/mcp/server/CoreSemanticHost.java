@@ -66,7 +66,9 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
                 return;
             }
         }
-        registration.unregister();
+        // close() won the race; the framework may already have dropped the registration.
+        try { registration.unregister(); }
+        catch (IllegalStateException alreadyUnregistered) { /* Nothing left to withdraw. */ }
     }
 
     synchronized SemanticSearchService searchService() { ensureOpen(); return tracker.getService(); }

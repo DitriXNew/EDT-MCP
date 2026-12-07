@@ -64,6 +64,7 @@ public final class HeadlessLifetime implements AutoCloseable
     private final Consumer<String> warning;
     private final ThreadFactory callbackThreads;
     private final ThreadFactory coordinatorThreads;
+    private final ThreadFactory leaseStopThreads;
     private final List<BoundedLease> bounded = new ArrayList<>();
     private CompletableFuture<Void> preDrainPhase;
     private boolean preDrainDone;
@@ -102,8 +103,17 @@ public final class HeadlessLifetime implements AutoCloseable
         Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads,
         ThreadFactory coordinatorThreads)
     {
+        this(idle, timer, shutdown, expireLeases, callbackBudget, grace, warning, callbackThreads,
+            coordinatorThreads, DaemonThreads.named("edt-mcp-lease-stop"));
+    }
+
+    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
+        Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads,
+        ThreadFactory coordinatorThreads, ThreadFactory leaseStopThreads)
+    {
         this.callbackThreads = Objects.requireNonNull(callbackThreads);
         this.coordinatorThreads = Objects.requireNonNull(coordinatorThreads);
+        this.leaseStopThreads = Objects.requireNonNull(leaseStopThreads);
         this.expireLeases = expireLeases;
         callbackNanos = callbackBudget.toNanos();
         graceNanos = grace.toNanos();
@@ -248,15 +258,23 @@ public final class HeadlessLifetime implements AutoCloseable
 
         void expire()
         {
+            boolean inline = false;
             synchronized (HeadlessLifetime.this) {
                 if (closed || stopping || expiryRequested || !bounded.contains(this)) { return; }
                 expiryRequested = true;
                 var tasks = startCallbacks(List.of(onExpiry));
-                DaemonThreads.named("edt-mcp-lease-stop").newThread(() -> {
-                    awaitCallbacks(tasks);
-                    synchronized (HeadlessLifetime.this) { armGrace(); }
-                }).start();
+                try {
+                    leaseStopThreads.newThread(() -> {
+                        awaitCallbacks(tasks);
+                        armGraceOrRelease(this);
+                    }).start();
+                } catch (RuntimeException | Error e) {
+                    reportDrainFailure("Cannot start lease stop thread", e);
+                    inline = true;
+                }
             }
+            // Without the waiting thread the grace starts at once; it still bounds the lease.
+            if (inline) { armGraceOrRelease(this); }
         }
 
         // All timer admission and cancellation is serialized with lifetime close.
@@ -381,18 +399,7 @@ public final class HeadlessLifetime implements AutoCloseable
             try {
                 List<BoundedLease> leases;
                 synchronized (this) { leases = List.copyOf(bounded); }
-                for (var lease : leases) {
-                    try {
-                        synchronized (this) { lease.armGrace(); }
-                    } catch (RuntimeException | Error e) {
-                        // Without a grace timer there is no bounded wait for this worker.
-                        reportDrainFailure("Cannot schedule worker stop grace", e);
-                        try { lease.release(true); }
-                        catch (RuntimeException | Error failure) {
-                            reportDrainFailure("Cannot release semantic worker", failure);
-                        }
-                    }
-                }
+                for (var lease : leases) { armGraceOrRelease(lease); }
             } finally {
                 Runnable ready = null;
                 synchronized (this) {
@@ -409,13 +416,27 @@ public final class HeadlessLifetime implements AutoCloseable
         }
     }
 
+    private void armGraceOrRelease(BoundedLease lease)
+    {
+        try {
+            synchronized (this) { lease.armGrace(); }
+        } catch (RuntimeException | Error e) {
+            // Without a grace timer there is no bounded wait for this worker.
+            reportDrainFailure("Cannot schedule worker stop grace", e);
+            try { lease.release(true); }
+            catch (RuntimeException | Error failure) {
+                reportDrainFailure("Cannot release semantic worker", failure);
+            }
+        }
+    }
+
     private static void reportDrainFailure(String message, Throwable failure)
     {
         try { Activator.logError(message, failure); }
         catch (RuntimeException | Error ignored) { /* Logging must not strand the drain. */ }
     }
 
-    /** Wait for callback admission and grace scheduling, not for outstanding tool leases. */
+    /** Test hook: wait for callback admission and grace scheduling, not for outstanding tool leases. */
     public boolean awaitPreDrain(Duration timeout) throws InterruptedException
     {
         CompletableFuture<Void> phase;

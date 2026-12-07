@@ -186,11 +186,54 @@ public class HeadlessLifetimeTest
         };
         try (var lifetime = new HeadlessLifetime(Duration.ZERO, new Clock(), () -> { }, true,
             HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> { }, broken)) {
-            lifetime.registerPreDrain(() -> fail("Not started"));
+            var ran = new AtomicInteger();
+            lifetime.registerPreDrain(ran::incrementAndGet);
             lifetime.requestShutdown(drained::countDown);
             assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
             await(drained);
             lifetime.quiesce();
+            assertEquals("a callback whose thread never started does not run", 0, ran.get());
+        }
+    }
+
+    @Test public void leaseStopThreadStartFailureStillBoundsTheExpiredLease() throws Exception {
+        Clock clock = new Clock();
+        var warnings = new CopyOnWriteArrayList<String>();
+        var drained = new CountDownLatch(1);
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> { }, true,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, warnings::add,
+            com.ditrix.edt.mcp.server.utils.DaemonThreads.named("callback"),
+            com.ditrix.edt.mcp.server.utils.DaemonThreads.named("coordinator"),
+            task -> { throw new OutOfMemoryError("cannot create lease stop thread"); })) {
+            lifetime.boundedLease(Duration.ofHours(6), () -> { });
+            clock.tasks.get(0).run();
+            assertEquals("the grace is armed without the waiting thread", 0, clock.graceArmed.getCount());
+            clock.fire();
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.get(0).contains("did not confirm"));
+            lifetime.requestShutdown(drained::countDown);
+            await(drained);
+        }
+    }
+
+    @Test public void leaseStopGraceTimerFailureForceReleasesTheExpiredLease() throws Exception {
+        var released = new CountDownLatch(1);
+        var drained = new CountDownLatch(1);
+        var expiry = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        HeadlessLifetime.Timer timer = (task, delay) -> {
+            if (delay == HeadlessLifetime.STOP_GRACE.toNanos()) {
+                throw new java.util.concurrent.RejectedExecutionException("timer stopped");
+            }
+            expiry.compareAndSet(null, task);
+            return () -> { };
+        };
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, timer, () -> { }, true,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> released.countDown())) {
+            lifetime.boundedLease(Duration.ofHours(6), () -> { });
+            expiry.get().run();
+            await(released);
+            lifetime.requestShutdown(drained::countDown);
+            await(drained);
         }
     }
 

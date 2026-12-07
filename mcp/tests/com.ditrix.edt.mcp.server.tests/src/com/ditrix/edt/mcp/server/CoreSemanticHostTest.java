@@ -159,6 +159,21 @@ public class CoreSemanticHostTest
         }
     }
 
+    @Test public void lateRegistrationAlreadyWithdrawnByTheFrameworkDoesNotFailPublish() throws Exception
+    {
+        var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
+        try (var host = new CoreSemanticHost(context, null)) {
+            var stub = registrationStub(() -> {
+                var registration = context.registerService(SemanticHost.class, host, null);
+                host.close();
+                registration.unregister();
+                return registration;
+            });
+            host.publish(stub);
+            assertNull(context.getServiceReference(SemanticHost.class));
+        }
+    }
+
     @Test public void bothStartupEntryPointsUseTheSemanticBridgeOwner() throws Exception
     {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();

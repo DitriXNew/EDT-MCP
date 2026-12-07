@@ -199,7 +199,13 @@ public class IpcConnectionTest extends StdioTestSupport
                 fixture.handshake(initialize);
             }
             fixture.dispatcher.processRequest(initialize);
-            fixture.lifetime.requestShutdown(fixture.drained::countDown);
+            var leaseReleasePath = new java.util.concurrent.atomic.AtomicBoolean();
+            fixture.lifetime.requestShutdown(() -> {
+                leaseReleasePath.set(StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                    frame.getClassName().startsWith(HeadlessLifetime.class.getName() + "$")
+                        && frame.getMethodName().equals("close"))));
+                fixture.drained.countDown();
+            });
             assertTrue(fixture.lifetime.awaitPreDrain(java.time.Duration.ofSeconds(5)));
             if (callPending) { assertEquals(1, fixture.drained.getCount()); }
             else { assertTrue("a host with no call left drains", fixture.drained.await(5, TimeUnit.SECONDS)); }
@@ -220,6 +226,7 @@ public class IpcConnectionTest extends StdioTestSupport
             }
             fixture.finishTool.countDown();
             assertTrue("the pending call releases the drain", fixture.drained.await(5, TimeUnit.SECONDS));
+            if (callPending) { assertTrue("drained ran during lease release", leaseReleasePath.get()); }
         }
     }
 
