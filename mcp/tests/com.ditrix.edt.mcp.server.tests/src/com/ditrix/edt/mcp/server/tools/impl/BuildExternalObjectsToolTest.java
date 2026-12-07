@@ -14,6 +14,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,15 +25,29 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.AutoConfirmerArmCounts;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 
 /**
@@ -49,7 +65,7 @@ public class BuildExternalObjectsToolTest
 {
     /** The exact set of input parameters {@code execute()} reads. Keep in lockstep with the schema. */
     private static final String[] EXECUTE_PARAMS =
-        {"projectName", "objectName", "outputDir", "recordBuildTime"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {"projectName", "objectName", "outputDir", "recordBuildTime", "waitSeconds"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
     /** The input parameters that are required. */
     private static final String[] REQUIRED_PARAMS = {"projectName", "outputDir"}; //$NON-NLS-1$ //$NON-NLS-2$
@@ -312,6 +328,462 @@ public class BuildExternalObjectsToolTest
         }
     }
 
+    // ==================== #1080: background job mode (MODEL section 9) ====================
+
+    /** An invalid wait refuses before admission: no resolution, no directory, no native job. */
+    @Test
+    public void testInvalidWaitRefusesBeforeAnyWork() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            for (String wait : List.of("-1", "46", "0.5", "true", "abc", "2147483648")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            {
+                String result = f.call(wait, f.output, null);
+                assertTrue(result, result.contains("must be an integer from 0 to 45")); //$NON-NLS-1$
+                assertTrue(result, result.contains(wait));
+            }
+            assertEquals(0, f.prepares.get());
+            assertFalse(Files.exists(f.output));
+            assertTrue(f.events.isEmpty());
+            assertTrue(f.jobs.running().isEmpty());
+        }
+    }
+
+    /**
+     * Finished within the wait: the terminal JSON inline, every object really written, each stamp
+     * recorded as a fact, and the activity and arm bracket the whole native build.
+     */
+    @Test
+    public void testDefaultWaitReturnsTheTerminalResultInline() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":2")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"failed\":0")); //$NON-NLS-1$
+            assertFalse(result, result.contains("\"jobId\"")); //$NON-NLS-1$
+            assertFalse(result, result.contains("notBuilt")); //$NON-NLS-1$
+            assertEquals(2, count(result, "\"buildTimeRecorded\":true")); //$NON-NLS-1$
+            assertTrue(Files.size(f.output.resolve("Proc.epf")) > 0); //$NON-NLS-1$
+            assertTrue(Files.size(f.output.resolve("Report.erf")) > 0); //$NON-NLS-1$
+            assertEquals(List.of("activityStart", "arm", "schedule", "stamp:Proc", "export:Proc", "dump:Proc", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                "stamp:Report", "export:Report", "dump:Report", "nativeEnd", "disarm", "activityEnd"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                f.events());
+        }
+    }
+
+    /** recordBuildTime=false never enters the stamp transaction and reports no stamp fact. */
+    @Test
+    public void testRecordBuildTimeFalseNeverStamps() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            String result = f.call(null, f.output, "false"); //$NON-NLS-1$
+
+            assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
+            assertFalse(result, result.contains("buildTimeRecorded")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationCommitted")); //$NON-NLS-1$
+            assertTrue(f.events().stream().noneMatch(e -> e.startsWith("stamp:") || e.startsWith("export:"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(Files.isRegularFile(f.output.resolve("Proc.epf"))); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A blocked dump outlives the call, the per-call wait AND the owner budget. Until the dump ends the
+     * registry record stays running and the activity and arm stay held; budget expiry only requests a
+     * stop between objects. The final result keeps the finished object, the stamp fact, and names the
+     * skipped one - never success.
+     */
+    @Test
+    public void testBlockedDumpHoldsJobActivityAndArmUntilNativeEnd() throws Exception
+    {
+        try (JobFixture f = new JobFixture(300))
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            String pending = f.call("0", f.output, null); //$NON-NLS-1$
+            assertTrue(pending, pending.contains("\"success\":true")); //$NON-NLS-1$
+            assertTrue(pending, pending.contains("\"status\":\"running\"")); //$NON-NLS-1$
+            assertTrue(pending, pending.contains("get_job_status")); //$NON-NLS-1$
+            assertFalse(pending, pending.contains("\"built\"")); //$NON-NLS-1$
+            String id = jobId(pending);
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+
+            // Well past the 300 ms owner budget and several observation slices.
+            assertTrue(f.stopRequested.await(5, TimeUnit.SECONDS));
+            Thread.sleep(BuildExternalObjectsTool.OBSERVE_SLICE_MS + 200);
+            assertEquals(Status.RUNNING, f.jobs.get(id).getStatus());
+            assertFalse(f.events().contains("disarm")); //$NON-NLS-1$
+            assertFalse(f.events().contains("activityEnd")); //$NON-NLS-1$
+            String running = f.poll(id);
+            assertTrue(running, running.startsWith("# Background job: running")); //$NON-NLS-1$
+            assertEquals(CancellationOutcome.ALREADY_COMMITTED, f.jobs.cancel(id).getOutcome());
+
+            f.releaseDump.countDown();
+            JobSnapshot done = f.done(id);
+            String result = String.valueOf(done.getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"mutationCommitted\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Report\"]")); //$NON-NLS-1$
+            assertTrue(result, result.contains("budget")); //$NON-NLS-1$
+            assertTrue(Files.size(f.output.resolve("Proc.epf")) > 0); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output.resolve("Report.erf"))); //$NON-NLS-1$
+            List<String> events = f.events();
+            assertTrue(events.toString(), events.indexOf("nativeEnd") < events.indexOf("disarm")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(events.toString(), events.indexOf("disarm") < events.indexOf("activityEnd")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(f.poll(id).endsWith("\n## Result\n\n" + result)); //$NON-NLS-1$
+        }
+    }
+
+    /** Cancelled before commit: nothing is created, deleted, stamped or dumped. */
+    @Test
+    public void testCancelBeforeCommitTouchesNothing() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.holdPrepare = true;
+            String pending = f.call("0", f.output, null); //$NON-NLS-1$
+            String id = jobId(pending);
+            assertTrue(f.preparing.await(5, TimeUnit.SECONDS));
+            assertEquals(CancellationOutcome.CANCELLED, f.jobs.cancel(id).getOutcome());
+            f.releasePrepare.countDown();
+            assertEquals(Status.CANCELLED, f.jobs.await(id, 5000).getStatus());
+            Thread.sleep(200);
+            assertFalse(Files.exists(f.output));
+            assertTrue(f.events().toString(), f.events().isEmpty());
+        }
+    }
+
+    /** A second start for the same project, or an overlapping output directory, gets the running id. */
+    @Test
+    public void testDuplicateStartGetsTheRunningJobId() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+
+            String sameProject = f.call("0", f.parent.resolve("other"), null); //$NON-NLS-1$ //$NON-NLS-2$
+            String sameDir = f.callProject("0", "OtherProject", f.output.resolve("child/..")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (String refusal : List.of(sameProject, sameDir))
+            {
+                assertTrue(refusal, refusal.contains("\"success\":false")); //$NON-NLS-1$
+                assertTrue(refusal, refusal.contains(id));
+                assertTrue(refusal, refusal.contains("no second build")); //$NON-NLS-1$
+            }
+            f.releaseDump.countDown();
+            f.done(id);
+            assertEquals(1, f.prepares.get());
+        }
+    }
+
+    /**
+     * One object fails after its stamp committed and leaves a partial file: the build goes on, the
+     * result keeps both objects' facts, names the partial file as unverified and reports the commit.
+     */
+    @Test
+    public void testFailedObjectKeepsPartialResultsAndFacts() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            Files.createDirectories(f.output);
+            Files.writeString(f.output.resolve("Proc.epf"), "stale"); //$NON-NLS-1$ //$NON-NLS-2$
+            f.failing = "Proc"; //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"mutationCommitted\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"failed\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"staleOutputDeleted\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"unverifiedOutput\"")); //$NON-NLS-1$
+            assertTrue(result, result.contains("First failure - Proc: compile failed")); //$NON-NLS-1$
+            assertEquals(2, count(result, "\"buildTimeRecorded\":true")); //$NON-NLS-1$
+            assertFalse(result, result.contains("notBuilt")); //$NON-NLS-1$
+            assertEquals("partial", Files.readString(f.output.resolve("Proc.epf"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(Files.size(f.output.resolve("Report.erf")) > 0); //$NON-NLS-1$
+        }
+    }
+
+    /** A scheduling failure leaves nothing entered: a retry-safe no-run, with the arm and activity released. */
+    @Test
+    public void testSchedulingFailureIsANoRunAndReleases() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.scheduleFailure = new IllegalStateException("job manager is shut down"); //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("job manager is shut down")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationCommitted")); //$NON-NLS-1$
+            assertEquals(List.of("activityStart", "arm", "schedule", "disarm", "activityEnd"), f.events()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+    }
+
+    /** A domain refusal before commit is returned inline, unchanged, and creates no output directory. */
+    @Test
+    public void testPreCommitRefusalIsInlineAndCreatesNothing() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.refusal = "{\"success\":false,\"error\":\"Project not found: Ext\"}"; //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertEquals(f.refusal, result);
+            assertFalse(Files.exists(f.output));
+            assertTrue(f.events().isEmpty());
+        }
+    }
+
+    /** Build-all over an empty project stays a clear success with zero counts and no native job. */
+    @Test
+    public void testEmptyProjectIsANothingToBuildSuccess() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.targets.clear();
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":0")); //$NON-NLS-1$
+            assertTrue(result, result.contains("nothing to build")); //$NON-NLS-1$
+            assertTrue(f.events().isEmpty());
+        }
+    }
+
+    private static String jobId(String pending)
+    {
+        Matcher m = Pattern.compile("\"jobId\":\"([^\"]+)\"").matcher(pending); //$NON-NLS-1$
+        assertTrue(pending, m.find());
+        return m.group(1);
+    }
+
+    private static int count(String text, String token)
+    {
+        return text.split(Pattern.quote(token), -1).length - 1;
+    }
+
+    /** The real registry, admission, owner and result rendering; only the EDT boundary is substituted. */
+    private static final class JobFixture implements AutoCloseable
+    {
+        final BackgroundJobs jobs = new BackgroundJobs(20, 2);
+        final Path parent = Files.createTempDirectory("build-ext-job"); //$NON-NLS-1$
+        final Path output = parent.resolve("out"); //$NON-NLS-1$
+        final List<BuildExternalObjectsTool.Target> targets = new ArrayList<>(List.of(
+            new BuildExternalObjectsTool.Target(1L, "ExternalDataProcessor.Proc", "Proc", "Proc.epf"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new BuildExternalObjectsTool.Target(2L, "ExternalReport.Report", "Report", "Report.erf"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        final List<String> events = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger prepares = new AtomicInteger();
+        final CountDownLatch preparing = new CountDownLatch(1);
+        final CountDownLatch releasePrepare = new CountDownLatch(1);
+        final CountDownLatch dumpEntered = new CountDownLatch(1);
+        final CountDownLatch releaseDump = new CountDownLatch(1);
+        final CountDownLatch stopRequested = new CountDownLatch(1);
+        final List<Thread> natives = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean holdPrepare;
+        volatile String blocked;
+        volatile String failing;
+        volatile String refusal;
+        volatile RuntimeException scheduleFailure;
+        final BuildExternalObjectsTool tool;
+
+        JobFixture() throws IOException
+        {
+            this(30_000);
+        }
+
+        JobFixture(long budgetMs) throws IOException
+        {
+            BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, BuildExternalObjectsTool.NAME,
+                "accepted", budgetMs, null); //$NON-NLS-1$
+            IProject project = mock(IProject.class);
+            when(project.getName()).thenReturn("Ext"); //$NON-NLS-1$
+            EObject object = mock(EObject.class);
+            tool = new BuildExternalObjectsTool(admission, new BuildExternalObjectsTool.Support()
+            {
+                @Override
+                BuildExternalObjectsTool.Preparation prepare(String projectName, String objectName)
+                {
+                    prepares.incrementAndGet();
+                    preparing.countDown();
+                    if (holdPrepare)
+                    {
+                        await(releasePrepare);
+                    }
+                    return refusal != null ? BuildExternalObjectsTool.Preparation.failure(refusal)
+                        : BuildExternalObjectsTool.Preparation.ok(project, null, null, targets);
+                }
+
+                @Override
+                boolean outsideWorkspace(Path dir) { return false; }
+
+                @Override
+                void ensureAuthDialogSuppressorInstalled() { }
+
+                @Override
+                void markActivityStart() { events.add("activityStart"); } //$NON-NLS-1$
+
+                @Override
+                void markActivityEnd() { events.add("activityEnd"); } //$NON-NLS-1$
+
+                @Override
+                boolean armLaunchDialogs() { events.add("arm"); return true; } //$NON-NLS-1$
+
+                @Override
+                void disarmLaunchDialogs() { events.add("disarm"); } //$NON-NLS-1$
+
+                @Override
+                BuildExternalObjectsTool.NativeRun start(String name, Consumer<IProgressMonitor> body)
+                {
+                    events.add("schedule"); //$NON-NLS-1$
+                    if (scheduleFailure != null)
+                    {
+                        throw scheduleFailure;
+                    }
+                    NullProgressMonitor monitor = new NullProgressMonitor();
+                    Thread thread = new Thread(() -> {
+                        body.accept(monitor);
+                        events.add("nativeEnd"); //$NON-NLS-1$
+                    }, name);
+                    natives.add(thread);
+                    thread.start();
+                    return new BuildExternalObjectsTool.NativeRun()
+                    {
+                        @Override
+                        public boolean awaitEnd(long timeoutMs) throws InterruptedException
+                        {
+                            thread.join(timeoutMs);
+                            return !thread.isAlive();
+                        }
+
+                        @Override
+                        public void requestStop()
+                        {
+                            monitor.setCanceled(true);
+                            stopRequested.countDown();
+                        }
+                    };
+                }
+
+                @Override
+                void underApplicationLock(IProject p, IProgressMonitor monitor, Runnable loop) { loop.run(); }
+
+                @Override
+                void stampBuildTime(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
+                {
+                    events.add("stamp:" + t.name); //$NON-NLS-1$
+                }
+
+                @Override
+                void exportStamp(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
+                {
+                    events.add("export:" + t.name); //$NON-NLS-1$
+                }
+
+                @Override
+                EObject resolveObject(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
+                {
+                    return object;
+                }
+
+                @Override
+                void dump(BuildExternalObjectsTool.BuildContext bc, EObject o, Path targetPath, IProgressMonitor m)
+                    throws Exception
+                {
+                    String name = targetPath.getFileName().toString().replaceAll("\\..*$", ""); //$NON-NLS-1$ //$NON-NLS-2$
+                    events.add("dump:" + name); //$NON-NLS-1$
+                    if (name.equals(blocked))
+                    {
+                        dumpEntered.countDown();
+                        await(releaseDump);
+                    }
+                    if (name.equals(failing))
+                    {
+                        Files.writeString(targetPath, "partial"); //$NON-NLS-1$
+                        throw new IllegalStateException("compile failed"); //$NON-NLS-1$
+                    }
+                    Files.writeString(targetPath, "compiled " + name); //$NON-NLS-1$
+                }
+            }, budgetMs);
+        }
+
+        String call(String wait, Path dir, String recordBuildTime)
+        {
+            return call(wait, "Ext", dir, recordBuildTime); //$NON-NLS-1$
+        }
+
+        String callProject(String wait, String project, Path dir)
+        {
+            return call(wait, project, dir, null);
+        }
+
+        private String call(String wait, String project, Path dir, String recordBuildTime)
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", project); //$NON-NLS-1$
+            params.put("outputDir", dir.toString()); //$NON-NLS-1$
+            if (wait != null)
+            {
+                params.put("waitSeconds", wait); //$NON-NLS-1$
+            }
+            if (recordBuildTime != null)
+            {
+                params.put("recordBuildTime", recordBuildTime); //$NON-NLS-1$
+            }
+            return tool.execute(params);
+        }
+
+        List<String> events()
+        {
+            synchronized (events)
+            {
+                return new ArrayList<>(events);
+            }
+        }
+
+        JobSnapshot done(String id)
+        {
+            JobSnapshot done = jobs.await(id, 5000);
+            assertEquals(Status.DONE, done.getStatus());
+            return done;
+        }
+
+        String poll(String id)
+        {
+            return new GetJobStatusTool(jobs).execute(Map.of("jobId", id, "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        @Override
+        public void close() throws Exception
+        {
+            releasePrepare.countDown();
+            releaseDump.countDown();
+            for (Thread thread : natives)
+            {
+                thread.join(5000);
+            }
+            jobs.close();
+            assertTrue(com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.deleteQuietly(parent));
+        }
+
+        private static void await(CountDownLatch latch)
+        {
+            try
+            {
+                assertTrue(latch.await(10, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     // ==================== helpers ====================
 
     /** Extracts the property names declared under the schema's {@code "properties"} object. */
@@ -444,8 +916,9 @@ public class BuildExternalObjectsToolTest
         {
             List<String> events = new ArrayList<>();
 
-            String interrupted = BuildExternalObjectsTool.scheduleAndJoinBuild(
-                schedule(events, null), join(events, false), onInterrupted(events));
+            BuildExternalObjectsTool.Support production = new BuildExternalObjectsTool.Support();
+            String interrupted = BuildExternalObjectsTool.scheduleAndJoinArmed(production::armLaunchDialogs,
+                production::disarmLaunchDialogs, schedule(events, null), join(events, false), onInterrupted(events));
 
             assertNull("a wait that ended normally reports no interruption", interrupted);
             assertEquals("the build is scheduled and awaited", Arrays.asList("schedule", "join"), //$NON-NLS-1$ //$NON-NLS-2$
