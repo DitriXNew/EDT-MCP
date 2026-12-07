@@ -75,7 +75,32 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(command[:4], ["gh", "release", "create", self.tag])
             self.assertEqual(command[command.index("--target") + 1], self.target)
             self.assertIn("--draft", command)
+            self.assertIn("--latest=false", command)
         self.assertTrue((self.output / "SHA256SUMS").is_file())
+
+    def test_published_model_must_not_be_latest(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"tagName": self.tag, "isDraft": False})),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"tag_name": self.tag})),
+        ]):
+            with self.assertRaisesRegex(ValueError, "marked latest"):
+                release.verify_published(self.tag)
+
+    def test_published_model_does_not_displace_product(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"tagName": self.tag, "isDraft": False})),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"tag_name": "v2.27.2"})),
+        ]) as run:
+            release.verify_published(self.tag)
+            self.assertEqual(run.call_count, 2)
+
+    def test_unpublished_model_blocks_verify(self):
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"tagName": self.tag, "isDraft": True})
+        )) as run:
+            with self.assertRaisesRegex(ValueError, "Publish"):
+                release.verify_published(self.tag)
+            self.assertEqual(run.call_count, 1)
 
     def test_real_commit_rejects_wrong_tag_before_asset_comparison(self):
         # Exercise actual git show at the CI checkout, not the mocked subprocess.

@@ -3,6 +3,7 @@
 **/.classpath
 **/.settings/
 
+/mcp/target
 /mcp/bundles/com.ditrix.edt.mcp.server/target
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/target
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/bin
@@ -26,6 +27,7 @@ nul
 !/source/check-edt-visibility.py
 !/source/semantic-native-release.sh
 !/source/semantic-native-mapping.py
+!/source/semantic-native-site.py
 log.log
 .serena/
 # Ignore personal/local .claude state, but SHARE project skills, hooks and settings

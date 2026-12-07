@@ -79,7 +79,7 @@ For local fragment packaging, generate notices with
 `cargo about generate --locked --fail -o <release-dir>/THIRD-PARTY-NOTICES about.hbs`
 using cargo-about 0.9.3; on Windows also run
 `tools/stage-windows-licenses.ps1 -ReleaseDir <release-dir>`.
-See [native build instructions](../../docs/semantic-embeddings.md#native-build-developer-not-enabled-in-ci)
+See [native build instructions](../../docs/semantic-embeddings.md#native-build-and-optional-ci-release)
 for the Maven input tree.
 Rust is pinned in rust-toolchain.toml; CI pins the Linux image by digest
 and runs transport-only tests on both platforms in addition to release tests.

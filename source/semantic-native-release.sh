@@ -19,6 +19,7 @@ verify sidecar-linux "$linux"
 
 mkdir -p "$root/mcp/target"
 input=$(mktemp -d "$root/mcp/target/native-input.XXXXXXXX")
+trap 'rm -rf -- "$input"' EXIT
 mkdir -p "$input/win32.x86_64" "$input/linux.x86_64"
 unzip -q "$artifacts/sidecar-windows/$windows" -d "$input/win32.x86_64"
 tar -xzf "$artifacts/sidecar-linux/$linux" -C "$input/linux.x86_64"

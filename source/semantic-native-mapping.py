@@ -1,5 +1,6 @@
 """Prepare a metadata-only native p2 repository with immutable release URLs."""
 import pathlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -12,7 +13,11 @@ artifacts = repo / "artifacts.xml"
 if not artifacts.exists():
     with zipfile.ZipFile(repo / "artifacts.jar") as archive:
         artifacts.write_bytes(archive.read("artifacts.xml"))
-tree = ET.parse(artifacts)
+original = artifacts.read_bytes()
+pi = re.search(br"<\?artifactRepository [^?]+\?>", original)
+if pi is None:
+    raise ValueError("Missing p2 artifact repository processing instruction")
+tree = ET.ElementTree(ET.fromstring(original))
 mapping = tree.getroot().find("mappings")
 if mapping is None:
     raise ValueError("Missing artifact mappings")
@@ -26,7 +31,8 @@ for rule in list(mapping):
     else:
         raise ValueError(f"Unexpected artifact mapping {rule.attrib['filter']}")
 mapping.set("size", str(len(mapping)))
-tree.write(artifacts, encoding="UTF-8", xml_declaration=True)
+artifacts.write_bytes(b"<?xml version='1.0' encoding='UTF-8'?>\n" + pi.group()
+                      + b"\n" + ET.tostring(tree.getroot(), encoding="utf-8"))
 for name in ("artifacts.jar", "artifacts.xml.xz"):
     (repo / name).unlink(missing_ok=True)
 index = repo / "p2.index"
