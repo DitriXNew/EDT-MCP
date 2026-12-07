@@ -1,0 +1,10 @@
+# Use the CPU PyTorch wheel index as well as PyPI.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+transformers==5.26.0
+onnx==1.23.2
+onnxruntime==1.32.0
+tokenizers==0.23.3
+numpy==2.5.5
+sentence-transformers==6.3.0
+PyYAML==6.0.3

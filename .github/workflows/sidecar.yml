@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Embedding sidecar
+
+on:
+  push:
+    paths:
+      - 'native/embed-sidecar/**'
+      - '.github/workflows/sidecar.yml'
+  pull_request:
+    paths:
+      - 'native/embed-sidecar/**'
+      - '.github/workflows/sidecar.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sidecar-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test offline sidecar
+        shell: pwsh
+        run: ./native/embed-sidecar/build-windows.ps1 -Test
+      - name: Package and smoke-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'native/embed-sidecar/target/x86_64-pc-windows-msvc/release'
+          $archive = 'rcore-sidecar-windows-x86_64.zip'
+          Compress-Archive -LiteralPath "$dir/rcore-sidecar.exe", "$dir/DirectML.dll" -DestinationPath $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath sidecar-smoke
+          python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture
+          if ($LASTEXITCODE) { throw 'Packaged smoke failed' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content -Encoding ascii "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-windows
+          path: |
+            rcore-sidecar-windows-x86_64.zip
+            rcore-sidecar-windows-x86_64.zip.sha256
+          if-no-files-found: error
+
+  sidecar-linux:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install TLS build dependencies
+        run: dnf install -y openssl-devel
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Build and test offline sidecar on glibc 2.28
+        working-directory: native/embed-sidecar
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release
+      - name: Check runtime ABI
+        run: |
+          set -euo pipefail
+          bin=native/embed-sidecar/target/release/rcore-sidecar
+          symbols=$(objdump -T "$bin")
+          check_version() {
+            local prefix=$1 limit=$2 max
+            max=$(grep -oE "${prefix}_[0-9]+(\.[0-9]+)+" <<<"$symbols" | sort -Vu | tail -1 || true)
+            echo "Max $prefix symbol: ${max:-none} (limit $limit)"
+            test -z "$max" || test "$(printf '%s\n' "$max" "$limit" | sort -V | tail -1)" = "$limit"
+          }
+          check_version GLIBC GLIBC_2.28
+          check_version GLIBCXX GLIBCXX_3.4.25
+          check_version CXXABI CXXABI_1.3.11
+          check_version GCC GCC_7.0.0
+          deps=$(ldd "$bin")
+          echo "$deps"
+          if grep -Ei 'libssl|libcrypto|libonnxruntime|not found' <<<"$deps"; then exit 1; fi
+      - name: Package and smoke-test
+        run: |
+          set -euo pipefail
+          archive=rcore-sidecar-linux-x86_64.tar.gz
+          tar -czf "$archive" -C native/embed-sidecar/target/release rcore-sidecar
+          mkdir sidecar-smoke
+          tar -xzf "$archive" -C sidecar-smoke
+          /opt/python/cp312-cp312/bin/python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar --fixture-dir sidecar-fixture
+          sha256sum "$archive" > "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-linux
+          path: |
+            rcore-sidecar-linux-x86_64.tar.gz
+            rcore-sidecar-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
