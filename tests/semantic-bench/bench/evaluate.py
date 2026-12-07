@@ -2,7 +2,8 @@
 
     python -m bench.evaluate --intents intents/jet.yaml --systems bm25,user2-1c,hybrid:user2-1c,pin:user2-1c
 
-A system is `bm25`, `bm25body` (header + exported body), a model id (dense), `hybrid:<model>` (RRF of BM25 + dense), `hybridbody:<model>` or `pin:<system>`
+A system is `bm25`, `bm25body` (header + exported body), a model id (dense), `hybrid:<model>` (RRF of BM25 + dense), `hybridbody:<model>`,
+`route:<model>` (hybrid when the query script matches the code script, dense otherwise) or `pin:<system>`
 (exact-name pinning in front of any system). `--dim N` truncates MRL vectors and re-normalizes.
 Cells are query language x code language: ru->ru, en->ru, ru->en, en->en.
 """
@@ -158,6 +159,13 @@ def rank(system, query, qvec_for, corpus, dim):
         return corpus.bm25_body.rank(query)
     if system.startswith("hybridbody:"):
         return rrf(corpus.bm25_body.rank(query), rank(system[11:], query, qvec_for, corpus, dim))
+    if system.startswith("route:"):
+        # Language-routed: hybrid when the query's script matches the code's, dense otherwise.
+        letters = [c for c in query if c.isalpha()]
+        cyr = sum("Ѐ" <= c <= "ӿ" for c in letters)
+        script = "ru" if letters and cyr * 2 >= len(letters) else "en"
+        inner = f"hybrid:{system[6:]}" if script == corpus.script else system[6:]
+        return rank(inner, query, qvec_for, corpus, dim)
     if system.startswith("hybrid:"):
         model_id = system[7:]
         return rrf(corpus.bm25.rank(query), rank(model_id, query, qvec_for, corpus, dim))
