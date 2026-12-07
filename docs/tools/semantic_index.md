@@ -11,7 +11,7 @@ Start, inspect, rebuild or clear the semantic index; poll or cancel its job with
 ## Guide
 ## Usage
 
-Requires the optional semantic-search feature in EDT 2026.2 or later.
+Requires optional semantic-search in EDT 2026.2+. Choose an `action`:
 
 - `start`: start or resume indexing.
 - `status`: inspect readiness, coverage and the current job ID.

@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -120,7 +121,7 @@ public class CancelJobTool implements IMcpTool
             {
                 try { snapshot = SemanticJobs.await(jobId, 0); }
                 catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
-                    + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
+                    + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
             }
             if (snapshot == null)
             {
@@ -148,7 +149,7 @@ public class CancelJobTool implements IMcpTool
         {
             try { cancellation = SemanticJobs.cancel(jobId); }
             catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
-                + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
+                + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
         }
         if (cancellation == null)
         {

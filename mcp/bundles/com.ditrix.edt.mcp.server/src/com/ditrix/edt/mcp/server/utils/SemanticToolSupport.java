@@ -27,17 +27,6 @@ public final class SemanticToolSupport
         return ToolResult.error("Semantic search is not installed. Install the optional semantic-search feature (EDT 2026.2+).").toJson();
     }
 
-    public static void validateEnumArray(String key, String raw)
-    {
-        if (raw == null) { return; }
-        try {
-            var array = com.google.gson.JsonParser.parseString(raw);
-            if (array.isJsonArray() && java.util.stream.StreamSupport.stream(array.getAsJsonArray().spliterator(), false)
-                .allMatch(item -> item.isJsonPrimitive() && item.getAsJsonPrimitive().isString())) { return; }
-        } catch (RuntimeException e) { /* Refuse malformed arrays below. */ }
-        throw new IllegalArgumentException(key + "='" + raw + "' is invalid; use an array of enum strings.");
-    }
-
     public static <E extends Enum<E>> E enumValue(Class<E> type, String key, String value)
     {
         try { return Enum.valueOf(type, value); }

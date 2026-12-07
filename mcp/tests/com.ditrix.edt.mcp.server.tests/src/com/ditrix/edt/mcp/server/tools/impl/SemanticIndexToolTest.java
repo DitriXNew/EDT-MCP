@@ -71,4 +71,20 @@ public class SemanticIndexToolTest
         assertTrue(result, result.contains("bogus"));
         verifyZeroInteractions(service);
     }
+    @Test public void synchronousClearIsSuccessButStartAndReindexRequireJobIds()
+    {
+        var tool = new SemanticIndexTool(() -> mock(SemanticSearchService.class));
+        assertEquals("Index cleared", tool.execute(Map.of("projectName", "P", "action", "clearIndex")));
+        for (String action : List.of("start", "reindex")) {
+            assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("projectName", "P", "action", action))));
+        }
+    }
+
+    @Test public void providerFailureWithNoMessageIsDescribed()
+    {
+        var tool = new SemanticIndexTool(() -> { throw new IllegalStateException(); });
+        String result = tool.execute(Map.of("projectName", "P", "action", "status"));
+        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, result.contains("IllegalStateException"));
+    }
 }

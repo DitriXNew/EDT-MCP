@@ -9,10 +9,12 @@ import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -54,7 +56,16 @@ public final class HeadlessLifetime implements AutoCloseable
     private boolean closed;
     private Runnable afterDrain;
     private final List<Runnable> preDrain = new ArrayList<>();
-    private static final long CALLBACK_SECONDS = 3;
+    public static final Duration CALLBACK_BUDGET = Duration.ofSeconds(3);
+    public static final Duration STOP_GRACE = Duration.ofSeconds(15);
+    private final boolean expireLeases;
+    private final long callbackNanos;
+    private final long graceNanos;
+    private final Consumer<String> warning;
+    private final ThreadFactory callbackThreads;
+    private final List<BoundedLease> bounded = new ArrayList<>();
+    private CompletableFuture<Void> preDrainPhase;
+    private boolean preDrainDone;
 
     public HeadlessLifetime(Duration idle, Runnable shutdown)
     {
@@ -63,6 +74,30 @@ public final class HeadlessLifetime implements AutoCloseable
 
     public HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown)
     {
+        this(idle, timer, shutdown, true, CALLBACK_BUDGET, STOP_GRACE, Activator::logWarning);
+    }
+
+    static HeadlessLifetime windowed()
+    {
+        return new HeadlessLifetime(Duration.ZERO, null, () -> { }, false,
+            CALLBACK_BUDGET, STOP_GRACE, Activator::logWarning);
+    }
+
+    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
+        Duration callbackBudget, Duration grace, Consumer<String> warning)
+    {
+        this(idle, timer, shutdown, expireLeases, callbackBudget, grace, warning,
+            DaemonThreads.named("edt-mcp-pre-drain"));
+    }
+
+    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
+        Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads)
+    {
+        this.callbackThreads = Objects.requireNonNull(callbackThreads);
+        this.expireLeases = expireLeases;
+        callbackNanos = callbackBudget.toNanos();
+        graceNanos = grace.toNanos();
+        this.warning = warning;
         if (idle.isNegative()) { throw new IllegalArgumentException("Idle duration must be nonnegative"); }
         idleNanos = idle.toNanos();
         this.shutdown = shutdown;
@@ -150,7 +185,7 @@ public final class HeadlessLifetime implements AutoCloseable
     {
         // New work is refused once the drain began; a nested lease is the work the drain is
         // waiting for, so it is admitted while an operation is still in flight.
-        if (stopping && (!nested || tools == 0)) { return null; }
+        if (closed || (stopping && (!nested || tools == 0))) { return null; }
         cancel();
         if (client) { clients++; } else { tools++; }
         return new Lease() {
@@ -161,7 +196,7 @@ public final class HeadlessLifetime implements AutoCloseable
                     if (released) { return; }
                     released = true;
                     if (client) { clients--; } else { tools--; }
-                    if (tools == 0 && afterDrain != null) {
+                    if (tools == 0 && preDrainDone && afterDrain != null) {
                         ready = afterDrain;
                         afterDrain = null;
                     }
@@ -172,7 +207,7 @@ public final class HeadlessLifetime implements AutoCloseable
         };
     }
 
-    /** A bounded lease for long-running work; expiry requests a final checkpoint before release. */
+    /** A worker retains its lease until exit is confirmed or the stop grace expires. */
     public synchronized Lease boundedLease(Duration maximumDuration, Runnable onExpiry)
     {
         long nanos = maximumDuration.toNanos();
@@ -180,28 +215,69 @@ public final class HeadlessLifetime implements AutoCloseable
         Objects.requireNonNull(onExpiry);
         Lease held = acquire(false);
         if (held == null) { throw new RejectedExecutionException(McpConstants.HOST_SHUTTING_DOWN); }
-        AtomicBoolean finished = new AtomicBoolean();
-        AutoCloseable expiry;
+        var lease = new BoundedLease(held, onExpiry);
+        bounded.add(lease);
         try {
-            expiry = timer.schedule(() -> {
-                if (finished.compareAndSet(false, true)) {
-                    try {
-                        synchronized (HeadlessLifetime.this) { if (closed) { return; } }
-                        runBounded(List.of(onExpiry));
-                    } finally { held.close(); }
-                }
-            }, nanos);
+            if (expireLeases) { lease.expiry = timer.schedule(lease::expire, nanos); }
+            return lease;
         } catch (RuntimeException e) {
-            held.close();
+            lease.close();
             throw e;
         }
-        return () -> {
-            if (finished.compareAndSet(false, true)) {
-                try { expiry.close(); }
-                catch (Exception e) { Activator.logError("Cannot cancel semantic lease expiry", e); }
-                finally { held.close(); }
+    }
+
+    private final class BoundedLease implements Lease
+    {
+        private final Lease held;
+        private final Runnable onExpiry;
+        private AutoCloseable expiry;
+        private AutoCloseable grace;
+        private boolean expiryRequested;
+
+        BoundedLease(Lease held, Runnable onExpiry) { this.held = held; this.onExpiry = onExpiry; }
+
+        void expire()
+        {
+            synchronized (HeadlessLifetime.this) {
+                if (closed || stopping || expiryRequested || !bounded.contains(this)) { return; }
+                expiryRequested = true;
+                var tasks = startCallbacks(List.of(onExpiry));
+                DaemonThreads.named("edt-mcp-lease-stop").newThread(() -> {
+                    awaitCallbacks(tasks);
+                    synchronized (HeadlessLifetime.this) { armGrace(); }
+                }).start();
             }
-        };
+        }
+
+        // All timer admission and cancellation is serialized with lifetime close.
+        void armGrace()
+        {
+            if (closed || grace != null || !bounded.contains(this)) { return; }
+            cancelTimer(expiry);
+            expiry = null;
+            grace = timer.schedule(() -> release(true), graceNanos);
+        }
+
+        @Override public void close() { release(false); }
+
+        private void release(boolean forced)
+        {
+            synchronized (HeadlessLifetime.this) {
+                if (!bounded.remove(this)) { return; }
+                cancelTimer(expiry);
+                cancelTimer(grace);
+                if (forced) { warning.accept("Semantic worker did not confirm its exit; force-releasing its lease."); }
+                HeadlessLifetime.this.notifyAll();
+            }
+            held.close();
+        }
+    }
+
+    private static void cancelTimer(AutoCloseable timer)
+    {
+        if (timer == null) { return; }
+        try { timer.close(); }
+        catch (Exception e) { Activator.logError("Cannot cancel lifetime timer", e); }
     }
 
     /** Register a callback before shutdown starts; unregistering is idempotent. */
@@ -214,51 +290,92 @@ public final class HeadlessLifetime implements AutoCloseable
         return () -> { synchronized (HeadlessLifetime.this) { preDrain.remove(entry); } };
     }
 
-    private static void runBounded(List<Runnable> callbacks)
+    /** Called under the lifetime lock so no callback thread can start after close. */
+    private List<FutureTask<Void>> startCallbacks(List<Runnable> callbacks)
     {
         var tasks = new ArrayList<FutureTask<Void>>();
-        for (var callback : callbacks) {
-            var task = new FutureTask<Void>(callback, null);
-            tasks.add(task);
-            DaemonThreads.named("edt-mcp-pre-drain").newThread(task).start();
+        if (!closed) {
+            for (var callback : callbacks) {
+                var task = new FutureTask<Void>(callback, null);
+                tasks.add(task);
+                callbackThreads.newThread(task).start();
+            }
         }
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALLBACK_SECONDS);
+        return tasks;
+    }
+
+    private void awaitCallbacks(List<FutureTask<Void>> tasks)
+    {
+        long deadline = System.nanoTime() + callbackNanos;
         for (var task : tasks) {
             try { task.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS); }
-            catch (TimeoutException e) {
-                task.cancel(true);
-                Activator.logError("Headless lifetime callback timed out", e);
-            }
-            catch (ExecutionException e) { Activator.logError("Headless lifetime callback failed", e); }
+            catch (TimeoutException e) { Activator.logWarning("Lifetime callback timed out; leaving it running."); }
+            catch (ExecutionException e) { Activator.logError("Lifetime callback failed", e); }
             catch (InterruptedException e) {
-                task.cancel(true);
                 Thread.currentThread().interrupt();
-                Activator.logError("Headless lifetime callback interrupted", e);
+                return;
             }
         }
     }
 
-    /**
-     * Stop admitting connections and new top-level operations, but let the operations already
-     * admitted finish - including the nested leases they take for their own follow-up work.
-     */
-    public void requestShutdown(Runnable drained)
+    /** Signal shutdown and return; the coordinator owns pre-drain and the drain check. */
+    public synchronized void requestShutdown(Runnable drained)
     {
-        List<Runnable> callbacks;
+        if (stopping) { return; }
+        afterDrain = Objects.requireNonNull(drained);
+        beginPreDrain();
+    }
+
+    private void beginPreDrain()
+    {
+        if (preDrainPhase != null || closed) { return; }
+        stopping = true;
+        cancel();
+        preDrainPhase = new CompletableFuture<>();
+        DaemonThreads.named("edt-mcp-drain").newThread(this::preDrain).start();
+    }
+
+    private void preDrain()
+    {
+        List<FutureTask<Void>> tasks;
         synchronized (this) {
-            if (stopping) { return; }
-            stopping = true;
-            cancel();
-            callbacks = List.copyOf(preDrain);
+            tasks = startCallbacks(preDrain);
             preDrain.clear();
         }
-        // Do not hold the admission lock while callbacks release their leases.
-        runBounded(callbacks);
+        awaitCallbacks(tasks);
+        Runnable ready = null;
+        synchronized (this) {
+            if (!closed) {
+                for (var lease : List.copyOf(bounded)) { lease.armGrace(); }
+                preDrainDone = true;
+                if (tools == 0) {
+                    ready = afterDrain;
+                    afterDrain = null;
+                }
+            }
+            preDrainPhase.complete(null);
+        }
+        if (ready != null) { ready.run(); }
+    }
+
+    /** Stop semantic work before disposing the services it uses. */
+    void quiesce()
+    {
+        CompletableFuture<Void> phase;
         synchronized (this) {
             if (closed) { return; }
-            if (tools != 0) { afterDrain = drained; return; }
+            beginPreDrain();
+            phase = preDrainPhase;
         }
-        drained.run();
+        phase.join();
+        boolean interrupted = false;
+        synchronized (this) {
+            while (!closed && !bounded.isEmpty()) {
+                try { wait(); }
+                catch (InterruptedException e) { interrupted = true; }
+            }
+        }
+        if (interrupted) { Thread.currentThread().interrupt(); }
     }
 
     private synchronized void arm()
@@ -289,11 +406,18 @@ public final class HeadlessLifetime implements AutoCloseable
 
     @Override public synchronized void close()
     {
+        if (closed) { return; }
         stopping = true;
         closed = true;
         afterDrain = null;
         preDrain.clear();
         cancel();
-        if (scheduler != null) { scheduler.shutdownNow(); }
+        for (var lease : bounded) {
+            cancelTimer(lease.expiry);
+            cancelTimer(lease.grace);
+        }
+        bounded.clear();
+        notifyAll();
+        if (scheduler != null) { scheduler.shutdown(); }
     }
 }

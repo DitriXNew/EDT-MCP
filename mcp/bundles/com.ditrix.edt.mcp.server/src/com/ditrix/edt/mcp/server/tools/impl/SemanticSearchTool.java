@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
 
 public class SemanticSearchTool implements IMcpTool
@@ -55,34 +56,39 @@ public class SemanticSearchTool implements IMcpTool
         if (required != null) { return required; }
         required = JsonUtils.requireArgument(params, "query", ". Provide natural language or an identifier.");
         if (required != null) { return required; }
+        SearchRequest request;
         try {
             String project = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
             String query = JsonUtils.extractStringArgument(params, "query");
             if (project.isBlank()) { throw new IllegalArgumentException("projectName is blank; use list_projects."); }
             if (query.isBlank()) { throw new IllegalArgumentException("query is blank; provide natural language or an identifier."); }
-            SemanticToolSupport.validateEnumArray("moduleKinds", JsonUtils.extractStringArgument(params, "moduleKinds"));
-            SemanticToolSupport.validateEnumArray("sources", JsonUtils.extractStringArgument(params, "sources"));
             var kinds = SemanticToolSupport.enumValues(ModuleKind.class, "moduleKinds",
                 JsonUtils.extractArrayArgument(params, "moduleKinds"), Set.of());
             String visibility = JsonUtils.extractStringArgument(params, "visibility");
             var scope = visibility == null ? Visibility.exported
                 : SemanticToolSupport.enumValue(Visibility.class, "visibility", visibility);
-            String deprecated = JsonUtils.extractStringArgument(params, "includeDeprecated");
-            if (deprecated != null && !deprecated.equalsIgnoreCase("true") && !deprecated.equalsIgnoreCase("false")) {
-                throw new IllegalArgumentException("includeDeprecated='" + deprecated + "' is invalid; use true or false.");
-            }
+            boolean deprecated = JsonUtils.extractBooleanArgument(params, "includeDeprecated", true, true);
             var sources = SemanticToolSupport.enumValues(Source.class, "sources",
                 JsonUtils.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
             if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
-            int limit = Pagination.clampLimit(JsonUtils.extractStrictInt(params, McpKeys.LIMIT, DEFAULT_LIMIT,
-                1, Integer.MAX_VALUE), MAX_LIMIT);
+            String rawLimit = JsonUtils.extractStringArgument(params, McpKeys.LIMIT);
+            Integer requestedLimit = params.containsKey(McpKeys.LIMIT)
+                ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(DEFAULT_LIMIT);
+            if (requestedLimit == null || requestedLimit < 1) {
+                throw new IllegalArgumentException("limit='" + rawLimit + "' must be a positive integer; maximum page size is " + MAX_LIMIT + ".");
+            }
+            int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
             int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
+            request = new SearchRequest(project, query, kinds, scope, deprecated, sources, limit, offset);
+        } catch (IllegalArgumentException e) {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+        try {
             var provider = service.get();
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
-            return render(provider.search(new SearchRequest(project, query, kinds, scope,
-                JsonUtils.extractBooleanArgument(params, "includeDeprecated", true), sources, limit, offset)), offset);
+            return render(provider.search(request), request.offset());
         } catch (RuntimeException e) {
-            return ToolResult.error("Semantic search failed: " + e.getMessage() + " Check semantic_index action=status and retry.").toJson();
+            return ToolResult.error("Semantic search failed: " + PlatformFailures.describe(e) + ". Check semantic_index action=status and retry.").toJson();
         }
     }
 

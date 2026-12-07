@@ -96,5 +96,6 @@ public interface SemanticSearchService
     String start(String projectName);
     IndexStatus status(String projectName);
     String reindex(String projectName);
+    /** Returns a jobId, or null if the index was cleared synchronously. */
     String clearIndex(String projectName);
 }

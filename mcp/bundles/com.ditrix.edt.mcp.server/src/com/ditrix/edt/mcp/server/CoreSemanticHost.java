@@ -39,23 +39,26 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     private final ServiceTracker<SemanticSearchService, SemanticSearchService> tracker;
     private final List<Registration> registrations = new ArrayList<>();
     private ServiceRegistration<SemanticHost> service;
+    private boolean closing;
     private boolean closed;
 
     CoreSemanticHost(BundleContext context, HeadlessLifetime headless)
     {
         ownsLifetime = headless == null;
-        lifetime = ownsLifetime ? new HeadlessLifetime(Duration.ZERO, () -> { }) : headless;
+        lifetime = ownsLifetime ? HeadlessLifetime.windowed() : headless;
         tracker = new ServiceTracker<>(context, SemanticSearchService.class, null);
         try { tracker.open(); }
         catch (RuntimeException | Error e) {
+            try { tracker.close(); }
+            catch (RuntimeException | Error cleanup) { if (cleanup != e) { e.addSuppressed(cleanup); } }
             if (ownsLifetime) { lifetime.close(); }
             throw e;
         }
     }
 
-    void publish(BundleContext context) { service = context.registerService(SemanticHost.class, this, null); }
+    synchronized void publish(BundleContext context) { ensureAdmission(); service = context.registerService(SemanticHost.class, this, null); }
 
-    SemanticSearchService searchService() { return tracker.getService(); }
+    synchronized SemanticSearchService searchService() { ensureOpen(); return tracker.getService(); }
 
     private static IProject project(String projectName)
     {
@@ -67,6 +70,7 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     @Override public <T> T readBatch(String projectName, String taskName,
         BiFunction<IBmTransaction, IProgressMonitor, T> read)
     {
+        ensureOpen();
         var resolved = BmModelResolver.resolve(project(projectName));
         if (!resolved.isAvailable())
         {
@@ -133,30 +137,37 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
 
     @Override public Module loadModule(String projectName, String modulePath)
     {
+        ensureOpen();
         return BslModuleUtils.loadModule(project(projectName), modulePath);
     }
 
-    @Override public Kind kind() { return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }
+    @Override public Kind kind() { ensureOpen(); return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }
 
     @Override public synchronized Registration registerJobSource(SemanticJobSource source)
     {
-        ensureOpen();
+        ensureAdmission();
         return remember(SemanticJobs.register(source));
     }
 
     @Override public synchronized Registration acquireLease(Duration maximumDuration, Runnable onExpiry)
     {
-        ensureOpen();
+        ensureAdmission();
         return remember(lifetime.boundedLease(maximumDuration, onExpiry)::close);
     }
 
     @Override public synchronized Registration registerPreDrain(Runnable callback)
     {
-        ensureOpen();
+        ensureAdmission();
         return remember(lifetime.registerPreDrain(callback)::close);
     }
 
-    private void ensureOpen()
+    private void ensureAdmission()
+    {
+        if (closing) { throw new IllegalStateException("Semantic host is stopping"); }
+        ensureOpen();
+    }
+
+    private synchronized void ensureOpen()
     {
         if (closed) { throw new IllegalStateException("Semantic host is stopping"); }
     }
@@ -176,7 +187,11 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     {
         List<Registration> pending;
         synchronized (this) {
-            if (closed) { return; }
+            if (closing) { return; }
+            closing = true;
+        }
+        lifetime.quiesce();
+        synchronized (this) {
             closed = true;
             pending = List.copyOf(registrations);
             registrations.clear();

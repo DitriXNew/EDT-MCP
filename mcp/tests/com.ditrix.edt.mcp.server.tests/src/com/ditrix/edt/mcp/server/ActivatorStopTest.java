@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 
 /** Exercises the production shutdown plan through public stop(), without mocking OSGi or starting SWT. */
 public class ActivatorStopTest
@@ -303,4 +304,37 @@ public class ActivatorStopTest
             if (frameworkFailure != null) { ActivatorStopTest.<Exception>throwUnchanged(frameworkFailure); }
         }
     }
-}
+    @Test public void stopQuiescesSemanticHostBeforeEdtServicesDisposeInBothHostKinds() throws Exception
+    {
+        var context = org.osgi.framework.FrameworkUtil.getBundle(Activator.class).getBundleContext();
+        for (boolean headless : new boolean[] { false, true }) {
+            var visited = new ArrayList<String>();
+            var activator = new Activator() {
+                @Override ShutdownActions defaultShutdownActions() {
+                    var production = super.defaultShutdownActions();
+                    RestartEvidenceSource.Step<Exception> noop = () -> { };
+                    return new ShutdownActions(noop, noop, production.closeHeadless(), production.unregisterBridge(),
+                        noop, noop, noop, noop, noop, () -> {
+                            assertEquals(List.of("checkpoint"), visited);
+                            visited.add("dispose");
+                        }, noop, noop);
+                }
+                @Override void stopFramework(BundleContext ignored) { }
+            };
+            try (var lifetime = new HeadlessLifetime(java.time.Duration.ZERO, () -> { })) {
+                activator.startSemanticBridge(context, headless ? lifetime : null, () -> { }, true);
+                var ref = context.getServiceReference(com.ditrix.edt.mcp.server.semantic.api.SemanticHost.class);
+                var host = context.getService(ref);
+                var lease = host.acquireLease(() -> { });
+                host.registerPreDrain(() -> { visited.add("checkpoint"); lease.close(); });
+                try {
+                    Field singleton = Activator.class.getDeclaredField("plugin");
+                    singleton.setAccessible(true);
+                    Object previous = singleton.get(null);
+                    try { activator.stop(context); }
+                    finally { singleton.set(null, previous); }
+                    assertEquals(List.of("checkpoint", "dispose"), visited);
+                } finally { context.ungetService(ref); }
+            }
+        }
+    }}

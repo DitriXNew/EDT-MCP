@@ -137,4 +137,49 @@ public class SemanticSearchToolTest
         }
         verifyZeroInteractions(service);
     }
+    @Test public void acceptsCommaSeparatedEnums()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
+        var tool = new SemanticSearchTool(() -> service);
+        assertFalse(JsonUtils.isErrorResponse(tool.execute(Map.of("projectName", "P", "query", "q",
+            "sources", "methods, tests", "moduleKinds", "common,form"))));
+        verify(service).search(new SearchRequest("P", "q", Set.of(ModuleKind.common, ModuleKind.form),
+            Visibility.exported, true, Set.of(Source.methods, Source.tests), 10, 0));
+    }
+
+    @Test public void acceptsAllBooleanTokensUsingSharedParser()
+    {
+        var service = mock(SemanticSearchService.class);
+        var tool = new SemanticSearchTool(() -> service);
+        for (String token : List.of("true", "FALSE", " 1 ", "0", "YeS", "no")) {
+            when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
+            var params = Map.of("projectName", "P", "query", "q", "includeDeprecated", token);
+            assertFalse(token, JsonUtils.isErrorResponse(tool.execute(params)));
+            verify(service).search(new SearchRequest("P", "q", Set.of(), Visibility.exported,
+                JsonUtils.extractBooleanArgument(params, "includeDeprecated", true), Set.of(Source.values()), 10, 0));
+            reset(service);
+        }
+    }
+    @Test public void validationIsNotWrappedAndLimitNamesRealMaximum()
+    {
+        var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });
+        String limit = tool.execute(Map.of("projectName", "P", "query", "q", "limit", "-1"));
+        assertTrue(limit, JsonUtils.isErrorResponse(limit));
+        assertTrue(limit, limit.contains("positive integer") && limit.contains("50"));
+        assertFalse(limit, limit.contains("2147483647") || limit.contains("Semantic search failed"));
+        for (var entry : Map.of("sources", "bogus", "moduleKinds", "bogus", "includeDeprecated", "").entrySet()) {
+            String result = tool.execute(Map.of("projectName", "P", "query", "q", entry.getKey(), entry.getValue()));
+            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertFalse(result, result.contains("semantic_index action=status"));
+        }
+    }
+
+    @Test public void providerFailureWithNoMessageIsDescribed()
+    {
+        var tool = new SemanticSearchTool(() -> { throw new IllegalStateException(); });
+        String result = tool.execute(Map.of("projectName", "P", "query", "q"));
+        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, result.contains("IllegalStateException"));
+    }
 }

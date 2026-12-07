@@ -1,8 +1,7 @@
 ## Usage
 
-Requires the optional semantic-search feature in EDT 2026.2 or later.
-Search a configuration and its extensions with a natural-language query or identifier.
-Check coverage: indexing may return only partial results, and unsupported scopes are reported.
+Requires optional semantic-search in EDT 2026.2+. `projectName` selects the configuration and extensions.
+Check coverage for partial results and unsupported scopes.
 
 ## What is indexed
 
@@ -18,7 +17,8 @@ For exact text or lines in code use `search_in_code`; for callers or usages use 
 - `sources`: `methods`, `documentation`, `tests` (all by default).
 - `moduleKinds`: `common`, `manager`, `object`, `other`, `form` (indexed scope by default).
 - `visibility` and `moduleKinds` filter methods, not documentation or tests.
-- Deprecated methods are included and flagged by default.
+- `includeDeprecated`: deprecated methods included and flagged by default.
+- `limit` (10, max 50), `offset` (0): page hits.
 
 Use the method locator with `read_method_source` for unique method names or
 `read_module_source` with the indicated line range for duplicated declarations.

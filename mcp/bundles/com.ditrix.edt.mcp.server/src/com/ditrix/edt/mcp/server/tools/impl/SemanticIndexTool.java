@@ -11,6 +11,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
 
 public class SemanticIndexTool implements IMcpTool
@@ -61,13 +62,14 @@ public class SemanticIndexTool implements IMcpTool
                 case "reindex" -> provider.reindex(project);
                 default -> provider.clearIndex(project);
             };
+            if (jobId == null && "clearIndex".equals(action)) { return "Index cleared"; }
             if (jobId == null || jobId.isBlank()) {
                 return ToolResult.error("Semantic index did not return a jobId. Check semantic_index action=status before retrying.").toJson();
             }
             return "# Semantic index: " + action + "\n\n" + job(jobId)
                 + "Poll get_job_status with the jobId and projectName. To stop it, use cancel_job.";
         } catch (RuntimeException e) {
-            return ToolResult.error("Semantic index failed: " + e.getMessage() + " Check the project and semantic_index action=status.").toJson();
+            return ToolResult.error("Semantic index failed: " + PlatformFailures.describe(e) + ". Check the project and semantic_index action=status.").toJson();
         }
     }
 

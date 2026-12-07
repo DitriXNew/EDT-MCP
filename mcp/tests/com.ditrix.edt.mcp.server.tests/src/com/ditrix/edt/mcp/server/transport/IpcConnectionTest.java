@@ -200,7 +200,8 @@ public class IpcConnectionTest extends StdioTestSupport
             }
             fixture.dispatcher.processRequest(initialize);
             fixture.lifetime.requestShutdown(fixture.drained::countDown);
-            assertEquals("a host with no call left drains at once", callPending ? 1 : 0, fixture.drained.getCount());
+            if (callPending) { assertEquals(1, fixture.drained.getCount()); }
+            else { assertTrue("a host with no call left drains", fixture.drained.await(5, TimeUnit.SECONDS)); }
             fixture.connection.accept(TestFrames.call("4", DrainFixture.TOOL));
             String byTransport = fixture.frames.poll(5, TimeUnit.SECONDS);
             assertNotNull("the transport must answer the refused call", byTransport);
@@ -397,7 +398,7 @@ public class IpcConnectionTest extends StdioTestSupport
             assertEquals(2, frames.size());
             assertEquals(McpProtocolHandler.shuttingDownResponse(2L), frames.get(1));
             running.close();
-            assertEquals(0, drained.getCount());
+            assertTrue(drained.await(5, TimeUnit.SECONDS));
         }
     }
 
@@ -434,7 +435,7 @@ public class IpcConnectionTest extends StdioTestSupport
                 catch (InterruptedException e) { throw new AssertionError(e); }
             });
             lease.close();
-            assertEquals(0, drained.getCount());
+            assertTrue(drained.await(5, TimeUnit.SECONDS));
         }
         finally { deadlines.shutdownNow(); }
     }

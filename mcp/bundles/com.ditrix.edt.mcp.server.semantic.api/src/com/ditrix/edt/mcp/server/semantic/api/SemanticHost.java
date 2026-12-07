@@ -48,16 +48,26 @@ public interface SemanticHost
     /** Register an indexing job source until the returned registration closes. */
     Registration registerJobSource(SemanticJobSource source);
 
-    /** Hold idle shutdown until closed. Expiry signals stop; the worker closes after checkpointing.
-     * GUI leases do not expire. Unconfirmed stop requests are force-released by the host. */
+    /**
+     * Hold a headless host alive until the worker exits. At maximumDuration (headless only),
+     * onExpiry must only signal checkpoint/stop and return. GUI leases do not expire.
+     * Callbacks run on daemon threads, are never interrupted, and are awaited for at most three
+     * seconds in total per stop phase. The worker closes its lease on exit; an unconfirmed
+     * lease is force-released after the fifteen-second stop grace.
+     */
     Registration acquireLease(Duration maximumDuration, Runnable onExpiry);
 
-    /** Acquire a lease with the default six-hour maximum. */
+    /** Acquire a lease with the default six-hour headless maximum. */
     default Registration acquireLease(Runnable onExpiry)
     {
         return acquireLease(DEFAULT_LEASE_DURATION, onExpiry);
     }
 
-    /** Register a signal-only stop callback before host shutdown drains; no I/O or waiting here. */
+    /**
+     * Register a checkpoint/stop request before host shutdown or close, in either host kind.
+     * The callback must only signal and return; it is never interrupted even on timeout.
+     * The worker confirms exit by closing its lease, otherwise the host force-releases it
+     * after the stop grace.
+     */
     Registration registerPreDrain(Runnable callback);
 }

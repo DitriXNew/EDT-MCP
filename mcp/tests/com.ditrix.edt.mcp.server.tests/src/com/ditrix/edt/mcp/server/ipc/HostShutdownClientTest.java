@@ -684,4 +684,10 @@ public class HostShutdownClientTest
         assertTrue("The wait must not overrun its budget: " + elapsed + "ms", elapsed < 5000);
         assertTrue("The wait must actually use its budget rather than give up: " + elapsed + "ms", elapsed >= 100);
     }
+    @org.junit.Test public void semanticStopBudgetFitsHostExitBudget()
+    {
+        org.junit.Assert.assertTrue(com.ditrix.edt.mcp.server.HeadlessLifetime.CALLBACK_BUDGET
+            .plus(com.ditrix.edt.mcp.server.HeadlessLifetime.STOP_GRACE).getSeconds()
+            < HostShutdownClient.DEFAULT_TIMEOUT_SECONDS);
+    }
 }

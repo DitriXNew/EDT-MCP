@@ -440,4 +440,36 @@ public class CancelJobToolTest
             org.mockito.Mockito.verify(source).cancel("semantic-1");
         }
     }
+    @Test public void terminatedSemanticJobReportsCheckpoint()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-stopped", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.CANCELLED,
+            1, 4, 3, java.util.List.of(), null, null, null);
+        org.mockito.Mockito.when(source.cancel("semantic-stopped")).thenReturn(
+            new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(
+                com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATED, snapshot, null));
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+             var pool = new BackgroundJobs(20, 2)) {
+            var adapter = new CancelJobTool(pool);
+            String result = adapter.execute(Map.of("jobId", "semantic-stopped", "confirm", "true"));
+            assertContains(result, "stopped after cancellation was requested", "last checkpoint");
+            org.junit.Assert.assertFalse(result, result.contains("before its owning tool"));
+        }
+    }
+    @Test public void semanticPreviewAndCancelDescribeTextlessProviderFailures()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        org.mockito.Mockito.when(source.await("semantic-error", 0)).thenThrow(new IllegalStateException());
+        org.mockito.Mockito.when(source.cancel("semantic-error")).thenThrow(new IllegalStateException());
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+             var pool = new BackgroundJobs(20, 2)) {
+            var adapter = new CancelJobTool(pool);
+            for (String confirm : java.util.List.of("true", "false")) {
+                String result = adapter.execute(Map.of("jobId", "semantic-error", "confirm", confirm));
+                assertTrue(com.ditrix.edt.mcp.server.protocol.JsonUtils.isErrorResponse(result));
+                assertContains(result, "IllegalStateException");
+            }
+        }
+    }
 }

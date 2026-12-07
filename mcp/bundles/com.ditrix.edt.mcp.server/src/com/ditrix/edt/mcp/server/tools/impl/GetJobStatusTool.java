@@ -17,6 +17,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -124,7 +125,7 @@ public class GetJobStatusTool implements IMcpTool
         {
             try { snapshot = SemanticJobs.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds)); }
             catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
-                + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
+                + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
         }
         if (snapshot == null)
         {

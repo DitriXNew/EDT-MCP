@@ -183,6 +183,7 @@ public class ProjectRevalidationJobsTest
         {
             CountDownLatch finish = new CountDownLatch(1);
             AtomicInteger drains = new AtomicInteger();
+            CountDownLatch drainCalled = new CountDownLatch(1);
             try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
                 HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
             {
@@ -203,6 +204,7 @@ public class ProjectRevalidationJobsTest
                     Future<?> worker = worker(jobs, first.job().getId());
                     lifetime.requestShutdown(() -> {
                         drains.incrementAndGet();
+                        drainCalled.countDown();
                         throw new IllegalStateException("drain failed"); //$NON-NLS-1$
                     });
                     finish.countDown();
@@ -218,6 +220,7 @@ public class ProjectRevalidationJobsTest
                     var release = record.getClass().getDeclaredMethod("releaseSlot"); //$NON-NLS-1$
                     release.setAccessible(true);
                     release.invoke(record);
+                    assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
                     assertEquals(1, drains.get());
                     assertEquals(0, inFlight(jobs));
 
@@ -244,6 +247,7 @@ public class ProjectRevalidationJobsTest
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         AtomicInteger drains = new AtomicInteger();
+        CountDownLatch drainCalled = new CountDownLatch(1);
         AtomicBoolean ran = new AtomicBoolean();
         try (BackgroundJobs jobs = new BackgroundJobs(2, 1);
             HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
@@ -266,6 +270,7 @@ public class ProjectRevalidationJobsTest
                 Submission first = admission.start("Test", progress -> { ran.set(true); return null; }); //$NON-NLS-1$
                 lifetime.requestShutdown(() -> {
                     drains.incrementAndGet();
+                    drainCalled.countDown();
                     throw new IllegalStateException("queued drain failed"); //$NON-NLS-1$
                 });
                 assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
@@ -275,6 +280,7 @@ public class ProjectRevalidationJobsTest
                 assertFalse(cancelled.isClaimed());
                 assertFalse(cancelled.isSlotHeld());
                 assertEquals(1, inFlight(jobs));
+                assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
                 assertEquals(1, drains.get());
                 assertFalse(ran.get());
                 plugin.set(null, previous);
@@ -303,6 +309,7 @@ public class ProjectRevalidationJobsTest
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         AtomicInteger drains = new AtomicInteger();
+        CountDownLatch drainCalled = new CountDownLatch(1);
         try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
             HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
         {
@@ -335,6 +342,7 @@ public class ProjectRevalidationJobsTest
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
                 lifetime.requestShutdown(() -> {
                     drains.incrementAndGet();
+                    drainCalled.countDown();
                     throw new IllegalStateException("running drain failed"); //$NON-NLS-1$
                 });
                 assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
@@ -349,6 +357,7 @@ public class ProjectRevalidationJobsTest
                 com.ditrix.edt.mcp.server.Poller.waitUntil("the cancelled owner's slot is returned", //$NON-NLS-1$
                     () -> !jobs.get(first.job().getId()).isSlotHeld());
                 assertFalse(jobs.get(first.job().getId()).isSlotHeld());
+                assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
                 assertEquals(1, drains.get());
                 assertEquals(0, inFlight(jobs));
                 plugin.set(null, previous);

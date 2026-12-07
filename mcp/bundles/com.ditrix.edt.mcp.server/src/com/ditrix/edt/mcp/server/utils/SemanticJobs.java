@@ -31,7 +31,7 @@ public final class SemanticJobs
         for (var source : SOURCES)
         {
             var snapshot = source.await(id, waitMillis);
-            if (snapshot != null) { return convert(snapshot); }
+            if (snapshot != null) { return convert(snapshot, null); }
         }
         return null;
     }
@@ -44,17 +44,20 @@ public final class SemanticJobs
             if (result != null)
             {
                 return new CancellationResult(CancellationOutcome.valueOf(result.outcome().name()),
-                    convert(result.snapshot()), result.detail());
+                    convert(result.snapshot(), result.detail()), result.detail());
             }
         }
         return null;
     }
 
-    private static JobSnapshot convert(SemanticJobSource.Snapshot job)
+    private static JobSnapshot convert(SemanticJobSource.Snapshot job, String cancellationDetail)
     {
         return new JobSnapshot(job.jobId(), job.owningTool(), Status.valueOf(job.state().name()),
             job.startedAtMs(), job.completedAtMs(), job.elapsedMs(),
             job.progress().stream().map(entry -> new ProgressEntry(entry.timestampMs(), entry.message())).toList(),
-            job.result(), job.errorMessage(), null, job.cancellationPreview(), false, false);
+            job.state() == SemanticJobSource.State.CANCELLED && job.result() == null
+                ? "The semantic job stopped after cancellation was requested; the index keeps its last checkpoint."
+                    + (cancellationDetail == null ? "" : "\n\n" + cancellationDetail)
+                : job.result(), job.errorMessage(), null, job.cancellationPreview(), false, false);
     }
 }
