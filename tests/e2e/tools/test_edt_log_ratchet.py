@@ -21,8 +21,9 @@ The ratchet first makes the server write a run-unique line of its own and refuse
 anything unless it finds that line back. Locating a workspace does not establish that its logs
 are the ones this server writes; a live workspace can belong to a different EDT instance.
 
-Only entries whose plugin is `com.ditrix.edt.mcp.server` at severity 4 (ERROR), and only
-those stamped at or after this run started. Platform noise is deliberately out of scope: EDT
+Only entries whose plugin is `com.ditrix.edt.mcp.server` at severity 4 (ERROR), plus in the
+LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those stamped at or
+after this run started. Platform noise is deliberately out of scope: EDT
 logs plenty of its own errors (its Xtext builder opening a nested transaction, legacy BSL checks
 throwing) and we neither cause nor can fix those. Ours are the ones we own.
 
@@ -228,8 +229,9 @@ def test_run_adds_no_unbaselined_error_entries_to_the_edt_log():
           "it, so these are failures no other assertion sees - read the stack in "
           "%s/.metadata/.log and fix the cause. If the entry is a validation REFUSAL, the log "
           "call itself is the bug: a rejected request is not a server error, so demote it "
-          "instead of baselining it. Only add a line to %s when you have decided the entry is "
-          "acceptable.\n%s"
+          "instead of baselining it. An entry keyed by a com.e1c.langtool* plugin is LanguageTool's own "
+          "failure: its stack shows what failed behind the refusal the server relayed. Only add a line to %s "
+          "when you have decided the entry is acceptable.\n%s"
           % (len(new), "y" if len(new) == 1 else "ies",
              OUR_PLUGIN + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
              BASELINE_FILE, "\n".join(lines)))

@@ -109,6 +109,8 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                        "{refusal}",
                        "{action} failed:  {refusal}",
                        "{action} failed: {refusal}.",
+                       "{action} failed: {refusal} ",
+                       "{action} failed: {refusal}\n",
                        '{action} failed: project "TestConfiguration" is not translatable.',
                        "{action} failed: none of specified languages found in the project: TestConfiguration",
                        "{action} failed: {refusal}\n\tat a.B.c(B.java:1)",

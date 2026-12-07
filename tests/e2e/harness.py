@@ -3685,7 +3685,7 @@ def assert_languagetool_error(r, action, api, project):
     Without LanguageTool only the server's not-available sentinel for the action's API is right. In the
     LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E, LanguageTool 1.11 pinned) only that version's refusal of
     the fixture is, relayed as "<action> failed: <reason>". With another LanguageTool (local runs only) a relayed
-    reason that names the project passes.
+    reason that contains the project name passes.
     """
     err = r.error_text()
     if err == "LanguageTool %s is not available. Install LanguageTool in EDT." % api:
@@ -3711,9 +3711,9 @@ def assert_languagetool_error(r, action, api, project):
 
 
 def assert_languagetool_success_allowed(project):
-    """A success answer of translate_configuration or generate_translation_strings on the e2e fixture is right
-    only with a LanguageTool other than the pinned 1.11, which refuses the fixture; without LanguageTool only
-    the not-available sentinel is."""
+    """A success answer of translate_configuration or generate_translation_strings on the e2e fixture fails in
+    the LanguageTool workflow, whose pinned LanguageTool 1.11 refuses the fixture, and wherever the probe says
+    LanguageTool is not usable; elsewhere it passes on to the success assertions."""
     if LANGUAGETOOL_EXPECTED:
         raise E2EAssertion("this run installs LanguageTool 1.11, which refuses the e2e fixture, so a success "
                            "answer means the refusal was lost")

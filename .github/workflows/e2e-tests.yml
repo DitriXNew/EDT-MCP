@@ -72,7 +72,8 @@ on:
         description: >-
           Name of an extra leg that runs as a workflow of its own (e.g. "languagetool"); empty for the
           standard gate. When set, the published check name carries it; "languagetool" also makes the
-          translation tests fail if LanguageTool did not load.
+          translation tests fail if LanguageTool did not load, take only LanguageTool 1.11's exact refusal,
+          and makes the log ratchet count LanguageTool's own ERROR entries.
         required: false
         default: ""
         type: string

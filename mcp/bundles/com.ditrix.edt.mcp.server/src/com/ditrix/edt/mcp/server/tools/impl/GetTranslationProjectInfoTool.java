@@ -134,8 +134,8 @@ public class GetTranslationProjectInfoTool implements IMcpTool
 
             StringBuilder body = new StringBuilder();
             body.append("## Storages\n\n"); //$NON-NLS-1$
-            // IDs are wrapped in backticks so they round-trip VERBATIM into
-            // generate_translation_strings.storageId without the agent scraping prose.
+            // IDs are wrapped in backticks so they can be copied VERBATIM; these are the storages
+            // LanguageTool reads, and only a writable one is a generate_translation_strings.storageId target.
             appendBacktickedList(body, storages);
             body.append("\n## Translation providers\n\n"); //$NON-NLS-1$
             // Backticked for the same reason: a provider id feeds

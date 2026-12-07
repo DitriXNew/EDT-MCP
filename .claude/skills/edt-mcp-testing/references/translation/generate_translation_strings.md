@@ -14,7 +14,7 @@
 Params (only `projectName` + `targetLanguages` are required; every other has a default applied in `execute()`):
 - `projectName` (required) — configuration project (V8ConfigurationNature), NOT a storage project.
 - `targetLanguages` (required, string array) — target language **codes**, e.g. `["en"]`.
-- `storageId` (default `"edit:default"`) — from `get_translation_project_info`.
+- `storageId` (default `"edit:default"`) — a writable storage configured for the project; `get_translation_project_info` lists the storages LanguageTool reads, read-only ones included.
 - `collectInterface` (default `true`) — generate interface (`.lstr`) keys.
 - `collectModel` (default `true`) — generate model (`.trans`) keys.
 - `collectModelType` (default `"ANY"`) — one of `ANY | NONE | COMPUTED_ONLY | UNKNOWN_ONLY | TAGS_ONLY`.
