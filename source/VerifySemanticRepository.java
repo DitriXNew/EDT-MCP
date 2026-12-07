@@ -30,6 +30,8 @@ class VerifySemanticRepository {
         }
         require(units.containsKey(CORE), "Core feature missing");
         require(units.containsKey(SEARCH + ".api"), "Semantic API missing");
+        require(units.keySet().stream().noneMatch(s -> s.startsWith(SEARCH + ".native")),
+            "Native semantic feature in ordinary repository");
         if ("core".equals(args[1])) {
             require(units.keySet().stream().noneMatch(s -> s.startsWith("org.apache.lucene")), "Lucene IU in core-only repository");
             require(units.keySet().stream().noneMatch(s -> s.equals(SEARCH) || s.startsWith(SEARCH + ".feature")),
