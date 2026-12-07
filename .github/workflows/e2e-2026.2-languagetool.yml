@@ -9,13 +9,26 @@ name: E2E 2026.2 (LanguageTool)
 # The repository is pinned to the tested LanguageTool release (1.11.0 for EDT 2026.2); it stays valid
 # after newer releases, and testing a newer one means changing it here. The IUs are the seven LanguageTool
 # features of a desktop EDT 2026.2.2 + LanguageTool 1.11.0 install.
+#
+# It runs the whole suite, so on a pull request only when a path that reaches LanguageTool changes;
+# otherwise on master pushes, weekly and by hand. No ruleset requires this check.
 
 on:
-  pull_request:
-    branches: [master]
   push:
     branches: [master]
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch: {}
+  pull_request:
+    branches: [master]
+    paths:
+      - "mcp/bundles/com.ditrix.edt.mcp.server/src/**/*Translat*"
+      - "mcp/bundles/com.ditrix.edt.mcp.server/src/**/CliReflectionErrors.java"
+      - "tests/e2e/tools/test_*translat*"
+      - "tests/e2e/harness.py"
+      - "tests/e2e/tools/test_edt_log_ratchet.py"
+      - ".github/workflows/e2e-2026.2-languagetool.yml"
+      - ".github/workflows/e2e-tests.yml"
 
 permissions:
   contents: read

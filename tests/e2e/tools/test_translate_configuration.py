@@ -42,8 +42,10 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   happy call returns the clear, actionable "not available" sentinel (guard #7).
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
-    - the real success contract (LanguageTool present), OR
-    - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present), OR
+    - the real success contract (a LanguageTool other than 1.11), OR
+    - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present; in the
+      LanguageTool workflow, which pins 1.11, exactly its 'Project "TestConfiguration" is not translatable.'
+      and never success), OR
     - the LanguageTool-unavailable sentinel (LanguageTool absent),
   asserting the contract of whichever branch the live server actually took. Both
   branches are mutation-sensitive (a no-op / wrong document fails success; a
@@ -76,6 +78,7 @@ from harness import (
     e2e_test,
     PROJECT,
     assert_languagetool_error,
+    assert_languagetool_success_allowed,
 )
 
 
@@ -95,6 +98,8 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
         Install LanguageTool in EDT." sentinel.
       - WITH LanguageTool installed, refusing the fixture by its own check ("Project
         ... is not translatable"), or failing: the relayed error names the failed action.
+        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
+        exactly that refusal, and a success answer fails.
 
     Assert the REAL observed branch — each is mutation-sensitive. Either way the
     action must NOT touch the committed project source on disk.
@@ -106,7 +111,8 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
     if r.is_error:
         assert_languagetool_error(r, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
     else:
-        # LanguageTool installed: assert the FrontMatter success contract.
+        # LanguageTool other than 1.11 installed: assert the FrontMatter success contract.
+        assert_languagetool_success_allowed(PROJECT)
         assert_ok(r, "translate_configuration happy path")
         # FrontMatter must tag the producing tool — a tool that emitted a generic
         # or wrong document (or copied another tool's FrontMatter) would fail here.

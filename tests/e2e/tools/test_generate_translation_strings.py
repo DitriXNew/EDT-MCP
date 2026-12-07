@@ -68,6 +68,7 @@ from harness import (
     e2e_test,
     PROJECT,
     assert_languagetool_error,
+    assert_languagetool_success_allowed,
 )
 
 
@@ -87,6 +88,9 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
         targetLanguages tags) and status: success.
       - WITH LanguageTool installed, refusing the fixture by its own check (it is not
         set up for translation), or failing: the relayed error names the failed action.
+        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
+        exactly its "None of specified languages found in the project: TestConfiguration",
+        and a success answer fails.
 
     Assert the REAL observed branch — each is mutation-sensitive:
       * a no-op / vague / blank sentinel or refusal fails its error branch
@@ -102,7 +106,8 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
     if r.is_error:
         assert_languagetool_error(r, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)
     else:
-        # LanguageTool installed: assert the FrontMatter success contract. The
+        assert_languagetool_success_allowed(PROJECT)
+        # LanguageTool other than 1.11 installed: assert the FrontMatter success contract. The
         # document must echo the producing tool, the requested project, the
         # requested language, and report success — a broken tool that ran but
         # mis-rendered (or silently no-op'd) would not produce all four.

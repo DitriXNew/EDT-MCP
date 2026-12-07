@@ -162,7 +162,7 @@ supplied code/comments; string data is preserved and reported with retained-char
 | Tool | Description |
 |------|-------------|
 | [`generate_translation_strings`](tools/generate_translation_strings.md) | Write translatable keys for required project/`targetLanguages` into LanguageTool storage (`storageId=edit:default`). `collectInterface`/`collectModel` default true, `collectModelType=ANY` and `fillUpType=NOT_FILLUP`; FROM_PROVIDER needs `providerId`, and this operation changes project files. |
-| [`get_translation_project_info`](tools/get_translation_project_info.md) | Inspect required `projectName` for LanguageTool translation storages, providers and their IDs. Read-only Markdown output supplies the `storageId`/`providerId` choices for string generation; LanguageTool must be installed. |
+| [`get_translation_project_info`](tools/get_translation_project_info.md) | Inspect required `projectName` for LanguageTool translation storages, providers and their IDs. Read-only Markdown output lists the storages LanguageTool reads (not all writable `storageId` targets) and the `providerId` choices for string generation; LanguageTool must be installed. |
 | [`translate_configuration`](tools/translate_configuration.md) | Synchronize required project/`targetLanguages` artifacts from translations already present in bound LanguageTool dictionaries. This writes generated project artifacts and does not translate missing text; populate the dictionaries first. |
 
 ## Project

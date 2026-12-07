@@ -31,7 +31,10 @@ caused by us. "Moxel editor touching a stopped namespace" (BmNamespaceInactiveEx
 MoxelControl under com._1c.g5.v8.dt.core) once sat in the noise list above, and it was ours -
 get_template_screenshot leaked the off-screen control's listeners (issue #770). That case is
 now checked by its own test in test_get_template_screenshot.py; this ratchet still sees only
-our plugin's entries.
+our plugin's entries, with one exception: in the LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E)
+it also counts ERROR entries of LanguageTool's own plugins (com.e1c.langtool*). LanguageTool 1.11
+can log a failure there and then raise the same cause-free refusal a healthy check raises, which
+the server logs at INFO; that run logs no such entry otherwise, so none is baselined.
 
 Known, accepted messages live in `edt_log_baseline.txt`, one normalized message per line.
 Most of what is in there is a VALIDATION REFUSAL logged at ERROR - a tool correctly rejecting
@@ -48,11 +51,12 @@ import re
 import uuid
 
 from harness import (
-    RUN_STARTED_AT, HARNESS_DIR, E2ESkip, building_refusals_seen, call, e2e_test, _fail,
-    _workspace_dir,
+    LANGUAGETOOL_EXPECTED, RUN_STARTED_AT, HARNESS_DIR, E2ESkip, building_refusals_seen, call, e2e_test,
+    _fail, _workspace_dir,
 )
 
 OUR_PLUGIN = "com.ditrix.edt.mcp.server"
+LANGUAGETOOL_PLUGIN = "com.e1c.langtool"
 SEVERITY_ERROR = "4"
 BASELINE_FILE = os.path.join(HARNESS_DIR, "edt_log_baseline.txt")
 
@@ -119,7 +123,9 @@ def _emit_log_probe():
 
 
 def _collect_our_errors(workspace, token):
-    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found."""
+    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. In the
+    LanguageTool workflow LanguageTool's ERROR entries count too, keyed by their plugin, so no
+    baseline line of ours can cover one."""
     metadata = os.path.join(workspace, ".metadata")
     # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
     files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
@@ -145,7 +151,8 @@ def _collect_our_errors(workspace, token):
                     continue
             except ValueError:
                 continue
-            if plugin != OUR_PLUGIN:
+            languagetool = LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN)
+            if plugin != OUR_PLUGIN and not languagetool:
                 continue
             message = ""
             for follow in lines[index + 1:index + 3]:
@@ -157,6 +164,8 @@ def _collect_our_errors(workspace, token):
             if severity != SEVERITY_ERROR or (token is not None and token in message):
                 continue
             key = _normalize(message) or "(no message)"
+            if languagetool:
+                key = "%s: %s" % (plugin, key)
             found[key] = found.get(key, 0) + 1
     return found, saw_probe
 
@@ -221,7 +230,8 @@ def test_run_adds_no_unbaselined_error_entries_to_the_edt_log():
           "call itself is the bug: a rejected request is not a server error, so demote it "
           "instead of baselining it. Only add a line to %s when you have decided the entry is "
           "acceptable.\n%s"
-          % (len(new), "y" if len(new) == 1 else "ies", OUR_PLUGIN, workspace,
+          % (len(new), "y" if len(new) == 1 else "ies",
+             OUR_PLUGIN + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
              BASELINE_FILE, "\n".join(lines)))
 
 

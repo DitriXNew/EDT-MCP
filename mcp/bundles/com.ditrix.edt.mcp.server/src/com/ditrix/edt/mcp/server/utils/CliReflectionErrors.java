@@ -28,16 +28,8 @@ public final class CliReflectionErrors
     private static final String LANGUAGE_TOOL_EXCEPTION = "com.e1c.langtool.v8.dt.cli.api.TranslationCliApiException"; //$NON-NLS-1$
 
     /**
-     * The LanguageTool methods ({@code class#method}) whose message-only
-     * {@code TranslationCliApiException} is a refusal by LanguageTool's own check of the project
-     * and languages (LanguageTool 1.11: "is not translatable", "None of specified languages
-     * found", "No projects to process found"), each raised before the method changes anything.
-     * Pinned per method, not per package: the public
-     * {@code GenerateTranslationStringsApi#generateTranslationStrings} raises the same
-     * message-only exception for two genuine failures (the derived-data wait failing, an
-     * interrupt), and {@code SynchronizeProjectApi#collectChangesAndTranslate} raises "should be
-     * translatable" inside the loop over translated projects, after earlier ones were already
-     * synchronized; so a refusal is recognised only by the method that built it.
+     * LanguageTool methods whose cause-free {@code TranslationCliApiException} is a pre-write refusal
+     * (verified against 1.11 bytecode); anything else stays ERROR.
      */
     private static final Set<String> LANGUAGE_TOOL_REFUSAL_SITES = Set.of(
         "com.e1c.langtool.v8.dt.cli.api.impl.SynchronizeProjectApi#internalSynchronizeProject", //$NON-NLS-1$
@@ -53,9 +45,8 @@ public final class CliReflectionErrors
      * <ul>
      *   <li>{@link InvocationTargetException} — the API itself threw; unwrap the real
      *       cause and report {@code "<actionLabel> failed: <cause description>"}. A
-     *       LanguageTool refusal (see {@link #isLanguageToolRefusal}) is logged as the
-     *       refusal it is - INFO without a stack, through {@link Refusals}; any other
-     *       cause is logged at ERROR with its throwable, as before.</li>
+     *       LanguageTool refusal ({@link #isLanguageToolRefusal}) is logged at INFO without
+     *       a stack; any other cause at ERROR with its throwable.</li>
      *   <li>{@link NoSuchMethodException} / {@link IllegalAccessException} — the CLI API
      *       shape differs from what the reflection expects; report
      *       {@code "<apiLabel> API mismatch: <message>"}.</li>
@@ -96,17 +87,8 @@ public final class CliReflectionErrors
     }
 
     /**
-     * Whether {@code t} is LanguageTool refusing the request by its own check ("Project ... is not
-     * translatable", "None of specified languages found in the project"), as opposed to a failure.
-     * LanguageTool raises both as {@code TranslationCliApiException}, so the class alone does not
-     * tell them apart. The recognised signature, in the manner of
-     * {@link PlatformFailures#isContextRestartArtifact}: the class by name (the server has no
-     * build-time dependency on LanguageTool), no cause (a relayed {@code CoreException} travels as
-     * the cause), and a top frame - the method that built the exception - among
-     * {@link #LANGUAGE_TOOL_REFUSAL_SITES}. Anything else stays a failure; if a LanguageTool
-     * release moves its checks, its refusals go back to ERROR - noisy, and visible in the log
-     * ratchet of an e2e run with LanguageTool installed. The opposite drift, a message-only failure raised inside one of these methods, would
-     * be logged at INFO; its text still reaches the caller and the {@code Failed tools/call} WARNING.
+     * Whether {@code t} is a LanguageTool refusal: a {@code TranslationCliApiException} (by name) with
+     * no cause, built in one of {@link #LANGUAGE_TOOL_REFUSAL_SITES}.
      *
      * @param t the unwrapped target of the reflective call, may be {@code null}
      * @return whether it is a LanguageTool refusal

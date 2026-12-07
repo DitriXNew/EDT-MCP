@@ -12,13 +12,13 @@ Reports the LanguageTool (translation) setup for one EDT project so you can deci
 
 ## When to use
 - Before translating: confirm a dictionary storage is attached and which providers (Google, Microsoft, Yandex, history, etc.) are available.
-- To diagnose why a translation tool reports no storage: LanguageTool can list storages of its own as well (see Storage IDs), so check whether a storage you attached is listed; an empty list (`(none)`) means no storage at all.
+- To diagnose why a translation tool reports no storage: the list holds the storages LanguageTool reads, its own included (see Storage IDs), so check whether a storage you attached is listed; an empty list (`(none)`) means no storage at all.
 
 ## Parameter details
 - `projectName` (required) - the EDT project name. Must be an open EDT project; an unknown or closed name returns `Project not found or closed`, and a plain (non-EDT) project returns `Not an EDT project`.
 
 ## Storage IDs
-Storage IDs look like `edit:default`, `dictionary:common-camelcase`, `dictionary:common`, `context:model`, `context:interface`. The exact set depends on the LanguageTool version, the project and what is attached to it. For example, with LanguageTool 1.11 a test configuration with nothing attached lists `context:interface`, `context:model`, `dictionary:common`, `dictionary:common-camelcase` and `dictionary:common-interface`. Each storage and provider id is rendered VERBATIM in backticks so you can copy it straight into `generate_translation_strings` (a storage id -> its `storageId`, a provider id -> its `providerId`) without scraping the prose.
+Storage IDs look like `edit:default`, `dictionary:common-camelcase`, `dictionary:common`, `context:model`, `context:interface`. These are the storages LanguageTool reads; the set depends on the LanguageTool version, the project and what is attached to it. For example, with LanguageTool 1.11 a test configuration with nothing attached lists `context:interface`, `context:model`, `dictionary:common`, `dictionary:common-camelcase` and `dictionary:common-interface`. A read storage is not necessarily a write target: the `storageId` of `generate_translation_strings` must be a writable storage configured for the project (`edit:default` by default), since LanguageTool writes nothing to a missing or read-only one. Each id is rendered VERBATIM in backticks, so a provider id can be copied straight into `providerId`.
 
 ## Attaching a storage (manual, no MCP tool)
 If no storage of your own is listed, it must be set up by the user in EDT - there is no MCP tool for it:

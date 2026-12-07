@@ -140,6 +140,26 @@ class RunAllRatchetTest(unittest.TestCase):
                 with open(log_path, encoding="utf-8") as handle:
                     self.assertIn("Project not found: %s" % probe_token, handle.read())
 
+    def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
+        stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                for plugin, severity, message in (
+                        (RATCHET.OUR_PLUGIN, "4", "ours"),
+                        ("com.e1c.langtool", "4", "Resource '/TestConfiguration' does not exist."),
+                        ("com.e1c.langtool.v8.dt.cli.api.impl", "4", "ours"),
+                        ("com.e1c.langtool", "2", "a warning"),
+                        ("org.eclipse.core.runtime", "4", "platform")):
+                    handle.write("!ENTRY %s %s 0 %s.000\n!MESSAGE %s\n" % (plugin, severity, stamp, message))
+            with mock.patch.object(RATCHET, "LANGUAGETOOL_EXPECTED", False):
+                self.assertEqual(({"ours": 1}, False), RATCHET._collect_our_errors(tmp, None))
+            with mock.patch.object(RATCHET, "LANGUAGETOOL_EXPECTED", True):
+                self.assertEqual(({"ours": 1,
+                                   "com.e1c.langtool: Resource '<x>' does not exist.": 1,
+                                   "com.e1c.langtool.v8.dt.cli.api.impl: ours": 1}, False),
+                                 RATCHET._collect_our_errors(tmp, None))
+
     def test_an_inferred_workspace_without_the_server_log_probe_still_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".metadata"))
