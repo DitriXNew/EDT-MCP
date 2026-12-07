@@ -1216,8 +1216,16 @@ public class GetMetadataDetailsTool implements IMcpTool
                 : MetadataPropertyIntrospector.introspectOnly(obj, admit);
         }
         List<String> atDefault = new ArrayList<>();
+        List<String> platformShown = new ArrayList<>();
         for (MetadataPropertyIntrospector.PropertyInfo p : props)
         {
+            if (isAutoCommandBarPlatformDefault(obj, p))
+            {
+                // The model default (false) is not what the platform applies to a form's command bar.
+                platformShown.add(p.name);
+                sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), "true", null)); //$NON-NLS-1$
+                continue;
+            }
             if (p.currentValue != null && !p.currentValue.isBlank()
                 && !isSet(p.onExtInfo ? (liveMatches ? liveExtInfo : null) : obj, p.feature))
             {
@@ -1241,7 +1249,26 @@ public class GetMetadataDetailsTool implements IMcpTool
             sb.append("\nAt the model default (not written to the source file): ") //$NON-NLS-1$
                 .append(String.join(", ", atDefault)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (!platformShown.isEmpty())
+        {
+            sb.append("\nNot written to the source file; the platform shows the command bar, so Current is the " //$NON-NLS-1$
+                + "effective value, not the model default: ") //$NON-NLS-1$
+                .append(String.join(", ", platformShown)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return sb.toString();
+    }
+
+    /**
+     * Whether {@code p} is the {@code visible} or {@code enabled} flag of an {@code AutoCommandBar} that the
+     * source file does not write. The model default of both is {@code false}, but the platform shows and enables
+     * the bar when they are absent (issue #1136), so that default is not the effective value.
+     */
+    static boolean isAutoCommandBarPlatformDefault(EObject holder, MetadataPropertyIntrospector.PropertyInfo p)
+    {
+        return holder != null && !p.onExtInfo && p.feature != null
+            && "AutoCommandBar".equals(holder.eClass().getName()) //$NON-NLS-1$
+            && ("visible".equals(p.feature.getName()) || "enabled".equals(p.feature.getName())) //$NON-NLS-1$ //$NON-NLS-2$
+            && !isSet(holder, p.feature);
     }
 
     /**

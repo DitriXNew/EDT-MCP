@@ -598,6 +598,29 @@ public class GetMetadataDetailsToolTest
         assertTrue("the file writes the twin under showTitle", GetMetadataDetailsTool.isSet(form, title)); //$NON-NLS-1$
     }
 
+    /** An unwritten visible/enabled of the auto command bar shows the effective true, not the model default (#1136). */
+    @Test
+    public void testAutoCommandBarAssignableShowsEffectiveVisibilityNotTheModelDefault()
+    {
+        com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
+            com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
+        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+
+        assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| enabled | BOOLEAN | true |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
+
+        // A value the file writes is shown as it is.
+        bar.setVisible(true);
+        bar.setEnabled(false);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
+    }
+
     @Test
     public void testCommonFormAssignableKeepsMdclassTableThenAddsContentRootSection()
     {

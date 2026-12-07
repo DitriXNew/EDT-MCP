@@ -320,6 +320,24 @@ public class FormStructureReaderTest
         assertTrue(md.contains("  - PrintButton (type: FormField, id: 3)")); //$NON-NLS-1$
     }
 
+    /** The model default of a bar's visible flag is not what the platform applies (issue #1136). */
+    @Test
+    public void testAutoCommandBarIsNeverReportedHidden()
+    {
+        EObject form = newForm();
+        EObject bar = newItem(MODEL.autoCommandBar, "FormCommandBar", -1); //$NON-NLS-1$
+        setBoolean(bar, "visible", false); //$NON-NLS-1$
+        EObject button = newItem(MODEL.formField, "HiddenButton", 3); //$NON-NLS-1$
+        setBoolean(button, "visible", false); //$NON-NLS-1$
+        addItem(bar, button);
+        form.eSet(form.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
+
+        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md, md.contains("- FormCommandBar (type: AutoCommandBar, id: -1)")); //$NON-NLS-1$
+        assertTrue("an explicitly hidden item still says so: " + md, //$NON-NLS-1$
+            md.contains("  - HiddenButton (type: FormField, id: 3, visible: false)")); //$NON-NLS-1$
+    }
+
     @Test
     public void testRenderTableBarNestedAndEmptyBarSkipped()
     {

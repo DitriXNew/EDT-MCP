@@ -1245,10 +1245,16 @@ public final class FormStructureReader
 
     /**
      * @return the item's {@code visible} flag; an absent feature or a non-Boolean value is treated as
-     *         visible ({@code true}), so the render only ever calls out a HIDDEN item
+     *         visible ({@code true}), so the render only ever calls out a HIDDEN item. An
+     *         {@code AutoCommandBar} is always visible here: the file never writes its {@code visible}, and the
+     *         model default {@code false} is not what the platform applies to it (issue #1136)
      */
     private static boolean visibilityOf(EObject item)
     {
+        if (item != null && "AutoCommandBar".equals(item.eClass().getName())) //$NON-NLS-1$
+        {
+            return true;
+        }
         Object value = getValue(item, FEATURE_VISIBLE);
         return !(value instanceof Boolean) || ((Boolean)value).booleanValue();
     }
