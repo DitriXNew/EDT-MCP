@@ -429,7 +429,7 @@ public class ExportConfigurationToXmlStagingTest
             for (Path destination : List.of(workspace, project, metadata.resolve("inside"), f.parent.resolve("repos"), //$NON-NLS-1$ //$NON-NLS-2$
                 external, f.parent, link, home))
             {
-                String result = f.doneAndReleased(f.call(destination));
+                String result = f.callSettled(destination);
                 assertTrue(destination + ": " + result, result.contains("overlaps a protected location")); //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(result, result.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
@@ -439,11 +439,11 @@ public class ExportConfigurationToXmlStagingTest
             assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(metadata.resolve("inside"))); //$NON-NLS-1$
             // Inside home (not home itself) and a plain folder inside the workspace root remain valid destinations.
-            String allowed = f.doneAndReleased(f.call(home.resolve("export"))); //$NON-NLS-1$
+            String allowed = f.callSettled(home.resolve("export")); //$NON-NLS-1$
             assertTrue(allowed, allowed.contains("status: success")); //$NON-NLS-1$
-            String inWorkspace = f.doneAndReleased(f.call(workspace.resolve("xml-dump"))); //$NON-NLS-1$
+            String inWorkspace = f.callSettled(workspace.resolve("xml-dump")); //$NON-NLS-1$
             assertTrue(inWorkspace, inWorkspace.contains("status: success")); //$NON-NLS-1$
-            String inProject = f.doneAndReleased(f.call(project.resolve("xml-dump"))); //$NON-NLS-1$
+            String inProject = f.callSettled(project.resolve("xml-dump")); //$NON-NLS-1$
             assertTrue(inProject, inProject.contains("status: success")); //$NON-NLS-1$
             assertEquals("project", Files.readString(project.resolve("keep.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -872,21 +872,49 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains(McpConstants.EXPORT_NOT_PUBLISHED));
         }
 
+        /** The final text of a call: polls a pending answer, returns an already-final answer (a call with
+         * waitSeconds=0 may observe a job that finished before it returned) as it is. */
         String done(String pending)
         {
+            if (!isPending(pending)) { return pending; }
             String id = jobId(pending);
             var result = jobs.await(id, 5000);
             assertEquals(BackgroundJobs.Status.DONE, result.getStatus());
             return String.valueOf(result.getResult());
         }
 
-        /** {@link #done} for a job that ends normally: DONE is published before the owner's slot is released, so
-         * wait for the release before the next call or it is refused as busy. */
-        String doneAndReleased(String pending)
+        /**
+         * Runs one call to its final text AND waits for that job's slot to be released, so the next call is
+         * admitted. DONE is published before the owner's slot is released, and an already-final answer carries
+         * no jobId at all; so a call that meets the still-held slot of the previous job (a busy refusal naming
+         * that job) waits for that job's release and is repeated. Every repeat follows a proven release.
+         */
+        String callSettled(Path destination)
         {
-            String text = done(pending);
-            awaitSlotRelease(jobId(pending));
-            return text;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                String answer = call(destination);
+                if (isPending(answer))
+                {
+                    String text = done(answer);
+                    awaitSlotRelease(jobId(answer));
+                    return text;
+                }
+                java.util.regex.Matcher busy = JOB_ID_FIELD.matcher(answer);
+                if (!answer.contains("is owned by an active project job") || !busy.find()) { return answer; } //$NON-NLS-1$
+                String previousJob = busy.group(1);
+                assertEquals(BackgroundJobs.Status.DONE, jobs.await(previousJob, 5000).getStatus());
+                awaitSlotRelease(previousJob);
+            }
+            throw new AssertionError("still busy after waiting for every previous job: " + destination); //$NON-NLS-1$
+        }
+
+        private static final java.util.regex.Pattern JOB_ID_FIELD = java.util.regex.Pattern
+            .compile("\"jobId\"\\s*:\\s*\"([^\"]+)\""); //$NON-NLS-1$
+
+        private static boolean isPending(String answer)
+        {
+            return answer.lines().anyMatch(line -> line.startsWith("jobId: ")); //$NON-NLS-1$
         }
 
         void awaitSlotRelease(String id)
