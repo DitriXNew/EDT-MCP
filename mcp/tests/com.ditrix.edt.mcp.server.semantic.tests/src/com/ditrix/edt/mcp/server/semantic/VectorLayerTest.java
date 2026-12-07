@@ -143,6 +143,40 @@ public class VectorLayerTest {
         assertEquals(0, session.epoch());
     }
 
+    @Test public void generationChangeDuringEmbedRequiresNewCanariesAndOneRetry() throws Exception {
+        var generation = new AtomicLong(1);
+        var validated = new ArrayList<Long>();
+        var embeds = new AtomicInteger();
+        var unstable = new AtomicInteger();
+        var provider = new Provider() {
+            @Override public long queryGeneration() { return generation.get(); }
+            @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
+                if (forQuery) { validated.add(generation.get()); }
+                return super.canary(texts, role, forQuery);
+            }
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                if (texts.equals(List.of("q:unstable"))) {
+                    unstable.incrementAndGet();
+                    generation.incrementAndGet();
+                }
+                if (texts.equals(List.of("q:request")) && embeds.incrementAndGet() == 1) {
+                    generation.incrementAndGet();
+                    return List.of(new float[]{4, -3, 12});
+                }
+                return super.rawEmbed(texts);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        assertArrayEquals(new float[]{0.6f, 0.8f}, session.query("request",
+            session.generationIdentity(), session.canaryHeader()), 0.00001f);
+        assertEquals(List.of(1L, 1L, 2L, 2L), validated);
+        assertEquals(2, embeds.get());
+        assertThrows(IOException.class, () -> session.query("unstable", session.generationIdentity(), session.canaryHeader()));
+        assertEquals(2, unstable.get());
+        assertEquals(List.of(1L, 1L, 2L, 2L, 3L, 3L), validated);
+    }
+
     @Test public void queryTimeoutDoesNotDiscardSuccessfulCanaries() throws Exception {
         var now = new AtomicLong();
         var calls = new AtomicInteger();
@@ -165,7 +199,7 @@ public class VectorLayerTest {
         now.addAndGet(60_001);
         session.query("success", id, canaries);
         assertEquals(2, calls.get());
-        assertEquals(List.of(Duration.ofSeconds(6), Duration.ofSeconds(3), Duration.ofSeconds(3)), budgets);
+        assertEquals(List.of(Duration.ofSeconds(3), Duration.ofSeconds(3)), budgets);
     }
 
     @Test public void automaticPruneFailureDoesNotClaimDailyMarker() throws Exception {

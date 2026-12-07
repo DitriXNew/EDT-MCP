@@ -26,6 +26,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private final Duration idle;
     private final ScheduledExecutorService spawner = Executors.newSingleThreadScheduledExecutor(
         r -> SidecarProcess.daemon(r, "EDT sidecar parent"));
+    private final ExecutorService queryStarter = Executors.newSingleThreadExecutor(
+        r -> SidecarProcess.daemon(r, "EDT query sidecar startup"));
+    private final ThreadLocal<Long> queryDeadline = new ThreadLocal<>();
+    // Guarded by the query slot lock. The startup owns its own cancellation/timeout.
+    private volatile CompletableFuture<Void> queryStartup;
     private final Slot bulk = new Slot(), query = new Slot();
     private final ThreadLocal<BooleanSupplier> cancellation = new ThreadLocal<>();
     private final ThreadLocal<Boolean> download = new ThreadLocal<>();
@@ -82,10 +87,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     }
 
     @Override public String status() {
+        var startup = queryStartup;
         return "builtin; model " + descriptor.model() + "; revision " + descriptor.revision()
             + "; fingerprint " + hashes.get(ModelStore.MODEL) + (verified ? " (verified)" : " (expected)")
             + "; sidecar " + (breaker == null ? state : "breaker open: " + breaker)
-            + "; bulk " + bulk.phase() + "; query " + query.phase()
+            + "; bulk " + bulk.phase() + "; query " + (startup != null && !startup.isDone() ? "starting" : query.phase())
             + (notice.isEmpty() ? "" : "; " + notice);
     }
 
@@ -138,7 +144,88 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         } finally { preparing = false; }
     }
 
+    @Override public Runnable beginQuery(Duration timeout) throws IOException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            lockQuery(deadline);
+            boolean leased = false;
+            CompletableFuture<Void> startup;
+            try {
+                if (closed) { throw new IOException("Embedding stopped"); }
+                if (breaker != null) { throw new BreakerOpen(breaker); }
+                if (identityProblem != null) { throw new ModelStore.ModelUnavailable(identityProblem); }
+                if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
+                if (query.process != null && query.process.alive() && (queryStartup == null || queryStartup.isDone())) {
+                    queryDeadline.set(deadline);
+                    leased = true;
+                    return () -> {
+                        queryDeadline.remove();
+                        query.last = clock.getAsLong();
+                        query.lock.unlock();
+                    };
+                }
+                if (queryStartup == null || queryStartup.isDone()) {
+                    queryStartup = new CompletableFuture<>();
+                    var pending = queryStartup;
+                    queryStarter.execute(() -> startQuery(pending));
+                }
+                startup = queryStartup;
+            } finally { if (!leased) { query.lock.unlock(); } }
+            try {
+                startup.get(remaining(deadline), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException e) {
+                throw new QueryNotReady("Query sidecar is still starting; retry later");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof IOException io) { throw io; }
+                throw new IOException("Query sidecar startup failed", e.getCause());
+            }
+        }
+    }
+
+    private static long remaining(long deadline) throws QueryNotReady {
+        long nanos = deadline - System.nanoTime();
+        if (nanos <= 0) { throw new QueryNotReady("Embedding query budget exhausted"); }
+        return nanos;
+    }
+
+    private void lockQuery(long deadline) throws IOException {
+        try {
+            if (!query.lock.tryLock(remaining(deadline), TimeUnit.NANOSECONDS)) {
+                throw new QueryNotReady("Query sidecar busy; retry later");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
+        }
+    }
+
+    private void startQuery(CompletableFuture<Void> startup) {
+        query.lock.lock();
+        try {
+            BooleanSupplier stop = () -> closed;
+            ModelStore.checkCancelled(stop);
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+            if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
+            connect(query, true, stop);
+            state = "ready";
+            startup.complete(null);
+        } catch (IOException e) {
+            processFailure(query, () -> closed, e);
+            startup.completeExceptionally(e);
+        } catch (RuntimeException e) {
+            query.close();
+            startup.completeExceptionally(e);
+        } finally {
+            query.last = clock.getAsLong();
+            query.lock.unlock();
+        }
+    }
+
     @Override public void validateIdentity() throws IOException {
+        // The leased process was configured against pinned hashes before publication.
+        // Do not perform potentially blocking model I/O on the query thread.
+        if (queryDeadline.get() != null) { return; }
         if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
         if (identityProblem != null) { throw new IOException(identityProblem); }
         if (verified || store.present()) {
@@ -183,27 +270,35 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (breaker != null) { throw new BreakerOpen(breaker); }
             if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
             try {
-                var process = connect(slot, forQuery, stop);
+                Long deadline = forQuery ? queryDeadline.get() : null;
+                if (deadline != null && (slot.process == null || !slot.process.alive())) {
+                    throw new IOException("Query sidecar exited during the request");
+                }
+                var process = deadline == null ? connect(slot, forQuery, stop) : slot.process;
                 notice = "";
                 var result = new ArrayList<float[]>();
                 for (var chunk : SidecarProtocol.chunks(texts, 32, s -> notice = s)) {
                     ModelStore.checkCancelled(stop);
                     var reply = process.call("embed", Map.of("texts", chunk, "role", role.name().toLowerCase(Locale.ROOT)),
-                        Duration.ofSeconds(120), stop);
+                        deadline == null ? Duration.ofSeconds(120) : Duration.ofNanos(remaining(deadline)), stop);
                     result.addAll(SidecarProtocol.decode(reply, descriptor.outputDim(), chunk.size()));
                 }
                 state = "ready";
                 return result;
             } catch (IOException e) {
-                slot.close();
-                if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
-                    String reason = withHint(e.getMessage());
-                    if (!preparing) { state = reason; }
-                    if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) { failure(reason); }
-                }
+                if (!(e instanceof QueryNotReady)) { processFailure(slot, stop, e); }
                 throw e;
             } finally { slot.last = clock.getAsLong(); }
         } finally { slot.lock.unlock(); }
+    }
+
+    private void processFailure(Slot slot, BooleanSupplier stop, IOException e) {
+        slot.close();
+        if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
+            String reason = withHint(e.getMessage());
+            if (!preparing) { state = reason; }
+            if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) { failure(reason); }
+        }
     }
 
     private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop) throws IOException {
@@ -310,6 +405,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             slot.lock.lock();
             try { slot.close(); } finally { slot.lock.unlock(); }
         }
+        queryStarter.shutdown();
         spawner.shutdown();
     }
     private static final class Slot {

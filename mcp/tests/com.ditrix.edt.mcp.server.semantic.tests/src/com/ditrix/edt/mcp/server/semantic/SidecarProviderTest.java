@@ -47,7 +47,7 @@ public class SidecarProviderTest {
         return Base64.getEncoder().encodeToString(bytes.array());
     }
 
-    private ModelStore fixture() throws Exception {
+    ModelStore fixture() throws Exception {
         var folder = temp.newFolder().toPath();
         var assets = new ArrayList<ModelStore.Asset>();
         for (var a : ModelStore.ASSETS) {
@@ -64,7 +64,7 @@ public class SidecarProviderTest {
         return new ModelStore(folder, true, "", HttpClient.newHttpClient(), assets);
     }
 
-    private List<String> fake(ModelStore store, Path marker) throws Exception {
+    List<String> fake(ModelStore store, Path marker) throws Exception {
         var cfg = new Gson().toJson(Map.ofEntries(
             Map.entry("model_fingerprint", store.hashes().get(ModelStore.MODEL)), Map.entry("dim", 2),
             Map.entry("configured", true), Map.entry("model_dim", 768), Map.entry("device", "cpu"),
@@ -86,6 +86,13 @@ public class SidecarProviderTest {
                         if (!m.find()) { throw new IllegalArgumentException(line); }
                         String prefix = "{\\"id\\":" + m.group(1) + ",\\"ok\\":true,\\"result\\":";
                         if (line.contains("\\"method\\":\\"configure\\"")) {
+                            Path gate = Path.of(args[1] + ".slow-start");
+                            if (Files.exists(gate)) {
+                                Files.writeString(Path.of(args[1] + ".starting"), ProcessHandle.current().pid() + System.lineSeparator(),
+                                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                                long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                                while (Files.exists(gate) && System.nanoTime() < end) { Thread.sleep(20); }
+                            }
                             System.err.write(new byte[256 * 1024]);
                             System.err.flush();
                             var sessions = java.util.regex.Pattern.compile("\\"sessions\\":([0-9]+)").matcher(line);
@@ -114,7 +121,8 @@ public class SidecarProviderTest {
         var now = new AtomicLong();
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 2,
             Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20), s -> {}, now::get)) {
-            var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+            var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()),
+                now::get, Duration.ofSeconds(10));
             session.check();
             String identity = session.generationIdentity();
             String canaries = session.canaryHeader();
@@ -199,6 +207,70 @@ public class SidecarProviderTest {
         assertEquals(Math.max(1, Math.min(4, cores / 2)), overBudget.bulkSessions());
         assertEquals(Math.min(2, cores), overBudget.intraThreads());
         assertTrue(overBudget.problems().get(0).contains("exceeds twice"));
+    }
+
+    @Test public void settingsSourcesPrecedenceAndValidation() {
+        var env = Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none", "EDT_MCP_SEMANTIC_BULK_SESSIONS", "1",
+            "EDT_MCP_SEMANTIC_INTRA_THREADS", "1");
+        var properties = Map.of("edt.mcp.semantic.provider", "openai", "edt.mcp.semantic.bulkSessions", "2");
+        var settings = SemanticSettings.from(env, properties::get, Map.of("provider", "builtin"), 8);
+        assertEquals("builtin", settings.providerKind());
+        assertEquals(2, settings.bulkSessions());
+        assertEquals(1, settings.intraThreads());
+        assertTrue(settings.status(), settings.status().contains("2 x 1"));
+        assertTrue(settings.status().contains("plugin preference provider"));
+        assertTrue(settings.status().contains("system property edt.mcp.semantic.bulkSessions"));
+        assertTrue(settings.status().contains("environment variable EDT_MCP_SEMANTIC_INTRA_THREADS"));
+        assertEquals("openai", SemanticSettings.from(env, properties::get, Map.of(), 8).providerKind());
+        assertEquals("none", SemanticSettings.from(env, k -> null, Map.of(), 8).providerKind());
+        var invalid = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_BATCH_SIZE", "300"),
+            Map.of("edt.mcp.semantic.idleMinutes", "0", "edt.mcp.semantic.provider", "openai")::get,
+            Map.of("provider", "unknown"), 8);
+        assertEquals("builtin", invalid.providerKind()); // Invalid winning source falls back to default.
+        assertEquals(Duration.ofMinutes(10), invalid.idleTimeout());
+        assertEquals(64, invalid.embeddingBatchSize());
+        assertEquals(3, invalid.problems().size());
+        assertTrue(invalid.problems().stream().anyMatch(p -> p.contains("environment variable EDT_MCP_SEMANTIC_BATCH_SIZE")));
+        assertTrue(invalid.problems().stream().anyMatch(p -> p.contains("system property edt.mcp.semantic.idleMinutes")));
+        assertTrue(invalid.problems().stream().anyMatch(p -> p.contains("plugin preference provider")));
+    }
+
+    @Test public void settingsUseJvmPropertiesButRefusePlaintextApiKey() {
+        String property = "edt.mcp.semantic.provider";
+        String keyProperty = "edt.mcp.semantic.apiKey";
+        String oldProvider = System.getProperty(property), oldKey = System.getProperty(keyProperty);
+        try {
+            System.setProperty(property, "openai");
+            System.setProperty(keyProperty, "must-not-appear");
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none"));
+            assertEquals("openai", settings.providerKind());
+            assertFalse(settings.environment().containsKey("EDT_MCP_SEMANTIC_API_KEY"));
+            assertTrue(settings.problems().get(0).contains("IDE secure storage"));
+            assertFalse(settings.problems().toString().contains("must-not-appear"));
+            assertFalse(settings.status().contains("must-not-appear"));
+            settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_API_KEY", "headless-token"),
+                Map.of("apiKey", "plaintext-preference"));
+            assertEquals("headless-token", settings.environment().get("EDT_MCP_SEMANTIC_API_KEY"));
+            assertFalse(settings.problems().toString().contains("plaintext-preference"));
+            assertFalse(settings.status().contains("headless-token"));
+        } finally {
+            if (oldProvider == null) { System.clearProperty(property); }
+            else { System.setProperty(property, oldProvider); }
+            if (oldKey == null) { System.clearProperty(keyProperty); }
+            else { System.setProperty(keyProperty, oldKey); }
+        }
+    }
+
+    @Test public void throughputFirstDefaultsAcrossCoreCounts() {
+        int[][] expected = {{1,1,1}, {2,1,2}, {4,2,2}, {8,4,2}, {12,4,2}, {32,4,2}};
+        for (int[] row : expected) {
+            var settings = SemanticSettings.from(Map.of(), k -> null, Map.of(), row[0]);
+            assertEquals(row[1], settings.bulkSessions());
+            assertEquals(row[2], settings.intraThreads());
+            assertTrue(settings.problems().isEmpty());
+            assertTrue(settings.sources().isEmpty());
+            assertEquals(Duration.ofSeconds(3), settings.queryTimeout());
+        }
     }
 
     @Test public void fragmentLookupHonorsPlatformAndMissingBundle() throws Exception {
@@ -492,6 +564,78 @@ public class SidecarProviderTest {
             provider.validateIdentity();
             assertArrayEquals(new float[]{1,0}, provider.rawEmbed(List.of("document")).get(0), 0);
         }
+    }
+
+    @Test(timeout = 20_000) public void preSpawnModelStoreFailuresNeverOpenBreaker() throws Exception {
+        var folder = temp.newFolder().toPath();
+        byte[] expected = {1, 2, 3, 4};
+        var original = temp.newFile().toPath();
+        Files.write(original, expected);
+        var assets = List.of(new ModelStore.Asset(ModelStore.MODEL, expected.length, ModelStore.sha256(original)));
+        var body = new AtomicReference<>(new byte[]{1, 2});
+        var requests = new AtomicInteger();
+        var truncated = new AtomicBoolean(true);
+        // HttpServer buffers an under-length response; use a loopback socket so
+        // the client actually gets a declared length followed by premature EOF.
+        var server = new java.net.ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"));
+        var serverFailure = new AtomicReference<IOException>();
+        var serverThread = SidecarProcess.daemon(() -> {
+            while (!server.isClosed()) {
+                try (var socket = server.accept()) {
+                    socket.setSoTimeout(5000);
+                    var in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),
+                        java.nio.charset.StandardCharsets.US_ASCII));
+                    for (String line; (line = in.readLine()) != null && !line.isEmpty();) { /* Request headers. */ }
+                    requests.incrementAndGet();
+                    byte[] content = body.get();
+                    String headers = "HTTP/1.1 200 OK\r\nContent-Length: " + (truncated.get() ? expected.length : content.length)
+                        + "\r\nConnection: close\r\n\r\n";
+                    var out = socket.getOutputStream();
+                    out.write(headers.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    out.write(content);
+                    out.flush();
+                } catch (IOException e) {
+                    if (!server.isClosed()) { serverFailure.set(e); }
+                    break;
+                }
+            }
+        }, "test model mirror");
+        serverThread.start();
+        try {
+            var store = new ModelStore(folder, false, "http://127.0.0.1:" + server.getLocalPort(),
+                HttpClient.newHttpClient(), assets);
+            try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store, 2, 1, 1,
+                Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+                var release = provider.beginRun(() -> false);
+                try {
+                    for (int i = 0; i < 3; i++) {
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                            .getMessage().contains("Model download failed"));
+                    }
+                    truncated.set(false);
+                    for (int i = 0; i < 3; i++) {
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                            .getMessage().contains("Incomplete model download"));
+                    }
+                    body.set(new byte[]{4, 3, 2, 1});
+                    for (int i = 0; i < 3; i++) {
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                            .getMessage().contains("SHA-256"));
+                    }
+                    Files.createDirectory(folder.resolve(ModelStore.MODEL + ".part"));
+                    for (int i = 0; i < 3; i++) {
+                        assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel);
+                        assertThrows(ModelStore.ModelUnavailable.class, () -> provider.rawEmbed(List.of("document")));
+                    }
+                    assertFalse(provider.status(), provider.status().contains("breaker open"));
+                    assertTrue(requests.get() >= 9);
+                } finally { release.run(); }
+            }
+        } finally {
+            server.close();
+            serverThread.join(5000);
+        }
+        assertNull(serverFailure.get());
     }
 
     @Test public void truncationNoticeClearsOnNextBatch() throws Exception {

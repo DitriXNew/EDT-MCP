@@ -18,8 +18,13 @@ interface EmbeddingProvider {
     default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) { return beginRun(cancelled); }
     default boolean remote() { return false; }
-    // Separate query-side budgets for validation and embedding.
-    default Runnable beginQuery(java.time.Duration timeout) { return () -> {}; }
+    // One budget/optional lifecycle lease for query validation and embedding.
+    default Runnable beginQuery(java.time.Duration timeout) throws IOException { return () -> {}; }
+
+    // Waiting for a resident query process is not a failed embedding request.
+    final class QueryNotReady extends IOException {
+        QueryNotReady(String message) { super(message); }
+    }
     // Scope cancellation to the ingestion thread, never an unrelated query.
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled) { return () -> {}; }
 

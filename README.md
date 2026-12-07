@@ -77,10 +77,41 @@ EDT's documentation-comment parser can log an ERROR and fall back to the old com
 when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
 The built-in provider reports a keyword-only fallback if the native fragment or model is unavailable.
 
-For headless deployments, `EDT_MCP_SEMANTIC_ENABLED` defaults to `true`.
-`EDT_MCP_SEMANTIC_SCOPES` accepts `default` (exported methods except forms), `exported`
-(including forms) or `all` (including private methods). `EDT_MCP_SEMANTIC_MAX_RUN_MINUTES`
-defaults to 360 for headless leases (GUI leases do not expire). Invalid settings use defaults and are reported by status.
+Semantic settings can be set in the environment or in `1cedt.ini` after
+`-vmargs` (one JVM option per line). The precedence is an explicitly set IDE
+preference (when available), then the JVM property, then the environment, then
+the default. Invalid winning values use defaults and are reported with their
+source by `semantic_index action=status`.
+
+| Environment variable | JVM option (append `=value`) | Default / meaning |
+| --- | --- | --- |
+| `EDT_MCP_SEMANTIC_ENABLED` | `-Dedt.mcp.semantic.enabled` | `true` |
+| `EDT_MCP_SEMANTIC_SCOPES` | `-Dedt.mcp.semantic.scopes` | `default` (exported methods except forms); `exported` includes forms; `all` includes private methods |
+| `EDT_MCP_SEMANTIC_MAX_RUN_MINUTES` | `-Dedt.mcp.semantic.maxRunMinutes` | 360 for headless leases (GUI leases do not expire) |
+| `EDT_MCP_SEMANTIC_PROVIDER` | `-Dedt.mcp.semantic.provider` | `builtin`; `openai` or `none` |
+| `EDT_MCP_SEMANTIC_BULK_SESSIONS` | `-Dedt.mcp.semantic.bulkSessions` | max(1, min(4, logical cores / 2)), integer 1–4 |
+| `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
+| `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
+| `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
+| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (not yet published) |
+| `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
+| `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
+| `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds) |
+| `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.timeoutSeconds` | 10 + texts per request (OpenAI-compatible provider) |
+| `EDT_MCP_SEMANTIC_MODEL` | `-Dedt.mcp.semantic.model` | `PruhaNLP/USER2-1C-code` |
+| `EDT_MCP_SEMANTIC_CACHE_DIR` | `-Dedt.mcp.semantic.cacheDir` | `~/.edt-mcp/semantic-cache` |
+| `EDT_MCP_SEMANTIC_URL` | `-Dedt.mcp.semantic.url` | `http://localhost:1234/v1` |
+| `EDT_MCP_SEMANTIC_OUTPUT_DIM` | `-Dedt.mcp.semantic.outputDim` | Model descriptor; 1536 for other endpoint models |
+| `EDT_MCP_SEMANTIC_TRUNCATE_DIM` | `-Dedt.mcp.semantic.truncateDim` | 256 for USER2; model-specific for other models |
+| `EDT_MCP_SEMANTIC_REVISION` | `-Dedt.mcp.semantic.revision` | Descriptor revision for OpenAI-compatible endpoint |
+| `EDT_MCP_SEMANTIC_API_KEY` (headless only) | **Not supported** | IDE secure storage; never use plaintext `1cedt.ini` |
+
+The built-in bulk defaults favor throughput: indexing may slow EDT down. Each
+bulk session loads its own model instance, so memory use grows with the session
+count. Reduce sessions and/or intra threads to leave resources for EDT; their
+product must not exceed twice the available processors. For example, put
+`-Dedt.mcp.semantic.bulkSessions=2` and `-Dedt.mcp.semantic.intraThreads=2`
+after `-vmargs`. Status reports the effective sessions × threads and setting sources.
 Status and job progress report separate keyword and vector throughput (60-second rolling window,
 30-second warm-up), estimated remaining work, ETA, embeddings and cache hits.
 
@@ -93,9 +124,11 @@ set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated v
 above 1024 dimensions are refused; truncate only if the model supports it.
 `EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
 (1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
-failures have bounded retries. Searches use a separate, single-attempt total query budget
+failures have bounded retries. Searches use a separate total query budget for slot acquisition, startup, canaries and embedding
 (`EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`, 1–30 seconds, default 3), with a 60-second
-keyword-only cooldown after a query failure. A failed vector refresh still publishes keywords and
+keyword-only cooldown after a query failure. A cold built-in query sidecar that
+cannot start within this budget continues starting in the background; waiting for
+it or for a busy query slot does not trigger the cooldown. A failed vector refresh still publishes keywords and
 keeps matching vectors from the preceding compatible generation. The coverage reports the reason
 for an incomplete vector refresh. Queries cannot confirm model drift; two worker observations
 at least five seconds apart are required to change the model epoch.

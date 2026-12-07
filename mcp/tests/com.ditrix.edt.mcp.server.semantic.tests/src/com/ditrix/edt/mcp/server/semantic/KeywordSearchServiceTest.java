@@ -910,6 +910,75 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void querySidecarStartupSlotWaitAndStallRespectSearchBudget() throws Exception {
+        var fake = new SidecarProviderTest();
+        fake.temp.create();
+        try {
+            var store = fake.fixture();
+            var marker = fake.temp.getRoot().toPath().resolve("query");
+            var gate = java.nio.file.Path.of(marker + ".slow-start");
+            var starting = java.nio.file.Path.of(marker + ".starting");
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 1;
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
+                "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "1"));
+            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
+                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+            try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+                System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+                var job = service.await(service.start("base"), 30000);
+                assertEquals(job.errorMessage(), State.DONE, job.state());
+                String status = service.status("base").coverage().message();
+                assertTrue(status, status.contains("1/1 methods have vectors"));
+                assertTrue(status, status.contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS (environment variable"));
+                java.nio.file.Files.createFile(gate);
+                assertEquals(1, assertBudgetFallback(service, request()).total());
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                while (!java.nio.file.Files.exists(starting) && System.nanoTime() < until) { Thread.sleep(20); }
+                assertTrue("Startup must continue past the first query", java.nio.file.Files.exists(starting));
+                // Repeated waiting must neither start another child nor trip the breaker/cooldown.
+                for (int i = 0; i < 3; i++) { assertBudgetFallback(service, request()); }
+                var starts = java.nio.file.Files.readAllLines(starting);
+                assertEquals("Only one process may start", 1, starts.size());
+                assertTrue("The initial process must survive timeouts",
+                    ProcessHandle.of(Long.parseLong(starts.get(0))).map(ProcessHandle::isAlive).orElse(false));
+                java.nio.file.Files.delete(gate);
+                until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                SearchResult later;
+                do { later = service.search(request()); }
+                while (!later.coverage().message().contains("Hybrid (RRF)") && System.nanoTime() < until);
+                assertTrue(later.coverage().message(), later.coverage().message().contains("Hybrid (RRF)"));
+                assertFalse(provider.status(), provider.status().contains("breaker open"));
+
+                // Hold the lifecycle lease on another thread while a search waits on its slot.
+                var release = provider.beginQuery(Duration.ofSeconds(10));
+                var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+                try {
+                    var busy = executor.submit(() -> assertBudgetFallback(service, request())).get(5, TimeUnit.SECONDS);
+                    assertTrue(busy.coverage().message(), busy.coverage().message().contains("busy"));
+                } finally { release.run(); executor.shutdownNow(); }
+                assertTrue(service.search(request()).coverage().message().contains("Hybrid (RRF)"));
+
+                var stalled = new SearchRequest("base", "FindProduct BLOCK", Set.of(), Visibility.exported,
+                    true, Set.of(Source.methods), 50, 0);
+                var result = assertBudgetFallback(service, stalled);
+                assertTrue(java.nio.file.Files.exists(marker));
+                assertTrue(result.coverage().message(), result.coverage().message().contains("timed out"));
+            } finally { java.nio.file.Files.deleteIfExists(gate); }
+        } finally { fake.temp.delete(); }
+    }
+
+    private static SearchResult assertBudgetFallback(KeywordSearchService service, SearchRequest request) {
+        long before = System.nanoTime();
+        var result = service.search(request);
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+        System.out.println("Budget fallback: " + elapsed + " ms");
+        assertTrue("Query took " + elapsed + " ms", elapsed < 2500);
+        assertTrue(result.coverage().message(), result.coverage().message().contains("Keyword-only (BM25)"));
+        return result;
+    }
+
     @Test public void invalidSettingsFallBackAndAreVisible() throws Exception
     {
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_ENABLED", "maybe",
@@ -920,6 +989,8 @@ public class KeywordSearchServiceTest
         assertEquals(64, settings.embeddingBatchSize());
         try (var service = new KeywordSearchService(new Host(false), temp.getRoot().toPath(), settings)) {
             String status = service.status("base").coverage().message();
+            assertTrue(status, status.contains("Bulk sessions x intra threads:"));
+            assertTrue(status, status.contains("environment variable EDT_MCP_SEMANTIC_PROVIDER"));
             for (String bad : List.of("maybe", "-1", "invalid", "999", "unknown")) {
                 assertTrue(status, status.contains(bad));
             }

@@ -100,8 +100,9 @@ final class SidecarProcess implements AutoCloseable {
             long deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
                 ModelStore.checkCancelled(cancelled);
-                if (System.nanoTime() >= deadline) { throw new IOException("Sidecar request timed out"); }
-                try { return future.get(100, TimeUnit.MILLISECONDS); }
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) { throw new IOException("Sidecar request timed out"); }
+                try { return future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS); }
                 catch (TimeoutException e) { /* Check stop signal. */ }
             }
         } catch (InterruptedException e) {

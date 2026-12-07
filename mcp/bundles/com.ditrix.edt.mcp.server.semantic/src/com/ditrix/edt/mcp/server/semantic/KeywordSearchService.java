@@ -781,7 +781,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (readiness == Readiness.stopped && reason.isEmpty()) {
             reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
         }
-        String providerUnavailable = vectors == null ? null : vectors.provider.unavailableReason();
+        String providerUnavailable = vectors == null || route != null ? null : vectors.provider.unavailableReason();
         String mode = route != null ? route : providerUnavailable != null ? "Keyword-only (BM25): " + providerUnavailable
             : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
             : vectors == null ? "Keyword-only (BM25): " + providerReason
@@ -821,6 +821,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             providerStatus = providerStatus.replace(SidecarEmbeddingProvider.HINT, "");
         }
         message += " Provider: " + providerStatus + ".";
+        if (request == null) { message += " " + settings.status() + "."; }
         if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
         PhaseProgress keyword = job != null && job.state == State.RUNNING
             ? job.phase() : new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null,

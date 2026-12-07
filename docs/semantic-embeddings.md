@@ -6,7 +6,7 @@ engine additionally requires the optional native feature for Windows x86_64
 or Linux x86_64. On macOS and when that fragment is absent, search stays
 keyword-only unless an embeddings server is configured.
 
-## Model and headless settings
+## Model and settings
 
 The default model is PruhaNLP/USER2-1C-code, upstream revision
 `b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4`, rowwise int8 ONNX and 256 output
@@ -22,6 +22,11 @@ components. Java applies the document/query templates. The CPU engine uses
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | 2 (1 on a single-core host) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | 10 |
 | `EDT_MCP_SEMANTIC_TRUNCATE_DIM` | 256 |
+
+Settings also accept JVM properties after `-vmargs` in `1cedt.ini`; see the
+[complete settings table](../README.md) for spellings and precedence. Each bulk
+session loads its own model instance; higher concurrency increases memory usage
+and may slow EDT during indexing. Reduce sessions or threads if needed.
 
 The managed model directory is
 `<user>/.edt-mcp/models/user2-1c-onnx/<revision>/`. A self-provided directory
@@ -54,7 +59,9 @@ identifying the authors, source repository and pinned revision and stating
 that the model was modified by conversion to ONNX int8.
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
-interval. The query process has one session and at most two threads. Three
+interval. The query process has one session and at most two threads. A query
+that exhausts its budget waiting for a cold start falls back to BM25 while the
+sidecar continues starting for subsequent queries. Three
 sidecar failures within five minutes open the breaker for the remaining
 session. Windows requires the VC++ x64 redistributable and DirectML.dll;
 corporate AV or AppLocker/WDAC can block unsigned binaries. Linux requires

@@ -93,34 +93,38 @@ final class VectorSession {
         }
         try {
             var current = validatedQueryHeader(generationIdentity, generationCanaries);
-            // A restarted query process is validated again; read-only with respect to the worker's header.
-            String validated = generationIdentity + "#" + provider.queryGeneration();
-            if (!validated.equals(queryValidated)) {
-                queryValidated = null;
-                provider.validateIdentity();
-                var release = provider.beginQuery(queryTimeout.multipliedBy(2));
-                try {
-                    if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
-                        throw new IOException("Embedding model mismatch on query; restart indexing");
-                    }
-                    validated = generationIdentity + "#" + provider.queryGeneration();
-                    queryValidated = validated;
-                } finally { release.run(); }
-            }
             var release = provider.beginQuery(queryTimeout);
-            float[] result;
-            try { result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0); }
-            finally { release.run(); }
-            validatedQueryHeader(generationIdentity, generationCanaries);
-            if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
-                queryValidated = null;
+            try {
+                // A generation must remain stable across both canaries and the returned vector.
+                // Providers without a lifecycle lease get one retry under the same deadline.
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    String validated = generationIdentity + "#" + provider.queryGeneration();
+                    if (!validated.equals(queryValidated)) {
+                        queryValidated = null;
+                        provider.validateIdentity();
+                        if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
+                            throw new IOException("Embedding model mismatch on query; restart indexing");
+                        }
+                        if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
+                            continue;
+                        }
+                        queryValidated = validated;
+                    }
+                    float[] result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0);
+                    validatedQueryHeader(generationIdentity, generationCanaries);
+                    if ((generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
+                        queryFailure = null;
+                        return result;
+                    }
+                    queryValidated = null;
+                }
                 throw new IOException("Query embedding process changed during the request; retry");
-            }
-            queryFailure = null;
-            return result;
+            } finally { release.run(); }
         } catch (IOException e) {
             if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
-            queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            if (!(e instanceof EmbeddingProvider.QueryNotReady)) {
+                queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
             throw e;
         }
     }
