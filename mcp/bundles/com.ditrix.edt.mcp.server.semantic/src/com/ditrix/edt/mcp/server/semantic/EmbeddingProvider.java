@@ -10,6 +10,8 @@ interface EmbeddingProvider {
     ProviderDescriptor descriptor();
     List<float[]> rawEmbed(List<String> preparedTexts) throws IOException;
     default boolean remote() { return false; }
+    // Scope cancellation to the ingestion thread, never an unrelated query.
+    default Runnable beginRun(java.util.function.BooleanSupplier cancelled) { return () -> {}; }
 
     default List<float[]> embed(List<String> texts, Role role) throws IOException {
         var descriptor = descriptor();

@@ -88,12 +88,19 @@ To enable an OpenAI-compatible embeddings endpoint, set `EDT_MCP_SEMANTIC_PROVID
 256 dimensions; `EDT_MCP_SEMANTIC_TRUNCATE_DIM` overrides this. For other model IDs,
 set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated vectors
 above 1024 dimensions are refused; truncate only if the model supports it.
-`EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). The remote auto-embedding dirty
-document cap defaults to 500 (`EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP`); explicit start confirms a
+`EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
+(1–3600 seconds; default 10 + number of texts in the request). Timeouts and transient HTTP
+failures have bounded retries; failed vectors do not prevent keyword publication.
+SOCKS proxies are refused rather than bypassed; for an HTTPS proxy using Basic
+authentication, configure `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
+The remote auto-embedding dirty document cap defaults to 500 (`EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP`); explicit start confirms a
 paused refresh. The cache is shared across workspaces under the user home unless
 `EDT_MCP_SEMANTIC_CACHE_DIR` is set. Source headers and queries are sent to the configured
 endpoint; its retention policy governs remote data. Use `EDT_MCP_SEMANTIC_PROVIDER=none` for
-keyword-only operation.
+keyword-only operation. Vectors are stored as binary16 and ranked by exhaustive
+filtered dot product. The shared cache uses a checksummed append-only pack per identity
+epoch; pruning scans registered indexes outside the cache lock and defers while any
+indexing run is active.
 
 **Form screenshots:** before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
 

@@ -21,7 +21,7 @@ public class VectorLayerTest {
     static final ProviderDescriptor DESCRIPTOR = new ProviderDescriptor("test", "q:", "d:", "mean", 3, 2, "r", "");
 
     static class Provider implements EmbeddingProvider {
-        final List<String> observed = new ArrayList<>();
+        final List<String> observed = Collections.synchronizedList(new ArrayList<>());
         float[] vector = {3, 4, 12};
         boolean failure;
         @Override public ProviderDescriptor descriptor() { return DESCRIPTOR; }
@@ -59,6 +59,8 @@ public class VectorLayerTest {
         assertEquals(0, new VectorCache(path).header(second.identity).epoch());
         b.failure = false;
         b.vector = new float[]{4,-3,12};
+        assertThrows(IOException.class, second::check);
+        assertEquals(0, new VectorCache(path).header(second.identity).epoch());
         assertThrows(IOException.class, second::check);
         assertEquals(1, new VectorCache(path).header(second.identity).epoch());
         assertThrows(IOException.class, () -> first.documents(List.of("doc")));
@@ -140,7 +142,9 @@ public class VectorLayerTest {
             .redirectErrorStream(true).start();
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try (var reader = process.inputReader()) {
-            assertEquals("locked", executor.submit(reader::readLine).get(30, java.util.concurrent.TimeUnit.SECONDS));
+            // A child JVM can print startup diagnostics (e.g. JAVA_TOOL_OPTIONS) before the sentinel.
+            assertEquals("locked", executor.submit(() -> reader.lines().filter("locked"::equals).findFirst().orElse(null))
+                .get(30, java.util.concurrent.TimeUnit.SECONDS));
             var started = new java.util.concurrent.CountDownLatch(1);
             var operation = executor.submit(() -> {
                 started.countDown();
@@ -186,6 +190,8 @@ public class VectorLayerTest {
         for (int i = 0; i < 15; i++) { session.documents(List.of("document " + i)); }
         provider.vector = new float[]{4,-3,12};
         assertThrows(IOException.class, () -> session.documents(List.of("not cached")));
+        assertEquals(0, cache.header(session.identity).epoch());
+        assertThrows(IOException.class, session::check);
         assertEquals(1, cache.header(session.identity).epoch());
         session.check();
         assertEquals(1, session.documents(List.of("document 0")).embedded());
@@ -219,6 +225,8 @@ public class VectorLayerTest {
         var session = new VectorSession(provider, cache);
         session.check();
         provider.vector = new float[]{1,2};
+        assertThrows(IOException.class, session::check);
+        assertEquals(0, cache.header(session.identity).epoch());
         assertThrows(IOException.class, session::check);
         assertEquals(1, cache.header(session.identity).epoch());
         assertThrows(IOException.class, session::check);
@@ -273,7 +281,7 @@ public class VectorLayerTest {
                 }
                 var rows = new ArrayList<String>();
                 for (int i = input.size()-1; i >= 0; i--) {
-                    rows.add("{\"index\":" + i + ",\"embedding\":[3,4,12]}");
+                    rows.add("{\"index\":" + i + ",\"embedding\":" + (i == 0 ? "[3,4,12]" : "[4,-3,12]") + "}");
                 }
                 byte[] body = ("{\"data\":[" + String.join(",", rows) + "]}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
@@ -285,7 +293,11 @@ public class VectorLayerTest {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
             var client = HttpClient.newHttpClient();
             var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, url, "secret", 2, client, Duration.ofSeconds(5), delays::add);
-            assertEquals(3, provider.embed(List.of("one", "two", "three"), EmbeddingProvider.Role.DOCUMENT).size());
+            var result = provider.embed(List.of("one", "two", "three"), EmbeddingProvider.Role.DOCUMENT);
+            assertEquals(3, result.size());
+            assertArrayEquals(new float[]{0.6f, 0.8f}, result.get(0), 0.0001f);
+            assertArrayEquals(new float[]{0.8f, -0.6f}, result.get(1), 0.0001f);
+            assertArrayEquals(new float[]{0.6f, 0.8f}, result.get(2), 0.0001f);
             assertEquals(List.of("d:one", "d:two", "d:three"), observed);
             assertEquals(List.of(2000L), delays);
             assertEquals(3, calls.get());
@@ -293,5 +305,362 @@ public class VectorLayerTest {
             assertFalse(assertThrows(IOException.class, () -> bad.embed(List.of("x"), EmbeddingProvider.Role.QUERY)).getMessage().contains("secret"));
             assertEquals(provider.descriptor().identity(), bad.descriptor().identity());
         } finally { server.stop(0); }
+    }
+
+    @Test public void queryDoesNotWaitForBlockedDocumentBatch() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var provider = new Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                if (texts.contains("d:blocked")) {
+                    entered.countDown();
+                    try { release.await(); }
+                    catch (InterruptedException e) { throw new IOException(e); }
+                }
+                return super.rawEmbed(texts);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        String identity = session.generationIdentity(), canaries = session.canaryHeader();
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var batch = executor.submit(() -> session.documents(List.of("blocked")));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var query = executor.submit(() -> session.query("find", identity, canaries));
+            assertArrayEquals(new float[]{0.6f, 0.8f}, query.get(3, java.util.concurrent.TimeUnit.SECONDS), 0.0001f);
+            assertFalse(batch.isDone());
+            release.countDown();
+            assertEquals(1, batch.get(5, java.util.concurrent.TimeUnit.SECONDS).embedded());
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test public void pendingMismatchPersistsAndFlapDoesNotChangeEpoch() throws Exception {
+        var root = temp.newFolder().toPath();
+        var provider = new Provider();
+        var session = new VectorSession(provider, new VectorCache(root));
+        session.check();
+        var batch = session.documents(List.of("before"));
+        String key = session.key("before");
+        provider.vector = new float[]{4,-3,12};
+        assertThrows(IOException.class, session::check);
+        assertTrue(new VectorCache(root).header(session.identity).pending());
+        assertEquals(key, batch.keys().get(0));
+        assertThrows(IOException.class, session::epoch);
+        assertThrows(IOException.class, () -> session.key("before"));
+        assertThrows(IOException.class, session::generationIdentity);
+        provider.vector = new float[]{3,4,12};
+        var restarted = new VectorSession(provider, new VectorCache(root));
+        restarted.check();
+        assertEquals(0, restarted.epoch());
+        assertEquals(1, restarted.documents(List.of("before")).hits());
+    }
+
+    @Test public void packedFloat16CacheRecoversTailAndCorruptHeader() throws Exception {
+        var root = temp.newFolder().toPath();
+        var session = new VectorSession(new Provider(), new VectorCache(root));
+        session.check();
+        var batch = session.documents(List.of("a", "b", "c"));
+        var directory = root.resolve(session.identity);
+        var pack = directory.resolve("0/vectors.pack");
+        assertTrue(Files.isRegularFile(pack));
+        assertEquals(3 * (78 + 4), Files.size(pack));
+        Files.write(pack, new byte[]{1,2,3}, java.nio.file.StandardOpenOption.APPEND);
+        var restarted = new VectorSession(new Provider(), new VectorCache(root));
+        restarted.check();
+        assertEquals(3, restarted.documents(List.of("a", "b", "c")).hits());
+        assertEquals(1, restarted.documents(List.of("d")).embedded());
+        assertEquals(4 * (78 + 4), Files.size(pack));
+        Files.write(directory.resolve("header"), new byte[0]);
+        Files.write(directory.resolve("write-123.tmp"), new byte[]{1});
+        var repaired = new VectorSession(new Provider(), new VectorCache(root));
+        repaired.check();
+        assertEquals(1, repaired.epoch());
+        assertEquals(1, repaired.documents(List.of("a")).embedded());
+        assertFalse(Files.exists(directory.resolve("write-123.tmp")));
+        assertArrayEquals(batch.vectors().get(0), repaired.documents(List.of("a")).vectors().get(0), 0.0005f);
+    }
+
+    @Test public void onlyMarkedCacheLayoutIsClearedAndActiveRunsPreventPrune() throws Exception {
+        var root = temp.newFolder().toPath();
+        var unrelated = root.resolve("unrelated.vec");
+        Files.writeString(unrelated, "preserve");
+        var cache = new VectorCache(root);
+        assertThrows(IOException.class, cache::clear);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        try (var run = cache.beginRun()) {
+            session.documents(List.of("in flight"));
+            assertEquals(0, new VectorCache(root).prune(Duration.ZERO));
+            assertThrows(IOException.class, cache::clear);
+        }
+        assertEquals(1, cache.prune(Duration.ZERO));
+        session.documents(List.of("second"));
+        assertEquals(1, cache.clear());
+        assertEquals("preserve", Files.readString(unrelated));
+    }
+
+    @Test public void retryAfterClampsHugeSecondsAndParsesHttpDate() {
+        var now = java.time.ZonedDateTime.parse("2026-12-07T10:00:00Z");
+        assertEquals(Long.MAX_VALUE, OpenAiEmbeddingProvider.retryAfter("99999999999999999999999999", now));
+        assertEquals(5000, OpenAiEmbeddingProvider.retryAfter("Mon, 7 Dec 2026 10:00:05 GMT", now));
+        assertEquals(0, OpenAiEmbeddingProvider.retryAfter("Mon, 7 Dec 2026 09:59:59 GMT", now));
+        assertEquals(Duration.ofSeconds(74), SemanticSettings.from(Map.of()).embeddingTimeout());
+        assertEquals(Duration.ofSeconds(11), SemanticSettings.from(Map.of()).embeddingTimeout(1));
+        assertEquals(Duration.ofSeconds(25), SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_TIMEOUT_SECONDS", "25")).embeddingTimeout());
+    }
+
+    @Test public void cancelledInFlightHttpDoesNotWaitForRequestTimeout() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            try (exchange) {
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+        });
+        server.start();
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                "", 64, HttpClient.newHttpClient(), Duration.ofMinutes(1), Thread::sleep);
+            var request = executor.submit(() -> {
+                var done = provider.beginRun(stopped::get);
+                try { return assertThrows(IOException.class, () -> provider.embed(List.of("doc"), EmbeddingProvider.Role.DOCUMENT)); }
+                finally { done.run(); }
+            });
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            stopped.set(true);
+            assertTrue(request.get(3, java.util.concurrent.TimeUnit.SECONDS).getMessage().contains("interrupted"));
+        } finally { release.countDown(); server.stop(0); executor.shutdownNow(); }
+    }
+
+    @Test public void timeoutRetriesAndSecondRequestCanRecover() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var requests = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var executor = java.util.concurrent.Executors.newCachedThreadPool();
+        server.setExecutor(executor);
+        server.createContext("/v1/embeddings", exchange -> {
+            try (exchange) {
+                if (requests.incrementAndGet() == 1) {
+                    entered.countDown();
+                    try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    return;
+                }
+                byte[] body = "{\"data\":[{\"index\":0,\"embedding\":[3,4,12]}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                "", 64, HttpClient.newHttpClient(), Duration.ofSeconds(2), millis -> {});
+            var result = provider.embed(List.of("x"), EmbeddingProvider.Role.QUERY);
+            assertArrayEquals(new float[]{0.6f,0.8f}, result.get(0), 0.0001f);
+            assertEquals(2, requests.get());
+            assertEquals(0, entered.getCount());
+        } finally { release.countDown(); server.stop(0); executor.shutdownNow(); }
+    }
+
+    @Test public void enormousRetryAfterDoesNotCauseImmediateRetry() throws Exception {
+        var requests = new AtomicInteger();
+        var delays = new ArrayList<Long>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                exchange.getResponseHeaders().set("Retry-After", "99999999999999999999999999");
+                exchange.sendResponseHeaders(429, -1);
+            }
+        });
+        server.start();
+        try {
+            var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                "", 64, HttpClient.newHttpClient(), Duration.ofSeconds(5), delays::add);
+            assertTrue(assertThrows(IOException.class, () -> provider.embed(List.of("x"), EmbeddingProvider.Role.QUERY))
+                .getMessage().contains("rate limited"));
+            assertEquals(1, requests.get());
+            assertTrue(delays.isEmpty());
+        } finally { server.stop(0); }
+    }
+
+    @Test public void cachedReadAndThrottledRegistrationDoNotTakeGlobalLock() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("cached"));
+        var workspace = temp.newFolder().toPath();
+        cache.register(workspace);
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var holder = executor.submit(() -> cache.locked(() -> {
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) { throw new IOException(e); }
+                return null;
+            }));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var read = executor.submit(() -> {
+                cache.register(workspace);
+                return session.documents(List.of("cached")).hits();
+            });
+            assertEquals(Integer.valueOf(1), read.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            release.countDown();
+            holder.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test public void pruneReleasesGlobalLockWhileScanningAndDetectsNewWorkspace() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("keep until next prune"));
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var prune = executor.submit(() -> cache.prune(Duration.ZERO, workspaces -> {
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) { throw new IOException(e); }
+                return Set.of();
+            }));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var workspace = temp.newFolder().toPath();
+            executor.submit(() -> { new VectorCache(root).register(workspace); return null; })
+                .get(3, java.util.concurrent.TimeUnit.SECONDS);
+            release.countDown();
+            assertEquals(Integer.valueOf(0), prune.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, session.documents(List.of("keep until next prune")).hits());
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    private static org.eclipse.core.net.proxy.IProxyData proxy(String type, boolean auth) {
+        return (org.eclipse.core.net.proxy.IProxyData) java.lang.reflect.Proxy.newProxyInstance(
+            org.eclipse.core.net.proxy.IProxyData.class.getClassLoader(),
+            new Class<?>[]{org.eclipse.core.net.proxy.IProxyData.class}, (object, method, args) -> switch (method.getName()) {
+                case "getHost" -> "proxy.example";
+                case "getPort" -> 3128;
+                case "getType" -> type;
+                case "isRequiresAuthentication" -> auth;
+                default -> null;
+            });
+    }
+
+    @Test public void socksProxyIsRefusedAndHttpsAuthHasActionableConfiguration() {
+        var uri = java.net.URI.create("https://embeddings.example/v1");
+        var socks = proxy(org.eclipse.core.net.proxy.IProxyData.SOCKS_PROXY_TYPE, false);
+        assertTrue(assertThrows(ProviderFactory.ProxyConfigurationException.class,
+            () -> ProviderFactory.selectProxy(uri, new org.eclipse.core.net.proxy.IProxyData[]{socks})).getMessage().contains("SOCKS"));
+        var https = proxy(org.eclipse.core.net.proxy.IProxyData.HTTPS_PROXY_TYPE, true);
+        String property = "jdk.http.auth.tunneling.disabledSchemes";
+        String before = System.getProperty(property);
+        try {
+            System.setProperty(property, "Basic");
+            assertTrue(assertThrows(ProviderFactory.ProxyConfigurationException.class,
+                () -> ProviderFactory.selectProxy(uri, new org.eclipse.core.net.proxy.IProxyData[]{https})).getMessage().contains(property));
+            System.setProperty(property, "");
+            assertEquals(java.net.Proxy.Type.HTTP, ProviderFactory.selectProxy(uri,
+                new org.eclipse.core.net.proxy.IProxyData[]{https}).get(0).type());
+        } finally {
+            if (before == null) { System.clearProperty(property); } else { System.setProperty(property, before); }
+        }
+    }
+
+    @Test public void binary16KnownBitPatternsAndRounding() {
+        float[] values = {1, -1, 0, 0x1p-24f, 0x1p-14f, 0.5f, 1 + 0x1p-11f};
+        byte[] expected = {0x3c, 0, (byte)0xbc, 0, 0, 0, 0, 1, 4, 0, 0x38, 0, 0x3c, 0};
+        assertArrayEquals(expected, HalfVector.encode(values));
+        assertArrayEquals(new float[]{1, -1, 0, 0x1p-24f, 0x1p-14f, 0.5f, 1}, HalfVector.decode(expected), 0);
+    }
+
+    @Test public void factoryDoesNotBypassEclipseSocksProxy() {
+        var socks = proxy(org.eclipse.core.net.proxy.IProxyData.SOCKS_PROXY_TYPE, false);
+        var type = org.eclipse.core.net.proxy.IProxyService.class;
+        var mock = (org.eclipse.core.net.proxy.IProxyService)java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),
+            new Class<?>[]{type}, (object, method, args) -> switch (method.getName()) {
+                case "isProxiesEnabled" -> true;
+                case "select", "getProxyData" -> new org.eclipse.core.net.proxy.IProxyData[]{socks};
+                default -> null;
+            });
+        var context = org.osgi.framework.FrameworkUtil.getBundle(ProviderFactory.class).getBundleContext();
+        var properties = new java.util.Hashtable<String, Object>();
+        properties.put(org.osgi.framework.Constants.SERVICE_RANKING, Integer.MAX_VALUE);
+        var registration = context.registerService(type, mock, properties);
+        try {
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "openai",
+                "EDT_MCP_SEMANTIC_URL", "http://embeddings.example/v1"));
+            var selection = ProviderFactory.create(settings, com.ditrix.edt.mcp.server.semantic.api.SemanticHost.Kind.HEADLESS);
+            assertNull(selection.provider());
+            assertTrue(selection.reason().contains("SOCKS"));
+        } finally { registration.unregister(); }
+    }
+
+    @Test public void missingSessionHeaderAccessThrowsIOExceptionNotNpe() throws Exception {
+        var provider = new Provider();
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        session.documents(List.of("doc"));
+        provider.vector = new float[]{4,-3,12};
+        assertThrows(IOException.class, session::check);
+        // Once a concurrent check invalidates the header, old callers must not dereference it.
+        assertThrows(IOException.class, session::epoch);
+        assertThrows(IOException.class, () -> session.key("doc"));
+        assertThrows(IOException.class, session::generationIdentity);
+    }
+
+    @Test public void shortHeaderRebuildsRatherThanPoisoningIdentity() throws Exception {
+        var root = temp.newFolder().toPath();
+        var session = new VectorSession(new Provider(), new VectorCache(root));
+        session.check();
+        session.documents(List.of("doc"));
+        Files.write(root.resolve(session.identity).resolve("header"), new byte[0]);
+        var recovered = new VectorSession(new Provider(), new VectorCache(root));
+        recovered.check();
+        assertEquals(1, recovered.documents(List.of("doc")).embedded());
+        assertEquals(1, recovered.epoch());
+    }
+
+    @Test public void failedScheduledCheckBreaksMismatchConfirmationButKeepsQuarantine() throws Exception {
+        var cache = new VectorCache(temp.newFolder().toPath());
+        var provider = new Provider();
+        var session = new VectorSession(provider, cache);
+        session.check();
+        provider.vector = new float[]{4,-3,12};
+        assertThrows(IOException.class, session::check);
+        provider.failure = true;
+        assertThrows(IOException.class, session::check);
+        assertTrue(cache.header(session.identity).pending());
+        assertFalse(cache.header(session.identity).confirmable());
+        assertEquals(0, cache.header(session.identity).epoch());
+        provider.failure = false;
+        assertThrows(IOException.class, session::check);
+        assertEquals(0, cache.header(session.identity).epoch());
+        assertThrows(IOException.class, session::check);
+        assertEquals(1, cache.header(session.identity).epoch());
+    }
+
+    @Test public void headerChecksumDetectsPlausibleButCorruptEpoch() throws Exception {
+        var root = temp.newFolder().toPath();
+        var session = new VectorSession(new Provider(), new VectorCache(root));
+        session.check();
+        session.documents(List.of("doc"));
+        var header = root.resolve(session.identity).resolve("header");
+        byte[] bytes = Files.readAllBytes(header);
+        // A bit flip in the last byte of the epoch is structurally valid, but must not select that namespace.
+        int magicLength = ((bytes[0] & 255) << 8) | (bytes[1] & 255);
+        bytes[2 + magicLength + 7] ^= 16;
+        Files.write(header, bytes);
+        var recovered = new VectorSession(new Provider(), new VectorCache(root));
+        recovered.check();
+        assertEquals(1, recovered.epoch());
+        assertEquals(1, recovered.documents(List.of("doc")).embedded());
     }
 }

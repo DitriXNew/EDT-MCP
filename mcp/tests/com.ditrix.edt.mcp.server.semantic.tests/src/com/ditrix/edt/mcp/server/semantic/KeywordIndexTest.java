@@ -107,4 +107,128 @@ public class KeywordIndexTest
         index.clear();
         assertNull(index.manifest());
     }
+
+    @Test public void fingerprintsAreNotInSearchCommitAndFilteredExactSearchUsesFloat16() throws Exception {
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, "base");
+        try (var build = index.new Build()) {
+            for (int i = 0; i < 120; i++) {
+                build.add(doc("Exclude" + i, ModuleKind.manager, false, true, "noise"), new float[]{1,0}, "x");
+            }
+            build.add(doc("Eligible", ModuleKind.common, false, true, "different"), new float[]{0.6f,0.8f}, "eligible");
+            build.add(doc("Lower", ModuleKind.common, false, true, "different"), new float[]{0,1}, "lower");
+            build.checkpoint(Map.of("generation", "test", "fingerprint:base/module", "hash", "docs:base/module", "2"));
+        }
+        assertEquals("hash", index.manifest().data().get("fingerprint:base/module"));
+        assertFalse(index.summary().data().containsKey("fingerprint:base/module"));
+        var result = index.search(request("meaning", Set.of(ModuleKind.common), true, 0), Set.of("base"),
+            new float[]{1,0}, false);
+        assertEquals(2, result.total());
+        assertEquals("Eligible", ((MethodHit)result.hits().get(0)).methodName());
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(root.resolve(MethodExtractor.hash("base")));
+            var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+            assertFalse(reader.getIndexCommit().getUserData().containsKey("fingerprint:base/module"));
+            var leaf = reader.leaves().get(0).reader();
+            assertNull(leaf.getFloatVectorValues("vector"));
+            var values = leaf.getBinaryDocValues("halfVector");
+            assertTrue(values.advanceExact(0));
+            assertEquals(4, values.binaryValue().length);
+        }
+    }
+
+    @Test public void exactFloat16Latency100kBy256() throws Exception {
+        var root = temp.newFolder().toPath();
+        var path = root.resolve(MethodExtractor.hash("base"));
+        var random = new java.util.Random(1129);
+        float[] expectedScores = new float[100_000];
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(path); var analyzer = KeywordIndex.analyzer()) {
+            try (var writer = new org.apache.lucene.index.IndexWriter(dir,
+                new org.apache.lucene.index.IndexWriterConfig(analyzer).setCodec(new PinnedCodec()))) {
+                for (int n = 0; n < 100_000; n++) {
+                    float[] vector = new float[256];
+                    double squared = 0;
+                    for (int i = 0; i < vector.length; i++) { vector[i] = random.nextFloat() * 2 - 1; squared += vector[i] * vector[i]; }
+                    for (int i = 0; i < vector.length; i++) { vector[i] /= Math.sqrt(squared); }
+                    var doc = new org.apache.lucene.document.Document();
+                    for (var field : Map.of("project", "base", "source", "methods", "kind", "common",
+                        "visibility", "exported", "exported", "true", "deprecated", "false").entrySet()) {
+                        doc.add(new org.apache.lucene.document.StringField(field.getKey(), field.getValue(),
+                            org.apache.lucene.document.Field.Store.YES));
+                    }
+                    for (var field : Map.ofEntries(Map.entry("path", "CommonModules/Test/Module.bsl"),
+                        Map.entry("name", "Method" + n), Map.entry("ordinal", "0"), Map.entry("duplicate", "false"),
+                        Map.entry("hash", "hash"), Map.entry("start", "1"), Map.entry("end", "2"),
+                        Map.entry("signature", "Procedure Method" + n + "() Export"), Map.entry("description", ""),
+                        Map.entry("callPath", "Test.Method" + n), Map.entry("regions", "")).entrySet()) {
+                        doc.add(new org.apache.lucene.document.StoredField(field.getKey(), field.getValue()));
+                    }
+                    byte[] encoded = HalfVector.encode(vector);
+                    expectedScores[n] = HalfVector.decode(encoded)[0];
+                    doc.add(new org.apache.lucene.document.BinaryDocValuesField("halfVector",
+                        new org.apache.lucene.util.BytesRef(encoded)));
+                    writer.addDocument(doc);
+                }
+            }
+            float[] query = new float[256];
+            query[0] = 1;
+            try (var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+                var searcher = new org.apache.lucene.search.IndexSearcher(reader);
+                var filter = new org.apache.lucene.search.MatchAllDocsQuery();
+                var expected = java.util.stream.IntStream.range(0, expectedScores.length).boxed()
+                    .sorted(java.util.Comparator.<Integer>comparingDouble(i -> expectedScores[i]).reversed()
+                        .thenComparingInt(i -> i)).limit(100).mapToInt(Integer::intValue).toArray();
+                double[] samples = new double[7];
+                for (int i = -3; i < samples.length; i++) {
+                    long start = System.nanoTime();
+                    var result = KeywordIndex.nearest(searcher, filter, query, 100);
+                    double elapsed = (System.nanoTime() - start) / 1e6;
+                    assertEquals(100, result.length);
+                    assertArrayEquals(expected, java.util.Arrays.stream(result).mapToInt(d -> d.doc).toArray());
+                    for (int j = 1; j < result.length; j++) { assertTrue(result[j-1].score >= result[j].score); }
+                    if (i >= 0) { samples[i] = elapsed; }
+                }
+                java.util.Arrays.sort(samples);
+                System.out.println("Exact float16 100k x 256, top 100, warm ms: " + java.util.Arrays.toString(samples));
+                assertEquals(512, HalfVector.encode(query).length);
+            }
+        }
+        var index = new KeywordIndex(root, "base");
+        var request = new SearchRequest("base", "semantic benchmark", Set.of(ModuleKind.common), Visibility.exported,
+            true, Set.of(Source.methods), 100, 0);
+        double[] endToEnd = new double[7];
+        for (int i = -3; i < endToEnd.length; i++) {
+            long start = System.nanoTime();
+            var result = index.search(request, Set.of("base"), queryForBenchmark(), false);
+            double elapsed = (System.nanoTime() - start) / 1e6;
+            assertEquals(100, result.hits().size());
+            if (i >= 0) { endToEnd[i] = elapsed; }
+        }
+        java.util.Arrays.sort(endToEnd);
+        System.out.println("Exact float16 100k x 256, full filtered index.search top 100, warm ms: "
+            + java.util.Arrays.toString(endToEnd));
+    }
+
+    private static float[] queryForBenchmark() {
+        float[] query = new float[256];
+        query[0] = 1;
+        return query;
+    }
+
+    @Test public void vectorFieldUsesTwoBytesPerDimensionNotFloat32Hnsw() throws Exception {
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, "base");
+        try (var build = index.new Build()) {
+            var v = new float[256]; v[0] = 1;
+            build.add(doc("Meaning", ModuleKind.common, false, true, "header"), v, "key");
+            build.checkpoint(Map.of("generation", "test"));
+        }
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(root.resolve(MethodExtractor.hash("base")));
+            var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+            var leaf = reader.leaves().get(0).reader();
+            assertNull(leaf.getFloatVectorValues("vector"));
+            var values = leaf.getBinaryDocValues("halfVector");
+            assertTrue(values.advanceExact(0));
+            assertEquals(512, values.binaryValue().length);
+        }
+    }
 }

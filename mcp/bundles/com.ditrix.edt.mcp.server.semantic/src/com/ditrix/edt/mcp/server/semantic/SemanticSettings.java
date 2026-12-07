@@ -16,6 +16,12 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     String providerKind() { return environment.getOrDefault(PREFIX + "PROVIDER", "builtin"); }
     int remoteDirtyCap() { return Integer.parseInt(environment.getOrDefault(PREFIX + "REMOTE_DIRTY_CAP", "500")); }
     int embeddingBatchSize() { return Integer.parseInt(environment.getOrDefault(PREFIX + "BATCH_SIZE", "64")); }
+    Duration embeddingTimeout() { return embeddingTimeout(embeddingBatchSize()); }
+    Duration embeddingTimeout(int textCount) {
+        return Duration.ofSeconds(Integer.parseInt(environment.getOrDefault(PREFIX + "TIMEOUT_SECONDS",
+            Integer.toString(10 + textCount))));
+    }
+    boolean hasEmbeddingTimeoutOverride() { return environment.containsKey(PREFIX + "TIMEOUT_SECONDS"); }
     java.nio.file.Path cachePath() {
         return java.nio.file.Path.of(environment.getOrDefault(PREFIX + "CACHE_DIR",
             java.nio.file.Path.of(System.getProperty("user.home"), ".edt-mcp", "semantic-cache").toString()));
@@ -40,6 +46,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         validate(values, problems, "PROVIDER", "builtin, openai or none", Set.of("builtin", "openai", "none")::contains);
         validate(values, problems, "REMOTE_DIRTY_CAP", "non-negative integer", v -> Integer.parseInt(v) >= 0);
         validate(values, problems, "BATCH_SIZE", "integer 1..256", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 256);
+        validate(values, problems, "TIMEOUT_SECONDS", "integer 1..3600", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 3600);
         validate(values, problems, "MODEL", "non-empty model identifier", v -> !v.isBlank());
         validate(values, problems, "CACHE_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
         validate(values, problems, "URL", "HTTP(S) base URL without credentials, query or fragment", v -> {

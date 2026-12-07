@@ -13,9 +13,11 @@ import java.util.Set;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
 import org.apache.lucene.document.Document;
-import org.apache.lucene.document.KnnFloatVectorField;
-import org.apache.lucene.index.VectorSimilarityFunction;
-import org.apache.lucene.search.KnnFloatVectorQuery;
+import org.apache.lucene.document.BinaryDocValuesField;
+import org.apache.lucene.index.DocValues;
+import org.apache.lucene.search.ScoreMode;
+import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.TwoPhaseIterator;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.StoredField;
@@ -73,14 +75,15 @@ final class KeywordIndex
         }
     }
 
-    Manifest manifest() throws IOException { return readManifest(path); }
+    Manifest manifest() throws IOException { return readManifest(path, true); }
+    Manifest summary() throws IOException { return readManifest(path, false); }
 
     static String previouslyIndexedBase(Path root, String project) throws IOException {
         if (!Files.isDirectory(root)) { return null; }
         try (var directories = Files.list(root)) {
             for (Path candidate : directories.filter(Files::isDirectory).toList()) {
                 if (!candidate.getFileName().toString().matches("[a-f0-9]{64}")) { continue; }
-                var manifest = readManifest(candidate);
+                var manifest = readManifest(candidate, false);
                 if (manifest == null || !manifest.data().containsKey("lang:" + project)) { continue; }
                 String base = manifest.data().get("base");
                 if (base != null) { return base; }
@@ -93,13 +96,22 @@ final class KeywordIndex
         return null;
     }
 
-    private static Manifest readManifest(Path path) throws IOException
+    private static Manifest readManifest(Path path, boolean details) throws IOException
     {
         if (!Files.isDirectory(path)) { return null; }
         try (var directory = new NIOFSDirectory(path)) {
             if (!DirectoryReader.indexExists(directory)) { return null; }
             try (var reader = DirectoryReader.open(directory)) {
-                var data = Map.copyOf(reader.getIndexCommit().getUserData());
+                var data = new HashMap<>(reader.getIndexCommit().getUserData());
+                if (details && data.containsKey("details")) {
+                    String file = data.remove("details");
+                    if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
+                    try (var in = new java.io.DataInputStream(Files.newInputStream(path.resolve(file)))) {
+                        int count = in.readInt();
+                        if (count < 0) { throw new IOException("Invalid manifest details count"); }
+                        for (int i = 0; i < count; i++) { data.put(in.readUTF(), in.readUTF()); }
+                    }
+                }
                 for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits")) {
                     if (data.containsKey(key)) {
                         try {
@@ -107,7 +119,7 @@ final class KeywordIndex
                         } catch (NumberFormatException e) { throw new IOException("Invalid semantic manifest field: " + key, e); }
                     }
                 }
-                return new Manifest(data, reader.numDocs());
+                return new Manifest(Map.copyOf(data), reader.numDocs());
             }
         }
     }
@@ -176,16 +188,84 @@ final class KeywordIndex
         void add(MethodDocument method, float[] vector, String vectorKey, String moduleFingerprint) throws IOException {
             Document doc = document(method, moduleFingerprint);
             if (vector != null) {
-                doc.add(new KnnFloatVectorField("vector", vector, VectorSimilarityFunction.COSINE));
+                doc.add(new BinaryDocValuesField("halfVector", new BytesRef(HalfVector.encode(vector))));
                 stored(doc, "vectorKey", vectorKey);
             }
             writer.addDocument(doc);
         }
 
+        void deleteModules(Set<String> modules) throws IOException {
+            if (!modules.isEmpty()) { writer.deleteDocuments(terms("module", modules)); }
+        }
+
+        // Copy only skipped modules from the published snapshot. Recreate indexed fields
+        // from their stored headers; no AST or provider access is needed.
+        void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope) throws IOException {
+            if (modules.isEmpty()) { return; }
+            deleteModules(modules);
+            try (var source = new NIOFSDirectory(previous.path); var reader = DirectoryReader.open(source)) {
+                for (var leaf : reader.leaves()) {
+                    var live = leaf.reader().getLiveDocs();
+                    var fields = leaf.reader().storedFields();
+                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    for (int i = 0; i < leaf.reader().maxDoc(); i++) {
+                        if (live != null && !live.get(i)) { continue; }
+                        var locator = fields.document(i, Set.of("project", "path"));
+                        String address = locator.get("project") + "/" + locator.get("path");
+                        if (!modules.contains(address)) { continue; }
+                        var old = fields.document(i);
+                        var method = new MethodDocument(old.get("project"), old.get("path"), old.get("name"),
+                            number(old, "ordinal"), Boolean.parseBoolean(old.get("duplicate")), old.get("callPath"),
+                            old.get("words"), old.get("signature"), old.get("description"), old.get("parameters"),
+                            old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get("exported")),
+                            Boolean.parseBoolean(old.get("deprecated")), old.get("regions").isEmpty() ? List.of()
+                                : List.of(old.get("regions").split(" > ")), number(old, "start"), number(old, "end"),
+                            old.get("hash"), old.get("language"));
+                        if (!scope.includes(method)) { continue; }
+                        var doc = document(method, "");
+                        doc.removeFields("metaHash");
+                        stored(doc, "metaHash", old.get("metaHash"));
+                        if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
+                            doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
+                            stored(doc, "vectorKey", old.get("vectorKey"));
+                        }
+                        writer.addDocument(doc);
+                    }
+                }
+            }
+        }
+
+        long vectorCount() throws IOException {
+            try (var reader = DirectoryReader.open(writer)) {
+                return new IndexSearcher(reader).count(new org.apache.lucene.search.FieldExistsQuery("halfVector"));
+            }
+        }
+
         void checkpoint(Map<String, String> data) throws IOException
         {
-            writer.setLiveCommitData(data.entrySet());
+            var summary = new HashMap<String, String>();
+            var details = new java.util.TreeMap<String, String>();
+            data.forEach((key, value) -> {
+                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith("skipped:")) {
+                    details.put(key, value);
+                } else { summary.put(key, value); }
+            });
+            String file = "semantic-details-" + java.util.UUID.randomUUID();
+            VectorCache.atomic(path.resolve(file), out -> {
+                out.writeInt(details.size());
+                for (var e : details.entrySet()) { out.writeUTF(e.getKey()); out.writeUTF(e.getValue()); }
+            });
+            details.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:")).limit(10)
+                .forEach(e -> summary.put(e.getKey(), e.getValue()));
+            summary.put("details", file);
+            writer.setLiveCommitData(summary.entrySet());
             writer.commit();
+            try (var files = Files.list(path)) {
+                for (Path old : files.filter(f -> f.getFileName().toString().matches("semantic-details-[a-f0-9-]{36}")
+                    && !f.getFileName().toString().equals(file)).toList()) {
+                    Files.deleteIfExists(old);
+                }
+            }
         }
 
         @Override public void close() throws IOException
@@ -200,6 +280,7 @@ final class KeywordIndex
         var d = new Document();
         indexed(d, "project", m.project(), true);
         stored(d, "path", m.path());
+        indexed(d, "module", m.project() + "/" + m.path(), false);
         stored(d, "name", m.name());
         stored(d, "key", m.key());
         stored(d, "embedHash", MethodExtractor.hash(m.embedText()));
@@ -267,7 +348,7 @@ final class KeywordIndex
                 int pins = searcher.count(pinned);
                 if (vector != null) {
                     var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
-                    var nearest = searcher.search(new KnnFloatVectorQuery("vector", vector, 100, nonPinned), 100).scoreDocs;
+                    var nearest = nearest(searcher, nonPinned, vector, 100);
                     var ranked = new ArrayList<ScoreDoc>();
                     if (hybrid) {
                         Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
@@ -297,6 +378,37 @@ final class KeywordIndex
                 return new Page(pins + other, results);
             }
         }
+    }
+
+    static ScoreDoc[] nearest(IndexSearcher searcher, Query filter, float[] query, int limit) throws IOException {
+        var weight = searcher.createWeight(searcher.rewrite(filter), ScoreMode.COMPLETE_NO_SCORES, 1);
+        var order = java.util.Comparator.<ScoreDoc>comparingDouble(d -> d.score).reversed()
+            .thenComparingInt(d -> d.doc);
+        var best = new java.util.PriorityQueue<ScoreDoc>(limit, order.reversed());
+        for (var leaf : searcher.getIndexReader().leaves()) {
+            var scorer = weight.scorer(leaf);
+            if (scorer == null) { continue; }
+            var values = DocValues.getBinary(leaf.reader(), "halfVector");
+            var twoPhase = scorer.twoPhaseIterator();
+            var docs = twoPhase == null ? scorer.iterator() : TwoPhaseIterator.asDocIdSetIterator(twoPhase);
+            var live = leaf.reader().getLiveDocs();
+            for (int doc = docs.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = docs.nextDoc()) {
+                if (live != null && !live.get(doc) || !values.advanceExact(doc)) { continue; }
+                var bytes = values.binaryValue();
+                if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
+                float dot = 0;
+                for (int i = 0; i < query.length; i++) {
+                    dot += query[i] * HalfVector.component(bytes.bytes, bytes.offset + 2*i);
+                }
+                int id = leaf.docBase + doc;
+                if (best.size() < limit || dot > best.peek().score
+                    || dot == best.peek().score && id < best.peek().doc) {
+                    if (best.size() == limit) { best.poll(); }
+                    best.add(new ScoreDoc(id, dot));
+                }
+            }
+        }
+        return best.stream().sorted(order).toArray(ScoreDoc[]::new);
     }
 
     private static void fuse(Map<Integer, Double> scores, ScoreDoc[] ranking)

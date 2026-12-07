@@ -13,6 +13,9 @@ import org.osgi.framework.FrameworkUtil;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 
 final class ProviderFactory {
+    static final class ProxyConfigurationException extends IllegalStateException {
+        ProxyConfigurationException(String message) { super(message); }
+    }
     record Selection(EmbeddingProvider provider, String reason) { }
 
     static Selection create(SemanticSettings settings, SemanticHost.Kind kind) {
@@ -34,11 +37,19 @@ final class ProviderFactory {
             String key = kind == SemanticHost.Kind.HEADLESS ? env.getOrDefault("EDT_MCP_SEMANTIC_API_KEY", "")
                 : SecurePreferencesFactory.getDefault().node("com.ditrix.edt.mcp.server.semantic").get("apiKey", "");
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
-            try { installEclipseProxy(builder); } catch (LinkageError e) { /* Optional Eclipse service. */ }
+            ProxySelector selector = jvmProxySelector();
+            builder.proxy(selector);
+            try {
+                var eclipse = installEclipseProxy(builder);
+                if (eclipse != null) { selector = eclipse; }
+            } catch (LinkageError e) { /* Optional Eclipse service. */ }
+            selector.select(URI.create(env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1")));
             return new Selection(new OpenAiEmbeddingProvider(descriptor,
                 env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1"), key,
                 settings.embeddingBatchSize(),
-                builder.build(), Duration.ofSeconds(10), Thread::sleep), "");
+                builder.build(), settings.embeddingTimeout(), !settings.hasEmbeddingTimeoutOverride(), Thread::sleep), "");
+        } catch (ProxyConfigurationException e) {
+            return new Selection(null, e.getMessage());
         } catch (Exception | LinkageError e) {
             return new Selection(null, "Cannot configure embedding provider; check endpoint, secure key, output dimension and truncation (maximum 1024)");
         }
@@ -51,36 +62,66 @@ final class ProviderFactory {
         node.flush();
     }
 
-    private static void installEclipseProxy(HttpClient.Builder builder) {
+    private static ProxySelector jvmProxySelector() {
+        return new ProxySelector() {
+            @Override public List<Proxy> select(URI uri) {
+                var fallback = ProxySelector.getDefault();
+                var proxies = fallback == null ? List.of(Proxy.NO_PROXY) : fallback.select(uri);
+                for (Proxy proxy : proxies) {
+                    if (proxy.type() == Proxy.Type.SOCKS) {
+                        throw new ProxyConfigurationException("SOCKS embedding proxy unsupported; configure an HTTP(S) proxy");
+                    }
+                }
+                return proxies;
+            }
+            @Override public void connectFailed(URI uri, SocketAddress address, java.io.IOException failure) {
+                var fallback = ProxySelector.getDefault();
+                if (fallback != null) { fallback.connectFailed(uri, address, failure); }
+            }
+        };
+    }
+
+    static List<Proxy> selectProxy(URI uri, IProxyData[] data) {
+        for (IProxyData entry : data) {
+            if (entry.getHost() == null || entry.getPort() <= 0) { continue; }
+            if (IProxyData.SOCKS_PROXY_TYPE.equals(entry.getType())) {
+                throw new ProxyConfigurationException("SOCKS embedding proxy unsupported; configure an HTTP(S) proxy");
+            }
+            if ("https".equals(uri.getScheme()) && entry.isRequiresAuthentication()
+                && java.util.Arrays.stream(System.getProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic").split(","))
+                    .anyMatch(s -> "Basic".equalsIgnoreCase(s.strip()))) {
+                throw new ProxyConfigurationException("Authenticated HTTPS embedding proxy requires -Djdk.http.auth.tunneling.disabledSchemes= at JVM startup");
+            }
+            return List.of(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(entry.getHost(), entry.getPort())));
+        }
+        return List.of(Proxy.NO_PROXY);
+    }
+
+    private static ProxySelector installEclipseProxy(HttpClient.Builder builder) {
         var bundle = FrameworkUtil.getBundle(ProviderFactory.class);
-        if (bundle == null) { return; }
+        if (bundle == null) { return null; }
         var context = bundle.getBundleContext();
         var reference = context.getServiceReference(IProxyService.class);
-        if (reference == null) { return; }
+        if (reference == null) { return null; }
         var service = context.getService(reference);
-        if (service == null) { return; }
+        if (service == null) { return null; }
         context.ungetService(reference);
-        builder.proxy(new ProxySelector() {
+        var selector = new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
                 var proxy = context.getService(reference);
                 if (proxy == null) {
-                    var fallback = ProxySelector.getDefault();
-                    return fallback == null ? List.of(Proxy.NO_PROXY) : fallback.select(uri);
+                    return jvmProxySelector().select(uri);
                 }
                 try {
                     if (proxy.isProxiesEnabled()) {
-                        for (IProxyData data : proxy.select(uri)) {
-                            if (data.getHost() != null && data.getPort() > 0
-                                && !IProxyData.SOCKS_PROXY_TYPE.equals(data.getType())) {
-                                return List.of(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(data.getHost(), data.getPort())));
-                            }
-                        }
+                        return selectProxy(uri, proxy.select(uri));
                     }
                     return List.of(Proxy.NO_PROXY);
                 } finally { context.ungetService(reference); }
             }
             @Override public void connectFailed(URI uri, SocketAddress address, java.io.IOException failure) { }
-        });
+        };
+        builder.proxy(selector);
         builder.authenticator(new Authenticator() {
             @Override protected PasswordAuthentication getPasswordAuthentication() {
                 if (getRequestorType() != RequestorType.PROXY) { return null; }
@@ -97,6 +138,7 @@ final class ProviderFactory {
                 } finally { context.ungetService(reference); }
             }
         });
+        return selector;
     }
 }
 
