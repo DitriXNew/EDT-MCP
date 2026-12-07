@@ -14,16 +14,20 @@ import org.eclipse.swt.widgets.*;
 import org.eclipse.ui.*;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
+import org.eclipse.xtext.ui.editor.XtextEditor;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class SemanticUi {
     static volatile String lastProject;
     static final String VIEW = SemanticPreferences.ID + ".view";
-    static final String BSL = "com._1c.g5.v8.dt.bsl.Bsl";
     static final ExecutorService WORK = Executors.newCachedThreadPool(r -> {
         var t = new Thread(r, "Semantic UI worker"); t.setDaemon(true); return t;
     });
+    static void cancelSearch(Future<?> task) {
+        // A sidecar protocol call must finish once sent. Interrupting it destroys the resident.
+        if (task != null) { task.cancel(false); }
+    }
     static KeywordSearchService service() {
         if (!PlatformUI.isWorkbenchRunning()) { return null; }
         return SemanticComponent.guiService();
@@ -33,8 +37,24 @@ final class SemanticUi {
             .filter(p -> p.isOpen() && p.getFolder("src").exists()).map(IProject::getName).sorted().toList();
     }
     static IFile file(IEditorPart editor) {
-        if (editor == null || !BSL.equals(editor.getSite().getId())) { return null; }
-        return editor.getEditorInput().getAdapter(IFile.class);
+        var bsl = bslEditor(editor);
+        return bsl == null ? null : bsl.getEditorInput().getAdapter(IFile.class);
+    }
+    static XtextEditor bslEditor(IEditorPart editor) {
+        if (editor == null) { return null; }
+        var adapted = editor instanceof XtextEditor xtext ? xtext
+            : editor.getAdapter(XtextEditor.class);
+        if (adapted == null) { return null; }
+        var input = adapted.getEditorInput();
+        var file = input == null ? null : input.getAdapter(IFile.class);
+        return file != null && "bsl".equalsIgnoreCase(file.getFileExtension()) ? adapted : null;
+    }
+    static ITextSelection bslSelection(IEditorPart editor, org.eclipse.jface.viewers.ISelection fallback) {
+        var bsl = bslEditor(editor);
+        if (bsl == null) { return null; }
+        var provider = bsl.getSelectionProvider();
+        var selection = provider == null ? fallback : provider.getSelection();
+        return selection instanceof ITextSelection text ? text : null;
     }
     static String activeProject(IWorkbenchWindow window) {
         var page = window == null ? null : window.getActivePage();

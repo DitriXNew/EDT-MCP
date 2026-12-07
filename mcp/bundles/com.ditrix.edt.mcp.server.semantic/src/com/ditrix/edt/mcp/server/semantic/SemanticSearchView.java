@@ -4,7 +4,6 @@ package com.ditrix.edt.mcp.server.semantic;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.Future;
-import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.*;
 import org.eclipse.swt.custom.SashForm;
@@ -37,13 +36,15 @@ public final class SemanticSearchView extends ViewPart {
         page = getSite().getPage();
         selectProject(SemanticUi.activeProject(getSite().getWorkbenchWindow()));
         selectionListener = (part, selection) -> {
-            if (!(part instanceof IEditorPart editor) || !(selection instanceof ITextSelection selected)) { return; }
+            if (!(part instanceof IEditorPart editor)) { return; }
             var file = SemanticUi.file(editor);
-            if (file == null) { return; }
-            boolean projectChanged = selectProject(file.getProject().getName());
-            if (!follow.getSelection() || selected.getText().strip().length() < 3) { return; }
+            var selected = SemanticUi.bslSelection(editor, selection);
+            if (file == null || selected == null) { return; }
+            if (follow.getSelection() && selected.getText().strip().length() < 3) { return; }
+            boolean projectChanged = selectionProject(file.getProject().getName());
+            if (!follow.getSelection()) { return; }
             var value = selected.getText().strip();
-            if (!projectChanged && value.equals(query.getText().strip())) { return; }
+            if (!projectChanged && similarLocation == null && value.equals(query.getText().strip())) { return; }
             setQuery(value);
             schedule(value, true);
         };
@@ -92,7 +93,7 @@ public final class SemanticSearchView extends ViewPart {
             return () -> display.timerExec(-1, action);
         });
         query.addModifyListener(e -> { if (!programmatic) { schedule(query.getText(), false); } });
-        project.addListener(SWT.Selection, e -> { debounce.reset(); schedule(query.getText(), false); showStatus(); });
+        project.addListener(SWT.Selection, e -> { filtersChanged(); showStatus(); });
         deprecated.addListener(SWT.Selection, e -> filtersChanged());
         sources.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
         kinds.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
@@ -105,6 +106,10 @@ public final class SemanticSearchView extends ViewPart {
     private static Button button(Composite parent, String key, boolean value) {
         var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value); return b;
     }
+    boolean selectionProject(String name) {
+        return (follow.getSelection() || (results.isEmpty() && query.getText().isBlank() && similarLocation == null))
+            && selectProject(name);
+    }
     private boolean selectProject(String name) {
         if (name == null || project == null || name.equals(project.getText())) { return false; }
         if (project.indexOf(name) == -1) { project.add(name); }
@@ -112,7 +117,8 @@ public final class SemanticSearchView extends ViewPart {
         debounce.reset();
         lastQueryStatus = null;
         similarLocation = null;
-        if (queryTask != null) { queryTask.cancel(true); queryTask = null; }
+        query.setMessage("");
+        if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (previewTask != null) { previewTask.cancel(true); }
         previewGeneration++;
         results = java.util.List.of();
@@ -126,13 +132,14 @@ public final class SemanticSearchView extends ViewPart {
     }
     private void filtersChanged() {
         if (similarLocation == null) { schedule(query.getText(), false); return; }
-        if (queryTask != null) { queryTask.cancel(true); }
+        if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         debounce.reset();
         execute(debounce.generation(), similarLocation);
     }
     private void schedule(String value, boolean selection) {
         similarLocation = null;
-        if (queryTask != null) { queryTask.cancel(true); queryTask = null; }
+        query.setMessage("");
+        if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         lastQueryStatus = null;
         if (!selection && value.strip().length() < 3) {
             if (previewTask != null) { previewTask.cancel(true); }
@@ -189,11 +196,12 @@ public final class SemanticSearchView extends ViewPart {
     }
     void similar(String projectName, String comment, Location location) {
         selectProject(projectName);
-        if (queryTask != null) { queryTask.cancel(true); }
+        if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         debounce.reset();
         lastQueryStatus = null;
         similarLocation = comment == null ? location : null;
-        setQuery(comment == null ? text("similar") : comment);
+        setQuery(comment == null ? "" : comment);
+        query.setMessage(comment == null ? text("similar") : "");
         execute(debounce.generation(), similarLocation);
     }
     private void showStatus() {
@@ -222,7 +230,7 @@ public final class SemanticSearchView extends ViewPart {
         disposed = true;
         if (page != null && selectionListener != null) { page.removePostSelectionListener(selectionListener); }
         if (debounce != null) { debounce.reset(); }
-        if (queryTask != null) { queryTask.cancel(true); }
+        if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         if (previewTask != null) { previewTask.cancel(true); }
         super.dispose();
     }

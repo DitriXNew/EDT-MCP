@@ -100,13 +100,20 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             add(actions, "start", !running && service != null, () -> SemanticUi.async(owner, () -> service.start(row.project())));
             add(actions, "stop", running && service != null, () -> SemanticUi.async(owner, () -> service.stop(row.project())));
             add(actions, "reindex", !running && service != null, () -> SemanticUi.async(owner, () -> service.reindex(row.project())));
-            add(actions, "clearIndex", !running && service != null, () -> SemanticUi.async(owner, () -> service.clearIndex(row.project())));
+            add(actions, "clearIndex", !running && service != null, () -> confirmClear(owner, row.project(), () -> service.clearIndex(row.project())));
         }
         new MenuItem(menu, SWT.SEPARATOR);
         add(menu, "clearCache", service != null, () -> SemanticUi.clearCache(owner, watcher::refresh));
         add(menu, "openView", true, () -> SemanticUi.show(getWorkbenchWindow()));
         menu.addListener(SWT.Hide, e -> owner.getDisplay().asyncExec(() -> { if (!menu.isDisposed()) { menu.dispose(); } }));
         return menu;
+    }
+    static void confirmClear(Control owner, String project, Runnable clear) {
+        confirmClear(project, message -> org.eclipse.jface.dialogs.MessageDialog.openConfirm(owner.getShell(),
+            text("clearIndex"), message), () -> SemanticUi.async(owner, clear));
+    }
+    static void confirmClear(String project, java.util.function.Predicate<String> confirm, Runnable dispatch) {
+        if (confirm.test(text("confirmClearIndex", project))) { dispatch.run(); }
     }
     static void add(Menu menu, String label, boolean enabled, Runnable action) {
         var item = new MenuItem(menu, SWT.PUSH);

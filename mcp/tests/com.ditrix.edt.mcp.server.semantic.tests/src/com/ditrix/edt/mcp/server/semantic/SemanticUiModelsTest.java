@@ -95,9 +95,8 @@ public class SemanticUiModelsTest {
         assertEquals(List.of("put", "flush", "remove", "flush"), called);
     }
 
-    @Test public void settingsRoundTripNeverPersistsApiKey() throws Exception {
-        Map<String, String> disk = new HashMap<>();
-        Preferences prefs = (Preferences)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+    static Preferences preferences(Map<String, String> disk) {
+        return (Preferences)java.lang.reflect.Proxy.newProxyInstance(SemanticUiModelsTest.class.getClassLoader(),
             new Class<?>[]{Preferences.class}, (proxy, method, args) -> switch (method.getName()) {
                 case "get" -> disk.getOrDefault((String)args[0], (String)args[1]);
                 case "put" -> disk.put((String)args[0], (String)args[1]);
@@ -105,6 +104,47 @@ public class SemanticUiModelsTest {
                 case "flush" -> null;
                 default -> throw new UnsupportedOperationException(method.getName());
             });
+    }
+    @Test public void guiSettingsPrecedenceAndKeysWithoutPreferences() throws Exception {
+        var disk = new HashMap<String, String>();
+        var prefs = preferences(disk);
+        var env = Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "1", "EDT_MCP_SEMANTIC_INTRA_THREADS", "3",
+            "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "7", "EDT_MCP_SEMANTIC_QUERY_TEMPLATE", "env template");
+        var props = Map.of("edt.mcp.semantic.bulkSessions", "3", "edt.mcp.semantic.intraThreads", "2",
+            "edt.mcp.semantic.queryTemplate", "property template");
+        var headless = SemanticSettings.from(env, props::get, Map.of(), 8);
+        assertEquals(3, headless.bulkSessions());
+        assertEquals(2, headless.intraThreads());
+        assertEquals(headless, SemanticPreferences.settings(prefs, env, props::get, 8));
+        disk.put("BULK_SESSIONS", "4");
+        disk.put("QUERY_TEMPLATE", "pref template");
+        var gui = SemanticPreferences.settings(prefs, env, props::get, 8);
+        assertEquals(4, gui.bulkSessions());
+        assertEquals(2, gui.intraThreads());
+        assertEquals(7, gui.queryTimeout().toSeconds());
+        assertEquals("pref template", gui.environment().get("EDT_MCP_SEMANTIC_QUERY_TEMPLATE"));
+        assertEquals("plugin preference bulkSessions", gui.sources().get("EDT_MCP_SEMANTIC_BULK_SESSIONS"));
+        assertEquals("system property edt.mcp.semantic.intraThreads", gui.sources().get("EDT_MCP_SEMANTIC_INTRA_THREADS"));
+        assertEquals("environment variable EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS",
+            gui.sources().get("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
+        disk.put("BULK_SESSIONS", "0");
+        assertFalse(SemanticPreferences.settings(prefs, env, props::get, 8).problems().isEmpty());
+    }
+
+    @Test public void projectIndexClearOnlyDispatchesAfterConfirmation() {
+        var calls = new ArrayList<String>();
+        SemanticStatusContribution.confirmClear("Project-X", message -> {
+            assertTrue(message.contains("Project-X")); calls.add("declined"); return false;
+        }, () -> fail("Declined operation must not be dispatched"));
+        SemanticStatusContribution.confirmClear("Project-X", message -> {
+            assertTrue(message.contains("Project-X")); calls.add("confirmed"); return true;
+        }, () -> calls.add("dispatch"));
+        assertEquals(List.of("declined", "confirmed", "dispatch"), calls);
+    }
+
+    @Test public void settingsRoundTripNeverPersistsApiKey() throws Exception {
+        Map<String, String> disk = new HashMap<>();
+        Preferences prefs = preferences(disk);
         SemanticPreferences.save(prefs, Map.of("PROVIDER", "openai", "SCOPES", "all", "TRUNCATE_DIM", "128",
             "API_KEY", "secret", "DOC_DIRS", "docs" + java.io.File.pathSeparator + "shared", "TEST_DIRS", "features"));
         assertFalse(disk.containsValue("secret"));

@@ -12,12 +12,16 @@ Open Preferences → MCP Server → Semantic search to choose a provider, scope,
 and local or managed model. The OpenAI-compatible option accepts a base URL,
 model, query/document prefixes, module chain, output and truncation dimensions,
 timeout and optional revision. The API key is kept in Eclipse secure storage,
-not ordinary preferences. Restart EDT to apply provider and scope changes.
+not ordinary preferences; if no secure key is saved, the environment key is used.
+Bulk sessions and intra threads show their effective inherited defaults in the page.
+An explicit preference takes precedence over the JVM option and then the
+environment; leave fields blank to inherit. The page lists settings supplied by
+external sources. Restart EDT to apply changes.
 
 Start indexing explicitly from the Semantic search status indicator next to MCP,
 or with the indexing tool. The indicator shows each project's keyword and vector
 progress, including estimated rates and time remaining; its menu also stops,
-reindexes or clears a project index. Cache export, import and confirmed clearing
+reindexes or clears a project index (only after confirmation naming the project). Cache export, import and confirmed clearing
 are available on the preference page. Clearing the shared cache affects all
 registered workspaces, not just the current project.
 

@@ -100,6 +100,11 @@ public class SidecarProviderTest {
                             String cfg = Files.readString(Path.of(args[0]));
                             System.out.println(prefix + cfg.substring(0, cfg.length()-1) + ",\\"sessions\\":" + sessions.group(1) + "}}");
                         } else {
+                            if (line.contains("CANCEL_TEST")) {
+                                Path gate = Path.of(args[1] + ".query-gate");
+                                Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
+                                while (Files.exists(gate)) { Thread.sleep(20); }
+                            }
                             if (line.contains("BLOCK")) {
                                 Files.writeString(Path.of(args[1]), "blocked");
                                 Thread.sleep(60000);
@@ -113,6 +118,42 @@ public class SidecarProviderTest {
             """);
         String java = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         return List.of(Path.of(System.getProperty("java.home"), "bin", java).toString(), source.toString(), config.toString(), marker.toString());
+    }
+
+    @Test public void cancellingUiSearchKeepsResidentQuerySidecar() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("cancel-query");
+        Path gate = Path.of(marker + ".query-gate");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                Files.createFile(gate);
+                var task = executor.submit(() -> {
+                    var release = provider.beginQuery(Duration.ofSeconds(25));
+                    try { return provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY); }
+                    finally { release.run(); }
+                });
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while ((!Files.exists(marker) || Files.size(marker) == 0) && !task.isDone()
+                    && System.nanoTime() < deadline) { Thread.sleep(20); }
+                if (task.isDone()) { task.get(); }
+                assertTrue("Query must reach sidecar before cancellation", Files.exists(marker) && Files.size(marker) > 0);
+                String pid = Files.readString(marker);
+                long generation = provider.queryGeneration();
+                SemanticUi.cancelSearch(task);
+                assertTrue(task.isCancelled());
+                Files.delete(gate);
+                var next = executor.submit(() -> {
+                    var release = provider.beginQuery(Duration.ofSeconds(15));
+                    try { return provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY); }
+                    finally { release.run(); }
+                });
+                assertArrayEquals(new float[]{1, 0}, next.get(20, TimeUnit.SECONDS).get(0), 0);
+                assertEquals(pid, Files.readString(marker));
+                assertEquals(generation, provider.queryGeneration());
+            } finally { Files.deleteIfExists(gate); executor.shutdownNow(); }
+        }
     }
 
     @Test public void processSplitStopAndIdle() throws Exception {

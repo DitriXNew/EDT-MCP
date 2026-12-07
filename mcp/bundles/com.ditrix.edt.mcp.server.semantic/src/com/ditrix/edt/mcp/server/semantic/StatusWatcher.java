@@ -11,6 +11,9 @@ final class StatusWatcher implements AutoCloseable {
     private final Control control;
     private final org.eclipse.swt.widgets.Display display;
     private final Consumer<List<Row>> receiver;
+    private final java.util.function.Supplier<List<String>> projects;
+    private final java.util.function.Supplier<java.util.function.Function<String, IndexStatus>> statusSource;
+    private final java.util.concurrent.Executor executor;
     private AutoCloseable registration;
     private volatile boolean closed;
     private boolean running, pending;
@@ -18,8 +21,26 @@ final class StatusWatcher implements AutoCloseable {
     StatusWatcher(Control control, Consumer<List<Row>> receiver) {
         this.control = control; this.receiver = receiver;
         display = control.getDisplay();
-        var service = SemanticUi.service();
-        if (service != null) { registration = service.listen(() -> { if (!closed && !display.isDisposed()) { display.asyncExec(this::refresh); } }); }
+        projects = SemanticUi::projects;
+        executor = SemanticUi.WORK;
+        statusSource = () -> {
+            var service = SemanticUi.service();
+            if (service == null) { return null; }
+            if (registration == null) {
+                registration = service.listen(() -> {
+                    if (!closed && !display.isDisposed()) { display.asyncExec(this::refresh); }
+                });
+            }
+            return service::status;
+        };
+        control.addDisposeListener(e -> close());
+        refresh();
+    }
+    StatusWatcher(Control control, Consumer<List<Row>> receiver, java.util.function.Supplier<List<String>> projects,
+        java.util.function.Function<String, IndexStatus> status, java.util.concurrent.Executor executor) {
+        this.control = control; this.receiver = receiver;
+        display = control.getDisplay();
+        this.projects = projects; this.statusSource = () -> status; this.executor = executor;
         control.addDisposeListener(e -> close());
         refresh();
     }
@@ -27,29 +48,38 @@ final class StatusWatcher implements AutoCloseable {
         if (closed || control.isDisposed()) { return; }
         display.timerExec(-1, timer);
         if (running) { pending = true; return; }
-        var service = SemanticUi.service();
-        if (service == null) { display.timerExec(2000, timer); return; }
-        if (registration == null) { registration = service.listen(() -> { if (!closed && !display.isDisposed()) { display.asyncExec(this::refresh); } }); }
+        var status = statusSource.get();
+        if (status == null) { display.timerExec(2000, timer); return; }
         running = true;
-        SemanticUi.WORK.execute(() -> {
+        executor.execute(() -> {
             var rows = new ArrayList<Row>();
-            for (String project : SemanticUi.projects()) {
-                try { rows.add(new Row(project, service.status(project), "")); }
-                catch (RuntimeException e) { rows.add(new Row(project, null, String.valueOf(e.getMessage()))); }
-            }
-            display.asyncExec(() -> {
-                if (closed || control.isDisposed()) { return; }
-                running = false;
-                receiver.accept(List.copyOf(rows));
-                if (pending) { pending = false; refresh(); }
-                else if (rows.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
-                    display.timerExec(1000, timer);
+            boolean failed = false;
+            try {
+                for (String project : projects.get()) {
+                    try { rows.add(new Row(project, status.apply(project), "")); }
+                    catch (RuntimeException e) { rows.add(new Row(project, null, String.valueOf(e.getMessage()))); }
                 }
-            });
+            } catch (RuntimeException e) {
+                failed = true;
+            } finally {
+                boolean retry = failed;
+                if (!display.isDisposed()) { display.asyncExec(() -> {
+                    if (closed || control.isDisposed()) { return; }
+                    running = false;
+                    try { if (!retry) { receiver.accept(List.copyOf(rows)); } }
+                    finally {
+                        if (pending) { pending = false; refresh(); }
+                        else if (retry || rows.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
+                            display.timerExec(1000, timer);
+                        }
+                    }
+                }); }
+            }
         });
     }
     @Override public void close() {
         closed = true;
+        if (!display.isDisposed()) { display.timerExec(-1, timer); }
         if (registration != null) { try { registration.close(); } catch (Exception ignored) {} }
     }
 }

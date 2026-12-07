@@ -40,7 +40,7 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
                     catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
                 }
             } catch (java.util.concurrent.ExecutionException e) { return computeElements(); }
-            finally { if (!task.isDone()) { task.cancel(true); } }
+            finally { if (!task.isDone()) { SemanticUi.cancelSearch(task); } }
             if (monitor.isCanceled()) { return computeElements(); }
             var elements = new QuickAccessElement[result.hits().size()];
             for (int i = 0; i < elements.length; i++) { elements[i] = new Element(project, filter, i, result.hits().get(i)); }

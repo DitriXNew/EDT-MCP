@@ -96,6 +96,7 @@ public class KeywordSearchServiceTest
             return new ProjectModules(p.equals("base") ? baseLanguage : "Russian", false,
                 IntStream.range(0, methodModules).mapToObj(i -> "CommonModules/M" + i + "/Module.bsl").toList());
         }
+        public boolean oldCommentFormat(String p) { return false; }
         public Module loadModule(String p, String path) {
             if (fatal) { throw new StackOverflowError("synthetic fatal"); }
             if (failLoad || path.equals(failPath)) { throw new NullPointerException("Synthetic load failure"); }
@@ -584,6 +585,7 @@ public class KeywordSearchServiceTest
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.failEnumeration = true; // Find similar must not walk the project tree.
             provider.observed.clear();
             var location = new Location("base", "CommonModules/M0/Module.bsl", 1, 1);
             var result = service.similar(request(), location);
@@ -602,6 +604,21 @@ public class KeywordSearchServiceTest
             var unindexed = service.similar(request(), new Location("base", location.path(), 3, 3));
             assertEquals(2, unindexed.hits().size());
             assertTrue(provider.observed.stream().anyMatch(s -> s.startsWith("d:") && s.contains("PrivateMethod")));
+        }
+    }
+
+    @Test public void unavailableSimilarSourceNeverSuggestsClearingIndex() throws Exception {
+        var host = new Host(false);
+        host.unavailablePath = "CommonModules/M0/Module.bsl";
+        var location = new Location("base", host.unavailablePath, 1, 1);
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
+            var missing = assertThrows(IllegalStateException.class, () -> service.similar(request(), location));
+            assertTrue(missing.getMessage(), missing.getMessage().contains("save it"));
+            assertFalse(missing.getMessage(), missing.getMessage().contains("clearIndex"));
+            host.unavailablePath = null;
+            host.onLoad = n -> { throw new IllegalArgumentException("Module has no source node"); };
+            var noNode = assertThrows(IllegalStateException.class, () -> service.similar(request(), location));
+            assertTrue(noNode.getMessage(), noNode.getMessage().contains("wait for the project"));
         }
     }
 

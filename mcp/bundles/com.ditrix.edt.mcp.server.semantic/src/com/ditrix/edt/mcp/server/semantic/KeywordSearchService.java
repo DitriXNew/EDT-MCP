@@ -725,20 +725,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         KeywordIndex.Page page;
         String route = null;
         var index = index(base);
+        MethodDocument selected = selection == null ? null : resolveSelection(selection);
+        if (selected != null) {
+            request = new SearchRequest(request.projectName(), selected.embedText(), request.moduleKinds(),
+                request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset());
+        }
         try {
             synchronized (ioLock) { manifest = index.summary(); }
-            MethodDocument selected = null;
-            if (selection != null) {
-                var module = host.loadModule(selection.projectName(), selection.path());
-                if (module == null) { throw new IllegalArgumentException("Saved module unavailable"); }
-                var info = host.enumerateModules(selection.projectName());
-                selected = MethodExtractor.extract(selection.projectName(), selection.path(), info.codeLanguage(),
-                    info.oldCommentFormat(), module).stream().filter(m -> m.start() <= selection.startLine()
-                        && selection.startLine() <= m.end()).findFirst()
-                    .orElseThrow(() -> new IllegalStateException("Place the caret inside a saved method"));
-                request = new SearchRequest(request.projectName(), selected.embedText(), request.moduleKinds(),
-                    request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset());
-            }
             float[] queryVector = null;
             boolean hybrid = false;
             if (settings.enabled() && manifest != null && vectors != null &&
@@ -789,6 +782,20 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
         } catch (IOException | IllegalArgumentException e) { throw new IllegalStateException(UNREADABLE, e); }
         return new SearchResult(coverage(manifest, job, request, family, route), page.total(), page.hits());
+    }
+
+    private MethodDocument resolveSelection(Location selection) {
+        List<MethodDocument> methods;
+        try {
+            var module = host.loadModule(selection.projectName(), selection.path());
+            if (module == null) { throw new IllegalArgumentException("Saved module unavailable"); }
+            methods = MethodExtractor.extract(selection.projectName(), selection.path(), host.codeLanguage(selection.projectName()),
+                host.oldCommentFormat(selection.projectName()), module);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("Module not available yet; save it and wait for the project to load", e);
+        }
+        return methods.stream().filter(m -> m.start() <= selection.startLine() && selection.startLine() <= m.end())
+            .findFirst().orElseThrow(() -> new IllegalStateException("Place the caret inside a saved method"));
     }
 
     private Coverage coverage(KeywordIndex.Manifest manifest, Job job, SearchRequest request, List<String> family, String route)

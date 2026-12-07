@@ -152,10 +152,13 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
             throw new IllegalStateException("Cannot enumerate modules for " + projectName, e);
         }
         paths.sort(String::compareTo);
+        return new ProjectModules(language, oldCommentFormat(projectName), paths);
+    }
+
+    @Override public boolean oldCommentFormat(String projectName) {
         // EDT DocumentationCommentProperties.read uses this project preference and default.
-        boolean oldFormat = new ProjectScope(project).getNode("DocumentationCommentProperties")
+        return new ProjectScope(project(projectName)).getNode("DocumentationCommentProperties")
             .getBoolean("oldCommentFormat", true);
-        return new ProjectModules(language, oldFormat, paths);
     }
 
     @Override public ModuleFingerprint moduleFingerprint(String projectName, String modulePath)

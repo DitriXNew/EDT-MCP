@@ -39,6 +39,9 @@ public interface SemanticHost
     /** Read only the configuration script variant when no indexed manifest is available. */
     String codeLanguage(String projectName);
 
+    /** Read only the project-local comment format, without enumerating source files. */
+    default boolean oldCommentFormat(String projectName) { return true; }
+
     /** Saved-byte and metadata fingerprints; null if a host cannot supply them. */
     record ModuleFingerprint(String sourceBytesHash, String sourceTextHash, String metadataHash) { }
     default ModuleFingerprint moduleFingerprint(String projectName, String modulePath) { return null; }

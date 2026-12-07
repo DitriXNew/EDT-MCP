@@ -17,9 +17,9 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     private static final List<String> NAMES = List.of("ENABLED", "SCOPES", "MAX_RUN_MINUTES", "PROVIDER",
         "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "MODEL_MIRROR", "REMOTE_DIRTY_CAP",
         "BATCH_SIZE", "QUERY_TIMEOUT_SECONDS", "TIMEOUT_SECONDS", "MODEL", "CACHE_DIR", "URL",
-        "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY");
+        "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "DOC_DIRS", "TEST_DIRS");
 
-    private static String camelName(String name) {
+    static String camelName(String name) {
         var parts = name.toLowerCase(java.util.Locale.ROOT).split("_");
         var result = new StringBuilder(parts[0]);
         for (int i = 1; i < parts.length; i++) {

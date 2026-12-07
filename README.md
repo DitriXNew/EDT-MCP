@@ -104,7 +104,12 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_OUTPUT_DIM` | `-Dedt.mcp.semantic.outputDim` | Model descriptor; 1536 for other endpoint models |
 | `EDT_MCP_SEMANTIC_TRUNCATE_DIM` | `-Dedt.mcp.semantic.truncateDim` | 256 for USER2; model-specific for other models |
 | `EDT_MCP_SEMANTIC_REVISION` | `-Dedt.mcp.semantic.revision` | Descriptor revision for OpenAI-compatible endpoint |
-| `EDT_MCP_SEMANTIC_API_KEY` (headless only) | **Not supported** | IDE secure storage; never use plaintext `1cedt.ini` |
+| `EDT_MCP_SEMANTIC_QUERY_TEMPLATE` | `-Dedt.mcp.semantic.queryTemplate` | OpenAI-compatible query prefix from the descriptor |
+| `EDT_MCP_SEMANTIC_DOCUMENT_TEMPLATE` | `-Dedt.mcp.semantic.documentTemplate` | OpenAI-compatible document prefix from the descriptor |
+| `EDT_MCP_SEMANTIC_CHAIN` | `-Dedt.mcp.semantic.chain` | OpenAI-compatible module chain from the descriptor |
+| `EDT_MCP_SEMANTIC_DOC_DIRS` | `-Dedt.mcp.semantic.docDirs` | Documentation folders (OS path separator; not indexed yet) |
+| `EDT_MCP_SEMANTIC_TEST_DIRS` | `-Dedt.mcp.semantic.testDirs` | Test folders (OS path separator; not indexed yet) |
+| `EDT_MCP_SEMANTIC_API_KEY` | **Not supported** | IDE secure storage takes precedence over the environment; never use plaintext `1cedt.ini` |
 
 The built-in bulk defaults favor throughput: indexing may slow EDT down. Each
 bulk session loads its own model instance, so memory use grows with the session
@@ -118,7 +123,7 @@ Status and job progress report separate keyword and vector throughput (60-second
 To enable an OpenAI-compatible embeddings endpoint, set `EDT_MCP_SEMANTIC_PROVIDER=openai`,
 `EDT_MCP_SEMANTIC_URL` (base URL, default `http://localhost:1234/v1`),
 `EDT_MCP_SEMANTIC_MODEL` (default `PruhaNLP/USER2-1C-code`) and, if required,
-`EDT_MCP_SEMANTIC_API_KEY` in the headless environment. The USER2 descriptor defaults to
+`EDT_MCP_SEMANTIC_API_KEY` in the environment (used in the IDE only when no secure key is saved). The USER2 descriptor defaults to
 256 dimensions; `EDT_MCP_SEMANTIC_TRUNCATE_DIM` overrides this. For other model IDs,
 set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated vectors
 above 1024 dimensions are refused; truncate only if the model supports it.

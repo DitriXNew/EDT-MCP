@@ -10,7 +10,7 @@ final class SemanticPreferences {
     static final String ID = "com.ditrix.edt.mcp.server.semantic";
     static final String PREFIX = "EDT_MCP_SEMANTIC_";
     static final List<String> KEYS = List.of("PROVIDER", "URL", "MODEL", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE",
-        "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS", "MODEL_DIR", "SCOPES", "DOC_DIRS", "TEST_DIRS");
+        "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS", "MODEL_DIR", "SCOPES", "DOC_DIRS", "TEST_DIRS", "BULK_SESSIONS", "INTRA_THREADS");
     static Preferences node() { return InstanceScope.INSTANCE.getNode(ID); }
     static Map<String, String> load(Preferences preferences) {
         var mapped = new HashMap<String, String>();
@@ -21,12 +21,20 @@ final class SemanticPreferences {
         return mapped;
     }
     static SemanticSettings settings(Preferences prefs) {
-        var values = load(prefs);
-        if ("builtin".equals(values.getOrDefault(PREFIX + "PROVIDER", "builtin"))) {
-            for (String key : List.of("URL", "MODEL", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN",
-                "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS")) { values.remove(PREFIX + key); }
+        return SemanticSettings.from(System.getenv(), explicit(load(prefs)));
+    }
+    static Map<String, String> explicit(Map<String, String> prefixed) {
+        var values = new HashMap<String, String>();
+        for (String key : KEYS) {
+            if (prefixed.containsKey(PREFIX + key)) {
+                values.put(SemanticSettings.camelName(key), prefixed.get(PREFIX + key));
+            }
         }
-        return SemanticSettings.from(values);
+        return values;
+    }
+    static SemanticSettings settings(Preferences prefs, Map<String, String> env,
+        java.util.function.Function<String, String> properties, int cores) {
+        return SemanticSettings.from(env, properties, explicit(load(prefs)), cores);
     }
     static void save(Preferences prefs, Map<String, String> values) throws org.osgi.service.prefs.BackingStoreException {
         for (String key : KEYS) {

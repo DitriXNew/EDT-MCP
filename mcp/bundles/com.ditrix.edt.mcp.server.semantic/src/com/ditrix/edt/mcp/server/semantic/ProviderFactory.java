@@ -35,8 +35,8 @@ final class ProviderFactory {
                 env.getOrDefault("EDT_MCP_SEMANTIC_CHAIN", descriptor.chain()), descriptor.outputDim(),
                 Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", Integer.toString(descriptor.truncateDim()))),
                 env.getOrDefault("EDT_MCP_SEMANTIC_REVISION", descriptor.revision()), descriptor.localFileHash());
-            String key = kind == SemanticHost.Kind.HEADLESS ? env.getOrDefault("EDT_MCP_SEMANTIC_API_KEY", "")
-                : SemanticPreferences.apiKey();
+            String key = kind == SemanticHost.Kind.HEADLESS ? "" : SemanticPreferences.apiKey();
+            if (key.isBlank()) { key = env.getOrDefault("EDT_MCP_SEMANTIC_API_KEY", ""); }
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
             ProxySelector selector = jvmProxySelector();
             builder.proxy(selector);
