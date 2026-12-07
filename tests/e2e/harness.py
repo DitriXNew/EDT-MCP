@@ -3643,9 +3643,12 @@ def assert_languagetool_error(r, action, api, project):
     passes: the answer is the same, and what tells them apart is the log level, which _edt_log_ratchet checks at
     the end of a full run. So does a wrong language: LanguageTool refuses the e2e fixture whatever language is
     passed. Limits: in the "... in the project: X" form the name must end its line (a final '.' allowed), so a
-    version that writes more after it fails here; a quoted name is read up to a quote followed by anything but a
-    letter, digit, '_' or quote; a name with surrounding whitespace is not supported, since the server trims the
-    reason; and a name made only of non-word characters (such as "-") is not checked as a whole word.
+    version that writes more after it fails here; in 'Project "X" is not translatable.' the name runs up to that
+    suffix followed by whitespace or the end, so a name holding that suffix followed by whitespace is cut, and any
+    other quoted name up to a quote followed by anything but a letter, digit, '_' or quote, so there a name
+    holding a quote before punctuation is cut; a name with surrounding whitespace is not supported,
+    since the server trims the reason; and a name made only of non-word characters (such as "-") is not checked
+    as a whole word.
     """
     err = r.error_text()
     if languagetool_unavailable_sentinel(r):
@@ -3668,9 +3671,11 @@ def assert_languagetool_error(r, action, api, project):
                            "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
     # The forms LanguageTool names a project in: 'Project "X" ...', '... in the project: X'. The second runs to
     # the end of its line, since a project name may hold spaces and dots; a final '.' may close the sentence.
+    refusal_name = r'[Pp]roject "(.+?)" is not translatable\.(?=\s|$)'
     quoted_name = r'[Pp]roject "(.+?)"(?=[^\w"]|$)'
-    quoted = re.findall(quoted_name, err)
-    trailing = re.findall(r'project: (.+)$', re.sub(quoted_name, "", err), re.M)
+    rest = re.sub(refusal_name, "", err)
+    quoted = re.findall(refusal_name, err) + re.findall(quoted_name, rest)
+    trailing = re.findall(r'project: (.+)$', re.sub(quoted_name, "", rest), re.M)
     if any(n != project for n in quoted) or any(n not in (project, project + ".") for n in trailing):
         raise E2EAssertion("the refusal names another project than %s: %r" % (project, err[:300]))
     # The reason itself, not the whole text: the action label would make a bare "Error" or an empty

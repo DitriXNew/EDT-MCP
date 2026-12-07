@@ -165,6 +165,38 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                      "installed")
         self.rejects('{action} failed: Project "TestConfiguration" is not translatable (see Project "Other")',
                      "installed")
+        # In the 1.11 refusal the quoted name runs up to its known suffix, whatever it holds.
+        for expected in (False, True):
+            self.accepts('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
+                         project='a".b')
+        for expected in (False, True):
+            self.rejects('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
+                         project="a")
+        # Each refusal up to its own suffix: the same project twice is still that project.
+        self.accepts('{action} failed: Project "a" is not translatable. Project "a" is not translatable.',
+                     "installed", project="a")
+        self.rejects('{action} failed: Project "a" is not translatable; Project "b" is not translatable.',
+                     "installed", project="a")
+        # The suffix ends the refusal: a name may hold the suffix itself, a quote and a space, or 'project: '.
+        for name in ('a" is not translatable', 'a" b', 'a" project: b'):
+            for expected in (False, True):
+                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                             expected=expected, project=name)
+        for expected in (False, True):
+            self.rejects('{action} failed: Project "a" is not translatable" is not translatable.', "installed",
+                         expected=expected, project="a")
+        # The suffix ends at its full stop only before whitespace or the end, not before other punctuation.
+        for expected in (False, True):
+            self.accepts('{action} failed: Project "a" is not translatable.-b" is not translatable.', "installed",
+                         expected=expected, project='a" is not translatable.-b')
+            self.rejects('{action} failed: Project "a" is not translatable.-b" is not translatable.', "installed",
+                         expected=expected, project="a")
+        # Every refusal on the line, not only the first.
+        self.rejects('{action} failed: Project "a" is not translatable. Project "b" is not translatable.', "installed",
+                     project="a")
+        # Outside that refusal, a quote before a quote or any letter does not close a quoted name.
+        for name in ('a"b', 'a"', 'a"\u0431', "a project: b"):
+            self.accepts('{action} failed: Cannot read Project "%s".' % name, "installed", project=name)
         # A quote before a quote or any letter does not close a quoted name; a quote at the end does.
         for name in ('a"', 'a"\u0431'):
             for expected in (False, True):
