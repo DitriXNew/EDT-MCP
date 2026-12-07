@@ -10,10 +10,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,9 +26,7 @@ import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -556,6 +551,157 @@ public class BuildExternalObjectsToolTest
         }
     }
 
+    /**
+     * EDT's dumper returns without writing when its monitor is cancelled. The owner's stop (budget expiry)
+     * lands while the first dump runs: that dump still sees an uncancelled monitor and writes its file, and
+     * only the next object is skipped.
+     */
+    @Test
+    public void testTheOwnersStopNeverReachesTheDumpInProgress() throws Exception
+    {
+        try (JobFixture f = new JobFixture(300))
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            f.honouringCancel = "Proc"; //$NON-NLS-1$
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(f.stopRequested.await(5, TimeUnit.SECONDS));
+            f.releaseDump.countDown();
+
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"failed\":0")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Proc.epf")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Report\"]")); //$NON-NLS-1$
+            assertTrue(Files.size(f.output.resolve("Proc.epf")) > 0); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A dump that returns without writing is never success: after budget expiry the object is a failure with
+     * no path claim, its stale-file deletion is still reported, and the skipped object is named.
+     */
+    @Test
+    public void testADumpThatWroteNothingIsAFailure() throws Exception
+    {
+        try (JobFixture f = new JobFixture(300))
+        {
+            Files.createDirectories(f.output);
+            Files.writeString(f.output.resolve("Proc.epf"), "stale"); //$NON-NLS-1$ //$NON-NLS-2$
+            f.blocked = "Proc"; //$NON-NLS-1$
+            f.silent = "Proc"; //$NON-NLS-1$
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(f.stopRequested.await(5, TimeUnit.SECONDS));
+            f.releaseDump.countDown();
+
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":0")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"failed\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("dump returned without writing output")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"staleOutputDeleted\":true")); //$NON-NLS-1$
+            assertFalse(result, result.contains("\"path\"")); //$NON-NLS-1$
+            assertFalse(result, result.contains("unverifiedOutput")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Report\"]")); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output.resolve("Proc.epf"))); //$NON-NLS-1$
+        }
+    }
+
+    /** The owner budget expires before commit: a retry-safe no-run, no output directory, nothing scheduled. */
+    @Test
+    public void testBudgetExpiryBeforeCommitIsANoRun() throws Exception
+    {
+        try (JobFixture f = new JobFixture(200))
+        {
+            f.holdPrepare = true;
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.preparing.await(5, TimeUnit.SECONDS));
+            Thread.sleep(500);
+            f.releasePrepare.countDown();
+
+            JobSnapshot ended = f.jobs.await(id, 5000);
+            assertEquals(Status.FAILED, ended.getStatus());
+            assertTrue(ended.getErrorMessage(), ended.getErrorMessage().contains("budget")); //$NON-NLS-1$
+            Thread.sleep(300);
+            assertFalse(Files.exists(f.output));
+            assertTrue(f.events().toString(), f.events().isEmpty());
+        }
+    }
+
+    /**
+     * An owner interrupt after commit only requests a stop between objects: the wait goes on while the dump
+     * runs, and the interrupt is restored only after the native end, before the owner's release.
+     */
+    @Test
+    public void testOwnerInterruptAfterCommitWaitsForTheNativeEnd() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            f.noEndListener = true;
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(f.awaiting.await(5, TimeUnit.SECONDS));
+            f.owner.interrupt();
+            assertTrue(f.stopRequested.await(5, TimeUnit.SECONDS));
+            Thread.sleep(BuildExternalObjectsTool.OBSERVE_SLICE_MS + 200);
+            assertEquals(Status.RUNNING, f.jobs.get(id).getStatus());
+            assertFalse(f.events().contains("disarm")); //$NON-NLS-1$
+
+            f.releaseDump.countDown();
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("interrupted")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Report\"]")); //$NON-NLS-1$
+            List<String> events = f.events();
+            assertTrue(events.toString(), events.indexOf("nativeEnd") < events.indexOf("disarm")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(events.toString(), events.contains("activityEnd:interrupted")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The owner loses track of a native job that already entered (here with an Error): the answer is a typed
+     * unknown outcome, and the arm, the activity and the project/outputDir admission stay held until the
+     * native job really ends.
+     */
+    @Test
+    public void testEnteredButUnobservedKeepsEverythingHeldUntilTheNativeEnd() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            f.awaitFailure = new LinkageError("observer lost"); //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertTrue(result, result.contains("observer lost")); //$NON-NLS-1$
+            assertTrue(result, result.contains("stay reserved")); //$NON-NLS-1$
+            assertFalse(result, result.contains("notBuilt")); //$NON-NLS-1$
+            assertFalse(f.events().contains("disarm")); //$NON-NLS-1$
+            assertFalse(f.events().contains("activityEnd")); //$NON-NLS-1$
+            String duplicate = f.callProject("0", "OtherProject", f.output); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(duplicate, duplicate.contains("no second build")); //$NON-NLS-1$
+
+            f.awaitFailure = null;
+            f.releaseDump.countDown();
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!f.events().contains("activityEnd") && System.currentTimeMillis() < deadline) //$NON-NLS-1$
+            {
+                Thread.sleep(20);
+            }
+            List<String> events = f.events();
+            assertTrue(events.toString(), events.indexOf("nativeEnd") < events.indexOf("disarm")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(events.toString(), events.indexOf("disarm") < events.indexOf("activityEnd")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(Files.size(f.output.resolve("Proc.epf")) > 0); //$NON-NLS-1$
+            String again = f.callProject("0", "OtherProject", f.output); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(again, again.contains("no second build")); //$NON-NLS-1$
+        }
+    }
+
     private static String jobId(String pending)
     {
         Matcher m = Pattern.compile("\"jobId\":\"([^\"]+)\"").matcher(pending); //$NON-NLS-1$
@@ -590,6 +736,16 @@ public class BuildExternalObjectsToolTest
         volatile String failing;
         volatile String refusal;
         volatile RuntimeException scheduleFailure;
+        /** Thrown by the owner's wait once the blocked dump entered (the owner loses track of the native job). */
+        volatile Throwable awaitFailure;
+        /** The native job's end does not release the hold itself: only the owner's release remains. */
+        volatile boolean noEndListener;
+        /** This object's dump returns without writing when its monitor reports cancelled, as EDT's dumper does. */
+        volatile String honouringCancel;
+        /** This object's dump returns without writing anything. */
+        volatile String silent;
+        volatile Thread owner;
+        final CountDownLatch awaiting = new CountDownLatch(1);
         final BuildExternalObjectsTool tool;
 
         JobFixture() throws IOException
@@ -629,7 +785,10 @@ public class BuildExternalObjectsToolTest
                 void markActivityStart() { events.add("activityStart"); } //$NON-NLS-1$
 
                 @Override
-                void markActivityEnd() { events.add("activityEnd"); } //$NON-NLS-1$
+                void markActivityEnd()
+                {
+                    events.add(Thread.currentThread().isInterrupted() ? "activityEnd:interrupted" : "activityEnd"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
 
                 @Override
                 boolean armLaunchDialogs() { events.add("arm"); return true; } //$NON-NLS-1$
@@ -638,7 +797,8 @@ public class BuildExternalObjectsToolTest
                 void disarmLaunchDialogs() { events.add("disarm"); } //$NON-NLS-1$
 
                 @Override
-                BuildExternalObjectsTool.NativeRun start(String name, Consumer<IProgressMonitor> body)
+                BuildExternalObjectsTool.NativeRun start(String name, Consumer<IProgressMonitor> body,
+                    Runnable onEnd)
                 {
                     events.add("schedule"); //$NON-NLS-1$
                     if (scheduleFailure != null)
@@ -649,6 +809,10 @@ public class BuildExternalObjectsToolTest
                     Thread thread = new Thread(() -> {
                         body.accept(monitor);
                         events.add("nativeEnd"); //$NON-NLS-1$
+                        if (!noEndListener)
+                        {
+                            onEnd.run();
+                        }
                     }, name);
                     natives.add(thread);
                     thread.start();
@@ -657,6 +821,17 @@ public class BuildExternalObjectsToolTest
                         @Override
                         public boolean awaitEnd(long timeoutMs) throws InterruptedException
                         {
+                            owner = Thread.currentThread();
+                            awaiting.countDown();
+                            Throwable failure = awaitFailure;
+                            if (failure != null && dumpEntered.getCount() == 0)
+                            {
+                                if (failure instanceof Error)
+                                {
+                                    throw (Error)failure;
+                                }
+                                throw (RuntimeException)failure;
+                            }
                             thread.join(timeoutMs);
                             return !thread.isAlive();
                         }
@@ -701,6 +876,10 @@ public class BuildExternalObjectsToolTest
                     {
                         dumpEntered.countDown();
                         await(releaseDump);
+                    }
+                    if (name.equals(silent) || (name.equals(honouringCancel) && m.isCanceled()))
+                    {
+                        return;
                     }
                     if (name.equals(failing))
                     {
@@ -825,70 +1004,43 @@ public class BuildExternalObjectsToolTest
     public void testANoOpArmIsNotReleased()
     {
         List<String> events = new ArrayList<>();
+        BuildExternalObjectsTool.NativeHold hold = hold(events);
+        hold.armed(false);
 
-        String interrupted = BuildExternalObjectsTool.scheduleAndJoinArmed(arm(events, false),
-            disarm(events), schedule(events, null), join(events, false), onInterrupted(events));
+        hold.releaseByOwner();
 
-        assertNull("a wait that ended normally reports no interruption", interrupted);
-        assertEquals("a no-op arm must not be released", Arrays.asList("arm", "schedule", "join"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            events);
+        assertEquals("a no-op arm must not be released", Arrays.asList("activityEnd", "slot"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /** An arm that took effect is released exactly once, after the wait. */
+    /** An arm that took effect is released exactly once, before the activity and the admission slot. */
     @Test
-    public void testAnArmThatTookEffectIsReleasedOnceAfterTheWait()
+    public void testAnArmThatTookEffectIsReleasedOnceInOrder()
     {
         List<String> events = new ArrayList<>();
+        BuildExternalObjectsTool.NativeHold hold = hold(events);
+        hold.armed(true);
 
-        BuildExternalObjectsTool.scheduleAndJoinArmed(arm(events, true), disarm(events),
-            schedule(events, null), join(events, false), onInterrupted(events));
+        hold.releaseByOwner();
+        hold.nativeEnded();
 
-        assertEquals("arm, then schedule and wait, then release once",
-            Arrays.asList("arm", "schedule", "join", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("disarm, then activity end, then the slot - once", //$NON-NLS-1$
+            Arrays.asList("disarm", "activityEnd", "slot"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /**
-     * Scheduling stands inside the {@code try} the release guards: when it throws, the arm it
-     * followed is still released instead of being held for the rest of the session.
-     */
+    /** Once handed off, the owner's release does nothing; only the native job's end releases. */
     @Test
-    public void testASchedulingFailureStillReleasesTheArm()
+    public void testAHandedOffHoldIsReleasedOnlyByTheNativeEnd()
     {
         List<String> events = new ArrayList<>();
-        IllegalStateException failure = new IllegalStateException("job manager is shut down"); //$NON-NLS-1$
+        BuildExternalObjectsTool.NativeHold hold = hold(events);
+        hold.armed(true);
+        hold.handOff();
 
-        try
-        {
-            BuildExternalObjectsTool.scheduleAndJoinArmed(arm(events, true), disarm(events),
-                schedule(events, failure), join(events, false), onInterrupted(events));
-            fail("the scheduling failure must propagate"); //$NON-NLS-1$
-        }
-        catch (IllegalStateException e)
-        {
-            assertSame(failure, e);
-        }
+        hold.releaseByOwner();
+        assertTrue(events.toString(), events.isEmpty());
+        hold.nativeEnded();
 
-        assertEquals("a scheduling failure must still release the arm",
-            Arrays.asList("arm", "schedule", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    /**
-     * An interrupted wait builds its response and restores the interrupt flag, then releases the
-     * arm — the order the inline code had.
-     */
-    @Test
-    public void testAnInterruptedWaitReportsAndThenReleases()
-    {
-        List<String> events = new ArrayList<>();
-
-        String interrupted = BuildExternalObjectsTool.scheduleAndJoinArmed(arm(events, true),
-            disarm(events), schedule(events, null), join(events, true), onInterrupted(events));
-        boolean flagRestored = Thread.interrupted();
-
-        assertEquals("interrupted-response", interrupted); //$NON-NLS-1$
-        assertTrue("the interrupt flag must be restored", flagRestored);
-        assertEquals("respond to the interruption, then release",
-            Arrays.asList("arm", "schedule", "join", "interrupted", "disarm"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertEquals(Arrays.asList("disarm", "activityEnd", "slot"), events); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -915,14 +1067,14 @@ public class BuildExternalObjectsToolTest
         try
         {
             List<String> events = new ArrayList<>();
-
             BuildExternalObjectsTool.Support production = new BuildExternalObjectsTool.Support();
-            String interrupted = BuildExternalObjectsTool.scheduleAndJoinArmed(production::armLaunchDialogs,
-                production::disarmLaunchDialogs, schedule(events, null), join(events, false), onInterrupted(events));
+            BuildExternalObjectsTool.NativeHold hold = new BuildExternalObjectsTool.NativeHold(
+                production::disarmLaunchDialogs, () -> events.add("activityEnd"), () -> events.add("slot")); //$NON-NLS-1$ //$NON-NLS-2$
+            hold.armed(production.armLaunchDialogs());
 
-            assertNull("a wait that ended normally reports no interruption", interrupted);
-            assertEquals("the build is scheduled and awaited", Arrays.asList("schedule", "join"), //$NON-NLS-1$ //$NON-NLS-2$
-                events);
+            hold.releaseByOwner();
+
+            assertEquals(Arrays.asList("activityEnd", "slot"), events); //$NON-NLS-1$ //$NON-NLS-2$
             assertArrayEquals("the concurrent launch's arms must survive the build's release",
                 new int[] { before[0] + 1, before[1] + 1, before[2] + 1 },
                 AutoConfirmerArmCounts.counts());
@@ -962,48 +1114,10 @@ public class BuildExternalObjectsToolTest
         }
     }
 
-    private static BooleanSupplier arm(List<String> events, boolean result)
+    private static BuildExternalObjectsTool.NativeHold hold(List<String> events)
     {
-        return () -> {
-            events.add("arm"); //$NON-NLS-1$
-            return result;
-        };
-    }
-
-    private static Runnable disarm(List<String> events)
-    {
-        return () -> events.add("disarm"); //$NON-NLS-1$
-    }
-
-    private static Runnable schedule(List<String> events, RuntimeException failure)
-    {
-        return () -> {
-            events.add("schedule"); //$NON-NLS-1$
-            if (failure != null)
-            {
-                throw failure;
-            }
-        };
-    }
-
-    private static BuildExternalObjectsTool.InterruptibleJoin join(List<String> events,
-        boolean interrupt)
-    {
-        return () -> {
-            events.add("join"); //$NON-NLS-1$
-            if (interrupt)
-            {
-                throw new InterruptedException("test"); //$NON-NLS-1$
-            }
-        };
-    }
-
-    private static Supplier<String> onInterrupted(List<String> events)
-    {
-        return () -> {
-            events.add("interrupted"); //$NON-NLS-1$
-            return "interrupted-response"; //$NON-NLS-1$
-        };
+        return new BuildExternalObjectsTool.NativeHold(() -> events.add("disarm"), //$NON-NLS-1$
+            () -> events.add("activityEnd"), () -> events.add("slot")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static boolean isLowerCamelCase(String name)

@@ -6,8 +6,10 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -22,16 +24,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.ProgressMonitorWrapper;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -656,10 +659,12 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Runs the committed build: the auth-dialog activity is marked and the launch update/restructure
-     * auto-confirmer armed, the native job is scheduled, and the owner waits for that job's real END before
-     * releasing either (MODEL section 9, B2). Budget expiry or an owner interrupt only requests a stop
-     * between objects. The response is built from what the native job observed, after it ended.
+     * Runs the committed build: the auth-dialog activity is marked, the launch update/restructure
+     * auto-confirmer armed and the admission slot retained; the native job is scheduled and the owner waits
+     * for that job's real END (MODEL section 9, B2). Budget expiry or an owner interrupt only requests a stop
+     * between objects. The response is built from what the native job observed, after it ended. When the
+     * owner loses track of a native job that already entered, it hands the release to that job's own end, so
+     * neither the arm, the activity nor the project/outputDir admission is given up while a dump may run.
      *
      * @param bc the resolved build context
      * @param progress the owner's progress reporter (budget and progress lines)
@@ -668,30 +673,40 @@ public class BuildExternalObjectsTool implements IMcpTool
      */
     private String runCommitted(BuildContext bc, ProgressReporter progress, long buildStartMs)
     {
-        // Auth-dialog auto-cancel is activity-scoped (#230): the activity is held by this owner, not by the
-        // HTTP call, so it covers the native build even after the call returned a jobId.
+        // Auth-dialog auto-cancel is activity-scoped (#230): the activity is held for the native build, not
+        // by the HTTP call, so it covers the build even after the call returned a jobId.
         support.ensureAuthDialogSuppressorInstalled();
-        support.markActivityStart();
+        NativeHold hold = new NativeHold(support::disarmLaunchDialogs, support::markActivityEnd,
+            progress.retainSlot());
         try
         {
-            NativeRun[] run = new NativeRun[1];
+            support.markActivityStart();
+            hold.armed(support.armLaunchDialogs());
             try
             {
-                // The arm and its release bracket schedule + wait; the wait returns only after the native end.
-                scheduleAndJoinArmed(support::armLaunchDialogs, support::disarmLaunchDialogs,
-                    () -> run[0] = support.start(NAME + ": " + bc.project.getName(), //$NON-NLS-1$
-                        monitor -> runNative(bc, monitor)),
-                    () -> awaitNativeEnd(run[0], bc, progress), () -> null);
+                NativeRun run = support.start(NAME + ": " + bc.project.getName(), //$NON-NLS-1$
+                    monitor -> runNative(bc, monitor), hold::nativeEnded);
+                awaitNativeEnd(run, bc, progress);
             }
-            catch (RuntimeException e)
+            catch (InterruptedException e)
             {
-                return unobserved(bc, e, System.currentTimeMillis() - buildStartMs);
+                // Rethrown only after the native end (I9): restore the flag, report what was observed.
+                Thread.currentThread().interrupt();
+            }
+            catch (Throwable t) // NOSONAR an Error while observing must still keep the typed facts
+            {
+                if (bc.revoke())
+                {
+                    // Entered: the native job may still be dumping; only its own end may release the hold.
+                    hold.handOff();
+                }
+                return unobserved(bc, t, System.currentTimeMillis() - buildStartMs);
             }
             return buildResponse(bc, System.currentTimeMillis() - buildStartMs);
         }
         finally
         {
-            support.markActivityEnd();
+            hold.releaseByOwner();
         }
     }
 
@@ -731,13 +746,18 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
     }
 
-    /** The native job's body: the entry gate, then the per-object loop under the application lock. */
+    /**
+     * The native job's body: the entry gate, then the per-object loop under the application lock. The job
+     * monitor carries the owner's stop and is checked only between objects; each dump gets a monitor that
+     * stop cannot reach, because EDT's dumper treats a cancelled monitor as "return without writing".
+     */
     private void runNative(BuildContext bc, IProgressMonitor monitor)
     {
         if (!bc.enter())
         {
             return;
         }
+        IProgressMonitor dumpMonitor = uncancellable(monitor);
         try
         {
             // The dump PREPARES the project's default application, and preparing a server-backed one starts
@@ -755,7 +775,7 @@ public class BuildExternalObjectsTool implements IMcpTool
                     {
                         break;
                     }
-                    bc.results.add(dumpOne(bc, target, monitor));
+                    bc.results.add(dumpOne(bc, target, dumpMonitor));
                 }
             });
         }
@@ -766,75 +786,122 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Scheduling or observing the native job failed. The entry gate is closed first: a body that has not
-     * entered never will, so that case is a no-run; an entered body leaves the outcome unknown.
+     * A view of the job monitor for one dump: progress and task names pass through, cancellation never does.
+     * EDT 2026.2 {@code ExternalObjectDumper.dump} checks {@code isCanceled()} at entry and after resolving the
+     * infobase and, when cancelled, deletes its temp folder and returns normally without writing the file.
      */
-    private static String unobserved(BuildContext bc, RuntimeException failure, long elapsedMs)
+    static IProgressMonitor uncancellable(IProgressMonitor monitor)
     {
-        if (!bc.revoke())
+        return new ProgressMonitorWrapper(monitor)
+        {
+            @Override
+            public boolean isCanceled()
+            {
+                return false;
+            }
+
+            @Override
+            public void setCanceled(boolean value)
+            {
+                // The owner's stop applies between objects only; it must not reach the object in progress.
+            }
+        };
+    }
+
+    /**
+     * Scheduling or observing the native job failed. The caller closed the entry gate first: a body that has
+     * not entered never will, so that case is a no-run; an entered body leaves the outcome unknown.
+     */
+    private static String unobserved(BuildContext bc, Throwable failure, long elapsedMs)
+    {
+        if (!bc.isEntered())
         {
             return ToolResult.error(noRun(PlatformFailures.describe(failure))).toJson();
         }
         Activator.logError(NAME + ": lost track of the native build for project " + bc.project.getName(), failure); //$NON-NLS-1$
         ToolResult result = ToolResult.errorWithUnknownMutationOutcome("Lost track of the external object build: " //$NON-NLS-1$
-            + PlatformFailures.describe(failure) + ". Outputs and Comments may still change; inspect outputDir " //$NON-NLS-1$
-            + "and the objects before building again."); //$NON-NLS-1$
+            + PlatformFailures.describe(failure) + ". Outputs and Comments may still change; the project and " //$NON-NLS-1$
+            + "outputDir stay reserved until the native build ends. Inspect outputDir and the objects before " //$NON-NLS-1$
+            + "building again."); //$NON-NLS-1$
         return putFacts(result, bc, snapshot(bc), false).toJson();
     }
 
-    /** A wait that can be interrupted: the owner's wait for the native build's end, as a seam. */
-    @FunctionalInterface
-    interface InterruptibleJoin
-    {
-        /**
-         * Waits.
-         *
-         * @throws InterruptedException when the waiting thread is interrupted
-         */
-        void join() throws InterruptedException;
-    }
-
     /**
-     * Schedules the build and waits for it inside the launch-dialog auto-confirmer window.
-     *
-     * <p>The arm is taken immediately before the {@code try} whose {@code finally} releases it, and
-     * the release runs only when the arm reported that it armed something. An arm without a
-     * workbench display is a no-op; releasing after it anyway would take one count from a
-     * concurrent launch that did arm, and that launch's modals would stop being auto-answered.
-     * Scheduling stands inside the {@code try}, so a scheduling failure still releases the arm.
-     * The build passes a {@code join} that returns only after the native job ended, so the release
-     * never precedes the end of a dump that may still raise a launch or restructure modal.
-     *
-     * @param arm takes the arm and reports whether it armed anything
-     * @param disarm releases the arm
-     * @param schedule schedules the build job
-     * @param join waits for the build job to end
-     * @param onInterrupted builds the response for an interrupted wait
-     * @return the interrupted-wait response, or {@code null} when the wait ended without an
-     *         interruption
+     * What the committed build holds until the native job really ends: the launch/restructure arm (released
+     * only when the arm reported that it armed something - a headless arm is a no-op, and releasing after it
+     * would take one count from a concurrent launch that did arm, #618), the auth-dialog activity and the
+     * owner's admission slot (project + outputDir). Released exactly once, in that order, by the owner after it
+     * observed the native end or saw that the body never entered, or - once handed off - by the native job's
+     * own end.
      */
-    static String scheduleAndJoinArmed(BooleanSupplier arm, Runnable disarm, Runnable schedule,
-        InterruptibleJoin join, Supplier<String> onInterrupted)
+    static final class NativeHold
     {
-        boolean autoConfirmerArmed = arm.getAsBoolean();
-        try
+        private final Runnable disarm;
+        private final Runnable activityEnd;
+        private final Runnable slot;
+        private final AtomicBoolean released = new AtomicBoolean();
+        private volatile boolean armed;
+        private volatile boolean handedOff;
+
+        NativeHold(Runnable disarm, Runnable activityEnd, Runnable slot)
         {
-            schedule.run();
-            join.join();
+            this.disarm = disarm;
+            this.activityEnd = activityEnd;
+            this.slot = slot;
         }
-        catch (InterruptedException e)
+
+        /** Records what the arm reported; only an arm that took effect is released. */
+        void armed(boolean tookEffect)
         {
-            Thread.currentThread().interrupt();
-            return onInterrupted.get();
+            armed = tookEffect;
         }
-        finally
+
+        /** The owner lost track of an entered native job: from now on only that job's end releases. */
+        void handOff()
         {
-            if (autoConfirmerArmed)
+            handedOff = true;
+        }
+
+        /** The owner's release: a no-op once handed off to the native end. */
+        void releaseByOwner()
+        {
+            if (!handedOff)
             {
-                disarm.run();
+                release();
             }
         }
-        return null;
+
+        /** The native job ended: nothing it started can still raise a modal or write output. */
+        void nativeEnded()
+        {
+            release();
+        }
+
+        private void release()
+        {
+            if (!released.compareAndSet(false, true))
+            {
+                return;
+            }
+            try
+            {
+                if (armed)
+                {
+                    disarm.run();
+                }
+            }
+            finally
+            {
+                try
+                {
+                    activityEnd.run();
+                }
+                finally
+                {
+                    slot.run();
+                }
+            }
+        }
     }
 
     /**
@@ -861,7 +928,7 @@ public class BuildExternalObjectsTool implements IMcpTool
      *
      * @param bc the build context
      * @param target the external object to dump (BM id + pre-computed file name)
-     * @param monitor the native job's progress monitor
+     * @param monitor the dump's progress monitor (never cancelled by the owner's stop)
      * @return a result map for this object
      */
     private Map<String, Object> dumpOne(BuildContext bc, Target target, IProgressMonitor monitor)
@@ -902,6 +969,13 @@ public class BuildExternalObjectsTool implements IMcpTool
                     + "' could not be re-resolved (it may have been deleted)."); //$NON-NLS-1$
             }
             support.dump(bc, object, targetPath, monitor);
+            if (!isWrittenOutput(targetPath))
+            {
+                // EDT's dumper returns normally when it decides not to write (a cancelled monitor, an
+                // internal early exit): never report such an object as built.
+                throw new IllegalStateException("The dump returned without writing output '" + targetPath //$NON-NLS-1$
+                    + "'; the object was not built."); //$NON-NLS-1$
+            }
             result.put(RES_SUCCESS, true);
             result.put(RES_PATH, targetPath.toString());
         }
@@ -919,6 +993,19 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         result.put(RES_DURATION_MS, System.currentTimeMillis() - startMs);
         return result;
+    }
+
+    /** Whether the dump left a regular, non-empty file at the target (a link or an empty file is not output). */
+    private static boolean isWrittenOutput(Path targetPath)
+    {
+        try
+        {
+            return Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS) && Files.size(targetPath) > 0;
+        }
+        catch (IOException e)
+        {
+            return false;
+        }
     }
 
     /**
@@ -1261,6 +1348,12 @@ public class BuildExternalObjectsTool implements IMcpTool
             return true;
         }
 
+        /** Whether the native body passed its gate. */
+        synchronized boolean isEntered()
+        {
+            return entered;
+        }
+
         /** Closes the gate and reports whether the native body had already entered. */
         synchronized boolean revoke()
         {
@@ -1280,7 +1373,10 @@ public class BuildExternalObjectsTool implements IMcpTool
          */
         boolean awaitEnd(long timeoutMs) throws InterruptedException;
 
-        /** Asks the native job to stop before its next object; the object in progress runs to its end. */
+        /**
+         * Asks the native job to stop before its next object; the object in progress runs to its end (its
+         * dump gets a monitor this stop cannot reach).
+         */
         void requestStop();
     }
 
@@ -1349,8 +1445,11 @@ public class BuildExternalObjectsTool implements IMcpTool
             BuildExternalObjectsTool.disarmLaunchDialogs();
         }
 
-        /** Schedules the native build as a non-user Eclipse {@link Job}. */
-        NativeRun start(String name, Consumer<IProgressMonitor> body)
+        /**
+         * Schedules the native build as a non-user Eclipse {@link Job}; {@code onEnd} runs from the job's
+         * done-listener, so it fires on the job's real end even when the owner no longer observes it.
+         */
+        NativeRun start(String name, Consumer<IProgressMonitor> body, Runnable onEnd)
         {
             Job job = new Job(name)
             {
@@ -1362,6 +1461,14 @@ public class BuildExternalObjectsTool implements IMcpTool
                 }
             };
             job.setUser(false);
+            job.addJobChangeListener(new JobChangeAdapter()
+            {
+                @Override
+                public void done(IJobChangeEvent event)
+                {
+                    onEnd.run();
+                }
+            });
             McpJobs.schedule(job);
             return new NativeRun()
             {
