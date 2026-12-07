@@ -78,11 +78,24 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
+      - name: Maven core-only build
+        working-directory: mcp
+        env:
+          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -Dsemantic.coreOnly
+
       - name: Maven build
         working-directory: mcp
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+
+      - name: Merge unit coverage
+        working-directory: mcp
+        run: |
+          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.15/org.jacoco.cli-0.8.15-nodeps.jar" -o "$RUNNER_TEMP/jacococli.jar"
+          java -jar "$RUNNER_TEMP/jacococli.jar" merge tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec --destfile "$RUNNER_TEMP/merged.exec"
+          cp "$RUNNER_TEMP/merged.exec" tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
 
       - name: JaCoCo coverage report
         working-directory: mcp
@@ -90,7 +103,7 @@ jobs:
         # platform even for a plain jacoco:report: with the bundle alone in the reactor it
         # looks for com.ditrix.edt.mcp:default:target in the local repository, which verify
         # never installs there. Keeping the module in the reactor supplies it.
-        run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server jacoco:report
+        run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
 
       - name: SonarQube Cloud analysis
         if: env.SONAR_TOKEN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

@@ -58,7 +58,12 @@ public class MethodExtractorTest
     {
         String text = """
             #Область СлужебныйПрограммныйИнтерфейс
+            // Устарела.
             // Ищет товар.
+            // Параметры:
+            // Код - Строка - код товара.
+            // Возвращаемое значение:
+            // Строка - имя товара.
             Функция НайтиТовар(Знач Код) Экспорт
                 Возврат Код;
             КонецФункции
@@ -66,10 +71,14 @@ public class MethodExtractorTest
             """;
         var doc = MethodExtractor.extract("ext", "Catalogs/Товары/ManagerModule.bsl", "Russian", true, parse(text)).get(0);
         assertEquals("Справочники.Товары.НайтиТовар", doc.callPath());
+        assertTrue(doc.description(), doc.description().contains("Ищет товар."));
+        assertEquals("Код - Строка - код товара.", doc.parameters());
+        assertEquals("Строка - имя товара.", doc.returns());
+        assertTrue(doc.deprecated());
         assertEquals(ModuleKind.manager, doc.kind());
         assertEquals("internalApi", doc.visibility());
         assertEquals("Найти Товар", doc.nameWords());
-        assertEquals(3, doc.start());
+        assertEquals(8, doc.start());
     }
 
     @Test public void duplicateNamesAndNestedRegionLocators()
@@ -113,5 +122,27 @@ public class MethodExtractorTest
         assertEquals(5, doc.end());
         assertEquals(MethodExtractor.hash(declaration), doc.hash());
     }
-}
+    @Test public void incompleteMethodDoesNotDiscardValidMethod()
+    {
+        var result = parser.parse(new StringReader("Procedure Valid() Export\nEndProcedure\nProcedure Broken("));
+        var docs = MethodExtractor.extract("base", "CommonModules/Test/Module.bsl", "English", false,
+            (Module) result.getRootASTElement());
+        assertEquals(1, docs.size());
+        assertEquals("Valid", docs.get(0).name());
+    }
 
+    @Test public void multilineAsyncAndExtensionAnnotationsNormalizeSignature()
+    {
+        for (String source : java.util.List.of(
+            "// Description.\n&After(\"Original\")\nAsync Procedure Work(Val A, // inline\n B) Export\nEndProcedure\n",
+            "// Описание.\n&Вместо(\"Исходная\")\nАсинх Процедура Work(Знач A, // inline\n B) Экспорт\nКонецПроцедуры\n")) {
+            var docs = MethodExtractor.extract("base", "CommonModules/Test/Module.bsl", "English", false, parse(source));
+            assertEquals(1, docs.size());
+            var doc = docs.get(0);
+            assertEquals(source.contains("&After") ? "Description." : "Описание.", doc.description());
+            assertFalse(doc.signature(), doc.signature().contains("//"));
+            assertFalse(doc.signature(), doc.signature().contains("\n"));
+            assertTrue(doc.signature(), doc.signature().contains(", B)"));
+        }
+    }
+}

@@ -226,4 +226,127 @@ public class CoreSemanticHostTest
             }
         } finally { providerRegistration.unregister(); }
     }
+    @Test public void canonicalScriptVariantAndSavedPathsForBothLanguagesAndExtensions() throws Exception
+    {
+        var workspace = org.eclipse.core.resources.ResourcesPlugin.getWorkspace();
+        var base = workspace.getRoot().getProject("semantic-test-base-" + java.util.UUID.randomUUID());
+        var ext = workspace.getRoot().getProject("semantic-test-ext-" + java.util.UUID.randomUUID());
+        var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
+        var dtManager = mock(com._1c.g5.v8.dt.core.platform.IDtProjectManager.class);
+        var v8Manager = mock(com._1c.g5.v8.dt.core.platform.IV8ProjectManager.class);
+        var baseDt = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+        var extDt = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+        var baseV8 = mock(com._1c.g5.v8.dt.core.platform.IV8Project.class);
+        var extV8 = mock(com._1c.g5.v8.dt.core.platform.IExtensionProject.class);
+        var snapshotFactory = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult.class
+            .getDeclaredMethod("determined", java.util.List.class, java.util.List.class, java.util.Map.class);
+        snapshotFactory.setAccessible(true);
+        var snapshot = (com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult)
+            snapshotFactory.invoke(null, java.util.List.of(base, ext), java.util.List.of(ext), java.util.Map.of(
+                base.getName(), com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState.READY,
+                ext.getName(), com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState.READY));
+        var bmManager = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
+        var model = mock(com._1c.g5.v8.bm.integration.IBmModel.class);
+        var tx = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        org.mockito.Mockito.when(bmManager.getModel(base)).thenReturn(model);
+        org.mockito.Mockito.when(model.executeReadonlyTask(org.mockito.Mockito.any())).thenAnswer(inv -> {
+            com._1c.g5.v8.bm.integration.IBmTask<?> task = inv.getArgument(0);
+            return task.execute(tx, null);
+        });
+        var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
+        var resourceSet = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
+        var moduleAst = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        var contents = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.EObject>();
+        contents.add(moduleAst);
+        org.mockito.Mockito.when(resource.getContents()).thenReturn(contents);
+        org.mockito.Mockito.when(resourceSet.getResource(org.mockito.Mockito.any(), org.mockito.Mockito.eq(true))).thenReturn(resource);
+        org.mockito.Mockito.when(provider.get(base)).thenReturn(resourceSet);
+        org.mockito.Mockito.when(dtManager.getDtProject(base)).thenReturn(baseDt);
+        org.mockito.Mockito.when(dtManager.getDtProject(ext)).thenReturn(extDt);
+        org.mockito.Mockito.when(v8Manager.getProject(baseDt)).thenReturn(baseV8);
+        org.mockito.Mockito.when(v8Manager.getProject(extDt)).thenReturn(extV8);
+        org.mockito.Mockito.when(extV8.getParentProject()).thenReturn(base);
+        try (var swap = ActivatorSwap.install(a -> {
+            org.mockito.Mockito.when(a.getDtProjectManager()).thenReturn(dtManager);
+            org.mockito.Mockito.when(a.getV8ProjectManager()).thenReturn(v8Manager);
+            org.mockito.Mockito.when(a.getBmModelManager()).thenReturn(bmManager);
+            org.mockito.Mockito.when(a.getResourceSetProvider()).thenReturn(provider);
+        }); var host = new CoreSemanticHost(context, null, p -> {
+            assertEquals(base, p);
+            return snapshot;
+        })) {
+            for (var project : java.util.List.of(base, ext)) {
+                project.create(null);
+                project.open(null);
+                var src = project.getFolder("src");
+                src.create(true, true, null);
+                var modules = src.getFolder("CommonModules");
+                modules.create(true, true, null);
+                var module = modules.getFolder("Module");
+                module.create(true, true, null);
+                module.getFile("Module.bsl").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
+                module.getFile("Module.mdo").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
+            }
+            for (var variant : java.util.List.of(com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant.ENGLISH,
+                com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant.RUSSIAN)) {
+                org.mockito.Mockito.when(baseV8.getScriptVariant()).thenReturn(variant);
+                assertEquals(variant.getName(), host.codeLanguage(base.getName()));
+                // The extension's own variant is absent; inherit the base's canonical variant.
+                assertEquals(variant.getName(), host.codeLanguage(ext.getName()));
+                assertEquals(java.util.List.of(base.getName(), ext.getName()), host.configurationProjects(ext.getName()));
+                assertEquals(java.util.List.of(base.getName(), ext.getName()), host.configurationProjects(base.getName()));
+                for (var project : java.util.List.of(base, ext)) {
+                    var preferences = new org.eclipse.core.resources.ProjectScope(project).getNode("DocumentationCommentProperties");
+                    preferences.putBoolean("oldCommentFormat", true);
+                    var modules = host.enumerateModules(project.getName());
+                    assertEquals(variant.getName(), modules.codeLanguage());
+                    assertTrue(modules.oldCommentFormat());
+                    assertEquals(java.util.List.of("CommonModules/Module/Module.bsl"), modules.paths());
+                    preferences.putBoolean("oldCommentFormat", false);
+                    assertFalse(host.enumerateModules(project.getName()).oldCommentFormat());
+                }
+            }
+            org.mockito.Mockito.verifyZeroInteractions(bmManager);
+            assertEquals("read", host.readBatch(base.getName(), "Test read", (actual, monitor) -> {
+                assertSame(tx, actual);
+                return "read";
+            }));
+            org.mockito.Mockito.verify(model).executeReadonlyTask(org.mockito.Mockito.any());
+            org.mockito.Mockito.verify(model, org.mockito.Mockito.never()).execute(org.mockito.Mockito.any());
+            var logs = new java.util.ArrayList<String>();
+            var log = org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(CoreSemanticHost.class));
+            org.eclipse.core.runtime.ILogListener listener = (status, plugin) -> {
+                if (status.getMessage().startsWith("Loading BSL module:")) { logs.add(status.getMessage()); }
+            };
+            log.addLogListener(listener);
+            try {
+                String path = "CommonModules/Module/Module.bsl";
+                assertSame(moduleAst, host.loadModule(base.getName(), path));
+                assertTrue("Index loads must not log per module", logs.isEmpty());
+                assertSame(moduleAst, com.ditrix.edt.mcp.server.utils.BslModuleUtils.loadModule(base, path));
+                assertEquals("Interactive load still reports INFO", 1, logs.size());
+            } finally { log.removeLogListener(listener); }
+        } finally {
+            for (var project : java.util.List.of(ext, base)) {
+                if (project.exists()) { project.delete(true, true, null); }
+            }
+        }
+    }
+    @Test public void optionalFeatureVersionCategoryAndBothBuildConfigurationsArePinned() throws Exception
+    {
+        Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (root != null && !Files.isRegularFile(root.resolve(".github/workflows/build.yml"))) { root = root.getParent(); }
+        assertNotNull(root);
+        String feature = Files.readString(root.resolve("mcp/features/com.ditrix.edt.mcp.server.semantic.feature/feature.xml"));
+        assertTrue(feature.contains("<includes id=\"com.ditrix.edt.mcp.server.feature\" version=\"0.0.0\"/>"));
+        String category = Files.readString(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml"));
+        assertTrue(category.contains("<category name=\"edt-mcp-semantic\"/>"));
+        assertTrue(category.contains("<category-def name=\"edt-mcp-semantic\""));
+        String manifest = Files.readString(root.resolve("mcp/bundles/com.ditrix.edt.mcp.server.semantic/META-INF/MANIFEST.MF"));
+        assertTrue(manifest.contains("org.apache.lucene.core;bundle-version=\"[10.3,10.4)\""));
+        String build = Files.readString(root.resolve(".github/workflows/build.yml"));
+        assertTrue(build.contains("-Dsemantic.coreOnly"));
+        assertTrue(build.contains("bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report"));
+    }
 }

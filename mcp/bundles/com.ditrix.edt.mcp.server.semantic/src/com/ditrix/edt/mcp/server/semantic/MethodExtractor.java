@@ -37,6 +37,12 @@ final class MethodExtractor
 
     static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module)
     {
+        return extract(project, path, language, oldFormat, module, reason -> {});
+    }
+
+    static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module,
+        java.util.function.Consumer<String> skipped)
+    {
         INode root = NodeModelUtils.findActualNodeFor(module);
         if (root == null) { throw new IllegalArgumentException("Module has no source node: " + path); }
         String source = root.getRootNode().getText();
@@ -44,11 +50,12 @@ final class MethodExtractor
         var kind = kind(path);
         var regions = regions(module, lines);
         var methods = new ArrayList<Method>(module.allMethods());
-        for (Method method : methods) {
-            if (method.getName() == null || method.getName().isBlank() || NodeModelUtils.findActualNodeFor(method) == null) {
-                throw new IllegalArgumentException("Module contains an incomplete method declaration: " + path);
-            }
-        }
+        methods.removeIf(method -> {
+            boolean incomplete = method.getName() == null || method.getName().isBlank()
+                || NodeModelUtils.findActualNodeFor(method) == null;
+            if (incomplete) { skipped.accept("Incomplete method declaration"); }
+            return incomplete;
+        });
         methods.sort(Comparator.comparingInt(m -> NodeModelUtils.findActualNodeFor(m).getOffset()));
         var counts = new HashMap<String, Integer>();
         var ordinals = new HashMap<String, Integer>();
@@ -58,7 +65,9 @@ final class MethodExtractor
         {
             String name = method.getName();
             int ordinal = ordinals.merge(lower(name), 1, Integer::sum) - 1;
-            Declaration declaration = declaration(method, source);
+            Declaration declaration;
+            try { declaration = declaration(method, source); }
+            catch (IllegalArgumentException e) { skipped.accept(e.getMessage()); continue; }
             List<String> chain = regions.stream().filter(r -> r.start < declaration.start && r.end >= declaration.end)
                 .map(Region::name).toList();
             int commentAnchor = declaration.start;
@@ -134,14 +143,22 @@ final class MethodExtractor
         while (endOffset < source.length() && source.charAt(endOffset) != '\r' && source.charAt(endOffset) != '\n') {
             endOffset++;
         }
-        return new Declaration(line, end, source.substring(start, signatureEnd).strip(),
+        StringBuilder signature = new StringBuilder();
+        int previous = start;
+        for (var leaf : node.getLeafNodes()) {
+            if (leaf.getOffset() < start || leaf.getEndOffset() > signatureEnd || leaf.isHidden()) { continue; }
+            if (leaf.getOffset() > previous && signature.length() > 0) { signature.append(' '); }
+            signature.append(leaf.getText());
+            previous = leaf.getEndOffset();
+        }
+        return new Declaration(line, end, signature.toString(),
             hash(source.substring(lineStart, endOffset)));
     }
 
     private static List<String> comments(List<String> lines, int start)
     {
         var result = new ArrayList<String>();
-        int i = start - 2;
+        int i = Math.min(start - 2, lines.size() - 1);
         while (i >= 0 && lines.get(i).stripLeading().startsWith("&")) { i--; }
         while (i >= 0 && lines.get(i).stripLeading().startsWith("//")) {
             result.add(0, lines.get(i--).stripLeading());

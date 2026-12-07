@@ -44,11 +44,15 @@ public class KeywordSearchServiceTest
         final CountDownLatch resolving = new CountDownLatch(1);
         final CountDownLatch resolve = new CountDownLatch(1);
         final boolean block;
+        int blockAt = 17;
+        java.util.function.IntConsumer onLoad = n -> {};
         boolean failLoad;
+        boolean failEnumeration, fatal, fingerprints, separateOther;
         boolean scopeFixture;
         boolean blockEnumeration;
         boolean closedExtension;
         volatile String customSource;
+        volatile String failPath;
         volatile int methodModules = 20;
         volatile String baseLanguage = "English";
         volatile List<String> family = List.of("base", "ext");
@@ -69,10 +73,11 @@ public class KeywordSearchServiceTest
                 try { if (!resolve.await(20, TimeUnit.SECONDS)) { throw new IllegalStateException("Test timeout"); } }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
             }
-            return family;
+            return separateOther && p.equals("other") ? List.of("other") : family;
         }
         public String codeLanguage(String p) { return p.equals("base") ? baseLanguage : "Russian"; }
         public ProjectModules enumerateModules(String p) {
+            if (failEnumeration) { throw new IllegalStateException("enumeration failed"); }
             if (blockEnumeration) {
                 blocked.countDown();
                 try { if (!resume.await(20, TimeUnit.SECONDS)) { throw new IllegalStateException("Test timeout"); } }
@@ -86,18 +91,27 @@ public class KeywordSearchServiceTest
                 IntStream.range(0, methodModules).mapToObj(i -> "CommonModules/M" + i + "/Module.bsl").toList());
         }
         public Module loadModule(String p, String path) {
-            if (failLoad) { throw new IllegalStateException("Synthetic load failure"); }
+            if (fatal) { throw new StackOverflowError("synthetic fatal"); }
+            if (failLoad || path.equals(failPath)) { throw new NullPointerException("Synthetic load failure"); }
             if (scopeFixture) {
                 return (Module) parser.parse(new StringReader("Procedure FindProduct() Export\nEndProcedure\n"
                     + "Procedure PrivateProduct()\nEndProcedure\n")).getRootASTElement();
             }
-            if (modules.incrementAndGet() == 17 && block) {
+            int loaded = modules.incrementAndGet();
+            onLoad.accept(loaded);
+            if (loaded == blockAt && block) {
                 blocked.countDown();
                 try { if (!resume.await(20, TimeUnit.SECONDS)) { throw new IllegalStateException("Test timeout"); } }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
             }
             return (Module) parser.parse(new StringReader(customSource == null
                 ? "Procedure FindProduct() Export\nEndProcedure\n" : customSource)).getRootASTElement();
+        }
+        public ModuleFingerprint moduleFingerprint(String p, String path) {
+            if (!fingerprints) { return null; }
+            String source = customSource == null ? "Procedure FindProduct() Export\nEndProcedure\n" : customSource;
+            String hash = MethodExtractor.hash(source);
+            return new ModuleFingerprint(hash, hash, "");
         }
         public Kind kind() { return Kind.HEADLESS; }
         public Registration registerJobSource(SemanticJobSource s) { source = s; return () -> source = null; }
@@ -387,7 +401,7 @@ public class KeywordSearchServiceTest
             assertEquals(0, host.leases.get());
             var status = service.status("base");
             assertNull(status.jobId());
-            assertEquals(Readiness.stopped, status.coverage().readiness());
+            assertEquals(Readiness.notIndexed, status.coverage().readiness());
             assertTrue(status.coverage().message().contains("Maximum run time reached"));
             assertEquals(0, service.search(request()).total());
         }
@@ -431,8 +445,7 @@ public class KeywordSearchServiceTest
         assertFalse(custom.enabled());
         assertTrue(custom.scope().includes(ModuleKind.form));
         assertEquals(Duration.ofMinutes(2), custom.maximumRun());
-        assertThrows(IllegalArgumentException.class,
-            () -> SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "unknown")));
+        assertEquals(SemanticSettings.Scope.DEFAULT, SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "unknown")).scope());
     }
 
     @Test public void disabledFeatureDoesNotStartJobsOrSearchSavedIndex() throws Exception
@@ -478,17 +491,17 @@ public class KeywordSearchServiceTest
         }
     }
 
-    @Test public void failedJobReleasesLeaseAndLeavesCommittedManifest() throws Exception
+    @Test public void badModulesAreSkippedAndReady() throws Exception
     {
         var host = new Host(false);
         host.failLoad = true;
         try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
             String id = service.start("base");
             var failed = service.await(id, 30000);
-            assertEquals(State.FAILED, failed.state());
-            assertEquals("Synthetic load failure", failed.errorMessage());
+            assertEquals(State.DONE, failed.state());
+            assertTrue(failed.progress().stream().anyMatch(p -> p.message().contains("Synthetic load failure")));
             assertEquals(0, host.leases.get());
-            assertEquals(Readiness.stopped, service.status("base").coverage().readiness());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
             assertEquals(0, service.search(request()).total());
         }
     }
@@ -534,6 +547,230 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.autoRefresh("ext"), 30000).state());
             assertEquals(Readiness.ready, service.search(request).coverage().readiness());
             assertEquals(20, service.search(request).total());
+        }
+    }
+    @Test public void fatalErrorDoesNotReportDoneAndFailedEnumerationKeepsReady() throws Exception
+    {
+        var host = new Host(false);
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.failEnumeration = true;
+            assertEquals(State.FAILED, service.await(service.start("base"), 30000).state());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+            assertEquals(40, service.search(request()).total());
+            host.failEnumeration = false;
+            host.fatal = true;
+            var failed = service.await(service.start("base"), 30000);
+            assertEquals(State.FAILED, failed.state());
+            assertEquals("synthetic fatal", failed.errorMessage());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+            assertEquals(40, service.search(request()).total());
+        }
+    }
+
+    @Test public void resumesFingerprintMatchedCheckpointAfterRestart() throws Exception
+    {
+        var host = new Host(true);
+        host.fingerprints = true;
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            var id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                assertTrue(assertThrows(IllegalStateException.class, () -> service.clearIndex("base")).getMessage().contains(id));
+                service.cancel(id);
+            } finally { host.resume.countDown(); }
+            assertEquals(State.CANCELLED, service.await(id, 30000).state());
+            assertEquals(17, service.search(request()).total());
+        }
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertEquals(40, host.modules.get());
+            assertEquals(40, service.search(request()).total());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+        }
+    }
+
+    @Test public void invalidSettingsFallBackAndAreVisible() throws Exception
+    {
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_ENABLED", "maybe",
+            "EDT_MCP_SEMANTIC_MAX_RUN_MINUTES", "-1", "EDT_MCP_SEMANTIC_SCOPES", "invalid",
+            "EDT_MCP_SEMANTIC_BATCH_SIZE", "999", "EDT_MCP_SEMANTIC_PROVIDER", "unknown"));
+        assertTrue(settings.enabled());
+        assertEquals(Duration.ofHours(6), settings.maximumRun());
+        assertEquals(64, settings.embeddingBatchSize());
+        try (var service = new KeywordSearchService(new Host(false), temp.getRoot().toPath(), settings)) {
+            String status = service.status("base").coverage().message();
+            for (String bad : List.of("maybe", "-1", "invalid", "999", "unknown")) {
+                assertTrue(status, status.contains(bad));
+            }
+        }
+    }
+
+    @Test public void writerLockFailureNamesRetryAndClearRecoversCorruptIndex() throws Exception
+    {
+        var root = temp.getRoot().toPath();
+        var index = new KeywordIndex(root, "base");
+        try (var service = new KeywordSearchService(new Host(false), root, SemanticSettings.from(Map.of()))) {
+            try (var lock = index.new Build()) {
+                var failed = service.await(service.start("base"), 30000);
+                assertEquals(State.FAILED, failed.state());
+                assertTrue(failed.errorMessage().contains("retry later"));
+            }
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var dir = root.resolve(MethodExtractor.hash("base"));
+            try (var files = java.nio.file.Files.list(dir)) {
+                for (var file : files.filter(f -> f.getFileName().toString().startsWith("segments_")).toList()) {
+                    java.nio.file.Files.writeString(file, "corrupt");
+                }
+            }
+            assertTrue(assertThrows(IllegalStateException.class, () -> service.status("base")).getMessage().contains("action=clearIndex"));
+            assertTrue(assertThrows(IllegalStateException.class, () -> service.search(request())).getMessage().contains("action=clearIndex"));
+            assertEquals(State.DONE, service.await(service.clearIndex("base"), 30000).state());
+            assertEquals(Readiness.notIndexed, service.status("base").coverage().readiness());
+        }
+    }
+    @Test public void rebuildSkipsOneBrokenModuleButPublishesOtherModulesReady() throws Exception
+    {
+        var host = new Host(false);
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.failPath = "CommonModules/M3/Module.bsl";
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertEquals(38, service.search(request()).total());
+            var coverage = service.status("base").coverage();
+            assertEquals(Readiness.ready, coverage.readiness());
+            assertEquals(2, coverage.sources().get(0).skipped());
+            assertTrue(coverage.sources().get(0).detail().contains("Synthetic load failure"));
+        }
+    }
+
+    @Test public void cancelledRebuildResumesStagingWithoutChangingReadyGeneration() throws Exception
+    {
+        var root = temp.getRoot().toPath();
+        var initial = new Host(false);
+        try (var service = new KeywordSearchService(initial, root, SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(true);
+        host.fingerprints = true;
+        host.customSource = "Procedure ChangedProduct() Export\nEndProcedure\n";
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            var job = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+                assertEquals(40, service.search(request()).total());
+                service.cancel(job);
+            } finally { host.resume.countDown(); }
+            assertEquals(State.CANCELLED, service.await(job, 30000).state());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+            assertEquals(40, service.search(request()).total());
+        }
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(40, host.modules.get());
+            var changed = new SearchRequest("base", "ChangedProduct", Set.of(), Visibility.exported,
+                true, Set.of(Source.methods), 50, 0);
+            assertEquals(40, service.search(changed).total());
+            assertTrue(service.search(changed).hits().get(0).text().contains("exact-name match"));
+        }
+    }
+
+    @Test public void cancelledQueuedJobDoesNotChangeReadyIndex() throws Exception
+    {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(true);
+        host.separateOther = true;
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            var other = service.start("other");
+            String queued;
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                queued = service.start("base");
+                service.cancel(queued);
+                assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(other, 30000).state());
+            assertEquals(State.CANCELLED, service.await(queued, 30000).state());
+            assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+            assertEquals(40, service.search(request()).total());
+        }
+    }
+
+    @Test public void closeWaitsForWorkerToReleaseLeaseAndWriter() throws Exception
+    {
+        var host = new Host(true);
+        var root = temp.getRoot().toPath();
+        var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()));
+        String job = service.start("base");
+        var close = new java.util.concurrent.FutureTask<Void>(() -> { service.close(); return null; });
+        var closer = new Thread(close);
+        try {
+            assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+            closer.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (service.await(job, 0).progress().stream().noneMatch(p -> p.message().contains("Host is shutting down"))
+                && System.nanoTime() < deadline) { Thread.yield(); }
+            assertTrue(service.await(job, 0).progress().stream().anyMatch(p -> p.message().contains("Host is shutting down")));
+            assertFalse(close.isDone());
+        } finally {
+            host.resume.countDown();
+            closer.join(30000);
+            service.close();
+        }
+        close.get(0, TimeUnit.MILLISECONDS);
+        assertEquals(0, host.leases.get());
+        try (var lock = new KeywordIndex(root, "base").new ProjectLock()) { }
+    }
+    @Test public void firstCheckpointIsSmallButSubsequentCheckpointsAreTimeOrCountBounded() throws Exception
+    {
+        for (boolean clockAdvanced : new boolean[]{false, true}) {
+            var host = new Host(true);
+            host.blockAt = 33;
+            var clock = new java.util.concurrent.atomic.AtomicLong();
+            if (clockAdvanced) { host.onLoad = n -> { if (n == 32) { clock.set(30_000); } }; }
+            try (var service = new KeywordSearchService(host, temp.newFolder().toPath(),
+                SemanticSettings.from(Map.of()), clock::get)) {
+                String id = service.start("base");
+                try {
+                    assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                    assertEquals(clockAdvanced ? 32 : 16, service.search(request()).total());
+                } finally { host.resume.countDown(); }
+                assertEquals(State.DONE, service.await(id, 30000).state());
+                assertEquals(40, service.search(request()).total());
+            }
+        }
+    }
+    @Test public void vectorResumeNeverTreatsUnembeddedCancelledBatchAsComplete() throws Exception
+    {
+        var host = new Host(true);
+        host.fingerprints = true;
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var provider = new VectorLayerTest.Provider();
+        var selection = new ProviderFactory.Selection(provider, "");
+        try (var service = new KeywordSearchService(host, root, settings, System::currentTimeMillis, selection)) {
+            String id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                service.cancel(id);
+            } finally { host.resume.countDown(); }
+            assertEquals(State.CANCELLED, service.await(id, 30000).state());
+            assertEquals(16, service.search(request()).total());
+        }
+        try (var service = new KeywordSearchService(host, root, settings, System::currentTimeMillis, selection)) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertEquals(41, host.modules.get());
+            assertEquals(40, service.search(request()).total());
+            assertTrue(service.status("base").coverage().message().contains("40/40 methods have vectors"));
         }
     }
 }

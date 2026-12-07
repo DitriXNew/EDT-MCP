@@ -7,8 +7,8 @@ Bundle-Version: 1.0.0.qualifier
 Bundle-RequiredExecutionEnvironment: JavaSE-17
 Service-Component: OSGI-INF/semantic.xml
 Require-Bundle: com.ditrix.edt.mcp.server.semantic.api;bundle-version="[1.0.0,2.0.0)",
- org.apache.lucene.core;bundle-version="[10.3,11)",
- org.apache.lucene.analysis-common;bundle-version="[10.3,11)"
+ org.apache.lucene.core;bundle-version="[10.3,10.4)",
+ org.apache.lucene.analysis-common;bundle-version="[10.3,10.4)"
 Import-Package: com.google.gson,
  org.eclipse.equinox.security.storage,
  org.eclipse.core.net.proxy;resolution:=optional,

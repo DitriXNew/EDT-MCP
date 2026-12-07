@@ -417,7 +417,7 @@ public final class BslModuleUtils
      */
     public static Module loadModule(IProject project, String modulePath)
     {
-        return loadModule(project, modulePath, false);
+        return loadModule(project, modulePath, false, true);
     }
 
     /**
@@ -437,10 +437,16 @@ public final class BslModuleUtils
      */
     public static Module loadModuleOrThrowOnRestart(IProject project, String modulePath)
     {
-        return loadModule(project, modulePath, true);
+        return loadModule(project, modulePath, true, true);
     }
 
-    private static Module loadModule(IProject project, String modulePath, boolean rethrowRestart)
+    /** Bulk indexing does not emit an INFO entry for each module. */
+    public static Module loadModuleForIndex(IProject project, String modulePath)
+    {
+        return loadModule(project, modulePath, false, false);
+    }
+
+    private static Module loadModule(IProject project, String modulePath, boolean rethrowRestart, boolean logLoad)
     {
         IFile file = resolveModuleFile(project, modulePath);
         if (file == null)
@@ -448,7 +454,7 @@ public final class BslModuleUtils
             Activator.logWarning("BSL module not found in the workspace: " + modulePath); //$NON-NLS-1$
             return null;
         }
-        return loadModule(file, rethrowRestart);
+        return loadModule(file, rethrowRestart, logLoad);
     }
 
     /**
@@ -460,10 +466,10 @@ public final class BslModuleUtils
      */
     public static Module loadModule(IFile file)
     {
-        return loadModule(file, false);
+        return loadModule(file, false, true);
     }
 
-    private static Module loadModule(IFile file, boolean rethrowRestart)
+    private static Module loadModule(IFile file, boolean rethrowRestart, boolean logLoad)
     {
         IProject project = file.getProject();
         // Try to obtain BmAwareResourceSetProvider
@@ -473,7 +479,7 @@ public final class BslModuleUtils
         // BmAwareResourceSetProvider may not be registered as OSGi service
         if (resourceSetProvider == null)
         {
-            Activator.logInfo("BmAwareResourceSetProvider not found via ServiceTracker, trying IResourceServiceProvider"); //$NON-NLS-1$
+            if (logLoad) { Activator.logInfo("BmAwareResourceSetProvider not found via ServiceTracker, trying IResourceServiceProvider"); } //$NON-NLS-1$
             try
             {
                 IResourceServiceProvider rsp =
@@ -503,7 +509,7 @@ public final class BslModuleUtils
         }
 
         URI uri = moduleUri(file);
-        Activator.logInfo("Loading BSL module: " + uri.toString()); //$NON-NLS-1$
+        if (logLoad) { Activator.logInfo("Loading BSL module: " + uri.toString()); } //$NON-NLS-1$
         return readModule(resourceSet, uri, rethrowRestart, project.getName(), ProjectRestartEvidence::forProject);
     }
 

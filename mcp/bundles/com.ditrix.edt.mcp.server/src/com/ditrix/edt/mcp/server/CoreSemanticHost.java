@@ -17,8 +17,6 @@ import org.osgi.util.tracker.ServiceTracker;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.bsl.model.Module;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
@@ -37,6 +35,7 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     private final HeadlessLifetime lifetime;
     private final boolean ownsLifetime;
     private final ServiceTracker<SemanticSearchService, SemanticSearchService> tracker;
+    private final java.util.function.Function<IProject, ProjectStateChecker.SearchDependenciesResult> dependencies;
     private final List<Registration> registrations = new ArrayList<>();
     private ServiceRegistration<SemanticHost> service;
     private boolean closing;
@@ -44,6 +43,13 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
 
     CoreSemanticHost(BundleContext context, HeadlessLifetime headless)
     {
+        this(context, headless, ProjectStateChecker::determineSearchDependencies);
+    }
+
+    CoreSemanticHost(BundleContext context, HeadlessLifetime headless,
+        java.util.function.Function<IProject, ProjectStateChecker.SearchDependenciesResult> dependencies)
+    {
+        this.dependencies = dependencies;
         ownsLifetime = headless == null;
         lifetime = ownsLifetime ? HeadlessLifetime.windowed() : headless;
         tracker = new ServiceTracker<>(context, SemanticSearchService.class, null);
@@ -98,27 +104,31 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         IProject requested = project(projectName);
         IProject base = ExtensionOriginUtils.isExtensionProject(requested)
             ? ExtensionOriginUtils.resolveBaseProject(requested) : requested;
-        var dependencies = ProjectStateChecker.determineSearchDependencies(base);
-        if (!dependencies.isDetermined()) {
+        var snapshot = dependencies.apply(base);
+        if (!snapshot.isDetermined()) {
             throw new IllegalStateException("Cannot determine configuration and extensions for " + projectName
                 + ". " + McpConstants.RETRY_SAME_CALL_LATER);
         }
         var names = new ArrayList<String>();
         names.add(base.getName());
-        dependencies.getExtensionProjects().stream().map(IProject::getName).sorted().forEach(names::add);
+        snapshot.getExtensionProjects().stream().map(IProject::getName).sorted().forEach(names::add);
         return List.copyOf(names);
     }
 
     @Override public String codeLanguage(String projectName)
     {
-        return readBatch(projectName, "Read semantic search script variant", (tx, monitor) -> {
-            var configs = tx.getTopObjectIterator(MdClassPackage.Literals.CONFIGURATION);
-            if (!configs.hasNext() || !(configs.next() instanceof Configuration config)
-                || config.getScriptVariant() == null) {
-                throw new IllegalStateException("Configuration script variant unavailable for " + projectName);
-            }
-            return config.getScriptVariant().getName();
-        });
+        ensureOpen();
+        IProject requested = project(projectName);
+        var v8Project = ExtensionOriginUtils.resolveV8Project(requested);
+        var variant = v8Project == null ? null : v8Project.getScriptVariant();
+        if (variant == null && ExtensionOriginUtils.isExtensionProject(requested)) {
+            var base = ExtensionOriginUtils.resolveV8Project(ExtensionOriginUtils.resolveBaseProject(requested));
+            variant = base == null ? null : base.getScriptVariant();
+        }
+        if (variant == null) {
+            throw new IllegalStateException("Configuration script variant unavailable for " + projectName);
+        }
+        return variant.getName();
     }
 
     @Override public ProjectModules enumerateModules(String projectName)
@@ -180,7 +190,7 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     @Override public Module loadModule(String projectName, String modulePath)
     {
         ensureOpen();
-        return BslModuleUtils.loadModule(project(projectName), modulePath);
+        return BslModuleUtils.loadModuleForIndex(project(projectName), modulePath);
     }
 
     @Override public Kind kind() { ensureOpen(); return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }

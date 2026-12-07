@@ -7,7 +7,7 @@ import org.junit.Test;
 
 public class IndexRateTest
 {
-    @Test public void warmsUpThenUsesOnlyTheRecentWindowAndRemainingDocuments()
+    @Test public void warmsUpThenUsesRecentModuleRateForRemainingModules()
     {
         var clock = new AtomicLong();
         var rate = new IndexRate(clock::get, 10);
@@ -27,23 +27,35 @@ public class IndexRateTest
         // First sample has left the 60-second window; 360 passed documents are not counted in ETA.
         assertEquals(260.0 / 60, rate.snapshot().documentsPerSecond(), 0.001);
         assertEquals(Long.valueOf(840), rate.snapshot().estimatedRemainingDocuments());
-        assertEquals(Long.valueOf(194), rate.snapshot().etaSeconds());
+        assertEquals(Long.valueOf(210), rate.snapshot().etaSeconds());
         clock.set(141_000);
         assertEquals(0.0, rate.snapshot().documentsPerSecond(), 0.001);
         assertNull(rate.snapshot().etaSeconds());
     }
 
-    @Test public void zeroDocumentsAndCompletionDoNotInventAnEta()
+    @Test public void zeroDocumentModulesStillAdvanceEta()
     {
         var clock = new AtomicLong();
         var rate = new IndexRate(clock::get, 2);
         clock.set(35_000);
         assertEquals("Warming up", rate.snapshot().state());
         rate.moduleCompleted(0);
-        assertEquals("Waiting for documents", rate.snapshot().state());
-        assertNull(rate.snapshot().etaSeconds());
+        assertEquals("Indexing", rate.snapshot().state());
+        assertEquals(Long.valueOf(35), rate.snapshot().etaSeconds());
         rate.moduleCompleted(0);
         assertEquals(Long.valueOf(0), rate.snapshot().etaSeconds());
         assertEquals(Long.valueOf(0), rate.snapshot().estimatedRemainingDocuments());
+    }
+    @Test public void vectorEtaUsesRemainingEmbeddingsRatherThanModuleRate()
+    {
+        var clock = new AtomicLong();
+        var rate = new IndexRate(clock::get, 100);
+        clock.set(30_000);
+        rate.modulesCompleted(2, 60);
+        assertEquals(Long.valueOf(1470), rate.snapshot().etaSeconds());
+        var phase = rate.embeddingSnapshot(20L);
+        assertEquals(2.0, phase.documentsPerSecond(), 0.001);
+        assertEquals(Long.valueOf(10), phase.etaSeconds());
+        assertEquals("Embedding", phase.state());
     }
 }

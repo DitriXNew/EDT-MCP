@@ -50,6 +50,29 @@ final class KeywordIndex
     record Manifest(Map<String, String> data, int count) { }
     record Page(int total, List<Hit> hits) { }
 
+    private KeywordIndex(Path path) { this.path = path; }
+    KeywordIndex staging() { return new KeywordIndex(path.resolveSibling(path.getFileName() + ".pending")); }
+
+    // Serialize generation publication and clear across service lifetimes.
+    final class ProjectLock implements AutoCloseable {
+        private final NIOFSDirectory directory = new NIOFSDirectory(path);
+        private final org.apache.lucene.store.Lock lock;
+        ProjectLock() throws IOException {
+            try { lock = directory.obtainLock("generation.lock"); }
+            catch (IOException | RuntimeException e) { directory.close(); throw e; }
+        }
+        @Override public void close() throws IOException {
+            try { lock.close(); } finally { directory.close(); }
+        }
+    }
+
+    void publish(KeywordIndex staging, Map<String, String> manifest) throws IOException {
+        try (var source = new NIOFSDirectory(staging.path); var build = new Build()) {
+            build.writer.addIndexes(source);
+            build.checkpoint(manifest);
+        }
+    }
+
     Manifest manifest() throws IOException { return readManifest(path); }
 
     static String previouslyIndexedBase(Path root, String project) throws IOException {
@@ -76,7 +99,15 @@ final class KeywordIndex
         try (var directory = new NIOFSDirectory(path)) {
             if (!DirectoryReader.indexExists(directory)) { return null; }
             try (var reader = DirectoryReader.open(directory)) {
-                return new Manifest(Map.copyOf(reader.getIndexCommit().getUserData()), reader.numDocs());
+                var data = Map.copyOf(reader.getIndexCommit().getUserData());
+                for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits")) {
+                    if (data.containsKey(key)) {
+                        try {
+                            if (Long.parseLong(data.get(key)) < 0) { throw new NumberFormatException(); }
+                        } catch (NumberFormatException e) { throw new IOException("Invalid semantic manifest field: " + key, e); }
+                    }
+                }
+                return new Manifest(data, reader.numDocs());
             }
         }
     }
@@ -119,13 +150,15 @@ final class KeywordIndex
         private final Analyzer analyzer;
         private final IndexWriter writer;
 
-        Build() throws IOException
+        Build() throws IOException { this(false); }
+
+        Build(boolean resume) throws IOException
         {
             directory = new NIOFSDirectory(path);
             analyzer = analyzer();
             try {
                 writer = new IndexWriter(directory, new IndexWriterConfig(analyzer)
-                    .setOpenMode(IndexWriterConfig.OpenMode.CREATE)
+                    .setOpenMode(resume ? IndexWriterConfig.OpenMode.APPEND : IndexWriterConfig.OpenMode.CREATE)
                     .setCodec(new PinnedCodec()).setSimilarity(new BM25Similarity()).setRAMBufferSizeMB(32).setCommitOnClose(false));
             } catch (IOException | RuntimeException e) {
                 analyzer.close();
@@ -376,8 +409,13 @@ final class KeywordIndex
     {
         if (!Files.isDirectory(path)) { return; }
         try (var directory = new NIOFSDirectory(path)) {
-            for (String file : directory.listAll()) { directory.deleteFile(file); }
+            try (var lock = directory.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
+                for (String file : directory.listAll()) {
+                    if (!file.equals(IndexWriter.WRITE_LOCK_NAME) && !file.equals("generation.lock")) {
+                        directory.deleteFile(file);
+                    }
+                }
+            }
         }
-        Files.delete(path);
     }
 }

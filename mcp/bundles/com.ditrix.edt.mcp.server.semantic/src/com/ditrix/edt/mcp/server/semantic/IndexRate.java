@@ -10,19 +10,27 @@ final class IndexRate
 {
     private static final long WARMUP_MS = 30_000;
     private static final long WINDOW_MS = 60_000;
-    private record Sample(long time, long documents) { }
+    private record Sample(long time, long modules, long documents) { }
 
     private final LongSupplier clock;
     private final long started;
     private final long totalModules;
     private final ArrayDeque<Sample> samples = new ArrayDeque<>();
-    private long processedModules, documents, windowDocuments;
+    private long processedModules, documents, windowDocuments, windowModules;
 
     IndexRate(LongSupplier clock, long totalModules)
     {
         this.clock = clock;
         this.totalModules = totalModules;
         this.started = clock.getAsLong();
+    }
+
+    synchronized long documents() { return documents; }
+
+    synchronized void resume(long modules, long added)
+    {
+        processedModules += modules;
+        documents += added;
     }
 
     synchronized void moduleCompleted(long added)
@@ -35,15 +43,18 @@ final class IndexRate
         long now = clock.getAsLong();
         processedModules += modules;
         documents += added;
-        samples.addLast(new Sample(now, added));
+        samples.addLast(new Sample(now, modules, added));
         windowDocuments += added;
+        windowModules += modules;
         expire(now);
     }
 
     private void expire(long now)
     {
         while (!samples.isEmpty() && samples.peekFirst().time() <= now - WINDOW_MS) {
-            windowDocuments -= samples.removeFirst().documents();
+            var sample = samples.removeFirst();
+            windowDocuments -= sample.documents();
+            windowModules -= sample.modules();
         }
     }
 
@@ -63,7 +74,24 @@ final class IndexRate
         if (warming) {
             return new PhaseProgress("Warming up", null, remaining, null);
         }
-        Long eta = rate > 0 && remaining != null ? Long.valueOf((long) Math.ceil(remaining / rate)) : null;
-        return new PhaseProgress(rate > 0 ? "Indexing" : "Waiting for documents", rate, remaining, eta);
+        double moduleRate = windowModules * 1000.0 / Math.min(elapsed, WINDOW_MS);
+        Long eta = moduleRate > 0 ? Long.valueOf((long) Math.ceil(remainingModules / moduleRate)) : null;
+        return new PhaseProgress(moduleRate > 0 ? "Indexing" : "Waiting for modules", rate, remaining, eta);
+    }
+    synchronized PhaseProgress embeddingSnapshot(Long remaining)
+    {
+        long now = clock.getAsLong();
+        expire(now);
+        long elapsed = now - started;
+        boolean warming = elapsed < WARMUP_MS || processedModules == 0;
+        Double rate = warming ? null : Double.valueOf(windowDocuments * 1000.0 / Math.min(elapsed, WINDOW_MS));
+        Long eta = null;
+        if (remaining != null) {
+            if (remaining == 0) { eta = 0L; }
+            else if (rate != null && rate > 0) { eta = (long) Math.ceil(remaining / rate); }
+        }
+        String state = remaining != null && remaining == 0 ? "Checkpointing"
+            : warming ? "Warming up" : rate > 0 ? "Embedding" : "Waiting for embeddings";
+        return new PhaseProgress(state, rate, remaining, eta);
     }
 }

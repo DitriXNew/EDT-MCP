@@ -67,12 +67,17 @@ headers and doc comments (not method bodies, documentation folders or tests in t
 Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
 search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
 Indexing covers the configuration and open extensions, and serves committed partial results during
-the first run. An embedding service is optional; the built-in provider is not installed in this build.
+the first run. A rebuild preserves the complete searchable index until its replacement is committed.
+Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
+Unavailable modules are counted as skipped; a finished scan is ready even with skipped modules.
+EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser
+when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
+An embedding service is optional; the built-in provider is not installed in this build.
 
 For headless deployments, `EDT_MCP_SEMANTIC_ENABLED` defaults to `true`.
 `EDT_MCP_SEMANTIC_SCOPES` accepts `default` (exported methods except forms), `exported`
 (including forms) or `all` (including private methods). `EDT_MCP_SEMANTIC_MAX_RUN_MINUTES`
-defaults to 360 for headless leases (GUI leases do not expire).
+defaults to 360 for headless leases (GUI leases do not expire). Invalid settings use defaults and are reported by status.
 Status and job progress report separate keyword and vector throughput (60-second rolling window,
 30-second warm-up), estimated remaining work, ETA, embeddings and cache hits.
 

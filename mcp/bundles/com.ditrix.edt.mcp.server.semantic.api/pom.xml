@@ -10,4 +10,16 @@
   <artifactId>com.ditrix.edt.mcp.server.semantic.api</artifactId>
   <packaging>eclipse-plugin</packaging>
   <name>EDT MCP Semantic Search API</name>
+  <properties>
+    <sonar.sources>src</sonar.sources>
+    <sonar.java.binaries>target/classes</sonar.java.binaries>
+    <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+  </properties>
+  <build><plugins><plugin>
+    <groupId>org.jacoco</groupId>
+    <artifactId>jacoco-maven-plugin</artifactId>
+    <configuration>
+      <dataFile>${project.basedir}/../../tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec</dataFile>
+    </configuration>
+  </plugin></plugins></build>
 </project>
