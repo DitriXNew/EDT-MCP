@@ -34,7 +34,7 @@ class ReleaseTests(unittest.TestCase):
                      "--create-draft", "--target", self.target]
 
     def java(self, tag):
-        return (f'static final String UNPUBLISHED_MODEL_RELEASE_TAG = "{tag}";\n'
+        return (f'static final String MODEL_RELEASE_TAG = "{tag}";\n'
                 'static final String MODEL = "model-int8.onnx";\n'
                 'static final List<Asset> ASSETS = List.of(\n'
                 + release.java_rows(self.rows) + ');\n')

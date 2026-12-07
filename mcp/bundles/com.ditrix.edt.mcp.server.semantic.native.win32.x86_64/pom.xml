@@ -7,7 +7,19 @@
   <build><plugins>
     <plugin><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
       <executions><execution><phase>generate-resources</phase><goals><goal>run</goal></goals>
-        <configuration><target><copy file="${native.input}/rcore-sidecar.exe" todir="${project.basedir}/bin"/><copy file="${native.input}/DirectML.dll" todir="${project.basedir}/bin"/></target></configuration>
+        <configuration><target>
+          <delete dir="${project.basedir}/bin"/>
+          <copy file="${native.input}/rcore-sidecar.exe" todir="${project.basedir}/bin"/>
+          <copy file="${native.input}/DirectML.dll" todir="${project.basedir}/bin"/>
+          <copy file="${native.input}/THIRD-PARTY-NOTICES" todir="${project.basedir}/bin"/>
+          <fail message="Missing onnxruntime-licenses/LICENSE"><condition><not><available file="${native.input}/onnxruntime-licenses/LICENSE" type="file"/></not></condition></fail>
+          <fail message="Missing onnxruntime-licenses/ThirdPartyNotices.txt"><condition><not><available file="${native.input}/onnxruntime-licenses/ThirdPartyNotices.txt" type="file"/></not></condition></fail>
+          <copy todir="${project.basedir}/bin/onnxruntime-licenses"><fileset dir="${native.input}/onnxruntime-licenses"/></copy>
+          <fail message="Missing directml-licenses/LICENSE.txt"><condition><not><available file="${native.input}/directml-licenses/LICENSE.txt" type="file"/></not></condition></fail>
+          <fail message="Missing directml-licenses/LICENSE-CODE.txt"><condition><not><available file="${native.input}/directml-licenses/LICENSE-CODE.txt" type="file"/></not></condition></fail>
+          <fail message="Missing directml-licenses/ThirdPartyNotices.txt"><condition><not><available file="${native.input}/directml-licenses/ThirdPartyNotices.txt" type="file"/></not></condition></fail>
+          <copy todir="${project.basedir}/bin/directml-licenses"><fileset dir="${native.input}/directml-licenses"/></copy>
+        </target></configuration>
       </execution></executions>
     </plugin>
     <plugin><artifactId>maven-clean-plugin</artifactId><version>3.2.0</version><configuration><filesets><fileset><directory>${project.basedir}/bin</directory></fileset></filesets></configuration></plugin>

@@ -7,7 +7,17 @@
   <build><plugins>
     <plugin><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
       <executions><execution><phase>generate-resources</phase><goals><goal>run</goal></goals>
-        <configuration><target><copy file="${native.input}/rcore-sidecar" todir="${project.basedir}/bin"/></target></configuration>
+        <configuration><target>
+          <delete dir="${project.basedir}/bin"/>
+          <copy file="${native.input}/rcore-sidecar" todir="${project.basedir}/bin"/>
+          <copy file="${native.input}/libonnxruntime.so.1.24.2" todir="${project.basedir}/bin"/>
+          <copy file="${native.input}/THIRD-PARTY-NOTICES" todir="${project.basedir}/bin"/>
+          <!-- Materialize SONAME even when the local build supplies a symlink. -->
+          <copy file="${native.input}/libonnxruntime.so.1.24.2" tofile="${project.basedir}/bin/libonnxruntime.so.1"/>
+          <fail message="Missing onnxruntime-licenses/LICENSE"><condition><not><available file="${native.input}/onnxruntime-licenses/LICENSE" type="file"/></not></condition></fail>
+          <fail message="Missing onnxruntime-licenses/ThirdPartyNotices.txt"><condition><not><available file="${native.input}/onnxruntime-licenses/ThirdPartyNotices.txt" type="file"/></not></condition></fail>
+          <copy todir="${project.basedir}/bin/onnxruntime-licenses"><fileset dir="${native.input}/onnxruntime-licenses"/></copy>
+        </target></configuration>
       </execution></executions>
     </plugin>
     <plugin><artifactId>maven-clean-plugin</artifactId><version>3.2.0</version><configuration><filesets><fileset><directory>${project.basedir}/bin</directory></fileset></filesets></configuration></plugin>

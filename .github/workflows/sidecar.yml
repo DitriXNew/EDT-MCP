@@ -137,11 +137,18 @@ jobs:
         run: |
           set -euo pipefail
           archive=rcore-sidecar-linux-x86_64.tar.gz
-          tar -czf "$archive" -C native/embed-sidecar/target/release \
+          # p2 directory bundles must not depend on symlink preservation.
+          dir=native/embed-sidecar/target/release
+          test "$(readlink "$dir/libonnxruntime.so.1")" = libonnxruntime.so.1.24.2
+          unlink "$dir/libonnxruntime.so.1"
+          cp "$dir/libonnxruntime.so.1.24.2" "$dir/libonnxruntime.so.1"
+          tar -czf "$archive" -C "$dir" \
             rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses THIRD-PARTY-NOTICES
           mkdir sidecar-smoke
           tar -xzf "$archive" -C sidecar-smoke
-          test "$(readlink sidecar-smoke/libonnxruntime.so.1)" = libonnxruntime.so.1.24.2
+          test -f sidecar-smoke/libonnxruntime.so.1
+          test ! -L sidecar-smoke/libonnxruntime.so.1
+          cmp sidecar-smoke/libonnxruntime.so.1{,.24.2}
           deps=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$PWD/sidecar-smoke/rcore-sidecar")
           echo "$deps"
           grep -F "libonnxruntime.so.1 => $PWD/sidecar-smoke/libonnxruntime.so.1" <<<"$deps"

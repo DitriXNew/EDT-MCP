@@ -7,6 +7,7 @@ on:
 
 jobs:
   deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -27,11 +28,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            # workflow_dispatch: use the latest published release tag
-            VERSION=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName | ltrimstr("v")')
+            # API order is newest first; traverse all pages, excluding drafts and model releases.
+            VERSION=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq 'flatten | map(select(.draft == false and (.tag_name | startswith("v")))) | first | .tag_name // empty' )
+            VERSION="${VERSION#v}"
+            test -n "$VERSION" || { echo "No published EDT-MCP product release found" >&2; exit 1; }
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -46,9 +50,9 @@ jobs:
             --output release.zip
           unzip -q release.zip -d _site/
 
-      # Keep this gate off until the matching native release assets are pinned.
+      # Opt in together with the release workflow.
       - name: Draft native metadata deployment
-        if: ${{ false }}
+        if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

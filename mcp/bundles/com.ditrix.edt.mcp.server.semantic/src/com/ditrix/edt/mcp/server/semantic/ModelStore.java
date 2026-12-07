@@ -16,8 +16,8 @@ import com.google.gson.JsonParser;
 
 final class ModelStore {
     static final String REVISION = "b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4";
-    static final String UNPUBLISHED_MODEL_RELEASE_TAG = "semantic-user2-1c-onnx-int8-v1";
-    static final String MIRROR = "https://github.com/DitriXNew/EDT-MCP/releases/download/" + UNPUBLISHED_MODEL_RELEASE_TAG;
+    static final String MODEL_RELEASE_TAG = "semantic-model-user2-1c-onnx-int8-1.0.0";
+    static final String MIRROR = "https://github.com/DitriXNew/EDT-MCP/releases/download/" + MODEL_RELEASE_TAG;
     static final String MODEL = "model-int8.onnx";
     record Asset(String name, long size, String sha256) {}
     static final List<Asset> ASSETS = List.of(
@@ -42,7 +42,6 @@ final class ModelStore {
 
     String missingReason() {
         if (supplied) { return "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR"; }
-        if (!supplied && MIRROR.equals(mirror)) { return "Model not published yet; set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR"; }
         return "Model missing; start indexing to download or set EDT_MCP_SEMANTIC_MODEL_DIR";
     }
 
@@ -156,7 +155,6 @@ final class ModelStore {
                     checkCancelled(cancelled);
                     Path file = directory.resolve(asset.name());
                     if (Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256())) { continue; }
-                    if (MIRROR.equals(mirror)) { throw new ModelUnavailable(missingReason()); }
                     download(asset, file, cancelled, progress);
                 }
                 checkBundle();
@@ -192,8 +190,9 @@ final class ModelStore {
                 throw new IOException("Model download failed; check Eclipse proxy, JVM truststore or EDT_MCP_SEMANTIC_MODEL_MIRROR", e);
             } finally { if (!future.isDone()) { future.cancel(true); } }
             try (var in = response.body()) {
-                if (response.statusCode() == 404 && MIRROR.equals(mirror)) {
-                    throw new IOException("Model not published yet; set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
+                if (response.statusCode() == 404) {
+                    throw new IOException("Model release or asset missing at " + mirror + "/" + asset.name().replace('/', '-')
+                        + " (HTTP 404); set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
                 }
                 if (response.statusCode() == 200) { offset = 0; }
                 else if (response.statusCode() == 206 && !response.headers().firstValue("Content-Range")

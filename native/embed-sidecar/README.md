@@ -54,13 +54,13 @@ Runtime layout (all files adjacent in the native fragment's `bin/`):
 | Platform | Files | Host prerequisites |
 |---|---|---|
 | Windows x86_64 | rcore-sidecar.exe, DirectML.dll, THIRD-PARTY-NOTICES, onnxruntime-licenses/, directml-licenses/ | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
-| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (relative symlink to libonnxruntime.so.1.24.2), THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
+| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (physical copy of libonnxruntime.so.1.24.2 in the archive/fragment), THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
 
 ONNX Runtime 1.24.2 is statically linked on Windows; no onnxruntime.dll
 is shipped. Linux dynamically links the official CPU-only shared library.
 The loader needs the SONAME `libonnxruntime.so.1` in the same directory as
-the binary. Preserve the alias on extraction (or materialize it as an
-identical physical copy if the native fragment format cannot store symlinks).
+the binary. The local Linux build produces a relative symlink; CI materializes it as an
+identical physical copy before packaging and smoke-tests that copy.
 No system ONNX Runtime installation or `LD_LIBRARY_PATH` is needed. Ship
 the corresponding upstream license and third-party notices alongside it.
 Windows CPU and DirectML are compiled in; the DLL must be present even
@@ -75,6 +75,12 @@ CI checks that the official package contains the exact shipped DLL.
 The `THIRD-PARTY-NOTICES` file is generated with pinned cargo-about 0.9.3
 from the locked dependency graphs of both platforms, failing on unknown
 or unaccepted licenses. Preserve all these files in native fragments.
+For local fragment packaging, generate notices with
+`cargo about generate --locked --fail -o <release-dir>/THIRD-PARTY-NOTICES about.hbs`
+using cargo-about 0.9.3; on Windows also run
+`tools/stage-windows-licenses.ps1 -ReleaseDir <release-dir>`.
+See [native build instructions](../../docs/semantic-embeddings.md#native-build-developer-not-enabled-in-ci)
+for the Maven input tree.
 Rust is pinned in rust-toolchain.toml; CI pins the Linux image by digest
 and runs transport-only tests on both platforms in addition to release tests.
 

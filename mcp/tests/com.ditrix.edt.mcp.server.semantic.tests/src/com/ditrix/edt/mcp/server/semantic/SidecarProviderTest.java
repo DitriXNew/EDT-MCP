@@ -960,7 +960,9 @@ public class SidecarProviderTest {
         nativeStep(deployment, "Draft native metadata deployment");
         assertTrue(reference, reference.contains("tycho-versions-plugin") && reference.contains("-Dsemantic.native=x"));
         assertTrue(reference, reference.contains("Fragment-Host:") && reference.contains("semantic.feature"));
-        assertTrue(channel, channel.contains("semantic-native-release.sh"));
+        assertTrue(channel, channel.contains("semantic-native-release.sh native-artifacts"));
+        assertTrue(release.contains("uses: ./.github/workflows/sidecar.yml"));
+        assertTrue(release.contains("pattern: sidecar-*"));
         assertTrue("Version native modules before the default reactor changes parent versions",
             release.indexOf("Draft native repository reference") < release.indexOf("Set version from tag"));
     }
@@ -970,7 +972,7 @@ public class SidecarProviderTest {
             + "\\R(.*?)(?=^      - name:|\\z)").matcher(workflow);
         assertTrue(name, matcher.find());
         String step = matcher.group(1);
-        assertTrue(step, step.contains("if: ${{ false }}"));
+        assertTrue(step, step.contains("if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true'"));
         assertTrue(step, step.contains("continue-on-error: true"));
         return step;
     }
@@ -997,13 +999,38 @@ public class SidecarProviderTest {
         assertTrue(message.length() < 400);
     }
 
-    @Test public void unpublishedModelReasonIsImmediate() throws Exception {
+    @Test public void missingModelOffersExplicitDownload() throws Exception {
         var store = new ModelStore(temp.newFolder().toPath(), false, ModelStore.MIRROR,
             HttpClient.newHttpClient(), ModelStore.ASSETS);
         try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
             Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
-            assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("Model not published yet"));
+            assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("start indexing to download"));
         }
+    }
+
+    @Test public void modelDownload404ReportsMissingReleaseOrAsset() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var requestPath = new AtomicReference<String>();
+        server.createContext("/", exchange -> {
+            requestPath.set(exchange.getRequestURI().getPath());
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var store = new ModelStore(temp.newFolder().toPath(), false,
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                HttpClient.newHttpClient(), List.of(ModelStore.ASSETS.get(6)));
+            assertEquals("semantic-model-user2-1c-onnx-int8-1.0.0", ModelStore.MODEL_RELEASE_TAG);
+            assertTrue(ModelStore.MIRROR.endsWith("/" + ModelStore.MODEL_RELEASE_TAG));
+            String message = assertThrows(ModelStore.ModelUnavailable.class,
+                () -> store.ensure(true, () -> false, s -> {})).getMessage();
+            assertEquals("/1_Pooling-config.json", requestPath.get());
+            assertTrue(message, message.contains("Model release or asset missing"));
+            assertTrue(message, message.contains("HTTP 404"));
+            assertTrue(message, message.contains("EDT_MCP_SEMANTIC_MODEL_DIR"));
+            assertTrue(message, message.contains("EDT_MCP_SEMANTIC_MODEL_MIRROR"));
+        } finally { server.stop(0); }
     }
 
     @Test public void invalidManagedFilesDoNotLatchIdentityOrBreaker() throws Exception {
