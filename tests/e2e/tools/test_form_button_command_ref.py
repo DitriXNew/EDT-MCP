@@ -102,3 +102,18 @@ def test_button_command_rebind_accepts_form_command_prefix():
         _FORM_FILE, ["<commandName>Form.Command.%s</commandName>" % second],
         ctx="the rebound command must reach Form.form")
     assert xml.count("<commandName>Form.Command.%s</commandName>" % second) == 1
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_button_command_common_form_accepts_its_own_fqn():
+    # A live CommonForm proves the own-address lookup on the real model (review of #1151).
+    form_fqn = "CommonForm.Form"
+    cmd = "RefCommonCmd"
+    assert_ok(_create(form_fqn + ".Command." + cmd), "create the common form command")
+    result = _create(form_fqn + ".Button.RefCommonBtn",
+                     [{"name": "command", "value": "%s.Command.%s" % (form_fqn, cmd)}])
+    assert_ok(result, "a common form's own command FQN must bind")
+    xml = poll_disk_contains_all("src/CommonForms/Form/Form.form", ["RefCommonBtn"],
+                                 ctx="the button must reach the common form's Form.form")
+    assert "<commandName>Form.Command.%s</commandName>" % cmd in xml, \
+        "the common form FQN must store Form.Command.%s" % cmd
