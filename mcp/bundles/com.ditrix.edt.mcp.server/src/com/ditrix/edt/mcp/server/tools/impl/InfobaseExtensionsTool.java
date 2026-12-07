@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -18,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BranchInfobaseBinding;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DesignerExtensionBackend;
@@ -36,7 +40,15 @@ import com.e1c.g5.dt.applications.IApplication;
 /** Lists and manages compiled extensions directly in an application's infobase. */
 public class InfobaseExtensionsTool implements IMcpTool
 {
+    /** Two application lookup windows precede the operation, whose job also reserves consent. */
+    static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
+
     public static final String NAME = "infobase_extensions";
+
+    static ConsentOperationBudget operationBudget(int timeoutSeconds, boolean confirm, HostKind host)
+    {
+        return confirm ? new ConsentOperationBudget(timeoutSeconds * 1000L, host) : null;
+    }
 
     @Override
     public String getName()
@@ -67,7 +79,8 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
             .booleanProperty("confirm", "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
-            .integerProperty("timeoutSeconds", "Operation deadline, 10..600; default 120. A timeout does not imply rollback.")
+            .integerProperty("timeoutSeconds", "Operation deadline, 10.." + MAX_TIMEOUT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
+                + "; default 120; includes planning; consent pauses this deadline. A timeout does not imply rollback.") //$NON-NLS-1$
             .build();
     }
 
@@ -154,50 +167,60 @@ public class InfobaseExtensionsTool implements IMcpTool
             int timeout;
             try
             {
-                timeout = JsonUtils.extractStrictInt(params, "timeoutSeconds", 120, 10, 600);
+                timeout = JsonUtils.extractStrictInt(params, "timeoutSeconds", 120, 10, MAX_TIMEOUT_SECONDS); //$NON-NLS-1$
             }
             catch (IllegalArgumentException e)
             {
-                return ToolResult.error("timeoutSeconds must be an integer from 10 to 600; correct it and retry.").toJson();
+                return ToolResult.error("timeoutSeconds must be an integer from 10 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
+                    + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
-            ApplicationSupport.ManagerResult resolved = ApplicationSupport.resolveManager(projectName);
-            if (resolved.errorJson() != null)
-            {
-                return resolved.errorJson();
-            }
-            var read = ApplicationSupport.getApplicationBounded(resolved.manager(), resolved.project(),
-                applicationId, ApplicationSupport.LOOKUP_TIMEOUT_MS);
-            if (!read.concluded())
-            {
-                return ToolResult.error(read.deadlineFailure()).toJson();
-            }
-            var found = read.valueOrRethrow();
-            if (found.isEmpty())
-            {
-                return ToolResult.error("Application '" + applicationId + "' was not found in project '"
-                    + projectName + "'; use get_applications to select the target infobase.").toJson();
-            }
-            IApplication application = found.get();
+            AtomicReference<ApplicationSupport.ManagerResult> manager = new AtomicReference<>();
+            AtomicReference<IApplication> targetApplication = new AtomicReference<>();
+            String lookupError = ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$
+                MetadataCascadeBudget.PREFLIGHT_TIMEOUT_MS, () -> {
+                    var resolved = ApplicationSupport.resolveManager(projectName);
+                    if (resolved.errorJson() != null) return resolved.errorJson();
+                    manager.set(resolved);
+                    ToolWaitBudget.checkActive();
+                    var read = ApplicationSupport.getApplicationBounded(resolved.manager(), resolved.project(),
+                        applicationId, ToolWaitBudget.innerWaitMs(ApplicationSupport.LOOKUP_TIMEOUT_MS));
+                    if (!read.concluded()) return ToolResult.error(read.deadlineFailure()).toJson();
+                    var found = read.valueOrRethrow();
+                    if (found.isEmpty()) return ToolResult.error("Application '" + applicationId //$NON-NLS-1$
+                        + "' was not found in project '" + projectName //$NON-NLS-1$
+                        + "'; use get_applications to select the target infobase.").toJson(); //$NON-NLS-1$
+                    targetApplication.set(found.get());
+                    return null;
+                }, false);
+            if (lookupError != null) return lookupError;
+            // Created only after the preflight phase returned: the two phases never share a deadline.
+            ConsentOperationBudget budget = operationBudget(timeout, request.confirm(), HostKind.current());
+            var resolved = manager.get();
+            IApplication application = targetApplication.get();
             AtomicReference<ToolResult> result = new AtomicReference<>();
-            AtomicBoolean mutationEntered = new AtomicBoolean();
             AtomicBoolean sessionsChecked = new AtomicBoolean();
-            BoundedJob.Result bounded = BoundedJob.run("Infobase extensions: " + applicationId,
-                timeout * 1000L, monitor -> {
+            BoundedJob.Result bounded = ConsentOperationBudget.run("Infobase extensions: " + applicationId, //$NON-NLS-1$
+                timeout * 1000L, budget, monitor -> {
                     InfobaseAuthDialogSuppressor.markActivityStart();
+                    // Carried explicitly into the Designer connection's action: its thread is EDT's, not ours.
+                    ConsentOperationBudget operation = ConsentOperationBudget.current();
                     try
                     {
                         var lock = LaunchLifecycleUtils.lockFor(projectName, applicationId);
-                        var acquisition = lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, monitor);
+                        // I2: never past the live operation remainder minus slack, so the lock refusal is the answer.
+                        long lockWaitMs = ToolWaitBudget.innerWaitMs(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS);
+                        var acquisition = lock.tryAcquire(lockWaitMs, monitor);
                         if (!acquisition.acquired())
                         {
                             result.set(ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
-                                projectName, applicationId, LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS)));
+                                projectName, applicationId, lockWaitMs)));
                             return;
                         }
                         try
                         {
                             result.set(DesignerExtensionBackend.withConnection(resolved.project(), application,
-                                monitor, backend -> InfobaseExtensionLifecycle.execute(request,
+                                monitor, backend -> ConsentOperationBudget.call(operation,
+                                    () -> InfobaseExtensionLifecycle.execute(request,
                                     new Target(projectName, applicationId), backend,
                                     preview -> {
                                         ConsentDecision decision = DestructiveConsentGate.getInstance().requireConsent(NAME,
@@ -218,7 +241,9 @@ public class InfobaseExtensionsTool implements IMcpTool
                                         }
                                         if (InfobaseSessionSupport.appliesTo(application) && sessionsChecked.compareAndSet(false, true))
                                         {
-                                            String sessionRefusal = sessionRefusal(InfobaseSessionSupport.listSessions(application));
+                                            String sessionRefusal = sessionRefusal(InfobaseSessionSupport.listSessions(
+                                                application,
+                                                ToolWaitBudget.innerWaitMs(InfobaseSessionSupport.LIST_TIMEOUT_MS)));
                                             if (sessionRefusal != null)
                                             {
                                                 throw new IllegalStateException(sessionRefusal);
@@ -229,7 +254,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                                         {
                                             throw new IllegalArgumentException(invalidFile);
                                         }
-                                    }, () -> mutationEntered.set(true))));
+                                    }, ToolWaitBudget::beginMutation))));
                         }
                         finally
                         {
@@ -240,22 +265,10 @@ public class InfobaseExtensionsTool implements IMcpTool
                     {
                         InfobaseAuthDialogSuppressor.markActivityEnd();
                     }
-                });
-            if (!bounded.isSuccess() || result.get() == null)
-            {
-                boolean unknown = mutationEntered.get() || (request.confirm()
-                    && BoundedJob.isInconclusive(bounded.getOutcome()));
-                String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
-                    : "operation ended with " + bounded.getOutcome() + " after " + bounded.getElapsedMs() + " ms";
-                return ToolResult.error("Infobase extension operation failed: " + reason
-                    + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, "
-                    + "and the EDT Error Log. Read action=list before retrying. A cancelled operation may still be running.")
-                    .put("verification", "notVerified").put("mutationOutcomeUnknown", unknown)
-                    .put(McpKeys.APPLICATION_ID, applicationId).toJson();
-            }
-            String response = result.get().put(McpKeys.PROJECT_NAME, projectName)
+                }, null);
+            String response = result.get() == null ? null : result.get().put(McpKeys.PROJECT_NAME, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId).put(McpKeys.ACTION, action).toJson();
-            return mutationEntered.get() ? ToolResult.markErrorWithUnknownMutationOutcome(response) : response;
+            return answer(bounded, budget, timeout * 1000L, applicationId, response);
         }
         catch (Exception e)
         {
@@ -263,6 +276,46 @@ public class InfobaseExtensionsTool implements IMcpTool
                 + PlatformFailures.describeWithRootCause(e)
                 + ". Check get_applications and the supplied parameters, then retry.").toJson();
         }
+    }
+
+    /**
+     * The answer of the operation phase (I3, I6): a failed or unfinished run goes to {@link #failure}; a completed
+     * one is the worker's answer, marked unknown when it is an error after the write was admitted. Package-visible
+     * for the admission matrix.
+     */
+    static String answer(BoundedJob.Result bounded, ConsentOperationBudget budget, long timeoutMs,
+        String applicationId, String response)
+    {
+        if (!bounded.isSuccess() || response == null)
+        {
+            return failure(bounded, budget, timeoutMs, applicationId);
+        }
+        return ConsentOperationBudget.markAfterAdmission(budget, response);
+    }
+
+    /**
+     * The answer of an operation that did not complete (I3, I6): the only evidence of a write is the admission of the
+     * mutation boundary against the operation deadline. Not admitted - lock, connection, staging, consent, pre-read
+     * or a preview - means nothing was written and, the deadline being closed, nothing will be; an unfinished wait
+     * says so. Package-visible for the outcome matrix.
+     */
+    static String failure(BoundedJob.Result bounded, ConsentOperationBudget budget, long timeoutMs,
+        String applicationId)
+    {
+        boolean unknown = ConsentOperationBudget.mutationAdmitted(budget);
+        if (!unknown && budget != null && BoundedJob.isInconclusive(bounded.getOutcome()))
+        {
+            return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(McpKeys.APPLICATION_ID, applicationId).toJson();
+        }
+        String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
+            : "operation ended with " + bounded.getOutcome() + " after " + bounded.getElapsedMs() + " ms"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return ToolWaitBudget.markAfterAdmission(budget,
+            ToolResult.error("Infobase extension operation failed: " + reason //$NON-NLS-1$
+            + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, " //$NON-NLS-1$
+            + "and the EDT Error Log. Read action=list before retrying.") //$NON-NLS-1$
+            .put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(McpKeys.APPLICATION_ID, applicationId).toJson());
     }
 
     /** Unreadable is never an empty inventory; Designer kind alone does not identify EDT ownership. */

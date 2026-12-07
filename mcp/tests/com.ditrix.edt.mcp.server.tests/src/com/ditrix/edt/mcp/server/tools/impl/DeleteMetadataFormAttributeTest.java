@@ -30,6 +30,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -41,7 +46,9 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceRuleFactory;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
@@ -1328,7 +1335,8 @@ public class DeleteMetadataFormAttributeTest
     // can grant that runnable the workspace lock and run other threads' syncExecs while it waits; a
     // workspace delete there was caught with another operation ending under it ("Illegal attempt to
     // modify an immutable tree", #763). It now only schedules a workspace job; awaitDiskExport waits
-    // for that job on the calling thread and states what the disk shows.
+    // for that job outside SWT/BM work, before the export barrier, and states what the disk shows.
+    // The bounded post-delete worker must retain the original caller's no-join policy under a rule.
 
     private static final String GONE_FOLDER = "src/Catalogs/Catalog/Forms/Gone"; //$NON-NLS-1$
 
@@ -1357,7 +1365,12 @@ public class DeleteMetadataFormAttributeTest
     private static DeleteMetadataTool.FormFolderCleanup awaiting(List<String> order,
         DeleteMetadataTool.ResourceCleanup outcome)
     {
-        Thread caller = Thread.currentThread();
+        return awaiting(order, outcome, true, () -> { });
+    }
+
+    private static DeleteMetadataTool.FormFolderCleanup awaiting(List<String> order,
+        DeleteMetadataTool.ResourceCleanup outcome, boolean expectedMayJoin, Runnable beforeAnswer)
+    {
         return new DeleteMetadataTool.FormFolderCleanup()
         {
             @Override
@@ -1369,10 +1382,13 @@ public class DeleteMetadataFormAttributeTest
 
             @Override
             public DeleteMetadataTool.ResourceCleanup await(String projectName, String folderRel,
-                DeleteMetadataTool.FolderRemoval removal)
+                DeleteMetadataTool.FolderRemoval removal, boolean mayJoin)
             {
                 assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
-                assertSame("the removal is awaited on the calling thread", caller, Thread.currentThread()); //$NON-NLS-1$
+                assertNull("cleanup is awaited outside workspace scheduling rules", //$NON-NLS-1$
+                    Job.getJobManager().currentRule());
+                assertEquals("the original caller's rule controls joining", expectedMayJoin, mayJoin); //$NON-NLS-1$
+                beforeAnswer.run();
                 order.add("await " + folderRel + " " //$NON-NLS-1$ //$NON-NLS-2$
                     + (removal == null ? "nothing" : removal.family + "@" + removal.ownerFqn + "/" + removal.formName)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 return outcome;
@@ -1383,33 +1399,86 @@ public class DeleteMetadataFormAttributeTest
     private static final String GONE_AWAITED = "await " + GONE_FOLDER + " " + GONE_REMOVAL.family + "@Catalog.Catalog/Gone"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     @Test
-    public void testTheFolderRemovalIsReportedBeforeTheBarrier()
+    public void testTheFolderRemovalIsReportedBeforeTheBarrier() throws Exception
     {
-        List<String> order = new ArrayList<>();
-        DiskTool tool = new DiskTool(order, DiskExportState.DRAINED, Map.of());
-        tool.withFormFolderCleanup(awaiting(order, DeleteMetadataTool.ResourceCleanup.REMOVED));
+        JsonObject answered = awaitFolderBeforeBarrier(DiskExportState.DRAINED, false);
 
-        JsonObject answered = JsonParser.parseString(tool.drive(formDeleteResult(GONE_REMOVAL))).getAsJsonObject();
-
-        assertEquals(List.of(GONE_AWAITED, "drained"), order); //$NON-NLS-1$
-        assertFalse("the internal members never reach the caller: " + answered, //$NON-NLS-1$
-            answered.has(DeleteMetadataTool.KEY_FORM_FOLDER) || answered.has(DeleteMetadataTool.KEY_FORM_FOLDER_REMOVAL));
         assertEquals(GONE_MESSAGE + " The form resource folder was removed from disk.", //$NON-NLS-1$
             answered.get("message").getAsString()); //$NON-NLS-1$
     }
 
     @Test
-    public void testTheFolderRemovalIsAwaitedEvenWhenTheBarrierRefuses()
+    public void testTheFolderRemovalIsAwaitedEvenWhenTheBarrierRefuses() throws Exception
     {
         // A still-pending export makes the barrier answer with a refusal and skip the post-barrier step.
-        List<String> order = new ArrayList<>();
-        DiskTool tool = new DiskTool(order, DiskExportState.PENDING, Map.of());
-        tool.withFormFolderCleanup(awaiting(order, DeleteMetadataTool.ResourceCleanup.REMOVED));
+        JsonObject answered = awaitFolderBeforeBarrier(DiskExportState.PENDING, false);
+        assertFalse(answered.toString(), answered.get("success").getAsBoolean()); //$NON-NLS-1$
+    }
 
-        String answered = tool.drive(formDeleteResult(GONE_REMOVAL));
+    @Test
+    public void testTheCallersRulePreventsJoiningInThePostDeleteWorker() throws Exception
+    {
+        awaitFolderBeforeBarrier(DiskExportState.DRAINED, true);
+    }
 
-        assertEquals(GONE_AWAITED, order.get(0));
-        assertFalse(answered, answered.contains(DeleteMetadataTool.KEY_FORM_FOLDER));
+    @Test
+    public void testTheCallersRulePreventsJoiningEvenWhenTheBarrierRefuses() throws Exception
+    {
+        awaitFolderBeforeBarrier(DiskExportState.PENDING, true);
+    }
+
+    /** Both barrier outcomes wait for cleanup; a caller's rule must not be lost at the worker hand-off. */
+    private static JsonObject awaitFolderBeforeBarrier(DiskExportState export, boolean callerHasRule) throws Exception
+    {
+        List<String> order = new CopyOnWriteArrayList<>();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        DiskTool tool = new DiskTool(order, export, Map.of());
+        tool.withFormFolderCleanup(awaiting(order, DeleteMetadataTool.ResourceCleanup.REMOVED, !callerHasRule, () ->
+        {
+            entered.countDown();
+            try
+            {
+                assertTrue("cleanup released", release.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }));
+        ISchedulingRule rule = folderRule();
+        CompletableFuture<String> call = CompletableFuture.supplyAsync(() ->
+        {
+            if (callerHasRule) Job.getJobManager().beginRule(rule, null);
+            try
+            {
+                String result = tool.drive(formDeleteResult(GONE_REMOVAL));
+                order.add("returned"); //$NON-NLS-1$
+                return result;
+            }
+            finally
+            {
+                if (callerHasRule) Job.getJobManager().endRule(rule);
+            }
+        });
+        try
+        {
+            assertTrue("folder cleanup entered", entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse("the caller waits for the folder report", call.isDone()); //$NON-NLS-1$
+            assertTrue("the barrier cannot run while cleanup is pending: " + order, order.isEmpty()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+            call.get(5, TimeUnit.SECONDS);
+        }
+        JsonObject answered = JsonParser.parseString(call.get()).getAsJsonObject();
+        assertEquals(List.of(GONE_AWAITED, "drained", "returned"), order); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the internal members never reach the caller: " + answered, //$NON-NLS-1$
+            answered.has(DeleteMetadataTool.KEY_FORM_FOLDER)
+                || answered.has(DeleteMetadataTool.KEY_FORM_FOLDER_REMOVAL));
+        return answered;
     }
 
     @Test
@@ -1533,10 +1602,9 @@ public class DeleteMetadataFormAttributeTest
         verify(folder, never()).getWorkspace();
     }
 
-    /** A folder whose delete records its thread. */
-    private static IFolder removableFolder(AtomicReference<Thread> deleter) throws CoreException
+    private static ISchedulingRule folderRule()
     {
-        ISchedulingRule rule = new ISchedulingRule()
+        return new ISchedulingRule()
         {
             @Override
             public boolean contains(ISchedulingRule other)
@@ -1550,6 +1618,12 @@ public class DeleteMetadataFormAttributeTest
                 return other == this;
             }
         };
+    }
+
+    /** A folder whose delete records its thread. */
+    private static IFolder removableFolder(AtomicReference<Thread> deleter) throws CoreException
+    {
+        ISchedulingRule rule = folderRule();
         IResourceRuleFactory rules = mock(IResourceRuleFactory.class);
         IWorkspace workspace = mock(IWorkspace.class);
         when(workspace.getRuleFactory()).thenReturn(rules);
@@ -1564,6 +1638,50 @@ public class DeleteMetadataFormAttributeTest
             return null;
         }).when(folder).delete(anyBoolean(), any());
         return folder;
+    }
+
+    @Test
+    public void testTheWorkerDoesNotJoinARemovalBlockedByTheCallersRule() throws Exception
+    {
+        ISchedulingRule rule = folderRule();
+        AtomicBoolean removed = new AtomicBoolean();
+        Job removal = new Job("test caller-rule folder removal") //$NON-NLS-1$
+        {
+            @Override
+            protected IStatus run(IProgressMonitor monitor)
+            {
+                removed.set(true);
+                return Status.OK_STATUS;
+            }
+
+            @Override
+            public boolean belongsTo(Object family)
+            {
+                return GONE_REMOVAL.family.equals(family);
+            }
+        };
+        removal.setRule(rule);
+        CompletableFuture<Boolean> worker = null;
+        Job.getJobManager().beginRule(rule, null);
+        try
+        {
+            removal.schedule();
+            worker = CompletableFuture.supplyAsync(() ->
+            {
+                assertNull(Job.getJobManager().currentRule());
+                return DeleteMetadataTool.WorkspaceFormFolderCleanup.awaitRemoval(GONE_REMOVAL, false);
+            });
+            assertTrue("a removal blocked by the caller remains scheduled", worker.get(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse("the caller's rule blocks the removal", removed.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Job.getJobManager().endRule(rule);
+            assertTrue("the removal finishes once the caller releases its rule", //$NON-NLS-1$
+                removal.join(5_000L, new NullProgressMonitor()));
+            if (worker != null) worker.get(5, TimeUnit.SECONDS);
+        }
+        assertTrue(removed.get());
     }
 
     /** The test's retry policy: {@link #TEST_ATTEMPTS} reads in all, 1 ms apart. */

@@ -28,13 +28,20 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceStatus;
+import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.MultiStatus;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
 import org.eclipse.core.runtime.jobs.IJobManager;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.After;
 import org.junit.Test;
 
@@ -69,6 +76,148 @@ public class BuildUtilsWorkspaceBuildTest
     private Job familyJob(long runMs)
     {
         return familyJob(runMs, Status.OK_STATUS);
+    }
+
+    @Test
+    public void testScopedWatchTracksAllBuildsButOnlyTargetFailuresFromTheDoneEvent()
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        Job job = familyJob(0);
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        IResourceStatus targetFailure = mock(IResourceStatus.class);
+        when(targetFailure.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(targetFailure.matches(IStatus.ERROR)).thenReturn(true);
+        when(targetFailure.getPath()).thenReturn(new Path("/Target/src/Configuration.mdo")); //$NON-NLS-1$
+        when(targetFailure.getChildren()).thenReturn(new IStatus[0]);
+        IResourceStatus otherFailure = mock(IResourceStatus.class);
+        when(otherFailure.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(otherFailure.matches(IStatus.ERROR)).thenReturn(true);
+        when(otherFailure.getPath()).thenReturn(new Path("/TargetOther/src/Configuration.mdo")); //$NON-NLS-1$
+        when(otherFailure.getChildren()).thenReturn(new IStatus[0]);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family),
+            (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
+        {
+            listener.get().scheduled(event);
+            assertTrue(watch.snapshot().unfinished());
+            when(event.getResult()).thenReturn(otherFailure);
+            listener.get().done(event);
+            assertEquals(2L, watch.snapshot().events());
+            assertFalse(watch.snapshot().unfinished());
+            assertFalse(watch.snapshot().failed());
+            // The Job itself has no stored result; attribution must use the actual done-event status.
+            assertNull(job.getResult());
+            listener.get().scheduled(event);
+            when(event.getResult()).thenReturn(targetFailure);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            listener.get().scheduled(event);
+            job.setRule(target);
+            when(event.getResult()).thenReturn(Status.OK_STATUS);
+            listener.get().done(event);
+            assertFalse(watch.snapshot().failed());
+            assertEquals(6L, watch.snapshot().events());
+        }
+    }
+
+    @Test
+    public void testProjectFailureLatchChangesOnlyOnObservedTargetFailureOrSuccess()
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        IWorkspaceRoot root = mock(IWorkspaceRoot.class);
+        when(root.contains(root)).thenReturn(true);
+        when(root.isConflicting(root)).thenReturn(true);
+        Job job = familyJob(0);
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(job);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family),
+            (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
+        {
+            long events = 0;
+            for (ISchedulingRule broad : java.util.Arrays.asList(root,
+                new MultiRule(new ISchedulingRule[] {target, other}), null))
+            {
+                for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+                {
+                    job.setRule(target);
+                    when(event.getResult()).thenReturn(new Status(severity, "test", "target failed")); //$NON-NLS-1$ //$NON-NLS-2$
+                    listener.get().done(event);
+                    events++;
+                    assertTrue(watch.snapshot().failed());
+                    job.setRule(broad);
+                    for (IStatus unobserved : java.util.Arrays.asList(
+                        resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                        new Status(severity, "test", "unattributed"), Status.OK_STATUS, //$NON-NLS-1$ //$NON-NLS-2$
+                        new Status(IStatus.WARNING, "test", "warning"), null)) //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        listener.get().scheduled(event);
+                        assertTrue(watch.snapshot().unfinished());
+                        when(event.getResult()).thenReturn(unobserved);
+                        listener.get().done(event);
+                        events += 2;
+                        assertTrue("unattributed run must preserve the target failure", watch.snapshot().failed()); //$NON-NLS-1$
+                        assertFalse(watch.snapshot().unfinished());
+                        assertEquals(events, watch.snapshot().events());
+                    }
+                    job.setRule(other);
+                    when(event.getResult()).thenReturn(Status.OK_STATUS);
+                    listener.get().done(event);
+                    events++;
+                    assertTrue(watch.snapshot().failed());
+                    job.setRule(target);
+                    listener.get().done(event);
+                    events++;
+                    assertFalse("observed successful target run clears its failure", watch.snapshot().failed()); //$NON-NLS-1$
+                    assertEquals(events, watch.snapshot().events());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testUnscopedWatchRetainsIndependentJobFailures()
+    {
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        Job failed = familyJob(0);
+        Job successful = familyJob(0);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family)))
+        {
+            when(event.getJob()).thenReturn(failed);
+            when(event.getResult()).thenReturn(Status.CANCEL_STATUS);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            when(event.getJob()).thenReturn(successful);
+            when(event.getResult()).thenReturn(Status.OK_STATUS);
+            listener.get().done(event);
+            assertTrue(watch.snapshot().failed());
+            when(event.getJob()).thenReturn(failed);
+            listener.get().done(event);
+            assertFalse(watch.snapshot().failed());
+        }
+    }
+
+    @Test
+    public void testFailedWatchAttributionCannotBecomeAnEmptySuccessfulSnapshot()
+    {
+        AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+        IJobChangeEvent event = mock(IJobChangeEvent.class);
+        when(event.getJob()).thenReturn(familyJob(0));
+        when(event.getResult()).thenReturn(Status.CANCEL_STATUS);
+        try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+            queueOf(listener, () -> new Job[0]), List.of(family), (job, result) -> {
+                throw new IllegalStateException("project is unavailable"); //$NON-NLS-1$
+            }))
+        {
+            listener.get().done(event);
+            org.junit.Assert.assertThrows(IllegalStateException.class, watch::snapshot);
+        }
     }
 
     private Job familyJob(long runMs, IStatus outcome)
@@ -642,6 +791,232 @@ public class BuildUtilsWorkspaceBuildTest
         job.schedule();
 
         assertEquals(BuildWait.FAILED, BuildUtils.awaitJobFamilies(Job.getJobManager(), List.of(family), CEILING_MS));
+    }
+
+    @Test
+    public void testProjectWaitIgnoresUnrelatedErrorsAndCancellations() throws Exception
+    {
+        IProject target = mock(IProject.class);
+        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        for (IStatus failure : List.of(Status.CANCEL_STATUS,
+            new Status(IStatus.ERROR, "test", "unscoped workspace failure"), //$NON-NLS-1$ //$NON-NLS-2$
+            resourceFailure(IStatus.ERROR, "/Other/src/module.bsl"), //$NON-NLS-1$
+            resourceFailure(IStatus.CANCEL, "/TargetOther/src/module.bsl"))) //$NON-NLS-1$
+        {
+            Job job = familyJob(0, failure);
+            IJobManager manager = completingManager(job);
+            assertEquals(BuildWait.DRAINED, BuildUtils.awaitJobFamilies(manager, List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+            assertNotNull(job.getResult());
+            assertFalse(BuildUtils.failedForProject(job, target));
+        }
+    }
+
+    @Test
+    public void testProjectWaitKeepsTargetErrorsAndCancellationsIncludingNestedStatuses() throws Exception
+    {
+        IProject target = mock(IProject.class);
+        when(target.getFullPath()).thenReturn(new Path("/Target")); //$NON-NLS-1$
+        when(target.contains(target)).thenReturn(true);
+        when(target.isConflicting(target)).thenReturn(true);
+        for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+        {
+            IStatus nested = new MultiStatus("test", 0, new IStatus[] { //$NON-NLS-1$
+                resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                new MultiStatus("test", 0, new IStatus[] { //$NON-NLS-1$
+                    resourceFailure(severity, "/Target/src/module.bsl")}, "nested", null)}, "build", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Job job = familyJob(0, nested);
+            assertEquals(BuildWait.FAILED,
+                BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                    joined -> BuildUtils.failedForProject(joined, target)));
+        }
+        Job cancelled = familyJob(0, Status.CANCEL_STATUS);
+        cancelled.setRule(target);
+        assertEquals(BuildWait.FAILED,
+            BuildUtils.awaitJobFamilies(completingManager(cancelled), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    private static IResourceStatus resourceFailure(int severity, String path)
+    {
+        IResourceStatus status = mock(IResourceStatus.class);
+        when(status.matches(IStatus.ERROR | IStatus.CANCEL)).thenReturn(true);
+        when(status.matches(IStatus.ERROR)).thenReturn(severity == IStatus.ERROR);
+        when(status.getSeverity()).thenReturn(severity);
+        when(status.getChildren()).thenReturn(new IStatus[0]);
+        when(status.getPath()).thenReturn(new Path(path));
+        return status;
+    }
+
+    @Test
+    public void testProjectWaitScopesBroadRulesByAffectedStatusPaths() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        IWorkspaceRoot root = mock(IWorkspaceRoot.class);
+        when(root.contains(root)).thenReturn(true);
+        when(root.contains(target)).thenReturn(true);
+        when(root.isConflicting(root)).thenReturn(true);
+        for (ISchedulingRule rule : java.util.Arrays.asList(root,
+            new MultiRule(new ISchedulingRule[] {other, target}), null))
+        {
+            for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+            {
+                IStatus unscoped = new Status(severity, "test", "unscoped build failure"); //$NON-NLS-1$ //$NON-NLS-2$
+                IStatus otherFailure = resourceFailure(severity, "/Other/src/module.bsl"); //$NON-NLS-1$
+                IStatus targetFailure = resourceFailure(severity, "/Target/src/module.bsl"); //$NON-NLS-1$
+                IStatus nested = new MultiStatus("test", 0, new IStatus[] {otherFailure, //$NON-NLS-1$
+                    new MultiStatus("test", 0, new IStatus[] {targetFailure}, "nested", null)}, "build", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                for (IStatus failure : List.of(unscoped, otherFailure, targetFailure, nested))
+                {
+                    Job job = familyJob(0, failure);
+                    job.setRule(rule);
+                    BuildWait expected = failure == targetFailure || failure == nested
+                        ? BuildWait.FAILED : BuildWait.DRAINED;
+                    assertEquals(expected,
+                        BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                            joined -> BuildUtils.failedForProject(joined, target)));
+                    assertNotNull("DRAINED requires observing the joined job finish", job.getResult()); //$NON-NLS-1$
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testScopedWatchUsesStatusPathsForWorkspaceAndMixedRules()
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        IWorkspaceRoot root = mock(IWorkspaceRoot.class);
+        when(root.contains(root)).thenReturn(true);
+        when(root.contains(target)).thenReturn(true);
+        when(root.isConflicting(root)).thenReturn(true);
+        for (ISchedulingRule rule : java.util.Arrays.asList(root,
+            new MultiRule(new ISchedulingRule[] {other, target}), null))
+        {
+            Job job = familyJob(0);
+            job.setRule(rule);
+            AtomicReference<IJobChangeListener> listener = new AtomicReference<>();
+            IJobChangeEvent event = mock(IJobChangeEvent.class);
+            when(event.getJob()).thenReturn(job);
+            try (BuildUtils.BuildWatch watch = BuildUtils.watchJobFamilies(
+                queueOf(listener, () -> new Job[0]), List.of(family),
+                (ended, result) -> BuildUtils.buildOutcomeForProject(ended, target, result)))
+            {
+                long events = 0;
+                for (int severity : new int[] {IStatus.ERROR, IStatus.CANCEL})
+                {
+                    IStatus targetFailure = resourceFailure(severity, "/Target/src/module.bsl"); //$NON-NLS-1$
+                    IStatus nested = new MultiStatus("test", 0, new IStatus[] { //$NON-NLS-1$
+                        resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                        new MultiStatus("test", 0, new IStatus[] {targetFailure}, "nested", null)}, "build", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    for (IStatus failure : List.of(targetFailure, nested,
+                        resourceFailure(severity, "/TargetOther/src/module.bsl"), //$NON-NLS-1$
+                        resourceFailure(severity, "/Other/src/module.bsl"), //$NON-NLS-1$
+                        new Status(severity, "test", "unscoped build failure"))) //$NON-NLS-1$ //$NON-NLS-2$
+                    {
+                        listener.get().scheduled(event);
+                        assertTrue(watch.snapshot().unfinished());
+                        when(event.getResult()).thenReturn(failure);
+                        listener.get().done(event);
+                        assertEquals(events += 2, watch.snapshot().events());
+                        assertFalse(watch.snapshot().unfinished());
+                        assertEquals(failure == targetFailure || failure == nested, watch.snapshot().failed());
+                        assertNull("the done event is the only failure evidence", job.getResult()); //$NON-NLS-1$
+                        job.setRule(target);
+                        when(event.getResult()).thenReturn(Status.OK_STATUS);
+                        listener.get().done(event);
+                        events++;
+                        assertFalse(watch.snapshot().failed());
+                        job.setRule(rule);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testProjectRuleAttributesOnlyErrorOrCancellation()
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        Job job = familyJob(0);
+        job.setRule(target);
+        assertTrue(BuildUtils.failedForProject(job, target, Status.CANCEL_STATUS));
+        assertTrue(BuildUtils.failedForProject(job, target,
+            new Status(IStatus.ERROR, "test", "target build failed"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(BuildUtils.failedForProject(job, target, null));
+        assertFalse(BuildUtils.failedForProject(job, target, Status.OK_STATUS));
+        assertFalse(BuildUtils.failedForProject(job, target,
+            new Status(IStatus.WARNING, "test", "target warning"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testProjectWaitRecognizesRulesContainedByTheProject() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        ISchedulingRule child = new ISchedulingRule()
+        {
+            @Override public boolean contains(ISchedulingRule rule) { return rule == this; }
+            @Override public boolean isConflicting(ISchedulingRule rule) { return rule == this || rule == target; }
+        };
+        when(target.contains(child)).thenReturn(true);
+        Job job = familyJob(0, Status.CANCEL_STATUS);
+        job.setRule(child);
+        assertEquals(BuildWait.FAILED,
+            BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    @Test
+    public void testContainingRulesDoNotAttributeOtherProjectsOrPromoteWarnings() throws Exception
+    {
+        IProject target = projectRule("/Target"); //$NON-NLS-1$
+        IProject other = projectRule("/Other"); //$NON-NLS-1$
+        for (ISchedulingRule rule : List.of(other, new MultiRule(new ISchedulingRule[] {other})))
+        {
+            Job job = familyJob(0, Status.CANCEL_STATUS);
+            job.setRule(rule);
+            assertEquals(BuildWait.DRAINED,
+                BuildUtils.awaitJobFamilies(completingManager(job), List.of(family), CEILING_MS,
+                    joined -> BuildUtils.failedForProject(joined, target)));
+        }
+        Job warning = familyJob(0, new Status(IStatus.WARNING, "test", "target warning")); //$NON-NLS-1$ //$NON-NLS-2$
+        warning.setRule(new MultiRule(new ISchedulingRule[] {other, target}));
+        assertEquals(BuildWait.DRAINED,
+            BuildUtils.awaitJobFamilies(completingManager(warning), List.of(family), CEILING_MS,
+                joined -> BuildUtils.failedForProject(joined, target)));
+    }
+
+    private static IProject projectRule(String path)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getFullPath()).thenReturn(new Path(path));
+        when(project.contains(project)).thenReturn(true);
+        when(project.isConflicting(project)).thenReturn(true);
+        return project;
+    }
+
+    /** The join runs a real job, so the wait reads its real final state/result without a timing race. */
+    private static IJobManager completingManager(Job job)
+    {
+        java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+        return (IJobManager)Proxy.newProxyInstance(IJobManager.class.getClassLoader(),
+            new Class<?>[] {IJobManager.class}, (proxy, method, args) -> {
+                switch (method.getName())
+                {
+                case "find": //$NON-NLS-1$
+                    return pending.get() ? new Job[] {job} : new Job[0];
+                case "isSuspended": //$NON-NLS-1$
+                    return false;
+                case "join": //$NON-NLS-1$
+                    job.schedule();
+                    job.join();
+                    pending.set(false);
+                    return null;
+                default:
+                    throw new UnsupportedOperationException(method.getName());
+                }
+            });
     }
 
     @Test

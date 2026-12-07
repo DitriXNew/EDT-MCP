@@ -23,6 +23,8 @@ import time
 from harness import (
     E2ESkip,
     call,
+    assert_ok,
+    assert_contains,
     assert_error,
     assert_error_quality,
     assert_no_diff,
@@ -92,12 +94,17 @@ def test_empty_string_app_is_treated_as_omitted():
 # Explicit unknown id: refused at once, never a wait and never a fallback
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="debug_pause", kind="read")
-def test_unknown_launch_id_is_refused_promptly_even_with_max_timeout():
+def test_unknown_launch_id_is_refused_promptly_at_max_timeout():
     """A launch:<name> id that matches no session is refused by name without opening the
-    wait window: timeout 600 must not turn a missing session into a 10-minute call."""
+    wait window: maximum timeout 498 must not turn a missing session into a long call.
+    The guide must publish the reduced wait cap, below the HTTP response deadline."""
+    guide = call("get_tool_guide", {"toolName": "debug_pause"})
+    assert_ok(guide, "debug_pause guide")
+    assert_contains(guide.text, "default 10, maximum 498; higher values are refused before execution",
+                    "wait cap leaves room for the HTTP response")
     app_id = "launch:NoSuchPause_e2e"
     started = time.time()
-    r = call("debug_pause", {"applicationId": app_id, "timeout": 600})
+    r = call("debug_pause", {"applicationId": app_id, "timeout": 498})
     elapsed = time.time() - started
     err = _assert_plain_error(r, _unknown_id_error(app_id), "unknown launch id")
     assert_error_quality(err, names=[app_id], suggests=["debug_status"],
@@ -126,3 +133,13 @@ def test_non_numeric_timeout_is_refused():
     assert_error_quality(err, names=["timeout", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="debug_pause", kind="read")
+def test_timeout_above_maximum_is_refused_before_session_lookup():
+    """Even an unknown session cannot hide an oversized timeout at the schema boundary."""
+    for timeout in (499, 510, 511, 590, 600):
+        r = call("debug_pause", {"applicationId": "launch:NoSuchPause_e2e", "timeout": timeout})
+        err = assert_error(r, "oversized pause timeout")
+        assert_error_quality(err, names=["timeout", str(timeout)], suggests=["must be at most 498", NOT_STARTED])
+    assert_no_diff("refused waits must not change project files")

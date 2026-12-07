@@ -12,6 +12,7 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -57,8 +58,8 @@ public class WaitForBreakTool implements IMcpTool
 
     private static final int DEFAULT_TIMEOUT = 60;
 
-    /** Hard cap on the wait window, prevents a worker thread blocking for hours. */
-    static final int MAX_TIMEOUT = 600;
+    /** Hard cap on the wait window, leaving room for the HTTP response. */
+    static final int MAX_TIMEOUT = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
 
     @Override
     public String getName()
@@ -81,7 +82,8 @@ public class WaitForBreakTool implements IMcpTool
                 "Application id of the running debug session (real, 'attach:<configName>', " //$NON-NLS-1$
                     + "'launch:<configName>', or 'ServerApplication.<app>'). " //$NON-NLS-1$
                     + "Optional if exactly one debug session is active.") //$NON-NLS-1$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 60)") //$NON-NLS-1$
+            .property(KEY_TIMEOUT, "Wait window in seconds (default: 60, max: " + MAX_TIMEOUT + ")", //$NON-NLS-1$ //$NON-NLS-2$
+                Map.of("type", "integer", "maximum", MAX_TIMEOUT)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build();
     }
 
@@ -119,8 +121,14 @@ public class WaitForBreakTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L,
+            () -> executeBounded(params, timeout));
+    }
+
+    private String executeBounded(Map<String, String> params, int timeout)
+    {
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
-        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT)); //$NON-NLS-1$
 
         DebugSessionRegistry registry = DebugSessionRegistry.get();
         registry.ensureListenerRegistered();
@@ -146,6 +154,7 @@ public class WaitForBreakTool implements IMcpTool
         // If res is null but an explicit id was given, fall through with that id: the
         // session may have suspended pre-listener; the launch-based wait below still
         // tries (findActiveTarget) and reports a clean timeout otherwise.
+        ToolWaitBudget.checkActive();
 
         // SERVER-TARGET PATH: a breakpoint hit in code that runs on the 1C server
         // (the common debug_yaxunit_tests case, or an EDT-UI-started session) suspends
@@ -166,7 +175,7 @@ public class WaitForBreakTool implements IMcpTool
         try
         {
             DebugSessionRegistry.SuspendSnapshot snapshot =
-                registry.waitForSuspend(applicationId, timeout * 1000L);
+                registry.waitForSuspend(applicationId, ToolWaitBudget.innerWaitMs(timeout * 1000L));
             if (snapshot == null)
             {
                 ToolResult r = ToolResult.success()
@@ -259,7 +268,8 @@ public class WaitForBreakTool implements IMcpTool
         try
         {
             IThread suspended = DebugServerTargetSupport.pollForSuspendedThread(
-                serverTarget.target, timeout * 1000L, LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
+                serverTarget.target, ToolWaitBudget.innerWaitMs(timeout * 1000L),
+                LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
             if (suspended == null)
             {
                 ToolResult r = ToolResult.success()

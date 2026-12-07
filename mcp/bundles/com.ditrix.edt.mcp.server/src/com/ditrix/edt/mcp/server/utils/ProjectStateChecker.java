@@ -462,6 +462,47 @@ public final class ProjectStateChecker
     }
 
     /**
+     * Whether a registered project is actually computing, for the clean admission (#1106): the pipeline is not idle,
+     * or a model synchronisation is active while derived data is incomplete (the #699-safe gate). A project that is
+     * idle with incomplete derived data and no model sync (for instance after a failed computation) is not working -
+     * a clean is the way out of that state, so it must not block one.
+     *
+     * @param dtProject the registered project
+     * @return what is computing, in the words of the build refusal, or {@code null} when nothing is
+     * @throws IllegalStateException when the derived-data manager is unavailable or its state cannot be read
+     */
+    public static String activeComputationOrNull(IDtProject dtProject)
+    {
+        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManager ddManager = ddProvider == null ? null : ddProvider.get(dtProject);
+        if (ddManager == null)
+        {
+            throw new IllegalStateException("the derived-data manager is unavailable"); //$NON-NLS-1$
+        }
+        return activeComputationOrNull(ddManager);
+    }
+
+    /** The admission predicate of {@link #activeComputationOrNull(IDtProject)} on a derived-data manager. */
+    static String activeComputationOrNull(IDerivedDataManager ddManager)
+    {
+        if (!ddManager.isIdle())
+        {
+            return checkDerivedDataState(ddManager).getMessage();
+        }
+        if (ddManager.isAllComputed())
+        {
+            return null;
+        }
+        DerivedDataStatus status = ddManager.getDerivedDataStatus();
+        if (status == null)
+        {
+            throw new IllegalStateException("the derived-data status is unavailable"); //$NON-NLS-1$
+        }
+        return status.isModelSyncActive()
+            ? "Project build in progress (derived data not complete, model sync active)" : null; //$NON-NLS-1$
+    }
+
+    /**
      * The derived-data half of {@link #checkDtProjectState(IDtProject)}: the verdict from the
      * project's derived-data manager, and the wording of a BUILDING verdict.
      * <p>

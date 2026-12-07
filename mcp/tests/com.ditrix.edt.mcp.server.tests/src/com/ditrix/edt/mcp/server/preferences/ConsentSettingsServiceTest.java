@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.preferences;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -20,6 +21,18 @@ import com.ditrix.edt.mcp.server.preferences.ConsentSettingsService.Level;
  */
 public class ConsentSettingsServiceTest
 {
+    @Test
+    public void testConsentWaitFitsTheTransportAndClampsLegacyPreferences()
+    {
+        int max = PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS;
+        assertTrue(PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS <= max);
+        assertEquals(max - 1, ConsentSettingsService.clampPromptWaitSeconds(Integer.toString(max - 1)));
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds(Integer.toString(max)));
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds(Integer.toString(max + 1)));
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds("600")); //$NON-NLS-1$
+        assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds(Long.toString(Long.MAX_VALUE)));
+    }
+
     @Test
     public void testDefaultLevelIsAskAlways()
     {

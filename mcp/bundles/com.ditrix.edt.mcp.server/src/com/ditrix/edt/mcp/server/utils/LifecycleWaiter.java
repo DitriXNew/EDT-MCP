@@ -1,4 +1,4 @@
-﻿/**
+/**
  * MCP Server for EDT
  * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 
 import org.eclipse.core.resources.IProject;
@@ -152,6 +153,12 @@ public final class LifecycleWaiter
         return waiter.await(timeoutMs, reprobeMs);
     }
 
+    /** The pre-registered clean listener signals only the context bearing this recovery request. */
+    public static boolean waitForProjectStarted(long timeoutMs, CleanRestartEpoch.Recovery attempt)
+    {
+        return awaitState(attempt.started, () -> false, () -> false, attempt.project, timeoutMs, REPROBE_MS);
+    }
+
     /** Registers before deletion, including for a project whose DT context is already absent. */
     public static ProjectReleaseWaiter prepareForRelease(IProject project, String projectName)
     {
@@ -205,8 +212,17 @@ public final class LifecycleWaiter
         {
             while (true)
             {
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                boolean hasPending = pendingOrUnknown(pending);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
                 long now = System.nanoTime();
-                if (pendingOrUnknown(pending))
+                if (hasPending)
                 {
                     quietSince = -1L;
                 }
@@ -259,11 +275,20 @@ public final class LifecycleWaiter
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
             while (true)
             {
-                if (event.getCount() == 0 || probe(alreadyThere, projectName))
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                boolean reached = event.getCount() == 0 || probe(alreadyThere, projectName);
+                if (Thread.currentThread().isInterrupted())
+                {
+                    return false;
+                }
+                if (reached)
                 {
                     return true;
                 }
-                if (abort.getAsBoolean())
+                if (abort.getAsBoolean() || Thread.currentThread().isInterrupted())
                 {
                     return false;
                 }
@@ -282,9 +307,15 @@ public final class LifecycleWaiter
         }
         catch (InterruptedException e)
         {
-            Thread.currentThread().interrupt();
-            Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
-            return false;
+            try
+            {
+                Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
+                return false;
+            }
+            finally
+            {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -400,8 +431,20 @@ public final class LifecycleWaiter
         private final String projectName;
         private final CountDownLatch stoppedLatch = new CountDownLatch(1);
         private final CountDownLatch startedLatch = new CountDownLatch(1);
+        private volatile boolean seenStopped;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
+        private volatile BiConsumer<ProjectContext, ServiceState> cleanObserver;
+
+        /**
+         * Also deliver every event with its context to a clean. The clean attributes an event by the marks EDT
+         * carries in the context (its phase origin, its start request), never by this waiter's latches or by the
+         * thread that delivers it.
+         */
+        public void observeClean(BiConsumer<ProjectContext, ServiceState> observer)
+        {
+            cleanObserver = observer;
+        }
         /** Every lifecycle event of the project seen since the listener was registered. */
         private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
         /** Guards {@link #cleanup()} so abandoning a wait cannot double-remove the listener. */
@@ -415,8 +458,6 @@ public final class LifecycleWaiter
             
             this.listener = new IServiceContextLifecycleListener()
             {
-                private volatile boolean seenStopped = false;
-                
                 @Override
                 public void contextStateChanged(ILifecycleContext context, ServiceState state)
                 {
@@ -428,17 +469,7 @@ public final class LifecycleWaiter
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
                             Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
-                            lifecycleEvents.incrementAndGet();
-                            
-                            if (state == ServiceState.STOPPED)
-                            {
-                                seenStopped = true;
-                                stoppedLatch.countDown();
-                            }
-                            else if (state == ServiceState.STARTED && seenStopped)
-                            {
-                                startedLatch.countDown();
-                            }
+                            recordState(projectContext, state);
                         }
                     }
                 }
@@ -449,6 +480,25 @@ public final class LifecycleWaiter
             Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
+        private void recordState(ProjectContext context, ServiceState state)
+        {
+            lifecycleEvents.incrementAndGet();
+            BiConsumer<ProjectContext, ServiceState> observer = cleanObserver;
+            if (observer != null)
+            {
+                observer.accept(context, state);
+            }
+            if (state == ServiceState.STOPPED)
+            {
+                seenStopped = true;
+                stoppedLatch.countDown();
+            }
+            else if (state == ServiceState.STARTED && seenStopped)
+            {
+                startedLatch.countDown();
+            }
+        }
+
         /**
          * Waits for the project restart to complete.
          * Call this AFTER triggering the operation that causes the restart.
@@ -498,6 +548,24 @@ public final class LifecycleWaiter
             }
             return awaitState(startedLatch, () -> false, failed, projectName, remainingMs(deadlineNanos),
                 REPROBE_MS);
+        }
+
+        /**
+         * Waits for STOPPED then STARTED, or for a caller's fresh state probe to confirm completion.
+         * A missed event must not consume the budget still needed for derived data. The caller must
+         * recheck current state after this wait: a latched event can belong to an earlier restart.
+         * This overload keeps the listener registered until the caller invokes {@link #cleanup()}.
+         *
+         * @param deadlineNanos the caller's absolute deadline
+         * @param failureSignal the observed restart-job failure, or null
+         * @param completed fresh completion predicate, including pending restart requests/jobs
+         * @return whether the restart event or state was observed before the wait ended
+         */
+        public boolean awaitUntil(long deadlineNanos, RestartJobFailureSignal failureSignal,
+            BooleanSupplier completed)
+        {
+            return awaitState(startedLatch, completed, () -> failureSignal != null && failureSignal.hasFailed(),
+                projectName, remainingMs(deadlineNanos), REPROBE_MS);
         }
 
         /**

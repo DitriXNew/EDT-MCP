@@ -450,7 +450,7 @@
           "type": "string"
         },
         "timeout": {
-          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait.",
+          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds.",
           "type": "integer"
         }
       },
@@ -460,20 +460,41 @@
     "name": "clean_project",
     "outputSchema": {
       "properties": {
+        "busyProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cleanBuildCompleted": {
+          "type": "boolean"
+        },
         "dependentsStillBuilding": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
+        "derivedData": {
+          "type": "object"
+        },
+        "lifecycleWaits": {
+          "type": "object"
+        },
         "message": {
           "type": "string"
+        },
+        "mutationOutcomeUnknown": {
+          "type": "boolean"
         },
         "notRestarted": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "phase": {
+          "type": "string"
         },
         "projects": {
           "items": {
@@ -492,6 +513,15 @@
         },
         "restartFailure": {
           "type": "string"
+        },
+        "restartJobsFinished": {
+          "type": "boolean"
+        },
+        "restartStates": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
         },
         "success": {
           "type": "boolean"
@@ -1625,6 +1655,7 @@
           "type": "string"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },
@@ -2520,14 +2551,18 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. Parameters and examples: get_tool_guide('export_configuration_to_xml').",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back.",
     "inputSchema": {
       "properties": {
         "outputPath": {
+          "description": "XML directory: new, empty or a previous XML export; success replaces its entire contents (required)",
           "type": "string"
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -5619,7 +5654,7 @@
           "type": "string"
         },
         "timeout": {
-          "description": "Bounds the server-side computation, not the HTTP call (default 420, clamped to 60..3600 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm.",
+          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
           "type": "integer"
         },
         "waitSeconds": {
@@ -5871,7 +5906,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. Targeted, lightweight alternative to clean_project - no full rebuild, nothing discarded. Parameters and examples: get_tool_guide('revalidate_objects').",
+    "description": "Revalidate a project or a named list of objects, picking up .mdo edits made outside EDT. Targeted, lightweight alternative to clean_project - no full rebuild, nothing discarded. Returns a jobId when not finished within waitSeconds; poll get_job_status.",
     "inputSchema": {
       "properties": {
         "objects": {
@@ -5882,6 +5917,9 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -6997,6 +7035,7 @@
           "type": "integer"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },
@@ -7682,6 +7721,7 @@
           "type": "string"
         },
         "timeout": {
+          "maximum": 498,
           "type": "integer"
         }
       },

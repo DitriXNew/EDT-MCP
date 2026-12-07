@@ -828,15 +828,18 @@ public class FieldListSupportTest
     // ==================== classification and listing ====================
 
     @Test
-    public void testOnlyTheTwoMeasuredListsAreFieldLists()
+    public void testOnlyTheFiveMeasuredListsAreFieldLists()
     {
         assertTrue(FieldListSupport.isFieldListFeature(INPUT));
         assertTrue(FieldListSupport.isFieldListFeature(LOCK));
-        assertFalse(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__INPUT_BY_STRING));
-        assertFalse(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__KEY_FIELDS));
-        assertFalse(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__DATA_LOCK_FIELDS));
+        // the three lists of an external data source table (issue #1131)
+        assertTrue(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__INPUT_BY_STRING));
+        assertTrue(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__KEY_FIELDS));
+        assertTrue(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.TABLE__DATA_LOCK_FIELDS));
+        assertEquals(5, FieldListSupport.ELIGIBILITY.size());
         assertFalse(FieldListSupport.isFieldListFeature(MdClassPackage.Literals.BASIC_DB_OBJECT__BASED_ON));
         assertFalse(FieldListSupport.isFieldListFeature(null));
+        // a table that EDT has not inferred fields for offers nothing
         assertTrue(FieldListSupport.eligibleAddresses(MdClassFactory.eINSTANCE.createTable(),
             MdClassPackage.Literals.TABLE__INPUT_BY_STRING).isEmpty());
     }

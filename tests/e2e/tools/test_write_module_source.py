@@ -30,6 +30,7 @@ import tempfile
 import time
 
 from harness import (
+    export_call, export_output_settled,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains,
     assert_diff_contains, assert_diff_paths, assert_no_diff, e2e_test, settle_or_fail,
@@ -1251,14 +1252,15 @@ def _dump_extension(ctx):
     documented sentinel - asserted here, so any OTHER error fails). The caller removes the directory."""
     out_dir = tempfile.mkdtemp(prefix="edt_e2e_711_")
     args = {"projectName": TESTS_PROJECT, "outputPath": out_dir}
-    r = call("export_configuration_to_xml", args)
+    r = export_call(args)
     for _ in range(8):
         if not r.is_error or not _is_transient_teardown_race(r.error_text()):
             break
         time.sleep(3)
-        r = call("export_configuration_to_xml", args)
+        r = export_call(args)
     if r.is_error:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if export_output_settled(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
         assert_contains(r.error_text(), _DUMP_API_ABSENT,
                         "%s: the only acceptable export error is the not-installed API sentinel" % ctx)
         return None
@@ -1339,7 +1341,8 @@ def test_adopted_common_module_gets_extended_module_state():
                 _assert_dump_carries(out_dir, "CommonModules/DrySignal", "tests_TestBefore",
                                      "the adopted module is dumped")
             finally:
-                shutil.rmtree(out_dir, ignore_errors=True)
+                if export_output_settled(out_dir):
+                    shutil.rmtree(out_dir, ignore_errors=True)
 
         # A re-import from disk rebuilds the model from the files; the recorded state stays in the .mdo.
         assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),

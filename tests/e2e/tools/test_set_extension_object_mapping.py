@@ -4,6 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from harness import (
+    export_call, export_output_settled,
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
     EXT_OBJECTS_PROJECT, INVALID_ARGUMENTS, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel,
@@ -167,7 +168,7 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
         assert _confirm(TESTS_PROJECT, "disable", unchanged)["action"] == "unchanged"
         assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}), "refresh EDT validation before XML export")
         output = directory / "mapping-xml"
-        assert_ok(call("export_configuration_to_xml", {"projectName": TESTS_PROJECT,
+        assert_ok(export_call({"projectName": TESTS_PROJECT,
                                                        "outputPath": str(output)}), "S1 XML export")
         assert (output / "Configuration.xml").is_file(), output
         xml_roots = [ET.parse(path).getroot() for path in output.rglob("*.xml")]

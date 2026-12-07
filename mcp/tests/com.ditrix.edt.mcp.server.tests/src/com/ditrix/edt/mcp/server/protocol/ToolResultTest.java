@@ -115,6 +115,54 @@ public class ToolResultTest
     }
 
     @Test
+    public void admittedPremarkedUnknownErrorReceivesCanonicalTextWithoutLosingFields()
+    {
+        String raw = ToolResult.errorWithUnknownMutationOutcome("refactoring failed") //$NON-NLS-1$
+            .put("fqn", "Catalog.Items").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = ToolResult.markErrorAfterAdmittedMutation(raw);
+        var json = JsonParser.parseString(answer).getAsJsonObject();
+        assertEquals("refactoring failed " + McpConstants.OUTCOME_UNKNOWN, json.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalog.Items", json.get("fqn").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
+        assertEquals(answer, ToolResult.markErrorAfterAdmittedMutation(answer));
+    }
+
+    @Test
+    public void canonicalTextAlreadyPresentIsNotAppendedAgainWhenAdmissionAddsTheMarker()
+    {
+        String raw = ToolResult.error("failure " + McpConstants.OUTCOME_UNKNOWN + " Detail kept.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        String answer = ToolResult.markErrorAfterAdmittedMutation(raw);
+        var json = JsonParser.parseString(answer).getAsJsonObject();
+        assertEquals(JsonParser.parseString(raw).getAsJsonObject().get("error"), json.get("error")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
+        assertEquals(answer, ToolResult.markErrorAfterAdmittedMutation(answer));
+    }
+
+    @Test
+    public void committedEvidenceRemovesAnUnknownMarkerAndDoesNotAddUnknownText()
+    {
+        String raw = ToolResult.errorAfterMutation("write observed") //$NON-NLS-1$
+            .put(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN, true).toJson();
+        String answer = ToolResult.markErrorAfterAdmittedMutation(raw);
+        var json = JsonParser.parseString(answer).getAsJsonObject();
+        assertEquals("write observed", json.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(json.get(ToolResult.KEY_MUTATION_COMMITTED).getAsBoolean());
+        assertFalse(json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+    }
+
+    @Test
+    public void admissionNormalizerLeavesNonErrorsAndUnadmittedOrdinaryErrorsUnchanged()
+    {
+        for (String raw : new String[] {null, "markdown", "{", "[]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            ToolResult.success().toJson(), "{\"success\":\"false\"}"}) //$NON-NLS-1$
+        {
+            assertSame(raw, ToolResult.markErrorAfterAdmittedMutation(raw));
+        }
+        String ordinary = ToolResult.error("lookup failed").toJson(); //$NON-NLS-1$
+        assertSame(ordinary, ToolResult.markErrorAfterAdmittedMutation(ordinary, false));
+    }
+
+    @Test
     public void testPutString()
     {
         String json = ToolResult.success()

@@ -30,6 +30,8 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -117,6 +119,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected long uiThreadBoundMs(Map<String, String> params)
     {
         return 0L;
+    }
+
+    /** Optional per-invocation phase budget, created before preflight starts. */
+    protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
+    {
+        return null;
     }
 
     /**
@@ -267,14 +275,17 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         }
 
         AtomicReference<String> resultRef = new AtomicReference<>();
+        // Created only after the preflight phase returned: the two phases never share a deadline.
+        ConsentOperationBudget budget = consentOperationBudget(params);
         WriteScope scope = new WriteScope();
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
-        return invocation.complete(scope, () -> executeInvocation(params, projectName, resultRef, scope, call, invocation));
+        return invocation.complete(scope,
+            () -> executeInvocation(params, projectName, resultRef, scope, call, invocation, budget));
     }
 
     private String executeInvocation(Map<String, String> params, String projectName, AtomicReference<String> resultRef,
-        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation)
+        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget)
     {
         try
         {
@@ -298,19 +309,20 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {
-                BoundedJob.Result bounded = BoundedJob.run(getName() + ": UI-thread work", boundMs, //$NON-NLS-1$
-                    monitor -> display.accept(uiThreadWork));
+                BoundedJob.Result bounded = ConsentOperationBudget.run(getName() + ": UI-thread work", //$NON-NLS-1$
+                    boundMs, budget,
+                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)), null);
                 if (bounded.getOutcome() != BoundedJob.Outcome.COMPLETED)
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or
                     // finish later, so never proceed to the export barrier and never claim rollback.
-                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call);
+                    return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call, budget);
                 }
                 if (bounded.getFailure() != null)
                 {
                     logExecutionFailure("Error finishing " + getName(), bounded.getFailure()); //$NON-NLS-1$
-                    return scope.markErrorAfterRecordedWrite(
-                        ToolResult.error(bounded.getFailure().getMessage()).toJson());
+                    return ConsentOperationBudget.markAfterAdmission(budget, scope.markErrorAfterRecordedWrite(
+                        ToolResult.error(bounded.getFailure().getMessage()).toJson()));
                 }
             }
             else
@@ -321,7 +333,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // Deliberately AFTER syncExec returns, i.e. off the UI thread: the export runs on EDT's
             // derived-data pipeline, and waiting for it while holding the UI thread is how a
             // headless MCP call turns into a hung workbench.
-            return invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope));
+            return ConsentOperationBudget.markAfterAdmission(budget,
+                invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
         }
         finally
         {
@@ -397,13 +410,33 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
         BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call)
     {
+        return boundedOutcomeError(params, timeoutMs, outcome, scope, call, null);
+    }
+
+    /**
+     * {@link #boundedOutcomeError(Map, long, BoundedJob.Outcome, WriteScope, BoundedJob.CallEvidence)} for an
+     * operation whose mutation is admitted against {@code budget}'s deadline (I6): when the wait ended before that
+     * admission, the deadline is closed and the work changed nothing and cannot later, whatever it still reads.
+     */
+    protected final String boundedOutcomeError(Map<String, String> params, long timeoutMs,
+        BoundedJob.Outcome outcome, WriteScope scope, BoundedJob.CallEvidence call, ConsentOperationBudget budget)
+    {
         boolean revoked = call.revoke();
         if (revoked)
         {
             return preMutationRefusal(getName() + " was revoked before model entry; retry the call."); //$NON-NLS-1$
         }
+        if (budget != null && !budget.mutationAdmitted())
+        {
+            return scope.markErrorAfterRecordedWrite(ToolWaitBudget.unadmittedMutation(getName(), timeoutMs).toJson());
+        }
         BoundedJob.Outcome effective = (outcome == BoundedJob.Outcome.NOT_RUN
             || outcome == BoundedJob.Outcome.TIMED_OUT_BEFORE_START) ? BoundedJob.Outcome.TIMED_OUT : outcome;
+        if (budget != null)
+        {
+            return ToolWaitBudget.markAfterAdmission(budget,
+                scope.markErrorAfterRecordedWrite(uiThreadBoundError(params, timeoutMs, effective)));
+        }
         boolean mayHaveMutated = uiThreadBoundOutcomeMayHaveMutated(params, effective);
         return markUiThreadBoundOutcomeError(scope,
             uiThreadBoundError(params, timeoutMs, effective), mayHaveMutated);
@@ -501,7 +534,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         WriteExportBarrier.Outcome export;
         try
         {
-            export = WriteExportBarrier.await(verdict, exportDeadlineMs(), exportEnvironment()::waitForDiskExport);
+            export = WriteExportBarrier.await(verdict, ToolWaitBudget.innerWaitMs(exportDeadlineMs()),
+                exportEnvironment()::waitForDiskExport);
         }
         catch (RuntimeException e)
         {
@@ -604,7 +638,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return result;
         }
-        long budgetMs = markerDeadlineMs();
+        long budgetMs = ToolWaitBudget.innerWaitMs(markerDeadlineMs());
         WrittenObjectMarkers.Report report;
         try
         {
@@ -790,7 +824,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     /** Formats a refusal observed before any UI-thread work starts; existing writers keep their contract. */
     protected String preMutationRefusal(String message)
     {
-        return ToolResult.error(message).toJson();
+        return ToolResult.isErrorPayload(message) ? message : ToolResult.error(message).toJson();
     }
 
     /**

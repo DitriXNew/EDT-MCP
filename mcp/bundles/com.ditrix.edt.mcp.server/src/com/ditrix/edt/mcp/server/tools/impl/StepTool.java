@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.DebugTargetResolver;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 
 /**
  * Steps a suspended thread (over / into / out) and waits for the next SUSPEND
@@ -48,8 +49,8 @@ public class StepTool implements IMcpTool
 
     private static final int DEFAULT_TIMEOUT = 30;
 
-    /** Hard cap on the wait window, prevents a worker thread blocking for hours. */
-    static final int MAX_TIMEOUT = 600;
+    /** Hard cap on the wait window, leaving room for the HTTP response. */
+    static final int MAX_TIMEOUT = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
 
     @Override
     public String getName()
@@ -70,7 +71,8 @@ public class StepTool implements IMcpTool
             .integerProperty(KEY_THREAD_ID, "Thread id from wait_for_break (required)", true) //$NON-NLS-1$
             .enumProperty("kind", "Step kind: over, into, out (required)", true, //$NON-NLS-1$ //$NON-NLS-2$
                 "over", "into", "out") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            .integerProperty(KEY_TIMEOUT, "Wait window in seconds (default: 30)") //$NON-NLS-1$
+            .property(KEY_TIMEOUT, "Wait window in seconds (default: 30, max: " + MAX_TIMEOUT + ")", //$NON-NLS-1$ //$NON-NLS-2$
+                Map.of("type", "integer", "maximum", MAX_TIMEOUT)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build();
     }
 
@@ -99,9 +101,14 @@ public class StepTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
+        return ToolWaitBudget.debugCall(NAME, timeout * 1000L, () -> executeBounded(params, timeout));
+    }
+
+    private String executeBounded(Map<String, String> params, int timeout)
+    {
         long threadId = JsonUtils.extractLongArgument(params, KEY_THREAD_ID, -1L);
         String kind = JsonUtils.extractStringArgument(params, "kind"); //$NON-NLS-1$
-        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT));
 
         if (threadId <= 0)
         {
@@ -142,17 +149,17 @@ public class StepTool implements IMcpTool
             return ToolResult.error("could not determine applicationId for thread").toJson(); //$NON-NLS-1$
         }
 
+        String refusal = stepRefusal(stepper, kind);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+
         try
         {
-            // Clear the current snapshot so waitForSuspend only catches the new
-            // SUSPEND event after the step, not the stale pre-step snapshot.
-            registry.clearSnapshot(appId);
-
-            String stepError = performStep(stepper, kind);
-            if (stepError != null)
-            {
-                return stepError;
-            }
+            // From the admission inside on, every error - a caught exception included - is answered as an
+            // unknown outcome by ToolWaitBudget.
+            issueStep(registry, appId, stepper, kind);
 
             DebugSessionRegistry.SuspendSnapshot snapshot;
             if (serverTarget != null)
@@ -164,7 +171,8 @@ public class StepTool implements IMcpTool
                 // the poll does not catch the pre-step suspended state.
                 Thread.sleep(LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
                 IThread reSuspended = DebugServerTargetSupport.pollForSuspendedThread(
-                    serverTarget.target, timeout * 1000L, LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
+                    serverTarget.target, ToolWaitBudget.innerWaitMs(timeout * 1000L),
+                    LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
                 if (reSuspended == null)
                 {
                     return ToolResult.success()
@@ -180,7 +188,7 @@ public class StepTool implements IMcpTool
             }
             else
             {
-                snapshot = registry.waitForSuspend(appId, timeout * 1000L);
+                snapshot = registry.waitForSuspend(appId, ToolWaitBudget.innerWaitMs(timeout * 1000L));
             }
             if (snapshot == null)
             {
@@ -234,41 +242,49 @@ public class StepTool implements IMcpTool
     }
 
     /**
-     * Issues the requested step (over / into / out) on the suspended thread. Returns an
-     * error-response JSON string when the step cannot be performed (capability missing or
-     * unknown kind), or {@code null} when the step was issued successfully and the caller
-     * should proceed to wait for the next suspend.
+     * Why the requested step (over / into / out) cannot be issued on this thread - a missing capability or an
+     * unknown kind - as error JSON, or {@code null} when it can. Asked BEFORE the mutation is admitted, so a refusal
+     * here changes nothing.
      */
-    private static String performStep(IStep stepper, String kind) throws DebugException
+    static String stepRefusal(IStep stepper, String kind)
     {
         switch (kind.toLowerCase(Locale.ROOT))
         {
             case "over": //$NON-NLS-1$
-                if (!stepper.canStepOver())
-                {
-                    return ToolResult.error("cannot step over").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepOver();
-                break;
+                return stepper.canStepOver() ? null : ToolResult.error("cannot step over").toJson(); //$NON-NLS-1$
             case "into": //$NON-NLS-1$
-                if (!stepper.canStepInto())
-                {
-                    return ToolResult.error("cannot step into").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepInto();
-                break;
+                return stepper.canStepInto() ? null : ToolResult.error("cannot step into").toJson(); //$NON-NLS-1$
             case "out": //$NON-NLS-1$
             case "return": //$NON-NLS-1$
-                if (!stepper.canStepReturn())
-                {
-                    return ToolResult.error("cannot step out").toJson(); //$NON-NLS-1$
-                }
-                stepper.stepReturn();
-                break;
+                return stepper.canStepReturn() ? null : ToolResult.error("cannot step out").toJson(); //$NON-NLS-1$
             default:
                 return ToolResult.error("unknown kind: " + kind).toJson(); //$NON-NLS-1$
         }
-        return null;
+    }
+
+    /**
+     * Issues a step {@link #stepRefusal} accepted. The snapshot reset and the step request are this call's mutation,
+     * admitted first against the live deadline (I6): a call already answered as timed out never steps.
+     */
+    private static void issueStep(DebugSessionRegistry registry, String appId, IStep stepper, String kind)
+        throws DebugException
+    {
+        ToolWaitBudget.beginMutation();
+        // Clear the current snapshot so waitForSuspend only catches the new
+        // SUSPEND event after the step, not the stale pre-step snapshot.
+        registry.clearSnapshot(appId);
+        switch (kind.toLowerCase(Locale.ROOT))
+        {
+            case "over": //$NON-NLS-1$
+                stepper.stepOver();
+                break;
+            case "into": //$NON-NLS-1$
+                stepper.stepInto();
+                break;
+            default:
+                stepper.stepReturn();
+                break;
+        }
     }
 
     /**

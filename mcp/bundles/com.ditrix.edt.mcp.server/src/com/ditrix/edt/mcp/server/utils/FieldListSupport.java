@@ -41,11 +41,18 @@ import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
 import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Table;
 import com.google.gson.JsonElement;
 
 /**
  * A list of an object's OWN fields - {@code inputByString} ("Ввод по строке") and
  * {@code dataLockFields} ("Поля блокировки данных") of the eight BasicDbObject kinds (issue #740).
+ *
+ * <p>The same machinery serves the three field lists of an external data source {@code Table}
+ * ({@code keyFields}, {@code inputByString}, {@code dataLockFields}; issue #1131): its derived fields carry the
+ * prefix {@code Field}, so an address is {@code ExternalDataSource.<Source>.Table.<Table>.Field.<Name>}, and a
+ * stored proxy is the same {@code /fields:Field:<Name>} of the table's own BM URI (an external data source
+ * table is a BM top object of its own: its own {@code .mdo}).</p>
  *
  * <h2>What the model holds</h2>
  * <p>Both are {@code refers mcore.Field[]} declared once, on {@code BasicDbObject}
@@ -93,10 +100,15 @@ public final class FieldListSupport
      * The field lists this class handles, each with the source type EDT's editor offers its fields by.
      *
      * <p>A closed table measured from the model: {@code mcore.Field[]} occurs five times in
-     * {@code MdClass.xcore}, and only the two {@code BasicDbObject} lists are admitted. The other three
-     * belong to an external data source {@code Table} ({@code keyFields} / {@code inputByString} /
-     * {@code dataLockFields}, :3725 / :3739 / :3794), which modify_metadata cannot address; they stay
-     * excluded (fail-closed) rather than being admitted by a type rule nobody measured them against.</p>
+     * {@code MdClass.xcore}, and all five are admitted. Two belong to a {@code BasicDbObject}
+     * ({@code inputByString} / {@code dataLockFields}); three to an external data source {@code Table}
+     * ({@code keyFields} / {@code inputByString} / {@code dataLockFields}, :3725 / :3739 / :3794; issue
+     * #1131). A table's derived fields are inferred by the same MdFieldInferrer (prefix {@code Field},
+     * one per table field), and its two source-typed lists are offered by the same source types as a
+     * BasicDbObject's. Its {@code keyFields} has no source type among the inferred ones (EDT's property
+     * editor, {@code FieldsSourceContentProvider$TableFieldsContentProvider}, offers every field of the
+     * table except the fixed {@code Ref}); {@link #isOffered} applies that rule for
+     * {@link SourceType#EDB_TABLE_KEY_FIELDS}.</p>
      */
     public static final Map<EReference, SourceType> ELIGIBILITY;
 
@@ -105,6 +117,9 @@ public final class FieldListSupport
         Map<EReference, SourceType> table = new LinkedHashMap<>();
         table.put(MdClassPackage.Literals.BASIC_DB_OBJECT__INPUT_BY_STRING, SourceType.INPUT_BY_STRING);
         table.put(MdClassPackage.Literals.BASIC_DB_OBJECT__DATA_LOCK_FIELDS, SourceType.FIELDS_FOR_LOCKING);
+        table.put(MdClassPackage.Literals.TABLE__KEY_FIELDS, SourceType.EDB_TABLE_KEY_FIELDS);
+        table.put(MdClassPackage.Literals.TABLE__INPUT_BY_STRING, SourceType.INPUT_BY_STRING);
+        table.put(MdClassPackage.Literals.TABLE__DATA_LOCK_FIELDS, SourceType.FIELDS_FOR_LOCKING);
         ELIGIBILITY = Collections.unmodifiableMap(table);
     }
 
@@ -217,7 +232,14 @@ public final class FieldListSupport
         + "'Catalog.Goods.StandardAttribute.Description' or 'Catalog.Goods.Attribute.Weight' (Kind: " //$NON-NLS-1$
         + "StandardAttribute / Attribute / AddressingAttribute / AccountingFlag, in English or Russian) - " //$NON-NLS-1$
         + "or 'CommonAttribute.<Name>' for a common attribute's field, as get_metadata_details with " //$NON-NLS-1$
-        + "assignable:true lists them."; //$NON-NLS-1$
+        + "assignable:true lists them. On an external data source table: " //$NON-NLS-1$
+        + "'ExternalDataSource.<Source>.Table.<Table>.Field.<Name>'."; //$NON-NLS-1$
+
+    /** EDT's fixed field of an object-data table: its own reference, never a key field. */
+    private static final String TABLE_REF_FIELD = "Ref"; //$NON-NLS-1$
+
+    private static final String KEY_FIELDS_RULE = "EDT offers every field of the table as a key field " //$NON-NLS-1$
+        + "except its fixed Ref field"; //$NON-NLS-1$
 
     private static final String INPUT_BY_STRING_RULE = "EDT offers a standard attribute (Code / Description " //$NON-NLS-1$
         + "/ Number) only while its length (codeLength / descriptionLength / numberLength) is not 0, and an " //$NON-NLS-1$
@@ -240,6 +262,16 @@ public final class FieldListSupport
         + "(codeLength / descriptionLength) is not 0, never its ExchangeDate, and marks such an entry as an " //$NON-NLS-1$
         + "error"; //$NON-NLS-1$
 
+    /** The rule EDT offers a field for the list of {@code source} by, as a refusal quotes it. */
+    private static String ruleOf(SourceType source)
+    {
+        if (source == SourceType.EDB_TABLE_KEY_FIELDS)
+        {
+            return KEY_FIELDS_RULE;
+        }
+        return source == SourceType.INPUT_BY_STRING ? INPUT_BY_STRING_RULE : DATA_LOCK_RULE;
+    }
+
     private FieldListSupport()
     {
         // utility class
@@ -251,7 +283,7 @@ public final class FieldListSupport
      * introspector follows for every kind), gated by the measured table.
      *
      * @param feature the feature (may be {@code null})
-     * @return whether it is one of the two field lists
+     * @return whether it is one of the field lists
      */
     public static boolean isFieldListFeature(EStructuralFeature feature)
     {
@@ -514,7 +546,7 @@ public final class FieldListSupport
                     why = inCurrent
                         ? "' is in the current list, but EDT no longer offers it for '" + property + "' - drop it. " //$NON-NLS-1$ //$NON-NLS-2$
                         : "' is a field of " + ownerAddress + ", but EDT does not offer it for '" + property + "'. "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    rule = source == SourceType.INPUT_BY_STRING ? INPUT_BY_STRING_RULE : DATA_LOCK_RULE;
+                    rule = ruleOf(source);
                 }
                 return "'" + entry + why + rule + '.' + offeredSentence(property, ownerAddress, offered); //$NON-NLS-1$
             }
@@ -823,6 +855,10 @@ public final class FieldListSupport
      */
     private static boolean isOffered(EObject owner, Field field, SourceType source)
     {
+        if (source == SourceType.EDB_TABLE_KEY_FIELDS)
+        {
+            return field != null && owner instanceof Table && !TABLE_REF_FIELD.equals(field.getName());
+        }
         return field != null && field.getSourceTypes().contains(source) && !validatorRejects(owner, field, source);
     }
 
@@ -850,7 +886,9 @@ public final class FieldListSupport
             return owner instanceof ExchangePlan && !(field instanceof DerivedField)
                 && exchangePlanLockRejects((ExchangePlan)owner, field.getName());
         }
-        if (source != SourceType.INPUT_BY_STRING || !(field instanceof DerivedField))
+        // A table's derived fields stand for its own table fields (origin mdclass.Field), not for an object
+        // attribute: the attribute rule below is the BasicDbObject validator's and does not apply to them.
+        if (source != SourceType.INPUT_BY_STRING || !(field instanceof DerivedField) || owner instanceof Table)
         {
             return false;
         }
@@ -917,6 +955,10 @@ public final class FieldListSupport
                 return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
+        if (owner instanceof Table)
+        {
+            return parseTableEntry(entry, parts, ownerAddress, property, out);
+        }
         if (parts.length == 2 && COMMON_ATTRIBUTE.equals(MetadataTypeUtils.toEnglishSingular(parts[0])))
         {
             out.kind = COMMON_ATTRIBUTE;
@@ -955,6 +997,66 @@ public final class FieldListSupport
         out.name = parts[3];
         out.canonical = symbolicName(ownerAddress, out.kind, out.name);
         return null;
+    }
+
+    /**
+     * Parses one address against an external data source table:
+     * {@code ExternalDataSource.<Source>.Table.<Table>.Field.<Name>} (type and kind tokens bilingual, the
+     * source and table names compared ё-insensitively). The first four segments must name THIS table - a
+     * field of another table, or of another object, is refused naming both, as EDT's designer offers only
+     * the table's own fields.
+     */
+    private static String parseTableEntry(String entry, String[] parts, String ownerAddress, String property,
+        Target out)
+    {
+        String[] ownerParts = ownerAddress.split("\\.", -1); //$NON-NLS-1$
+        String type = MetadataTypeUtils.toEnglishSingular(parts[0]);
+        if (type == null)
+        {
+            return "'" + entry + "': '" + parts[0] + "' is not a metadata type. '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + ownerAddress + " holds fields of " + ownerAddress + " itself, addressed as '" + ownerAddress //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ".Field.<Name>'."; //$NON-NLS-1$
+        }
+        boolean edsTable = "ExternalDataSource".equals(type) && parts.length >= 4 //$NON-NLS-1$
+            && isKind(parts[2], "Table"); //$NON-NLS-1$
+        if (parts.length < 4 || ownerParts.length != 4)
+        {
+            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        boolean sameTable = edsTable && sameName(parts[1], ownerParts[1]) && sameName(parts[3], ownerParts[3]);
+        if (!sameTable)
+        {
+            String label = edsTable ? type + '.' + parts[1] + '.' + parts[2] + '.' + parts[3] : type + '.' + parts[1];
+            return "'" + entry + "' names a field of " + label + ", but '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + ownerAddress + " holds fields of " + ownerAddress + " itself only."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (parts.length != 6)
+        {
+            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[4]);
+        if (kind == null || !("Field".equals(kind.getEnglish()) //$NON-NLS-1$
+            || STANDARD_ATTRIBUTE.equals(kind.getEnglish())))
+        {
+            return "'" + entry + "': '" + parts[4] + "' is not a field kind of a table - use Field " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "(English or Russian), as '" + ownerAddress + ".Field.<Name>'."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        out.kind = kind.getEnglish();
+        out.name = parts[5];
+        out.canonical = symbolicName(ownerAddress, out.kind, out.name);
+        return null;
+    }
+
+    private static boolean isKind(String token, String english)
+    {
+        MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(token);
+        return kind != null && english.equals(kind.getEnglish());
+    }
+
+    private static boolean sameName(String given, String actual)
+    {
+        return actual != null
+            && MdNameNormalizer.normalizeYo(given).equalsIgnoreCase(MdNameNormalizer.normalizeYo(actual));
     }
 
     /**

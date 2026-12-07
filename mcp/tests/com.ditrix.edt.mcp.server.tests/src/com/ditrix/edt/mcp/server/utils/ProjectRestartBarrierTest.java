@@ -117,10 +117,12 @@ public class ProjectRestartBarrierTest
         AtomicBoolean queued = new AtomicBoolean(true);
         // the hand-over happens exactly when the job manager is asked while the request is still queued: the
         // job the watchdog made has, in this test, already ended by the time anyone could look at it
-        jobs.whenAsked = () -> queued.set(false);
         try (ProjectRestartBarrier barrier = ProjectRestartBarrier.assemble(jobs::signal,
             () -> new ProjectRestartWaiter(lifecycle.services, NAME), queued::get))
         {
+            // The signal reads the job queue once when it is opened; the hand-over is a later look.
+            jobs.asked.set(0);
+            jobs.whenAsked = () -> queued.set(false);
             assertTrue(barrier.restartPending());
             assertEquals("a queued request needs no look at the jobs", 0, jobs.asked.get());
             assertTrue("and is still there", queued.get());

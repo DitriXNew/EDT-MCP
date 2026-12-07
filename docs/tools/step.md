@@ -7,7 +7,7 @@ Advance paused debug execution one step. Parameters and examples: get_tool_guide
 | --- | --- | --- | --- |
 | threadId | yes | integer | Thread id from wait_for_break (required) |
 | kind | yes | string (one of: over, into, out) | Step kind: over, into, out (required) |
-| timeout | — | integer | Wait window in seconds (default: 30) |
+| timeout | — | integer | Wait window in seconds (default: 30, max: 498) |
 
 ## Guide
 Single-steps a suspended debug thread - over, into, or out of the current line - and waits for it to settle, returning the new stack snapshot. This is how you walk through code line by line once `wait_for_break` has you paused.
@@ -19,10 +19,10 @@ Single-steps a suspended debug thread - over, into, or out of the current line -
 ## Parameter details
 - `threadId` (required) - the suspended thread, from `wait_for_break`.
 - `kind` (required) - `over` (execute the current line, don't descend into calls), `into` (descend into the called method), or `out` (run until the current method returns).
-- `timeout` - seconds to wait for the step to complete (default 30, capped at 600).
+- `timeout` - seconds to wait for the step to complete (default 30, maximum 498; higher values are refused before execution). Target/request/settle and stack/result work share a further 10s allowance around the explicit wait; the complete call is bounded.
 
 ## What you get
-The same snapshot shape as `wait_for_break`: `hit: true` with the new `threadId`, `frames` (each with `frameRef`, `name`, `line`, `modulePath`, `project`), and `topFrameRef`. On timeout: `hit: false`, `reason: "timeout"`.
+The same snapshot shape as `wait_for_break`: `hit: true` with the new `threadId`, `frames` (each with `frameRef`, `name`, `line`, `modulePath`, `project`), and `topFrameRef`. On timeout: `hit: false`, `reason: "timeout"`. An error after the step request was issued carries `mutationOutcomeUnknown: true`: the step may already be in effect - inspect with `wait_for_break` or `debug_status` before stepping again.
 
 ## Notes & gotchas
 - **`frameRef`s change after every step** - always use the fresh ones from the step response for the next `get_variables` / `evaluate_expression`; old refs go stale.

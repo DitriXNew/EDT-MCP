@@ -181,8 +181,6 @@ public class AgentTextOwnersTest
         // What state something EDT runs is in, not what became of the call.
         excluded(STATE, "has not started", "tools/impl/CleanProjectTool.java", "utils/ProjectContext.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "utils/StandaloneServerStateRecovery.java", "utils/StartingLaunches.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(STATE, "Still not started: ", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(STATE, "they are not started at the final state check", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "the BSL UI plugin is not started", "tools/doc/PlatformHelpService.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "state: not started yet", "tools/impl/ImportExistingProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "project whose context is not started", "utils/ProjectStateChecker.java"), //$NON-NLS-1$ //$NON-NLS-2$
