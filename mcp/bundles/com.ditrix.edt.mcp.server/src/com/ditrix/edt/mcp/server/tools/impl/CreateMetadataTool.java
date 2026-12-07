@@ -511,7 +511,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         String normFqn = normalizeLeafName(MetadataTypeUtils.normalizeFqn(fqn), normReport);
         if ((JsonUtils.extractBooleanArgument(params, KEY_GENERATE_CONTENT, false)
             || JsonUtils.extractStringArgument(params, KEY_FORM_TYPE) != null)
-            && FormElementWriter.parseFormObjectCreate(normFqn) == null)
+            && FormElementWriter.parseFormObjectCreate(normFqn) == null
+            && FormElementWriter.parseNestedFormObjectCreate(normFqn) == null)
         {
             return ToolResult.error("generateContent=true and formType require an owned form FQN "
                 + "('Type.Object.Form.FormName'); '" + fqn
@@ -860,6 +861,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         // form member (6+ parts, handled above) nor an mdclass member (Form is not a child-kind token).
         // It creates a working managed form (the BasicForm mdo + a renderable content Form).
         FormElementWriter.FormObjectRef formObjectRef = FormElementWriter.parseFormObjectCreate(normFqn);
+        if (formObjectRef != null)
+        {
+            return createFormObject(projectName, normFqn, formObjectRef, properties, params, normReport);
+        }
+        // The same form OBJECT on a nested object of an external data source (a Table, a Cube or a cube
+        // DimensionTable): a 6- or 8-part address whose owner is resolved through the shared node resolver.
+        formObjectRef = FormElementWriter.parseNestedFormObjectCreate(normFqn);
         if (formObjectRef != null)
         {
             return createFormObject(projectName, normFqn, formObjectRef, properties, params, normReport);
@@ -2967,12 +2975,29 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             IProject project = ctx.project;
             Configuration config = ctx.config;
 
-            MdObject owner = ctx.scope.findObject(ref.ownerType, ref.ownerName);
+            final MdObject owner;
+            try
+            {
+                owner = ref.isNested()
+                    ? MetadataNodeResolver.resolveUniqueAddress(ctx.scope, ref.ownerFqn(), false)
+                    : ctx.scope.findObject(ref.ownerType, ref.ownerName);
+            }
+            catch (IllegalArgumentException e)
+            {
+                return () -> ToolResult.error(e.getMessage()).toJson();
+            }
             if (owner == null)
             {
                 return () -> ToolResult.error("Owner object not found: " + ref.ownerFqn() + ". " //$NON-NLS-1$ //$NON-NLS-2$
                     + "Use get_metadata_objects to list available objects." //$NON-NLS-1$
                     + ctx.scope.addressingHint(ref.ownerFqn())).toJson();
+            }
+            if (ref.isNested() && FormGenerationSupport.nestedOwnerKind(owner) == null)
+            {
+                return () -> ToolResult.error("An external data source form is owned by a Table, a Cube or a cube " //$NON-NLS-1$
+                    + "DimensionTable; '" + ref.ownerFqn() + "' is not one of them. Use " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'ExternalDataSource.<Source>.Table.<T>.Form.<F>', '...Cube.<C>.Form.<F>' or " //$NON-NLS-1$
+                    + "'...Cube.<C>.DimensionTable.<DT>.Form.<F>'.").toJson(); //$NON-NLS-1$
             }
             if (!(owner instanceof IBmObject))
             {
@@ -3012,7 +3037,9 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // The main Object attribute's value type is '<EnglishType>Object.<Name>' (e.g.
             // DocumentObject.Invoice); resolve the owner type token to its canonical English singular so the
             // token matches regardless of the FQN's (bilingual) type spelling.
-            final String ownerEnglishType = MetadataTypeUtils.toEnglishSingular(ref.ownerType);
+            final boolean nestedOwner = ref.isNested();
+            final String ownerEnglishType = nestedOwner ? FormGenerationSupport.nestedOwnerKind(owner)
+                : MetadataTypeUtils.toEnglishSingular(ref.ownerType);
             final boolean fGenerateContent = generateContent;
             final String requestedFormType = JsonUtils.extractStringArgument(params, KEY_FORM_TYPE);
             // The bound object fields ride along to createForm, which resolves an omitted (null) list to the
@@ -3038,17 +3065,30 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                         {
                             throw new RuntimeException("Owner object not found in transaction"); //$NON-NLS-1$
                         }
-                        FormType formType = FormGenerationSupport.resolveType(requestedFormType, ownerEnglishType);
-                        FormGenerationSupport.validate((MdObject)txOwner, ownerEnglishType, formType,
-                            fGenerateContent, fSetAsDefault, fObjectFields);
+                        FormType formType = nestedOwner
+                            ? FormGenerationSupport.resolveNestedType(requestedFormType, (MdObject)txOwner)
+                            : FormGenerationSupport.resolveType(requestedFormType, ownerEnglishType);
+                        if (nestedOwner)
+                        {
+                            FormGenerationSupport.validateNested((MdObject)txOwner, formType, fSetAsDefault,
+                                fObjectFields);
+                        }
+                        else
+                        {
+                            FormGenerationSupport.validate((MdObject)txOwner, ownerEnglishType, formType,
+                                fGenerateContent, fSetAsDefault, fObjectFields);
+                        }
+                        // The designer wizard generates every kind of a nested owner, the object form included.
+                        boolean wizardContent = fGenerateContent && (nestedOwner || formType != FormType.OBJECT);
                         EReference destination = (EReference)txOwner.eClass().getEStructuralFeature("forms");
                         MetadataOrdering.validateInsertPosition(insertPosition,
                             MetadataOrdering.members(txOwner, destination).size());
                         String contentFqn = FormElementWriter.createForm(tx, (MdObject)txOwner, formName, synonymLanguage,
                             synonym, comment, fSetAsDefault, svc.mdFactory, svc.formFactory, svc.fqnGenerator,
-                            svc.version, russianAutoNames, fGenerateContent && formType == FormType.OBJECT,
+                            svc.version, russianAutoNames,
+                            fGenerateContent && !nestedOwner && formType == FormType.OBJECT,
                             ownerEnglishType, fObjectFields, formType,
-                            fGenerateContent && formType != FormType.OBJECT
+                            wizardContent
                                 ? (formOwner, mdForm) -> FormGenerationSupport.generate(formOwner, mdForm, formType,
                                     svc.v8Project, headless ? defaultLanguageCode : ctx.scope.resolveLanguageCode(null)) : null);
                         MetadataOrdering.positionCreated(txOwner, destination,

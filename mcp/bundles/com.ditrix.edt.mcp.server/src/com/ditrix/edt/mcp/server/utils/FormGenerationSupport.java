@@ -6,8 +6,11 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.lang.reflect.Method;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -18,10 +21,13 @@ import com._1c.g5.v8.dt.form.generator.FormType;
 import com._1c.g5.v8.dt.form.generator.IFormFieldGenerator;
 import com._1c.g5.v8.dt.form.generator.IFormGenerator;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
+import com._1c.g5.v8.dt.metadata.mdclass.Cube;
+import com._1c.g5.v8.dt.metadata.mdclass.DimensionTable;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.RegisterWriteMode;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
+import com._1c.g5.v8.dt.metadata.mdclass.Table;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
@@ -86,6 +92,92 @@ public final class FormGenerationSupport
         {
             throw invalid("formType '" + type + "' has no default-form slot on " + ownerEnglishType
                 + ". Set setAsDefault=false or choose LIST.");
+        }
+    }
+
+    /**
+     * The English kind of a nested external data source object that owns managed forms
+     * ({@code Table}, {@code Cube} or {@code DimensionTable}), or {@code null} for any other object.
+     */
+    public static String nestedOwnerKind(Object owner)
+    {
+        if (owner instanceof Table)
+        {
+            return "Table"; //$NON-NLS-1$
+        }
+        if (owner instanceof Cube)
+        {
+            return "Cube"; //$NON-NLS-1$
+        }
+        return owner instanceof DimensionTable ? "DimensionTable" : null; //$NON-NLS-1$
+    }
+
+    /**
+     * The form kinds the EDT designer offers for a nested external data source owner: a Table takes
+     * object, record, list and choice forms; a Cube record, record set and list forms; a cube dimension
+     * table object, list and choice forms. Empty for any other owner.
+     */
+    public static EnumSet<FormType> nestedFormTypes(Object owner)
+    {
+        String kind = nestedOwnerKind(owner);
+        if ("Table".equals(kind)) //$NON-NLS-1$
+        {
+            return EnumSet.of(FormType.OBJECT, FormType.RECORD, FormType.LIST, FormType.CHOICE);
+        }
+        if ("Cube".equals(kind)) //$NON-NLS-1$
+        {
+            return EnumSet.of(FormType.RECORD, FormType.RECORD_SET, FormType.LIST);
+        }
+        if ("DimensionTable".equals(kind)) //$NON-NLS-1$
+        {
+            return EnumSet.of(FormType.OBJECT, FormType.LIST, FormType.CHOICE);
+        }
+        return EnumSet.noneOf(FormType.class);
+    }
+
+    /** The offered kinds in a stable, designer-like order (not the platform enum's declaration order). */
+    private static String offeredNames(EnumSet<FormType> offered)
+    {
+        return Stream.of(FormType.OBJECT, FormType.RECORD, FormType.RECORD_SET, FormType.LIST, FormType.CHOICE)
+            .filter(offered::contains).map(Enum::name).collect(Collectors.joining(", ")); //$NON-NLS-1$
+    }
+
+    /** The form kind used when {@code formType} is omitted: RECORD for a Cube, OBJECT otherwise. */
+    public static FormType resolveNestedType(String requested, MdObject owner)
+    {
+        if (requested == null)
+        {
+            return owner instanceof Cube ? FormType.RECORD : FormType.OBJECT;
+        }
+        return resolveType(requested, "Table"); //$NON-NLS-1$
+    }
+
+    /**
+     * Refuses, before any write, a form that the designer does not offer for a nested external data
+     * source owner: a form kind outside {@link #nestedFormTypes}, {@code setAsDefault} for a kind without
+     * a default-form slot, and {@code objectFields} (the wizard generates the fields itself).
+     */
+    public static void validateNested(MdObject owner, FormType type, boolean setAsDefault,
+        List<String> objectFields)
+    {
+        EnumSet<FormType> offered = nestedFormTypes(owner);
+        String kind = nestedOwnerKind(owner);
+        if (!offered.contains(type))
+        {
+            throw invalid("formType '" + type + "' is not offered for an external data source " + kind //$NON-NLS-1$ //$NON-NLS-2$
+                + ". The designer offers: " + offeredNames(offered) //$NON-NLS-1$
+                + ". Choose one of them."); //$NON-NLS-1$
+        }
+        if (objectFields != null)
+        {
+            throw invalid("objectFields is not supported for a form of an external data source " + kind //$NON-NLS-1$
+                + ": generateContent=true fills the form with the designer's selected fields. " //$NON-NLS-1$
+                + "Omit objectFields."); //$NON-NLS-1$
+        }
+        if (setAsDefault && type != FormType.OBJECT && defaultFeature(owner, type) == null)
+        {
+            throw invalid("formType '" + type + "' has no default-form slot on an external data source " //$NON-NLS-1$ //$NON-NLS-2$
+                + kind + ". Set setAsDefault=false."); //$NON-NLS-1$
         }
     }
 

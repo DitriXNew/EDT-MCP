@@ -34,6 +34,8 @@ import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
+import com._1c.g5.v8.dt.metadata.mdclass.CubeForm;
+import com._1c.g5.v8.dt.metadata.mdclass.DimensionTableForm;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegisterForm;
 import com._1c.g5.v8.dt.metadata.mdclass.InterfaceCompatibilityMode;
@@ -42,6 +44,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.RegisterWriteMode;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
+import com._1c.g5.v8.dt.metadata.mdclass.TableForm;
 import com._1c.g5.v8.dt.platform.version.Version;
 
 public class FormGenerationSupportTest
@@ -135,6 +138,22 @@ public class FormGenerationSupportTest
             "Constant", FormType.OBJECT, true, false, null), "Constant", "generateContent=false");
         FormGenerationSupport.validate(MdClassFactory.eINSTANCE.createConstant(), "Constant",
             FormType.OBJECT, false, false, null);
+    }
+
+    @Test
+    public void externalDataSourceOwnersKeepEachDefaultFormInItsOwnSlot()
+    {
+        ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
+        TableForm tableForm = MdClassFactory.eINSTANCE.createTableForm();
+        FormGenerationSupport.setDefault(f.table, tableForm, FormType.RECORD);
+        assertSame(tableForm, f.table.getDefaultRecordForm());
+        CubeForm cubeForm = MdClassFactory.eINSTANCE.createCubeForm();
+        FormGenerationSupport.setDefault(f.cube, cubeForm, FormType.LIST);
+        assertSame(cubeForm, f.cube.getDefaultListForm());
+        DimensionTableForm dimensionForm = MdClassFactory.eINSTANCE.createDimensionTableForm();
+        FormGenerationSupport.setDefault(f.dimensionTable, dimensionForm, FormType.CHOICE);
+        assertSame(dimensionForm, f.dimensionTable.getDefaultChoiceForm());
+        assertEquals(null, f.dimensionTable.getDefaultListForm());
     }
 
     @Test
