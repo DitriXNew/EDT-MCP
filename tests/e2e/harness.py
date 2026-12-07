@@ -3703,8 +3703,8 @@ def assert_languagetool_error(r, action, api, project):
             raise E2EAssertion("this run installs LanguageTool 1.11, so the answer must be %r, got: %r"
                                % (want, err[:300]))
         return
-    if not err.startswith(prefix) or project not in err:
-        raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' naming %s, got: %r"
+    if not err.startswith(prefix) or project not in err[len(prefix):]:
+        raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"
                            % (prefix, project, err[:300]))
     assert_error_quality(err[len(prefix):], names=[], suggests=[],
                          ctx="the reason LanguageTool gave after '%s'" % prefix)

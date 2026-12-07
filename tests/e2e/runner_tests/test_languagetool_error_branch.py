@@ -129,6 +129,13 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                        "{action} failed: java.lang.IllegalStateException: TestConfiguration\n\tat a.B.c(B.java:1)"):
             self.check(answer, "installed", expected=False, passes=False)
 
+    def test_another_languagetool_reads_the_project_in_the_reason_only(self):
+        h = self.harness
+        with mock.patch.object(h, "call", return_value=self.probe("installed")), \
+                mock.patch.object(h, "LANGUAGETOOL_EXPECTED", False), self.assertRaises(h.E2EAssertion):
+            h.assert_languagetool_error(result(h, "Translate configuration failed: Failed for TestConfiguration"),
+                                        "Translate configuration", "ISynchronizeProjectApi", "failed")
+
     def test_a_success_answer_passes_only_with_another_languagetool(self):
         self.check_success("installed", expected=False, passes=True)
         self.check_success("installed", expected=True, passes=False)

@@ -6,7 +6,7 @@
 - Live EDT copy, workspace `D:\WS\EDT`, MCP on `:8765`. After a plugin change: `pwsh D:\Soft\edt-redeploy.ps1` (build → kill → swap → `-clean` relaunch → waits for `:8765`). The script may **exit 1** yet print `MCP server UP on 8765` — that *is* success; confirm via `get_edt_version`, not the exit code.
 - Target project open and `State=ready` (`list_projects`). After a `-clean` relaunch give the index time to finish — the tool runs `ProjectStateChecker.checkReadyOrError` and returns a structured error if the project is still building.
 - **LanguageTool must be installed in EDT.** If it is not, `Activator.getGenerateTranslationStringsApi()` returns `null` and the tool errors out (`"LanguageTool IGenerateTranslationStringsApi is not available. Install LanguageTool in EDT."`). This is the most common reason the tool can't be exercised at all.
-- **A writable translation storage must be configured** for the configuration. The default `storageId` is `edit:default`. `get_translation_project_info` lists the storages LanguageTool reads (its built-in `context:*` / `dictionary:common*` included), not which of them accept writes, and LanguageTool writes nothing to a missing or read-only storage. Without a storage of the project's own, set one up in EDT manually (create a plain Eclipse project, attach it via the configuration's Translation settings) before testing. There is **no MCP tool** to create the storage.
+- **A writable translation storage must be configured** for the configuration. The default `storageId` is `edit:default`. `get_translation_project_info` lists the storages LanguageTool reads (its built-in `context:*` / `dictionary:common*` included), not which of them accept writes, and LanguageTool writes nothing to a missing or read-only storage. Without a writable storage configured for the project, set one up in EDT manually (create a plain Eclipse project, attach it via the configuration's Translation settings) before testing. There is **no MCP tool** to create the storage.
 - Must be run on the **configuration project** (`com._1c.g5.v8.dt.core.V8ConfigurationNature`), **not** on a dictionary storage project or an extension — the tool rejects non-configuration projects with an explicit error.
 - **Bilingual note on `TestConfiguration`:** it declares only **one** language, `English` (`languageCode: en`, also the default language) and has **no** `translation_storages.yml`. So out of the box `get_translation_project_info` on `TestConfiguration` lists only LanguageTool's built-in storages (`context:*`, `dictionary:common*`), none of the configuration's own, and `targetLanguages:["en"]` is the source language (degenerate). A meaningful live test needs a config with a second language **and** an attached storage — `TestConfiguration` as shipped cannot fully exercise the write path. Do not invent results; document and skip the live call if the storage/second language is absent.
 
@@ -28,8 +28,8 @@ Full write-test procedure (run ONLY on `TestConfiguration`, and only once a stor
 get_edt_version()                                  # MCP is up
 list_projects()                                    # require TestConfiguration State=ready
 get_translation_project_info(projectName="TestConfiguration")
-  # note the Storages list (what LanguageTool reads); if the project has no writable storage of its
-  # own (TestConfiguration as shipped has none), STOP — attach a storage in EDT first.
+  # note the Storages list (what LanguageTool reads); if no writable storage is configured for the
+  # project (TestConfiguration as shipped has none), STOP — attach a storage in EDT first.
   # pick a real storageId (e.g. edit:default) and, for FROM_PROVIDER, a providerId.
 
 # 1. CAPTURE PRE-STATE (so the revert is verifiable)
