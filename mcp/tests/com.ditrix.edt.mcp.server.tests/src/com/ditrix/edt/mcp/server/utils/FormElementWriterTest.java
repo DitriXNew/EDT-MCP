@@ -778,6 +778,168 @@ public class FormElementWriterTest
         assertTrue(error, error.contains("create_metadata")); //$NON-NLS-1$
     }
 
+    // ---- issue #1139: Form.Command.<Name>, same-form FQN and the Form. prefix of standard commands ----
+
+    private static final String RU_CATALOG =
+        fromCp(0x0421, 0x043f, 0x0440, 0x0430, 0x0432, 0x043e, 0x0447, 0x043d, 0x0438, 0x043a);
+    private static final String RU_FORM_TOKEN = fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x0430);
+
+    /** A form linked to a real Catalog.Products / ItemForm MD form. */
+    private static EObject newOwnedForm()
+    {
+        EObject form = newForm();
+        com._1c.g5.v8.dt.metadata.mdclass.Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("Products"); //$NON-NLS-1$
+        com._1c.g5.v8.dt.metadata.mdclass.CatalogForm mdForm = MdClassFactory.eINSTANCE.createCatalogForm();
+        mdForm.setName("ItemForm"); //$NON-NLS-1$
+        catalog.getForms().add(mdForm);
+        form.eSet(feature(form, "mdForm"), mdForm); //$NON-NLS-1$
+        return form;
+    }
+
+    private static EObject addCustomCommand(EObject form, String name)
+    {
+        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, name, null, null, null, null,
+            false, null));
+        return FormElementWriter.findFormCommand(form, name);
+    }
+
+    private static void assertButtonBinds(EObject form, String buttonName, String command, EObject expected)
+    {
+        assertNull(command, FormElementWriter.createMember(form, Kind.BUTTON, buttonName, null, command,
+            null, null, false, null));
+        assertSame(command, expected, buttonCommand(FormElementWriter.findFormItem(form, buttonName)));
+    }
+
+    @Test
+    public void testButtonCommandFormCommandPrefixAndSameFormFqnBindLikeBareName()
+    {
+        EObject form = newOwnedForm();
+        EObject command = addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+
+        assertButtonBinds(form, "Bare", "Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "Prefixed", "Form.Command.Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "FqnEn", "Catalog.Products.Form.ItemForm.Command.Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "FqnRu", //$NON-NLS-1$
+            RU_CATALOG + ".Products." + RU_FORM_TOKEN + ".ItemForm." + RU_COMMAND + ".Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testButtonCommandFqnOfAnotherFormIsRefusedNotBoundToLocalCommand()
+    {
+        EObject form = newOwnedForm();
+        addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        for (String foreign : new String[] {"Catalog.Products.Form.OtherForm.Command.Refresh", //$NON-NLS-1$
+            "Catalog.Other.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
+            "Document.Products.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
+            "CommonForm.ItemForm.Command.Refresh"}) //$NON-NLS-1$
+        {
+            String error = FormElementWriter.createMember(form, Kind.BUTTON, "Foreign", null, foreign, //$NON-NLS-1$
+                null, null, false, null);
+            assertNotNull(foreign, error);
+            assertTrue(error, error.contains("not the form being edited")); //$NON-NLS-1$
+            assertTrue(error, error.contains("Form commands: Refresh")); //$NON-NLS-1$
+            assertNull(foreign, FormElementWriter.findFormItem(form, "Foreign")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testButtonCommandFqnWithoutVerifiableOwnFormIsRefused()
+    {
+        EObject form = newForm();
+        addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+            "Catalog.Products.Form.ItemForm.Command.Refresh", null, null, false, null); //$NON-NLS-1$
+        assertNotNull(error);
+        assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
+        assertBareNameStillWorks(form);
+    }
+
+    private static void assertBareNameStillWorks(EObject form)
+    {
+        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Bare", null, "Refresh", null, //$NON-NLS-1$ //$NON-NLS-2$
+            null, false, null));
+    }
+
+    @Test
+    public void testButtonCommandFormPrefixOnStandardCommands()
+    {
+        EObject form = newOwnedForm();
+        EObject save = newStandardCommand("SaveValues", "SaveValuesRu"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(form, "commands", save); //$NON-NLS-1$
+        EObject table = newObject(MODEL.table);
+        table.eSet(feature(table, "name"), "ListTable"); //$NON-NLS-1$ //$NON-NLS-2$
+        table.eSet(feature(table, "id"), Integer.valueOf(10)); //$NON-NLS-1$
+        EObject bar = newObject(MODEL.autoCommandBar);
+        bar.eSet(feature(bar, "name"), "ListTableCommandBar"); //$NON-NLS-1$ //$NON-NLS-2$
+        bar.eSet(feature(bar, "id"), Integer.valueOf(11)); //$NON-NLS-1$
+        table.eSet(feature(table, "autoCommandBar"), bar); //$NON-NLS-1$
+        addTo(form, "items", table); //$NON-NLS-1$
+        EObject filter = newStandardCommand("AddFilterItem", "AddFilterItemRu"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(table, "commands", filter); //$NON-NLS-1$
+
+        assertButtonBinds(form, "RootPrefixed", "Form.StandardCommand.SaveValues", save); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "ItemPrefixed", //$NON-NLS-1$
+            "Form.Item.ListTable.StandardCommand.AddFilterItem", filter); //$NON-NLS-1$
+        assertButtonBinds(form, "ItemUnprefixed", "Item.ListTable.StandardCommand.AddFilterItem", filter); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "RootUnprefixed", "StandardCommand.SaveValues", save); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testButtonCommandUnknownListsFormCommandsAndSuggestsCreateOnlyWhenAbsent()
+    {
+        EObject form = newOwnedForm();
+        addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        addCustomCommand(form, "Print"); //$NON-NLS-1$
+
+        String missing = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Form.Command.Nope", //$NON-NLS-1$ //$NON-NLS-2$
+            null, null, false, null);
+        assertNotNull(missing);
+        assertTrue(missing, missing.contains("Form commands: Refresh, Print")); //$NON-NLS-1$
+        assertTrue(missing, missing.contains("Accepted formats")); //$NON-NLS-1$
+        assertTrue(missing, missing.contains("create it first with create_metadata")); //$NON-NLS-1$
+
+        // A bare-looking dotted value whose leaf names an existing command must not say "create first".
+        String existing = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Wrong.Refresh", //$NON-NLS-1$ //$NON-NLS-2$
+            null, null, false, null);
+        assertNotNull(existing);
+        assertTrue(existing, existing.contains("A form command named 'Refresh' exists")); //$NON-NLS-1$
+        assertFalse(existing, existing.contains("create it first")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testButtonCommandFormCommandListIsBounded()
+    {
+        EObject form = newOwnedForm();
+        for (int i = 0; i < 25; i++)
+        {
+            addCustomCommand(form, "Cmd" + i); //$NON-NLS-1$
+        }
+        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Missing", null, //$NON-NLS-1$ //$NON-NLS-2$
+            null, false, null);
+        assertTrue(error, error.contains("(+5 more)")); //$NON-NLS-1$
+        assertFalse(error, error.contains("Cmd24")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testButtonCommandFormCommandPrefixRebindsExistingButton()
+    {
+        EObject form = newOwnedForm();
+        EObject command = addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        EObject other = addCustomCommand(form, "Print"); //$NON-NLS-1$
+        assertButtonBinds(form, "B", "Print", other); //$NON-NLS-1$ //$NON-NLS-2$
+        EObject button = FormElementWriter.findFormItem(form, "B"); //$NON-NLS-1$
+        assertNull(FormElementWriter.rebindButtonCommand(form, button, "Form.Command.Refresh")); //$NON-NLS-1$
+        assertSame(command, buttonCommand(button));
+        assertNull(FormElementWriter.rebindButtonCommand(form, button,
+            "Catalog.Products.Form.ItemForm.Command.Print")); //$NON-NLS-1$
+        assertSame(other, buttonCommand(button));
+        String foreign = FormElementWriter.rebindButtonCommand(form, button,
+            "Catalog.Products.Form.OtherForm.Command.Refresh"); //$NON-NLS-1$
+        assertNotNull(foreign);
+        assertSame(other, buttonCommand(button));
+    }
+
     @Test
     public void testCustomFormCommandBindingStillWinsAndWorksUnchanged()
     {
@@ -5390,6 +5552,12 @@ public class FormElementWriterTest
                 containment(f, "autoCommandBar", autoCommandBar, false)); //$NON-NLS-1$
             form.getEStructuralFeatures().add(
                 layouterContainment(f, "topCommandBar", autoCommandBar, false)); //$NON-NLS-1$
+            // The back-link to the owning MD form (the real model has it too); only the
+            // button-command address tests read it.
+            EReference mdFormLink = f.createEReference();
+            mdFormLink.setName("mdForm"); //$NON-NLS-1$
+            mdFormLink.setEType(EcorePackage.eINSTANCE.getEObject());
+            form.getEStructuralFeatures().add(mdFormLink);
             // NOT in the shipped metamodel: no transient containment reaches an AbstractFormAttribute
             // or a FormCommand today. These two exist so the RULE ("a computed object is never a
             // renumbering target") can be pinned for those id spaces as well - see the tests that
