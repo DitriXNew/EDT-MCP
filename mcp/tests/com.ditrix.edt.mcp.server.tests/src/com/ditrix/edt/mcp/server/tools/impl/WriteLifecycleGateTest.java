@@ -327,6 +327,74 @@ public class WriteLifecycleGateTest
         assertEquals("the settle ran between them", 1, settles.get()); //$NON-NLS-1$
     }
 
+    /**
+     * #1106 review (P1): the confirm's rename is dispatched to the UI thread, where a restart may have begun while it
+     * was queued. The cheap UI-thread re-check runs INSIDE the dispatched body, right before the rename: a refusal
+     * there answers with the refusal, the rename never runs and no mutation is reported.
+     */
+    @Test
+    public void aRenameConfirmIsReCheckedInsideTheUiThreadBodyRightBeforeTheRename() throws Exception
+    {
+        java.util.List<String> order = new java.util.ArrayList<>();
+        RenameMetadataObjectTool.IRenameAction refused = RenameMetadataObjectTool.hostedAction("Catalog.Products", //$NON-NLS-1$
+            "Goods", true, body -> { //$NON-NLS-1$
+                order.add("dispatched"); //$NON-NLS-1$
+                body.run();
+            }, RenameMetadataObjectTool.recheckedWork(() -> {
+                order.add("re-checked"); //$NON-NLS-1$
+                return REFUSAL;
+            }, (progress, monitor) -> {
+                throw new AssertionError("renamed a restarting project"); //$NON-NLS-1$
+            }));
+        assertRefusedBeforeRename(refused.rename(new com.ditrix.edt.mcp.server.tools.rename.RenameProgress(),
+            new org.eclipse.core.runtime.NullProgressMonitor()));
+        assertEquals(java.util.List.of("dispatched", "re-checked"), order); //$NON-NLS-1$ //$NON-NLS-2$
+
+        RenameMetadataObjectTool.IRenameAction healthy = RenameMetadataObjectTool.hostedAction("Catalog.Products", //$NON-NLS-1$
+            "Goods", true, Runnable::run, //$NON-NLS-1$
+            RenameMetadataObjectTool.recheckedWork(() -> null, (progress, monitor) -> "renamed")); //$NON-NLS-1$
+        assertEquals("renamed", healthy.rename(new com.ditrix.edt.mcp.server.tools.rename.RenameProgress(), //$NON-NLS-1$
+            new org.eclipse.core.runtime.NullProgressMonitor()));
+    }
+
+    /** The production confirm wires that re-check, with the registration read off the UI thread before it. */
+    @Test
+    public void theProductionRenameConfirmWiresTheUiThreadReCheck() throws Exception
+    {
+        String flat = source("tools/impl/RenameMetadataObjectTool.java"); //$NON-NLS-1$
+        assertTrue(flat.contains("hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm " //$NON-NLS-1$
+            + "? rename : recheckedWork(() -> uiThreadLifecycleRefusalOrNull(projectName, " //$NON-NLS-1$
+            + "registeredAtLateCheck.get()), rename))")); //$NON-NLS-1$
+        assertTrue(flat.contains("registeredAtLateCheck.set(Boolean.TRUE.equals(" //$NON-NLS-1$
+            + "registeredBeforeHandOffOrNull(projectName))); String late = lifecycleRefusalOrNull(projectName);")); //$NON-NLS-1$
+    }
+
+    /** The shared writers read the registration off the UI thread before their late full re-check, too. */
+    @Test
+    public void theSharedWritersReadTheRegistrationBeforeTheLateReCheck() throws Exception
+    {
+        String flat = source("tools/base/AbstractMetadataWriteTool.java"); //$NON-NLS-1$
+        assertTrue(flat.contains("boolean registeredBefore = Boolean.TRUE.equals(" //$NON-NLS-1$
+            + "registeredBeforeHandOffOrNull(projectName)); " //$NON-NLS-1$
+            + "String lateLifecycle = lifecycleRefusalOrNull(projectName);")); //$NON-NLS-1$
+    }
+
+    private static String source(String relative) throws java.io.IOException
+    {
+        java.io.File dir = new java.io.File(System.getProperty("user.dir")); //$NON-NLS-1$
+        java.io.File source = null;
+        for (int i = 0; i < 12 && dir != null && source == null; i++)
+        {
+            java.io.File candidate = new java.io.File(dir,
+                "mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/" + relative); //$NON-NLS-1$
+            source = candidate.isFile() ? candidate : null;
+            dir = dir.getParentFile();
+        }
+        assertTrue(relative + " not found", source != null); //$NON-NLS-1$
+        return java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8)
+            .replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private static void assertRefusedBeforeRename(String result)
     {
         JsonObject json = json(result);

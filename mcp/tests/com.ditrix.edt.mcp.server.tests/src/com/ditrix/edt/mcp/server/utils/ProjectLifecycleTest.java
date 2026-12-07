@@ -184,6 +184,46 @@ public class ProjectLifecycleTest
         assertNull(ProjectLifecycle.uiThreadWriteRefusalOrNull("", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /**
+     * #1106 review (P1): a project EDT held off the UI thread right before the hand-off and no longer holds when the
+     * UI thread runs the write (a restart dropped its DtProject) is refused - not turned into "not applicable",
+     * which would let the write run into the restart. A project EDT did not hold before keeps the old verdict.
+     */
+    @Test
+    public void aRegistrationLostWhileWaitingForTheUiThreadIsRefused()
+    {
+        Fixed platform = new Fixed();
+        platform.uiThread = true;
+        platform.registered = Boolean.FALSE;
+        String lost = ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, true, "TestConfiguration", //$NON-NLS-1$
+            "delete_metadata"); //$NON-NLS-1$
+        assertTrue(lost, lost.contains("EDT stopped holding project 'TestConfiguration'")); //$NON-NLS-1$
+        assertTrue(lost, lost.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN));
+        assertTrue(lost, lost.endsWith("Please wait and retry.")); //$NON-NLS-1$
+
+        platform.registered = null;
+        assertTrue("cannot tell now - fail closed", ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, //$NON-NLS-1$
+            true, "TestConfiguration", "delete_metadata") != null); //$NON-NLS-1$ //$NON-NLS-2$
+
+        platform.registered = Boolean.FALSE;
+        assertNull("not held before either", ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, false, //$NON-NLS-1$
+            "TestConfiguration", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        platform.registered = Boolean.TRUE;
+        assertNull("still held and started", ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, true, //$NON-NLS-1$
+            "TestConfiguration", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+        platform.ownQueued = Boolean.TRUE;
+        assertTrue(ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, true, "TestConfiguration", //$NON-NLS-1$
+            "delete_metadata").startsWith("EDT is restarting project")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        platform.ownQueued = Boolean.FALSE;
+        platform.registered = Boolean.FALSE;
+        platform.open = false;
+        assertNull("closed or deleted: the tool's own resolver error stays in charge", //$NON-NLS-1$
+            ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, platform, true, "TestConfiguration", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ProjectLifecycle.dtProjectRegisteredOrNull("")); //$NON-NLS-1$
+    }
+
     /** The normal short window after a healthy start keeps the bounded settle: no fast refusal. */
     @Test
     public void aStartedContextWithoutAModelIsNotRefusedByTheGate()

@@ -614,9 +614,13 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         // Resolve the workbench only INSIDE the bounded action. Preview settling, the hand-off and
         // the unchanged EDT pipeline all belong to the registry worker, never the HTTP caller.
-        IRenameAction hosted = hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch,
-            (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
-                objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor));
+        RenameWork rename = (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
+            objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor);
+        // #1106: the confirm's rename is dispatched to the UI thread and may wait there while a restart begins, so
+        // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
+        AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
+        IRenameAction hosted = hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm ? rename
+            : recheckedWork(() -> uiThreadLifecycleRefusalOrNull(projectName, registeredAtLateCheck.get()), rename));
         IRenameAction action = (progress, monitor) -> {
             String renamed = hosted.rename(progress, monitor);
             if (HostKind.current() == HostKind.HEADLESS && progress.getPhase() == RenameProgress.Phase.APPLIED)
@@ -680,7 +684,9 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             IRenameAction withBaseline = (progress, monitor) -> {
                 // After the settle, off the UI thread, right before the rename: a restart that began during the
-                // pre-flight refuses here instead of running into the restarting project (#1106).
+                // pre-flight refuses here instead of running into the restarting project (#1106). Registration is
+                // read first: one lost while the rename waits for the UI thread is refused there.
+                registeredAtLateCheck.set(Boolean.TRUE.equals(registeredBeforeHandOffOrNull(projectName)));
                 String late = lifecycleRefusalOrNull(projectName);
                 if (late != null)
                 {
@@ -723,6 +729,34 @@ public class RenameMetadataObjectTool implements IMcpTool
     String lifecycleRefusalOrNull(String projectName)
     {
         return ProjectLifecycle.writeRefusalOrNull(projectName, NAME);
+    }
+
+    /** Whether EDT holds the project, read off the UI thread before the late re-check. Package-visible test seam. */
+    Boolean registeredBeforeHandOffOrNull(String projectName)
+    {
+        return ProjectLifecycle.dtProjectRegisteredOrNull(projectName);
+    }
+
+    /**
+     * The cheap lifecycle re-check made ON the UI thread right before the confirm's rename (#1106), the same one
+     * the shared metadata writers make ({@link ProjectLifecycle#uiThreadWriteRefusalOrNull(String, String,
+     * boolean)}). Package-visible test seam.
+     */
+    String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+    {
+        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, NAME, registeredBefore);
+    }
+
+    /**
+     * {@code work} behind a refusal asked first, in the same thread: a refusal answers as error JSON and the work
+     * never runs. Package-visible for tests.
+     */
+    static RenameWork recheckedWork(java.util.function.Supplier<String> refusal, RenameWork work)
+    {
+        return (progress, monitor) -> {
+            String refused = refusal.get();
+            return refused != null ? ToolResult.error(refused).toJson() : work.run(progress, monitor);
+        };
     }
 
     /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */

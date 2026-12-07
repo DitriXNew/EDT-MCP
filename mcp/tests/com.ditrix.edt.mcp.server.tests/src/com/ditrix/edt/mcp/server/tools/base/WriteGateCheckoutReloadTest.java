@@ -74,7 +74,7 @@ public class WriteGateCheckoutReloadTest
         assertTrue("AbstractMetadataWriteTool.java not found", source != null); //$NON-NLS-1$
         String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
         String flat = text.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName), " //$NON-NLS-1$
+        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore), " //$NON-NLS-1$
             + "() -> invocation.execute(params, call))")); //$NON-NLS-1$
     }
 
@@ -84,6 +84,7 @@ public class WriteGateCheckoutReloadTest
         String reload;
         String cheap;
         int cheapCalls;
+        boolean lastRegisteredBefore;
 
         @Override
         protected String lifecycleRefusalOrNull(String projectName)
@@ -98,9 +99,10 @@ public class WriteGateCheckoutReloadTest
         }
 
         @Override
-        protected String uiThreadLifecycleRefusalOrNull(String projectName)
+        protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
         {
             cheapCalls++;
+            lastRegisteredBefore = registeredBefore;
             assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
             return cheap;
         }
@@ -114,14 +116,16 @@ public class WriteGateCheckoutReloadTest
     public void theUiThreadReCheckAsksOnlyTheCheapLifecycleRead()
     {
         Gates gates = new Gates();
-        assertEquals(null, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$
+        assertEquals(null, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", true)); //$NON-NLS-1$
         assertEquals(1, gates.cheapCalls);
+        assertTrue("the off-UI registration fact reaches the cheap re-check", gates.lastRegisteredBefore); //$NON-NLS-1$
 
         gates.cheap = "restarting"; //$NON-NLS-1$
-        assertEquals("restarting", ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("restarting", ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            false));
 
         gates.reload = RELOAD;
-        assertEquals(RELOAD, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$
+        assertEquals(RELOAD, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", false)); //$NON-NLS-1$
         assertEquals("not asked after a reload refusal", 2, gates.cheapCalls); //$NON-NLS-1$
     }
 

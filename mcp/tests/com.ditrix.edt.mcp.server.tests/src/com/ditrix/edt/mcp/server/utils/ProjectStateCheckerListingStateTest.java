@@ -60,6 +60,20 @@ public class ProjectStateCheckerListingStateTest
             result.getReasonText().contains("cause and how long it lasts are unknown")); //$NON-NLS-1$
     }
 
+    /**
+     * #1106 review: EDT registered the project between the lifecycle read (not held) and the state read (ready). The
+     * row does not read 'ready' next to phase notStarted.
+     */
+    @Test
+    public void readyDerivedDataWithANotStartedLifecycleReadsBuilding()
+    {
+        ProjectStateResult result = ProjectStateChecker.listingState(READY, snapshot(false, null, false, null));
+        assertEquals("building", result.getStateValue()); //$NON-NLS-1$
+        assertEquals(NotReadyReason.CONTEXT_STARTING, result.getReason());
+        assertTrue(result.getReasonText(), result.getReasonText().contains("call list_projects again")); //$NON-NLS-1$
+        assertTrue(result.getReasonText(), result.getReasonText().contains("Lifecycle: notStarted")); //$NON-NLS-1$
+    }
+
     /** Unknown facts never downgrade a ready verdict. */
     @Test
     public void unknownLifecycleFactsKeepReady()

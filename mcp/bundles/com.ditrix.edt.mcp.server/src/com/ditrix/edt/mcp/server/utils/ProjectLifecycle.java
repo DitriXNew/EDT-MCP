@@ -14,6 +14,7 @@ import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
@@ -331,13 +332,75 @@ public final class ProjectLifecycle
     }
 
     /**
-     * The writers' pre-gate on the named project (see {@link Snapshot#writeRefusalOrNull}).
+     * The writers' pre-gate on the named project (see {@link Snapshot#writeRefusalOrNull}). A caller ON the UI
+     * thread (the in-process bridge runs a tool on its caller's thread) gets only the cheap UI-thread re-check
+     * ({@link #uiThreadWriteRefusalOrNull(String, String)}): the full read must not run there (see
+     * {@link #readOnUiThread}).
      *
      * @return the refusal text, or {@code null} to go on
      */
     public static String writeRefusalOrNull(String projectName, String operationName)
     {
+        if (onUiThread())
+        {
+            return uiThreadWriteRefusalOrNull(projectName, operationName);
+        }
         return read(projectName).writeRefusalOrNull(projectName, operationName);
+    }
+
+    /** Whether the calling thread is the SWT UI thread; never on a headless host or without a usable SWT. */
+    static boolean onUiThread()
+    {
+        if (HostKind.current() == HostKind.HEADLESS)
+        {
+            return false;
+        }
+        try
+        {
+            return Swt.onUiThread();
+        }
+        catch (LinkageError | RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Holds the SWT reference so that a headless host never loads {@code Display}; without a running workbench there
+     * is no UI thread to protect, and {@code Display} (with its native library) is not touched.
+     */
+    private static final class Swt
+    {
+        static boolean onUiThread()
+        {
+            return org.eclipse.ui.PlatformUI.isWorkbenchRunning()
+                && org.eclipse.swt.widgets.Display.getCurrent() != null;
+        }
+    }
+
+    /**
+     * Whether EDT holds the named project now - only the {@code getDtProject} lookup, cheap and safe on any
+     * thread. Read off the UI thread just BEFORE the full late re-check, so that the UI-thread re-check can tell
+     * a registration lost while the write waited for the UI thread ({@link #uiThreadWriteRefusalOrNull(String,
+     * String, boolean)}).
+     *
+     * @return {@code TRUE}/{@code FALSE}, or {@code null} when it cannot be told
+     */
+    public static Boolean dtProjectRegisteredOrNull(String projectName)
+    {
+        if (projectName == null || projectName.isBlank())
+        {
+            return null;
+        }
+        try
+        {
+            IProject project = ProjectContext.of(projectName).project();
+            return project == null || !PLATFORM.existsAndOpen(project) ? null : PLATFORM.dtProjectRegistered(project);
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
     }
 
     /**
@@ -362,8 +425,18 @@ public final class ProjectLifecycle
         return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), queued, null);
     }
 
-    /** The UI-thread writer re-check on the named project (see {@link #readOnUiThread}). */
+    /** The UI-thread writer re-check on the named project without an earlier fact (see {@link #readOnUiThread}). */
     public static String uiThreadWriteRefusalOrNull(String projectName, String operationName)
+    {
+        return uiThreadWriteRefusalOrNull(projectName, operationName, false);
+    }
+
+    /**
+     * The UI-thread writer re-check on the named project (see {@link #uiThreadRefusalOrNull}).
+     *
+     * @param registeredBefore whether EDT held the project when it was read off the UI thread before the hand-off
+     */
+    public static String uiThreadWriteRefusalOrNull(String projectName, String operationName, boolean registeredBefore)
     {
         if (projectName == null || projectName.isBlank())
         {
@@ -371,14 +444,42 @@ public final class ProjectLifecycle
         }
         try
         {
-            return readOnUiThread(ProjectContext.of(projectName).project(), PLATFORM)
-                .writeRefusalOrNull(projectName, operationName);
+            return uiThreadRefusalOrNull(ProjectContext.of(projectName).project(), PLATFORM, registeredBefore,
+                projectName, operationName);
         }
         catch (RuntimeException e)
         {
             Activator.logInfo("Cannot re-check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
+    }
+
+    /**
+     * The UI-thread re-check: {@link #readOnUiThread}, except that a project EDT held off the UI thread before the
+     * hand-off ({@code registeredBefore}) and no longer holds (or cannot say) is refused - EDT drops the DtProject
+     * of an open project when it restarts it, so the write would run into the restart. A project EDT did not hold
+     * before is not applicable here, as in {@link #readOnUiThread}.
+     *
+     * @return the refusal, or {@code null} to go on
+     */
+    static String uiThreadRefusalOrNull(IProject project, Platform platform, boolean registeredBefore,
+        String projectName, String operationName)
+    {
+        if (registeredBefore && project != null && platform.existsAndOpen(project)
+            && !Boolean.TRUE.equals(platform.dtProjectRegistered(project)))
+        {
+            return registrationLostRefusal(projectName, operationName);
+        }
+        return readOnUiThread(project, platform).writeRefusalOrNull(projectName, operationName);
+    }
+
+    /** The refusal for a project EDT stopped holding while the write waited for the UI thread. */
+    static String registrationLostRefusal(String projectName, String operationName)
+    {
+        return "EDT stopped holding project '" + projectName + "' while " + operationName //$NON-NLS-1$ //$NON-NLS-2$
+            + " waited for the UI thread (it held it just before): EDT is restarting or closing it. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN + " " + operationName + " was refused before any change. " //$NON-NLS-1$ //$NON-NLS-2$
+            + "Poll list_projects until the project reads 'ready'. Please wait and retry."; //$NON-NLS-1$
     }
 
     /**

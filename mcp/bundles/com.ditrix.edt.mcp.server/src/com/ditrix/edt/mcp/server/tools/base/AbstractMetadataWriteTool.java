@@ -300,7 +300,9 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // #1106: the full lifecycle snapshot again, OFF the UI thread and right before the hand-off - a
             // restart may have begun during the pre-flight. Its reads (base lookup, job scan, BM model manager)
             // must not run on the UI thread, which EDT's restart jobs need; the UI thread re-checks only the
-            // cheap facts (uiThreadRefusalOrNull).
+            // cheap facts (uiThreadRefusalOrNull). Registration is read FIRST: a project EDT held here and drops
+            // while the write waits for the UI thread (a restart) is refused there, not let through as not held.
+            boolean registeredBefore = Boolean.TRUE.equals(registeredBeforeHandOffOrNull(projectName));
             String lateLifecycle = lifecycleRefusalOrNull(projectName);
             if (lateLifecycle != null)
             {
@@ -313,7 +315,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 // whatever scope is bound.
                 try
                 {
-                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName),
+                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore),
                         () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
@@ -866,12 +868,25 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * wait on what an EDT restart job holds while that job waits for this thread.
      *
      * @param projectName the project named in the call, may be {@code null}
+     * @param registeredBefore whether EDT held the project off the UI thread right before the hand-off
      * @return the refusal, or {@code null} to write
      */
-    final String uiThreadRefusalOrNull(String projectName)
+    final String uiThreadRefusalOrNull(String projectName, boolean registeredBefore)
     {
         return firstRefusal(checkoutReloadOnUiThreadOrNull(projectName),
-            () -> uiThreadLifecycleRefusalOrNull(projectName));
+            () -> uiThreadLifecycleRefusalOrNull(projectName, registeredBefore));
+    }
+
+    /**
+     * Whether EDT holds the project, read off the UI thread right before the full late lifecycle re-check
+     * ({@link ProjectLifecycle#dtProjectRegisteredOrNull}). Overridable as a test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return {@code TRUE}/{@code FALSE}, or {@code null} when it cannot be told
+     */
+    protected Boolean registeredBeforeHandOffOrNull(String projectName)
+    {
+        return ProjectLifecycle.dtProjectRegisteredOrNull(projectName);
     }
 
     /** The checkout-reload refusal asked on the UI thread; overridable as a test seam. */
@@ -882,14 +897,16 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
     /**
      * The UI-thread lifecycle re-check (#1106): only the project's own restart-queue entry and the plain
-     * registration/{@code isStarted} lookups ({@link ProjectLifecycle#readOnUiThread}). Overridable as a test seam.
+     * registration/{@code isStarted} lookups ({@link ProjectLifecycle#readOnUiThread}); a registration held before
+     * the hand-off and lost since is refused. Overridable as a test seam.
      *
      * @param projectName the project named in the call, may be {@code null}
+     * @param registeredBefore whether EDT held the project off the UI thread right before the hand-off
      * @return the refusal, or {@code null} to go on
      */
-    protected String uiThreadLifecycleRefusalOrNull(String projectName)
+    protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
     {
-        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, getName());
+        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, getName(), registeredBefore);
     }
 
     /** The first non-null refusal: {@code first}, else the lazily asked {@code second}. */
