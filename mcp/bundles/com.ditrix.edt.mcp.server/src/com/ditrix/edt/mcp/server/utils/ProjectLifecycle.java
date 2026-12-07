@@ -216,16 +216,17 @@ public final class ProjectLifecycle
         }
 
         /**
-         * The writers' refusal: only for a DEFINITE incompatible lifecycle (a restart pending, or a registered
-         * context EDT reports not started). Unknown facts, a stranded context without a pending restart and a
-         * started context whose model is momentarily missing return {@code null}: the existing specific errors
+         * The writers' refusal, by {@link #phase()}: {@code RESTARTING} (a restart pending) gives the transient
+         * refusal that ends with the retry rule, because waiting ends it; {@code STARTING} (a registered context
+         * EDT reports as not started, whether or not a restart is pending - it may be stranded) gives the
+         * refusal that ends with the bounded {@link ProjectLifecycle#STARTING_ADVICE}. Every other phase
+         * ({@code STARTED}, {@code NOT_STARTED}, {@code NOT_APPLICABLE}, {@code UNKNOWN}, i.e. unknown facts or a
+         * started context whose model is momentarily missing) returns {@code null}: the existing specific errors
          * and the bounded settle handle them.
          *
          * @param projectName the project named in the call
          * @param operationName the tool that did not run
-         * @return the refusal, or {@code null}; only a pending restart ends with the transient retry rule
-         *         (waiting ends it), a registered context that is not running ends with the bounded
-         *         {@link ProjectLifecycle#STARTING_ADVICE}
+         * @return the refusal for {@code RESTARTING} or {@code STARTING}, otherwise {@code null}
          */
         public String writeRefusalOrNull(String projectName, String operationName)
         {

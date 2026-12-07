@@ -255,4 +255,84 @@ public class WriteLifecycleGateTest
         assertEquals(null, healthy.settle("TestConfiguration", 60_000L)); //$NON-NLS-1$
         assertEquals(1, settles.get());
     }
+
+    /**
+     * #1106 review: the full lifecycle snapshot is read again OFF the UI thread right before the hand-off. The
+     * first read lets the call through, a restart that began meanwhile is refused by the second: no UI work, no
+     * mutation marker.
+     */
+    @Test
+    public void aWriterWhoseProjectStartsRestartingAfterThePreflightIsRefusedBeforeTheHandOff()
+    {
+        AtomicInteger reads = new AtomicInteger();
+        CreateMetadataTool create = new CreateMetadataTool()
+        {
+            @Override
+            protected String validateRequest(Map<String, String> params)
+            {
+                return null;
+            }
+
+            @Override
+            protected String lifecycleRefusalOrNull(String projectName)
+            {
+                return reads.incrementAndGet() == 1 ? null : REFUSAL;
+            }
+
+            @Override
+            protected String executeOnUiThread(Map<String, String> params)
+            {
+                uiWork.incrementAndGet();
+                throw new AssertionError("UI work started"); //$NON-NLS-1$
+            }
+        };
+        // No project name: the static model/build gates between the two reads resolve a workspace project, which a
+        // plain JVM has not; with no name they admit, so the call reaches the late re-check in any runtime.
+        Map<String, String> noProject = new LinkedHashMap<>();
+        noProject.put("fqn", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefusedBeforeAnything(create.execute(noProject));
+        assertEquals("early read and late re-check", 2, reads.get()); //$NON-NLS-1$
+    }
+
+    /**
+     * rename_metadata_object confirm: the gate reads null up front, the re-check right before the rename (after
+     * the settle) refuses - the answer is the refusal and no mutation is reported.
+     */
+    @Test
+    public void aRenameConfirmWhoseProjectStartsRestartingAfterTheSettleIsRefusedBeforeTheRename()
+    {
+        // The confirm path asks the SWT thread state and the pre-flight a workspace; a plain JVM has neither.
+        try
+        {
+            org.eclipse.core.resources.ResourcesPlugin.getWorkspace();
+        }
+        catch (IllegalStateException e)
+        {
+            org.junit.Assume.assumeNoException("needs the OSGi workspace", e); //$NON-NLS-1$
+        }
+        AtomicInteger reads = new AtomicInteger();
+        RenameMetadataObjectTool tool = new RenameMetadataObjectTool((projectName, timeoutMs) -> {
+            settles.incrementAndGet();
+            return null;
+        })
+        {
+            @Override
+            String lifecycleRefusalOrNull(String projectName)
+            {
+                return reads.incrementAndGet() == 1 ? null : REFUSAL;
+            }
+        };
+        assertRefusedBeforeRename(tool.execute(renameParams("true"))); //$NON-NLS-1$
+        assertEquals("early read and re-check", 2, reads.get()); //$NON-NLS-1$
+        assertEquals("the settle ran between them", 1, settles.get()); //$NON-NLS-1$
+    }
+
+    private static void assertRefusedBeforeRename(String result)
+    {
+        JsonObject json = json(result);
+        assertFalse(json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(REFUSAL, json.get("error").getAsString()); //$NON-NLS-1$
+        assertFalse("a refusal before the rename is not a mutation", json.has("mutationCommitted")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(json.has("possibleApplied")); //$NON-NLS-1$
+    }
 }
