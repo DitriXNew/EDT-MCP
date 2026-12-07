@@ -83,6 +83,8 @@ public final class FormStructureReader
 
     /** EAttribute name (Boolean) carrying an item's visibility on a {@code FormVisualEntity}. */
     private static final String FEATURE_VISIBLE = "visible"; //$NON-NLS-1$
+    private static final String FEATURE_COMMAND_BAR_LOCATION = "commandBarLocation"; //$NON-NLS-1$
+    private static final String FEATURE_SHOW_COMMAND_BAR = "showCommandBar"; //$NON-NLS-1$
     /** EReference name holding the contained {@code DataPath} on a bound {@code FormItem}. */
     private static final String FEATURE_DATA_PATH = "dataPath"; //$NON-NLS-1$
     /** EAttribute name (EList of String) carrying the dot-joined path parts on a {@code DataPath}. */
@@ -1246,17 +1248,55 @@ public final class FormStructureReader
     /**
      * @return the item's {@code visible} flag; an absent feature or a non-Boolean value is treated as
      *         visible ({@code true}), so the render only ever calls out a HIDDEN item. An
-     *         {@code AutoCommandBar} is always visible here: the file never writes its {@code visible}, and the
-     *         model default {@code false} is not what the platform applies to it (issue #1136)
+     *         {@code AutoCommandBar} is not judged by its own {@code visible}, which the platform never uses:
+     *         its owner decides, see {@link #isAutoCommandBarShown} (issue #1136)
      */
     private static boolean visibilityOf(EObject item)
     {
-        if (item != null && "AutoCommandBar".equals(item.eClass().getName())) //$NON-NLS-1$
+        if (isAutoCommandBar(item))
         {
-            return true;
+            return isAutoCommandBarShown(item);
         }
         Object value = getValue(item, FEATURE_VISIBLE);
         return !(value instanceof Boolean) || ((Boolean)value).booleanValue();
+    }
+
+    /** @return whether {@code item} is an {@code AutoCommandBar} (a form's or a table's command bar) */
+    public static boolean isAutoCommandBar(EObject item)
+    {
+        return item != null && "AutoCommandBar".equals(item.eClass().getName()); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the platform shows an {@code AutoCommandBar}. The bar's own {@code visible}/{@code enabled} are
+     * never used (the platform exports only its name, id, importance, alignment, autofill, appearance and
+     * items); its OWNER (the form or the table, {@code eContainer()}) decides: the bar is hidden when the
+     * owner's {@code commandBarLocation} is {@code None}, or when the owner's {@code showCommandBar}
+     * (8.5 interface) is {@code false}. An owner without those features, an unset value or an unknown literal
+     * counts as shown (the platform default is {@code Auto}) (issue #1136).
+     *
+     * @param bar the command bar, may be {@code null}
+     * @return {@code false} only when the owner hides the bar
+     */
+    public static boolean isAutoCommandBarShown(EObject bar)
+    {
+        EObject owner = bar != null ? bar.eContainer() : null;
+        if (owner == null)
+        {
+            return true;
+        }
+        if (Boolean.FALSE.equals(getValue(owner, FEATURE_SHOW_COMMAND_BAR)))
+        {
+            return false;
+        }
+        Object location = getValue(owner, FEATURE_COMMAND_BAR_LOCATION);
+        if (location instanceof Enumerator)
+        {
+            Enumerator enumerator = (Enumerator)location;
+            return !"None".equalsIgnoreCase(enumerator.getLiteral()) //$NON-NLS-1$
+                && !"None".equalsIgnoreCase(enumerator.getName()); //$NON-NLS-1$
+        }
+        return location == null || !"None".equalsIgnoreCase(location.toString()); //$NON-NLS-1$
     }
 
     /**

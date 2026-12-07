@@ -1216,14 +1216,14 @@ public class GetMetadataDetailsTool implements IMcpTool
                 : MetadataPropertyIntrospector.introspectOnly(obj, admit);
         }
         List<String> atDefault = new ArrayList<>();
-        List<String> platformShown = new ArrayList<>();
         for (MetadataPropertyIntrospector.PropertyInfo p : props)
         {
-            if (isAutoCommandBarPlatformDefault(obj, p))
+            if (isAutoCommandBarVisible(obj, p))
             {
-                // The model default (false) is not what the platform applies to a form's command bar.
-                platformShown.add(p.name);
-                sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), "true", null)); //$NON-NLS-1$
+                // The bar's own flag is not used by the platform: its owner decides (issue #1136).
+                String shown = String.valueOf(FormStructureReader.isAutoCommandBarShown(obj));
+                sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), shown,
+                    p.allowedValues.isEmpty() ? null : String.join(", ", p.allowedValues))); //$NON-NLS-1$
                 continue;
             }
             if (p.currentValue != null && !p.currentValue.isBlank()
@@ -1249,26 +1249,25 @@ public class GetMetadataDetailsTool implements IMcpTool
             sb.append("\nAt the model default (not written to the source file): ") //$NON-NLS-1$
                 .append(String.join(", ", atDefault)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (!platformShown.isEmpty())
+        if (FormStructureReader.isAutoCommandBar(obj))
         {
-            sb.append("\nNot written to the source file; the platform shows the command bar, so Current is the " //$NON-NLS-1$
-                + "effective value, not the model default: ") //$NON-NLS-1$
-                .append(String.join(", ", platformShown)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("\nThe platform does not use the command bar's own visible/enabled; the owner (the form or " //$NON-NLS-1$
+                + "the table) decides whether the bar is shown. Current for visible is derived from the owner: " //$NON-NLS-1$
+                + "false when its commandBarLocation is None or, on the 8.5 interface, its showCommandBar is " //$NON-NLS-1$
+                + "false; enabled is shown as the file stores it and has no effect. Setting visible or enabled " //$NON-NLS-1$
+                + "on the bar changes nothing; set commandBarLocation on the owner instead.\n"); //$NON-NLS-1$
         }
         return sb.toString();
     }
 
     /**
-     * Whether {@code p} is the {@code visible} or {@code enabled} flag of an {@code AutoCommandBar} that the
-     * source file does not write. The model default of both is {@code false}, but the platform shows and enables
-     * the bar when they are absent (issue #1136), so that default is not the effective value.
+     * Whether {@code p} is the {@code visible} flag of an {@code AutoCommandBar}. The platform never uses it:
+     * the owner's {@code commandBarLocation}/{@code showCommandBar} decide (issue #1136).
      */
-    static boolean isAutoCommandBarPlatformDefault(EObject holder, MetadataPropertyIntrospector.PropertyInfo p)
+    static boolean isAutoCommandBarVisible(EObject holder, MetadataPropertyIntrospector.PropertyInfo p)
     {
-        return holder != null && !p.onExtInfo && p.feature != null
-            && "AutoCommandBar".equals(holder.eClass().getName()) //$NON-NLS-1$
-            && ("visible".equals(p.feature.getName()) || "enabled".equals(p.feature.getName())) //$NON-NLS-1$ //$NON-NLS-2$
-            && !isSet(holder, p.feature);
+        return !p.onExtInfo && p.feature != null && FormStructureReader.isAutoCommandBar(holder)
+            && "visible".equals(p.feature.getName()); //$NON-NLS-1$
     }
 
     /**

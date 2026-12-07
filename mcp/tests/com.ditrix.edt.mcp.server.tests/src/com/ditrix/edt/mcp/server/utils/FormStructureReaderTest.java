@@ -320,9 +320,9 @@ public class FormStructureReaderTest
         assertTrue(md.contains("  - PrintButton (type: FormField, id: 3)")); //$NON-NLS-1$
     }
 
-    /** The model default of a bar's visible flag is not what the platform applies (issue #1136). */
+    /** The bar's own visible flag is not used by the platform; the owner's location decides (issue #1136). */
     @Test
-    public void testAutoCommandBarIsNeverReportedHidden()
+    public void testAutoCommandBarVisibilityComesFromItsOwner()
     {
         EObject form = newForm();
         EObject bar = newItem(MODEL.autoCommandBar, "FormCommandBar", -1); //$NON-NLS-1$
@@ -332,10 +332,44 @@ public class FormStructureReaderTest
         addItem(bar, button);
         form.eSet(form.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
 
+        String bareLine = "- FormCommandBar (type: AutoCommandBar, id: -1)"; //$NON-NLS-1$
         String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(md, md.contains("- FormCommandBar (type: AutoCommandBar, id: -1)")); //$NON-NLS-1$
+        assertTrue("a bar with no owner setting is shown, whatever its own flag: " + md, md.contains(bareLine)); //$NON-NLS-1$
         assertTrue("an explicitly hidden item still says so: " + md, //$NON-NLS-1$
             md.contains("  - HiddenButton (type: FormField, id: 3, visible: false)")); //$NON-NLS-1$
+
+        setEnum(form, "commandBarLocation", "Top"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(FormStructureReader.render("CommonForm.F", form, "en").contains(bareLine)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        setEnum(form, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("None hides the bar: " + md, //$NON-NLS-1$
+            md.contains("- FormCommandBar (type: AutoCommandBar, id: -1, visible: false)")); //$NON-NLS-1$
+
+        setEnum(form, "commandBarLocation", "Auto"); //$NON-NLS-1$ //$NON-NLS-2$
+        form.eSet(form.eClass().getEStructuralFeature("showCommandBar"), Boolean.FALSE); //$NON-NLS-1$
+        md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("showCommandBar=false hides the bar: " + md, //$NON-NLS-1$
+            md.contains("- FormCommandBar (type: AutoCommandBar, id: -1, visible: false)")); //$NON-NLS-1$
+        form.eSet(form.eClass().getEStructuralFeature("showCommandBar"), Boolean.TRUE); //$NON-NLS-1$
+        assertTrue(FormStructureReader.render("CommonForm.F", form, "en").contains(bareLine)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testTableAutoCommandBarHiddenByTableLocation()
+    {
+        EObject form = newForm();
+        EObject table = newItem(MODEL.table, "List", 5); //$NON-NLS-1$
+        EObject bar = newItem(MODEL.autoCommandBar, "ListCommandBar", 6); //$NON-NLS-1$
+        addItem(bar, newItem(MODEL.formField, "ListButton", 7)); //$NON-NLS-1$
+        table.eSet(table.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
+        addItem(form, table);
+
+        assertTrue(FormStructureReader.render("CommonForm.F", form, "en") //$NON-NLS-1$ //$NON-NLS-2$
+            .contains("  - ListCommandBar (type: AutoCommandBar, id: 6)")); //$NON-NLS-1$
+        setEnum(table, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(FormStructureReader.render("CommonForm.F", form, "en") //$NON-NLS-1$ //$NON-NLS-2$
+            .contains("  - ListCommandBar (type: AutoCommandBar, id: 6, visible: false)")); //$NON-NLS-1$
     }
 
     @Test
@@ -2292,6 +2326,7 @@ public class FormStructureReaderTest
             // ---- enums the detailed render reads as their literal (via Enumerator) -------------------
             EEnum groupTypeEnum = enumOf(factory, "FormGroupExtInfoType", "Vertical", "Horizontal"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             EEnum behaviorEnum = enumOf(factory, "UsualGroupBehavior", "Usual", "Collapsible"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            EEnum locationEnum = enumOf(factory, "FormElementCommandBarLocation", "Auto", "None", "Top", "Bottom"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             EEnum fieldTypeEnum = enumOf(factory, "FormFieldType", "InputField", "LabelField"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             EEnum editModeEnum = enumOf(factory, "FormFieldEditMode", "Enter", "Directly"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -2500,6 +2535,7 @@ public class FormStructureReaderTest
             tableBar.setEType(autoCommandBar);
             tableBar.setContainment(true);
             table.getEStructuralFeatures().add(tableBar);
+            table.getEStructuralFeatures().add(commandBarLocation(factory, locationEnum));
             // A SECOND singular item containment on the same element, so that the order the walk
             // takes them in is observable at all: with one of them present every push order looks
             // alike. Left unset by every other fixture here, so nothing else changes.
@@ -2522,12 +2558,15 @@ public class FormStructureReaderTest
             barRef.setEType(autoCommandBar);
             barRef.setContainment(true);
             form.getEStructuralFeatures().add(barRef);
+            form.getEStructuralFeatures().add(commandBarLocation(factory, locationEnum));
+            form.getEStructuralFeatures().add(showCommandBar(factory));
             // The form ROOT carries its own event handlers (e.g. OnOpen / BeforeClose).
             form.getEStructuralFeatures().add(handlersReference(factory, eventHandler));
 
             pkg.getEClassifiers().add(groupTypeEnum);
             pkg.getEClassifiers().add(behaviorEnum);
             pkg.getEClassifiers().add(fieldTypeEnum);
+            pkg.getEClassifiers().add(locationEnum);
             pkg.getEClassifiers().add(editModeEnum);
             pkg.getEClassifiers().add(dataPath);
             pkg.getEClassifiers().add(usualGroupExtInfo);
@@ -2556,6 +2595,22 @@ public class FormStructureReaderTest
         private static EReference handlersReference(EcoreFactory factory, EClass handlerType)
         {
             return containment(factory, "handlers", handlerType); //$NON-NLS-1$
+        }
+
+        private static EAttribute commandBarLocation(EcoreFactory factory, EEnum locationEnum)
+        {
+            EAttribute location = factory.createEAttribute();
+            location.setName("commandBarLocation"); //$NON-NLS-1$
+            location.setEType(locationEnum);
+            return location;
+        }
+
+        private static EAttribute showCommandBar(EcoreFactory factory)
+        {
+            EAttribute show = factory.createEAttribute();
+            show.setName("showCommandBar"); //$NON-NLS-1$
+            show.setEType(EcorePackage.Literals.EBOOLEAN_OBJECT);
+            return show;
         }
 
         private static EEnum enumOf(EcoreFactory factory, String name, String... literals)

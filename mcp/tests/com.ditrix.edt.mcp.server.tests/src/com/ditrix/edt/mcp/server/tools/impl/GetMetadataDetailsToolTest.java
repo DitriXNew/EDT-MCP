@@ -598,27 +598,68 @@ public class GetMetadataDetailsToolTest
         assertTrue("the file writes the twin under showTitle", GetMetadataDetailsTool.isSet(form, title)); //$NON-NLS-1$
     }
 
-    /** An unwritten visible/enabled of the auto command bar shows the effective true, not the model default (#1136). */
+    /** The bar's visibility comes from its owner, not from its own visible flag (#1136). */
     @Test
-    public void testAutoCommandBarAssignableShowsEffectiveVisibilityNotTheModelDefault()
+    public void testAutoCommandBarAssignableVisibleFollowsTheOwner()
     {
         com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
             com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
         String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue("no owner: shown: " + md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md, md.contains("does not use the command bar's own visible/enabled")); //$NON-NLS-1$
+        assertTrue(md, md.contains("set commandBarLocation on the owner")); //$NON-NLS-1$
+        assertFalse(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
 
-        assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("| enabled | BOOLEAN | true |")); //$NON-NLS-1$
-        assertFalse(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
-        assertFalse(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
+        com._1c.g5.v8.dt.form.model.Form form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        form.setAutoCommandBar(bar);
+        form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.TOP);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue("Top: shown: " + md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        // A value the file writes is shown as it is.
+        form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue("None: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        // Even a visible=true stored on the bar does not show a bar its owner hides.
         bar.setVisible(true);
-        bar.setEnabled(false);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
+
+        form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.AUTO);
+        form.setShowCommandBar(Boolean.FALSE);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue("showCommandBar=false: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
+        form.setShowCommandBar(Boolean.TRUE);
         md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+    }
+
+    /** A table's bar is judged by the table's commandBarLocation (#1136). */
+    @Test
+    public void testTableAutoCommandBarAssignableVisibleFollowsTheTable()
+    {
+        com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
+            com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
+        com._1c.g5.v8.dt.form.model.Table table = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createTable();
+        table.setAutoCommandBar(bar);
+        table.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
+        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
+        assertTrue(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
+        table.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.AUTO);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
+        assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+    }
+
+    /** enabled is shown as stored and the note says it has no effect (#1136). */
+    @Test
+    public void testAutoCommandBarAssignableEnabledIsShownAsStored()
+    {
+        com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
+            com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
+        bar.setEnabled(false);
+        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
-        assertFalse(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
+        assertTrue(md, md.contains("enabled is shown as the file stores it and has no effect")); //$NON-NLS-1$
     }
 
     @Test
