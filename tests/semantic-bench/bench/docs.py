@@ -33,13 +33,13 @@ def _trim(text, limit=DESCRIPTION_CHARS):
     return cut[: stop + 1] if stop > limit // 2 else cut
 
 
-def embed_text(d, variant):
+def embed_text(d, variant, legacy_split=False):
     """Variants: p=call path, s=signature, d=description, w=name split into words, a=parameters section."""
     parts = []
     if "p" in variant:
         parts.append(d["call_path"])
     if "w" in variant:
-        parts.append(words_of(d["name"]))
+        parts.append(words_of(d["name"], legacy_split))
     if "s" in variant:
         parts.append(d["signature"])
     if "d" in variant and d["description"]:

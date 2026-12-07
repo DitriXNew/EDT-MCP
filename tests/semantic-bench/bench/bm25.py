@@ -20,7 +20,7 @@ class BM25:
 
     def rank(self, query, depth=200):
         scores = defaultdict(float)
-        for term in set(bm25_tokens(query)):
+        for term in sorted(set(bm25_tokens(query))):  # a fixed summation order: equal scores stay equal
             plist = self.postings.get(term)
             if not plist:
                 continue
@@ -28,4 +28,4 @@ class BM25:
             for doc, tf in plist:
                 norm = tf + self.k1 * (1 - self.b + self.b * self.lengths[doc] / self.avg)
                 scores[doc] += idf * tf * (self.k1 + 1) / norm
-        return sorted(scores, key=scores.get, reverse=True)[:depth]
+        return sorted(scores, key=lambda doc: (-scores[doc], doc))[:depth]  # ties by doc index, not hash order

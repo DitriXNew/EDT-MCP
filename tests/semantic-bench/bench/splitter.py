@@ -1,8 +1,8 @@
 """Identifier splitter and keyword tokenizer for the Phase 0A benchmark (card #1129, section 2).
 
 Splits on '.', '_' and other non-alphanumerics, at a lower->upper change, before the last capital
-of an upper-case run that is followed by lower case, at a Latin<->Cyrillic change and at a
-letter<->digit change. Emits a linear stream (no stacked original token).
+of an upper-case run that is followed by lower case of the same script, at a Latin<->Cyrillic
+change and at a letter<->digit change. Emits a linear stream (no stacked original token).
 """
 import re
 import unicodedata
@@ -41,8 +41,10 @@ def _kind(ch):
     return "O"
 
 
-def split_word(word):
-    """Split one alphanumeric run into parts, keeping the original case."""
+def split_word(word, legacy=False):
+    """Split one alphanumeric run into parts, keeping the original case.
+
+    legacy: the pre-fix acronym rule (ignores the script), only to read caches built with it."""
     parts = []
     start = 0
     for i in range(1, len(word)):
@@ -55,7 +57,9 @@ def split_word(word):
             boundary = True
         elif kp == "L" and kc == "U":
             boundary = True
-        elif kp == "U" and kc == "U" and i + 1 < len(word) and _kind(word[i + 1]) == "L":
+        elif (kp == "U" and kc == "U" and i + 1 < len(word) and _kind(word[i + 1]) == "L"
+              and (legacy or _script(cur) == _script(word[i + 1]))):
+            # Acronym end (НДСПо -> НДС По) only within one script: GCPиз is GCP + из, not GC + P + из.
             boundary = True
         if boundary:
             parts.append(word[start:i])
@@ -64,17 +68,17 @@ def split_word(word):
     return [p for p in parts if p]
 
 
-def split_identifier(text):
+def split_identifier(text, legacy=False):
     """All parts of all identifiers in text, original case."""
     out = []
     for m in _WORD.finditer(text):
-        out.extend(split_word(m.group(0)))
+        out.extend(split_word(m.group(0), legacy))
     return out
 
 
-def words_of(text):
+def words_of(text, legacy=False):
     """Human-readable split form, e.g. 'ЗначениеРеквизитаОбъекта' -> 'Значение Реквизита Объекта'."""
-    return " ".join(split_identifier(text))
+    return " ".join(split_identifier(text, legacy))
 
 
 def stem(token):

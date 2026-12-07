@@ -2,7 +2,7 @@
 # Written by Claude with the code open; the goldens are to be cross-checked by a blind Haiku run
 # (Haiku sees only the queries, searches the code itself, and every disagreement is adjudicated).
 # difficulty: 1 = wording close to the method name/description; 2 = a paraphrase in other words;
-#             3 = a task/scenario a developer would type, with no words from the method name.
+#             3 = a task/scenario a developer would type, sharing as few words with the method name as possible.
 # Grades: 3 = the method to call (every equally valid twin too); 2 = an equally usable variant
 # (a lower/higher-level twin); 1 = acceptable (deprecated wrapper, related or narrower method).
 
@@ -131,7 +131,6 @@
     erp:
       - {key: CommonModules/ИнтеграцияСМаркетплейсомOzonСервер/Module.bsl::ВыгрузитьОстаткиТоваров, grade: 3}
       - {key: CommonModules/ИнтеграцияСМаркетплейсомOzonСервер/Module.bsl::ВыгрузитьОстаткиТоваровРегламентнымЗаданием, grade: 2}
-      - {key: CommonModules/ИнтеграцияСЯндексМаркетСервер/Module.bsl::ВыгрузитьОстаткиТоваровЯндексМаркет, grade: 1}
 
 - id: erp-vacation-certificate
   split: locked

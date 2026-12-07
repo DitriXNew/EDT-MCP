@@ -20,7 +20,7 @@ uv pip install -r requirements.txt
 # 1. Extract one document per method (EDT project or Designer XML dump)
 python -m bench.extract <configuration-root> jet          # --bodies also writes method bodies
 
-# 2. Embed (vectors are cached per corpus/model/scope/variant)
+# 2. Embed (vectors are cached per document; only texts not in the cache are encoded)
 python -m bench.embed --corpus jet --model user2-1c
 
 # 3. Score
@@ -35,6 +35,17 @@ Systems: `bm25`, `bm25body` (header + exported body, needs `--bodies`), a model 
 d = description, a = parameters section (default `pwsd`).
 
 Intent files: `intents/<corpus>.yaml`; targets are `module/path.bsl::MethodName` with a grade 1..3.
+A target missing from the corpus fails the run; `--allow-missing` scores it as never retrieved and
+reports the coverage. The paired CIs resample intents within each code language.
+
+The vector cache (`cache/<corpus>/<model>/vectors.f32` + `hashes.bin`) is keyed by the document text and a
+fingerprint of the model snapshot, document prompt, token limit, quantization and library versions.
+`python -m bench.embed --migrate <corpus> <model>` converts an older whole-corpus cache when its texts still
+match the current extraction (also under the pre-fix identifier splitter; documents whose text changed are
+re-encoded by the next `bench.embed` run). An `@int8` vector depends on the other texts in its batch (dynamic activation
+quantization), so a partial re-embed of an `@int8` model is close to, not identical with, a full one.
+
+Tests: `python -m pytest tests`.
 
 ## Intent sets
 

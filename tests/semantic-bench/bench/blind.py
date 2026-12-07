@@ -34,11 +34,49 @@ def export(a):
         print(p)
 
 
+TOP = 5
+
+
+def load_answers(paths, intent_ids):
+    """Answer files are objects {intent id: [key, ...]}; returns (answers, problems), malformed entries dropped."""
+    answers, problems = {}, []
+    for p in paths:
+        data = json.loads(Path(p).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            problems.append(f"{p}: not an object of intent id -> list of keys")
+            continue
+        for iid, keys in data.items():
+            if iid not in intent_ids:
+                problems.append(f"{p}: {iid}: unknown intent id")
+            if not isinstance(keys, list):
+                problems.append(f"{p}: {iid}: not a list of keys: {keys!r}")
+                continue
+            good = []
+            for k in keys:
+                if isinstance(k, str) and "::" in k and k.strip():
+                    good.append(k.strip())
+                else:
+                    problems.append(f"{p}: {iid}: malformed key {k!r} (expected 'path.bsl::Name')")
+            answers[iid] = good
+    return answers, problems
+
+
+def top_unique(keys, n=TOP):
+    """The first n distinct keys (case-insensitive), in the annotator's order."""
+    out, seen = [], set()
+    for k in keys:
+        if k.lower() not in seen:
+            seen.add(k.lower())
+            out.append(k)
+    return out[:n]
+
+
 def compare(a):
     intents = {it["id"]: it for it in _intents(a.intents)}
-    answers = {}
-    for p in a.answers:
-        answers.update(json.loads(Path(p).read_text(encoding="utf-8")))
+    answers, problems = load_answers(a.answers, intents)
+    if problems:
+        print(f"{len(problems)} malformed answer entries (dropped):")
+        print("\n".join("  " + x for x in problems) + "\n")
     known = {}
     top1 = any_hit = 0
     rows = []
@@ -47,7 +85,7 @@ def compare(a):
         if corpus not in known:
             known[corpus] = {d["key"].rsplit("#", 1)[0].lower() for d in load_corpus(corpus)}
         gold = {t["key"].lower(): t.get("grade", 3) for t in targets}
-        got = [k.strip() for k in answers.get(iid, [])]
+        got = top_unique(answers.get(iid, []))
         if not got:
             rows.append(f"- {iid}: NO ANSWER")
             continue
@@ -59,8 +97,9 @@ def compare(a):
         if extra or not hits:
             rows.append(f"- {iid} [d{it.get('difficulty', '?')}] hit={'yes' if hits else 'NO'}\n"
                         f"    ru: {it.get('ru')}\n    extra: {extra}\n    gold grade-3 not named: {missed3}")
-    n = sum(1 for i in intents if answers.get(i))
-    print(f"answered {n}/{len(intents)}; annotator top-1 in golden {top1}/{n}; any of top-5 in golden {any_hit}/{n}\n")
+    n = sum(1 for i in intents if top_unique(answers.get(i, [])))
+    print(f"answered {n}/{len(intents)}; annotator top-1 in golden {top1}/{n}; "
+          f"any of the first {TOP} distinct answers in golden {any_hit}/{n}\n")
     print("\n".join(rows))
 
 

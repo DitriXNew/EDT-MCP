@@ -5,3 +5,4 @@ transformers
 numpy
 pyyaml
 snowballstemmer
+pytest

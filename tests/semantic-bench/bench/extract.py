@@ -7,23 +7,27 @@ This is a regex spike for Phase 0A: the plugin itself will use EDT's parser (car
 """
 import argparse
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-DECL = re.compile(r"^\s*(?:Асинх\s+|Async\s+)?(Процедура|Функция|Procedure|Function)\s+([^\s(]+)\s*\(", re.I)
-END = re.compile(r"^\s*(КонецПроцедуры|КонецФункции|EndProcedure|EndFunction)\b", re.I)
-EXPORT = re.compile(r"\)\s*(Экспорт|Export)\b", re.I)
+DECL = re.compile(r"^\s*(?:Асинх\s+|Async\s+)?(Процедура|Функция|Procedure|Function)\s+([^\s(]+)\s*(?:\(|$)", re.I)
+END_PROCEDURE = re.compile(r"(?<![\w.])(КонецПроцедуры|EndProcedure)(?!\w)", re.I)
+END_FUNCTION = re.compile(r"(?<![\w.])(КонецФункции|EndFunction)(?!\w)", re.I)
+EXPORT = re.compile(r"\s*(Экспорт|Export)(?!\w)", re.I)
 REGION = re.compile(r"^\s*#\s*(Область|Region)\s+(\S+)", re.I)
 END_REGION = re.compile(r"^\s*#\s*(КонецОбласти|EndRegion)\b", re.I)
 ANNOTATION = re.compile(r"^\s*&")
 COMMENT = re.compile(r"^\s*//(.*)$")
+# A section header, alone on its line or followed by inline content after the colon.
 SECTION = re.compile(
     r"^\s*(Параметры|Parameters|Возвращаемое\s+значение|Returns|Return\s+value|Пример|Примеры|Example|Examples"
-    r"|Варианты\s+вызова|Call\s+options)\s*:?\s*$",
+    r"|Варианты\s+вызова|Call\s+options)\s*(?::\s*(.*?))?\s*$",
     re.I,
 )
+_LEXEME = re.compile(r"[\"']|//")
 DEPRECATED = re.compile(r"^\s*(Устарела|Устарел|Deprecated|Obsolete)\b", re.I)
 SEPARATOR = re.compile(r"^[\s/\-=*]*$")
 
@@ -108,54 +112,155 @@ def parse_comment(lines):
                 current = "returns"
             else:
                 current = "other"
+            if m.group(2):
+                sections[current].append(m.group(2))
             continue
         sections[current].append(text.rstrip())
     return {k: "\n".join(v).strip() for k, v in sections.items()}
 
 
+def scan_line(line, in_string):
+    """Lex one line: (code without its // comment, the same code with literal contents blanked, still in a string).
+
+    BSL strings are "..." with "" as an escaped quote; a multi-line string continues on lines starting with |
+    (comment and blank lines may sit between them). Dates are '...'."""
+    n, i, mask = len(line), 0, []
+    if in_string:
+        rest = line.lstrip()
+        if not rest or rest.startswith("//"):
+            return "", "", True
+        if rest.startswith("|"):
+            i = n - len(rest) + 1
+            mask.append(line[:i])
+        else:
+            in_string = False
+    while True:
+        if in_string:
+            q = line.find('"', i)
+            while q >= 0 and q + 1 < n and line[q + 1] == '"':
+                q = line.find('"', q + 2)
+            if q < 0:
+                mask.append(" " * (n - i))
+                return line, "".join(mask), True
+            mask.append(" " * (q - i) + '"')
+            i, in_string = q + 1, False
+            continue
+        m = _LEXEME.search(line, i)
+        if not m:
+            mask.append(line[i:])
+            return line, "".join(mask), False
+        s = m.start()
+        mask.append(line[i:s])
+        if m.group() == "//":
+            return line[:s], "".join(mask), False
+        if m.group() == '"':
+            mask.append('"')
+            i, in_string = s + 1, True
+            continue
+        q = line.find("'", s + 1)
+        q = n if q < 0 else q
+        mask.append("'" + " " * (q - s - 1) + ("'" if q < n else ""))
+        i = q + 1
+
+
+def scan_module(lines):
+    """Per line: (code, mask, starts inside a string)."""
+    out, in_string = [], False
+    for line in lines:
+        code, mask, after = scan_line(line, in_string)
+        out.append((code, mask, in_string))
+        in_string = after
+    return out
+
+
+def parse_declaration(scanned, i, col):
+    """Find the parameter list's closing paren from (i, col) and an Export token right after it.
+
+    Returns (end line, end column, exported); the declaration text ends at (end line, end column)."""
+    depth, j = 0, i
+    while j < len(scanned):
+        mask = scanned[j][1]
+        while col < len(mask):
+            ch = mask[col]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return _export_after(scanned, j, col + 1)
+            elif depth == 0 and not ch.isspace():
+                raise ValueError(f"line {i + 1}: expected '(' after the method name, got {ch!r}")
+            col += 1
+        j, col = j + 1, 0
+    raise ValueError(f"line {i + 1}: the parameter list is never closed")
+
+
+def _export_after(scanned, j, col):
+    k, pos = j, col
+    while k < len(scanned):
+        mask = scanned[k][1]
+        if mask[pos:].strip():
+            m = EXPORT.match(mask, pos)
+            return (k, m.end(), True) if m else (j, col, False)
+        k, pos = k + 1, 0
+    return j, col, False
+
+
 def extract_module(text, path, kind, script, bodies=False):
     lines = text.split("\n")
+    scanned = scan_module(lines)
     regions = []
     docs = []
     ordinals = Counter()
     i = 0
     while i < len(lines):
-        line = lines[i]
-        if (m := REGION.match(line)):
+        code, mask, in_string = scanned[i]
+        if in_string:
+            i += 1
+            continue
+        if (m := REGION.match(mask)):
             regions.append(m.group(2))
             i += 1
             continue
-        if END_REGION.match(line):
+        if END_REGION.match(mask):
             if regions:
                 regions.pop()
             i += 1
             continue
-        m = DECL.match(line)
+        m = DECL.match(mask)
         if not m:
             i += 1
             continue
         name = m.group(2)
-        # Signature: up to the line that closes the parameter list.
-        sig_lines, j, depth = [], i, 0
-        while j < len(lines) and j < i + 60:
-            sig_lines.append(lines[j].strip())
-            depth += lines[j].count("(") - lines[j].count(")")
-            if depth <= 0:
-                break
-            j += 1
-        signature = re.sub(r"\s+", " ", " ".join(sig_lines)).strip()
-        exported = bool(EXPORT.search(signature))
+        try:
+            j, col, exported = parse_declaration(scanned, i, m.end(2))
+        except ValueError as e:
+            raise ValueError(f"{path}: {e}") from None
+        sig = [scanned[k][0] for k in range(i, j)] + [scanned[j][0][:col]]
+        signature = re.sub(r"\s+", " ", " ".join(sig)).strip()
         # Doc comment: contiguous // lines above, annotations skipped.
         k = i - 1
         while k >= 0 and ANNOTATION.match(lines[k]):
             k -= 1
         comment = []
-        while k >= 0 and (cm := COMMENT.match(lines[k])):
+        while k >= 0 and not scanned[k][2] and (cm := COMMENT.match(lines[k])):
             comment.insert(0, cm.group(1))
             k -= 1
-        end = j
-        while end < len(lines) and not END.match(lines[end]):
-            end += 1
+        # The terminator is a token anywhere on a code line (`КонецЕсли;КонецПроцедуры`).
+        end_rx = END_FUNCTION if m.group(1).lower() in ("функция", "function") else END_PROCEDURE
+        end, end_col, pos = j, len(lines[j]), col
+        while end < len(lines):
+            if (em := end_rx.search(scanned[end][1], pos)):
+                end_col = em.start()
+                break
+            end, pos = end + 1, 0
+        else:
+            end, end_col = len(lines) - 1, len(lines[-1])
+        body = None
+        if bodies and exported:
+            body = "\n".join([lines[j][col:]] + lines[j + 1:end]) if end > j else lines[j][col:end_col]
+            if end > j:
+                body += "\n" + lines[end][:end_col]
         sections = parse_comment(comment)
         description = sections.get("description", "")
         region_low = [r.lower() for r in regions]
@@ -180,7 +285,7 @@ def extract_module(text, path, kind, script, bodies=False):
             "deprecated": bool(DEPRECATED.match(description)) or any(r in ("устаревшиепроцедурыифункции", "deprecated") for r in region_low),
             "start_line": i + 1,
             "end_line": end + 1,
-            **({"_body": "\n".join(lines[j:end])} if bodies and exported else {}),
+            **({"_body": body} if body is not None else {}),
         })
         i = end + 1
     return docs
@@ -198,14 +303,19 @@ def main():
     out_dir = Path(args.out) / args.corpus
     out_dir.mkdir(parents=True, exist_ok=True)
     stats = Counter()
-    bf = open(out_dir / "bodies.jsonl", "w", encoding="utf-8") if args.bodies else None
-    with open(out_dir / "docs.jsonl", "w", encoding="utf-8") as f:
+    # Written to .tmp and swapped in at the end: a failed run keeps the previous extraction.
+    bf = open(out_dir / "bodies.jsonl.tmp", "w", encoding="utf-8") if args.bodies else None
+    with open(out_dir / "docs.jsonl.tmp", "w", encoding="utf-8") as f:
         for p in sorted(base.rglob("*.bsl")):
             path = normalize_path(p.relative_to(base).as_posix(), fmt)
             kind = module_kind(path)
             text = p.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
             stats["modules"] += 1
-            for d in extract_module(text, path, kind, script, args.bodies):
+            try:
+                module_docs = extract_module(text, path, kind, script, args.bodies)
+            except ValueError as e:
+                sys.exit(f"extraction failed: {e}")
+            for d in module_docs:
                 body = d.pop("_body", None)
                 if bf and body is not None:
                     bf.write(json.dumps({"key": d["key"], "body": body}, ensure_ascii=False) + "\n")
@@ -218,6 +328,8 @@ def main():
                     stats["exported_commented"] += 1
     if bf:
         bf.close()
+        os.replace(out_dir / "bodies.jsonl.tmp", out_dir / "bodies.jsonl")
+    os.replace(out_dir / "docs.jsonl.tmp", out_dir / "docs.jsonl")
     meta = {"corpus": args.corpus, "root": str(Path(args.root).resolve()), "format": fmt,
             "script": script, "stats": dict(stats)}
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
