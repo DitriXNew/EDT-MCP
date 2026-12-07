@@ -46,6 +46,17 @@ jobs:
             --output release.zip
           unzip -q release.zip -d _site/
 
+      # Keep this gate off until the matching native release assets are pinned.
+      - name: Draft native metadata deployment
+        if: ${{ false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site/native
+          gh release download "v${{ steps.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" \
+            --pattern native-p2-metadata.zip --output native-p2-metadata.zip
+          unzip -q native-p2-metadata.zip -d _site/native
+
       - name: Create index.html
         run: |
           VERSION="${{ steps.version.outputs.version }}"

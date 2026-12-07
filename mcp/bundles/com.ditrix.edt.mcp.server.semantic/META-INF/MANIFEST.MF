@@ -10,6 +10,9 @@ Require-Bundle: com.ditrix.edt.mcp.server.semantic.api;bundle-version="[1.0.0,2.
  org.apache.lucene.core;bundle-version="[10.3,10.4)",
  org.apache.lucene.analysis-common;bundle-version="[10.3,10.4)"
 Import-Package: com.google.gson,
+ com.sun.jna;resolution:=optional,
+ com.sun.jna.win32;resolution:=optional,
+ com.sun.jna.platform.win32;resolution:=optional,
  org.eclipse.equinox.security.storage,
  org.eclipse.core.net.proxy;resolution:=optional,
  com._1c.g5.v8.dt.bsl.model,

@@ -118,9 +118,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         this.host = host;
         this.root = root;
         this.settings = settings;
-        jobSource = host.registerJobSource(this);
+        try { jobSource = host.registerJobSource(this); }
+        catch (RuntimeException e) { if (vectors != null) { vectors.provider.close(); } executor.shutdown(); throw e; }
         try { preDrain = host.registerPreDrain(this::drain); }
-        catch (RuntimeException e) { jobSource.close(); executor.shutdown(); throw e; }
+        catch (RuntimeException e) {
+            if (vectors != null) { vectors.provider.close(); }
+            jobSource.close(); executor.shutdown(); throw e;
+        }
     }
 
     @Override public String start(String project) { return submit(project, false); }
@@ -175,7 +179,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             queryProblems.remove(job.base);
                             cleared = true;
                         } else {
-                            var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping);
+                            var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping, !job.automatic);
                             try { rebuild(job); } finally { release.run(); }
                             if (!job.stopping() && vectors != null) {
                                 try {
@@ -763,7 +767,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (readiness == Readiness.stopped && reason.isEmpty()) {
             reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
         }
-        String mode = route != null ? route : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
+        String providerUnavailable = vectors == null ? null : vectors.provider.unavailableReason();
+        String mode = route != null ? route : providerUnavailable != null ? "Keyword-only (BM25): " + providerUnavailable
+            : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
             : vectors == null ? "Keyword-only (BM25): " + providerReason
             : data.containsKey("vectorReason") && Long.parseLong(data.getOrDefault("vectorCount", "0")) == 0
                 ? "Keyword-only (BM25): " + data.get("vectorReason")
@@ -792,6 +798,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
                 + data.getOrDefault("vectorCount", "0") + "/" + manifest.count() + " methods have vectors; snapshot, reindex to refresh. ")
             + reason : "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
+        String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind() + "; " + providerReason;
+        if (vectors == null && "builtin".equals(settings.providerKind())) {
+            providerStatus = "builtin; model " + ProviderDescriptor.USER2.model() + "; revision " + ModelStore.REVISION
+                + "; fingerprint not loaded; " + providerReason;
+        }
+        message += " Provider: " + providerStatus + ".";
         if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
         PhaseProgress keyword = job != null && job.state == State.RUNNING
             ? job.phase() : new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null,
@@ -843,7 +855,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             // The host pre-drain callback only signals; DS deactivation may wait for the worker.
             executor.awaitTermination(10, TimeUnit.SECONDS);
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        finally { preDrain.close(); jobSource.close(); }
+        finally { if (vectors != null) { vectors.provider.close(); } preDrain.close(); jobSource.close(); }
     }
 
     private static final class Job

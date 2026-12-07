@@ -14,6 +14,11 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
 {
     private static final String PREFIX = "EDT_MCP_SEMANTIC_";
     String providerKind() { return environment.getOrDefault(PREFIX + "PROVIDER", "builtin"); }
+    int bulkSessions() { return Integer.parseInt(environment.getOrDefault(PREFIX + "BULK_SESSIONS",
+        Integer.toString(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2))))); }
+    int intraThreads() { return Integer.parseInt(environment.getOrDefault(PREFIX + "INTRA_THREADS",
+        Integer.toString(Math.min(2, Runtime.getRuntime().availableProcessors())))); }
+    Duration idleTimeout() { return Duration.ofMinutes(Integer.parseInt(environment.getOrDefault(PREFIX + "IDLE_MINUTES", "10"))); }
     int remoteDirtyCap() { return Integer.parseInt(environment.getOrDefault(PREFIX + "REMOTE_DIRTY_CAP", "500")); }
     int embeddingBatchSize() { return Integer.parseInt(environment.getOrDefault(PREFIX + "BATCH_SIZE", "64")); }
     Duration embeddingTimeout() { return embeddingTimeout(embeddingBatchSize()); }
@@ -45,6 +50,25 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         validate(values, problems, "SCOPES", "default, exported or all", Set.of("default", "exported", "all")::contains);
         validate(values, problems, "MAX_RUN_MINUTES", "positive integer minutes", v -> Long.parseLong(v) > 0 && Long.parseLong(v) <= Long.MAX_VALUE / 60_000);
         validate(values, problems, "PROVIDER", "builtin, openai or none", Set.of("builtin", "openai", "none")::contains);
+        validate(values, problems, "BULK_SESSIONS", "integer 1..4", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 4);
+        validate(values, problems, "INTRA_THREADS", "positive integer up to available processors",
+            v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= Runtime.getRuntime().availableProcessors());
+        int cores = Runtime.getRuntime().availableProcessors();
+        int sessions = Integer.parseInt(values.getOrDefault(PREFIX + "BULK_SESSIONS",
+            Integer.toString(Math.max(1, Math.min(4, cores / 2)))));
+        int threads = Integer.parseInt(values.getOrDefault(PREFIX + "INTRA_THREADS", Integer.toString(Math.min(2, cores))));
+        if ((long)sessions * threads > 2L * cores) {
+            problems.add(PREFIX + "BULK_SESSIONS * INTRA_THREADS exceeds twice the available processors; using defaults");
+            values.remove(PREFIX + "BULK_SESSIONS");
+            values.remove(PREFIX + "INTRA_THREADS");
+        }
+        validate(values, problems, "IDLE_MINUTES", "integer 1..1440", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 1440);
+        validate(values, problems, "MODEL_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
+        validate(values, problems, "MODEL_MIRROR", "HTTP(S) URL without credentials, query or fragment", v -> {
+            var uri = java.net.URI.create(v);
+            return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
+                && Set.of("http", "https").contains(uri.getScheme());
+        });
         validate(values, problems, "REMOTE_DIRTY_CAP", "non-negative integer", v -> Integer.parseInt(v) >= 0);
         validate(values, problems, "BATCH_SIZE", "integer 1..256", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 256);
         validate(values, problems, "QUERY_TIMEOUT_SECONDS", "integer 1..30", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 30);
@@ -78,7 +102,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         try { if (valid.test(value)) { return; } }
         catch (RuntimeException e) { /* Report invalid value, not the parsing exception. */ }
         // URLs may contain credentials even when invalid; never echo them or the API key.
-        String display = suffix.equals("URL") ? "<redacted>" : value;
+        String display = (suffix.equals("URL") || suffix.equals("MODEL_MIRROR")) ? "<redacted>" : value;
         problems.add(key + " value '" + display + "' is invalid; expected " + accepted + "; using default");
         values.remove(key);
     }

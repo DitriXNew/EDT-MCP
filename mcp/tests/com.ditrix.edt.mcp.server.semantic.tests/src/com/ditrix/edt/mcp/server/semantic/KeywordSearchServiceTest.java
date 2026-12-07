@@ -430,7 +430,7 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(false);
         var root = temp.getRoot().toPath();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(Readiness.notIndexed, service.status("base").coverage().readiness());
             assertEquals(Map.of("base", "English", "ext", "Russian"), service.status("base").coverage().codeLanguages());
             String id = service.start("ext");
@@ -460,7 +460,8 @@ public class KeywordSearchServiceTest
         var host = new Host(true);
         var root = temp.getRoot().toPath();
         var clock = new java.util.concurrent.atomic.AtomicLong();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()), clock::get)) {
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()), clock::get,
+            new ProviderFactory.Selection(null, "Built-in sidecar not installed"))) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -470,6 +471,10 @@ public class KeywordSearchServiceTest
                 assertEquals(16, service.search(request()).total());
                 assertEquals("Warming up", service.status("base").coverage().keywordProgress().state());
                 assertTrue(service.status("base").coverage().vectorProgress().state().contains("not installed"));
+                String providerStatus = service.status("base").coverage().message();
+                assertTrue(providerStatus, providerStatus.contains("Provider: builtin; model " + ProviderDescriptor.USER2.model()));
+                assertTrue(providerStatus, providerStatus.contains(ModelStore.REVISION));
+                assertTrue(providerStatus, providerStatus.contains("fingerprint not loaded"));
                 assertTrue(host.source.await(id, 0).progress().stream().anyMatch(p -> p.message().contains("Keyword: Warming up")));
                 clock.set(30_000);
                 var keyword = service.status("base").coverage().keywordProgress();
@@ -490,7 +495,7 @@ public class KeywordSearchServiceTest
             assertEquals(Readiness.stopped, service.status("ext").coverage().readiness());
             assertEquals(17, service.search(request()).total());
         }
-        try (var reopened = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var reopened = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(17, reopened.search(request()).total());
         }
     }
@@ -498,7 +503,7 @@ public class KeywordSearchServiceTest
     @Test public void leaseExpiryStopsAtCheckpoint() throws Exception
     {
         var host = new Host(true);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -524,7 +529,7 @@ public class KeywordSearchServiceTest
     @Test public void preDrainStopsAndRejectsNewJobs() throws Exception
     {
         var host = new Host(true);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -550,7 +555,7 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(false);
         host.blockEnumeration = true;
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -570,7 +575,7 @@ public class KeywordSearchServiceTest
     @Test public void preDrainDoesNotWaitForProjectResolution() throws Exception
     {
         var host = new Host(false);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
             Thread submitting = new Thread(() -> {
                 try { service.start("slow"); }
@@ -594,9 +599,14 @@ public class KeywordSearchServiceTest
         }
     }
 
+    private static SemanticSettings keywordSettings() {
+        return SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none"));
+    }
+
     @Test public void headlessSettings()
     {
         var defaults = SemanticSettings.from(Map.of());
+        assertEquals("builtin", defaults.providerKind());
         assertTrue(defaults.enabled());
         assertFalse(defaults.scope().includes(ModuleKind.form));
         assertEquals(Duration.ofHours(6), defaults.maximumRun());
@@ -612,11 +622,11 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(false);
         var root = temp.getRoot().toPath();
-        try (var enabled = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var enabled = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(State.DONE, enabled.await(enabled.start("base"), 30000).state());
         }
         try (var disabled = new KeywordSearchService(host, root,
-            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_ENABLED", "false")))) {
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_ENABLED", "false", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
             assertThrows(IllegalStateException.class, () -> disabled.start("base"));
             assertThrows(IllegalStateException.class, () -> disabled.reindex("base"));
             assertEquals(Readiness.stopped, disabled.status("base").coverage().readiness());
@@ -655,7 +665,7 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(false);
         host.failLoad = true;
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             String id = service.start("base");
             var failed = service.await(id, 30000);
             assertEquals(State.DONE, failed.state());
@@ -671,7 +681,7 @@ public class KeywordSearchServiceTest
         var host = new Host(false);
         host.scopeFixture = true;
         var root = temp.getRoot().toPath();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(4, service.search(request()).total());
             var forms = service.search(new SearchRequest("base", "product", Set.of(ModuleKind.form), Visibility.all,
@@ -680,7 +690,7 @@ public class KeywordSearchServiceTest
             assertTrue(forms.coverage().sources().get(0).detail().contains("outside the indexed scope"));
         }
         try (var service = new KeywordSearchService(host, root,
-            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all")))) {
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
             assertEquals(State.DONE, service.await(service.reindex("base"), 30000).state());
             assertEquals(12, service.search(new SearchRequest("base", "product", Set.of(), Visibility.all,
                 true, Set.of(Source.methods), 50, 0)).total());
@@ -692,7 +702,7 @@ public class KeywordSearchServiceTest
     @Test public void removedExtensionsAreNotSearchedUntilRebuilt() throws Exception
     {
         var host = new Host(false);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             host.family = List.of("base");
             var request = new SearchRequest("base", "FindProduct", Set.of(), Visibility.exported,
@@ -712,7 +722,7 @@ public class KeywordSearchServiceTest
     @Test public void fatalErrorDoesNotReportDoneAndFailedEnumerationKeepsReady() throws Exception
     {
         var host = new Host(false);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             host.failEnumeration = true;
             assertEquals(State.FAILED, service.await(service.start("base"), 30000).state());
@@ -733,7 +743,7 @@ public class KeywordSearchServiceTest
         var host = new Host(true);
         host.fingerprints = true;
         var root = temp.getRoot().toPath();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             var id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -743,7 +753,7 @@ public class KeywordSearchServiceTest
             assertEquals(State.CANCELLED, service.await(id, 30000).state());
             assertEquals(17, service.search(request()).total());
         }
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             var job = service.await(service.start("base"), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             assertEquals(40, host.modules.get());
@@ -772,7 +782,7 @@ public class KeywordSearchServiceTest
     {
         var root = temp.getRoot().toPath();
         var index = new KeywordIndex(root, "base");
-        try (var service = new KeywordSearchService(new Host(false), root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             try (var lock = index.new Build()) {
                 var failed = service.await(service.start("base"), 30000);
                 assertEquals(State.FAILED, failed.state());
@@ -795,7 +805,7 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(false);
         var root = temp.getRoot().toPath();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             host.customSource = "Procedure RefreshTarget() Export\nEndProcedure\n";
             host.failPath = "CommonModules/M3/Module.bsl";
@@ -816,13 +826,13 @@ public class KeywordSearchServiceTest
     {
         var root = temp.getRoot().toPath();
         var initial = new Host(false);
-        try (var service = new KeywordSearchService(initial, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(initial, root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
         }
         var host = new Host(true);
         host.fingerprints = true;
         host.customSource = "Procedure ChangedProduct() Export\nEndProcedure\n";
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             var job = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -834,7 +844,7 @@ public class KeywordSearchServiceTest
             assertEquals(Readiness.ready, service.status("base").coverage().readiness());
             assertEquals(40, service.search(request()).total());
         }
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(40, host.modules.get());
             var changed = new SearchRequest("base", "ChangedProduct", Set.of(), Visibility.exported,
@@ -847,12 +857,12 @@ public class KeywordSearchServiceTest
     @Test public void cancelledQueuedJobDoesNotChangeReadyIndex() throws Exception
     {
         var root = temp.getRoot().toPath();
-        try (var service = new KeywordSearchService(new Host(false), root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
         }
         var host = new Host(true);
         host.separateOther = true;
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             var other = service.start("other");
             String queued;
             try {
@@ -872,7 +882,7 @@ public class KeywordSearchServiceTest
     {
         var host = new Host(true);
         var root = temp.getRoot().toPath();
-        var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()));
+        var service = new KeywordSearchService(host, root, keywordSettings());
         String job = service.start("base");
         var close = new java.util.concurrent.FutureTask<Void>(() -> { service.close(); return null; });
         var closer = new Thread(close);
@@ -901,7 +911,7 @@ public class KeywordSearchServiceTest
             var clock = new java.util.concurrent.atomic.AtomicLong();
             if (clockAdvanced) { host.onLoad = n -> { if (n == 32) { clock.set(30_000); } }; }
             try (var service = new KeywordSearchService(host, temp.newFolder().toPath(),
-                SemanticSettings.from(Map.of()), clock::get)) {
+                keywordSettings(), clock::get)) {
                 String id = service.start("base");
                 try {
                     assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -943,7 +953,7 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 3;
         host.fingerprints = true;
-        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             host.customSource = "Procedure RefreshTarget() Export\nEndProcedure\n";
             host.onLoad = n -> {
@@ -1131,7 +1141,7 @@ public class KeywordSearchServiceTest
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 2;
-        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             String before = service.status("base").coverage().message();
             host.customSource = "Procedure NewTarget() Export\nEndProcedure\n";

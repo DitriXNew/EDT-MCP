@@ -9,6 +9,14 @@ interface EmbeddingProvider {
     enum Role { QUERY, DOCUMENT }
     ProviderDescriptor descriptor();
     List<float[]> rawEmbed(List<String> preparedTexts) throws IOException;
+    default String status() { return "openai; model " + descriptor().model() + "; revision "
+        + (descriptor().revision().isBlank() ? "not pinned" : descriptor().revision()) + "; identity validated by canaries"; }
+    default void close() {}
+    default long queryGeneration() { return 0; }
+    default String unavailableReason() { return null; }
+    default void validateIdentity() throws IOException {}
+    default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
+    default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) { return beginRun(cancelled); }
     default boolean remote() { return false; }
     // Query-side budget covers canaries and the actual query together.
     default Runnable beginQuery(java.time.Duration timeout) { return () -> {}; }
@@ -59,4 +67,3 @@ interface EmbeddingProvider {
         return true;
     }
 }
-

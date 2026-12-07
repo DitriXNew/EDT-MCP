@@ -66,13 +66,16 @@ Start with `semantic_index action=start` and poll the returned job. `semantic_se
 headers and doc comments (not method bodies, documentation folders or tests in this version).
 Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
 search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
+Write the query in the configuration's code language (named in every result).
+On Windows and Linux x86_64, the optional built-in embeddings engine uses a separate native
+feature and a local model. See [built-in embeddings setup](docs/semantic-embeddings.md).
 Indexing covers the configuration and open extensions, and serves committed partial results during
 the first run. A rebuild preserves the complete searchable index until its replacement is committed.
 Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
 Unavailable modules are counted as skipped; a finished scan is ready even with skipped modules.
 EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser
 when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
-An embedding service is optional; the built-in provider is not installed in this build.
+The built-in provider reports a keyword-only fallback if the native fragment or model is unavailable.
 
 For headless deployments, `EDT_MCP_SEMANTIC_ENABLED` defaults to `true`.
 `EDT_MCP_SEMANTIC_SCOPES` accepts `default` (exported methods except forms), `exported`

@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.FileLocator;
+
+final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable {
+    static final String HINT = "; configure an embeddings server with EDT_MCP_SEMANTIC_PROVIDER=openai";
+    private static final String NATIVE = "com.ditrix.edt.mcp.server.semantic.native.";
+    private final List<String> command;
+    private final boolean windows;
+    private final ModelStore store;
+    private final Map<String, String> hashes;
+    private final ProviderDescriptor descriptor;
+    private final int sessions, intraThreads;
+    private final Duration idle;
+    private final ScheduledExecutorService spawner = Executors.newSingleThreadScheduledExecutor(
+        r -> SidecarProcess.daemon(r, "EDT sidecar parent"));
+    private final Slot bulk = new Slot(), query = new Slot();
+    private final ThreadLocal<BooleanSupplier> cancellation = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> download = new ThreadLocal<>();
+    private final Consumer<String> log;
+    private final LongSupplier clock;
+    private final ArrayDeque<Long> failures = new ArrayDeque<>();
+    private volatile String breaker, identityProblem, state = "model missing", notice = "";
+    private volatile boolean verified;
+    private volatile boolean closed;
+
+    static Path nativeExecutable() throws IOException {
+        return nativeExecutable(Platform.getOS(), Platform.getOSArch(), Platform::getBundle);
+    }
+
+    static Path nativeExecutable(String os, String arch, Function<String, org.osgi.framework.Bundle> lookup) throws IOException {
+        if (!"x86_64".equals(arch) || !Set.of("win32", "linux").contains(os)) {
+            throw new IOException("Built-in engine not available on " + os + HINT);
+        }
+        var fragment = lookup.apply(NATIVE + os + ".x86_64");
+        if (fragment == null) { throw new IOException("Built-in sidecar not installed" + HINT); }
+        var resource = fragment.getEntry("bin/rcore-sidecar" + ("win32".equals(os) ? ".exe" : ""));
+        if (resource == null) { throw new IOException("Built-in sidecar binary missing" + HINT); }
+        try { return Path.of(FileLocator.toFileURL(resource).toURI()); }
+        catch (java.net.URISyntaxException e) { throw new IOException("Invalid native fragment path", e); }
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock) throws IOException {
+        this.command = List.copyOf(command); this.windows = windows; this.store = store;
+        this.sessions = sessions; this.intraThreads = intraThreads; this.idle = idle; this.log = log; this.clock = clock;
+        hashes = store.supplied ? store.hashes() : store.expectedHashes();
+        var base = ProviderDescriptor.USER2;
+        descriptor = new ProviderDescriptor(base.model(), base.queryTemplate(), base.documentTemplate(),
+            "mean+normalize;max_length=512;micro_batch=1", dim, dim, ModelStore.REVISION,
+            SemanticHash.text(new TreeMap<>(hashes).toString()));
+        if (store.present()) { state = "idle-unloaded"; }
+        idleExecutor.scheduleWithFixedDelay(this::unloadIdle, 1, 1, TimeUnit.SECONDS);
+    }
+
+    @Override public ProviderDescriptor descriptor() { return descriptor; }
+    @Override public long queryGeneration() { return query.generation; }
+    @Override public String unavailableReason() {
+        if (breaker != null) { return "Sidecar breaker open: " + breaker; }
+        if (identityProblem != null) { return identityProblem; }
+        return store.present() ? null : "Model missing; start indexing to download or set EDT_MCP_SEMANTIC_MODEL_DIR" + HINT;
+    }
+
+    @Override public String status() {
+        return "builtin; model " + descriptor.model() + "; revision " + descriptor.revision()
+            + "; fingerprint " + hashes.get(ModelStore.MODEL) + (verified ? " (verified)" : " (expected)")
+            + "; sidecar " + (breaker == null ? state : "breaker open: " + breaker)
+            + "; bulk " + bulk.phase() + "; query " + query.phase()
+            + (notice.isEmpty() ? "" : "; " + notice);
+    }
+
+    @Override public Runnable beginRun(BooleanSupplier cancelled) { return beginRun(cancelled, true); }
+
+    @Override public Runnable beginRun(BooleanSupplier cancelled, boolean explicit) {
+        cancellation.set(cancelled); download.set(explicit);
+        return () -> { cancellation.remove(); download.remove(); };
+    }
+
+    private BooleanSupplier cancelled() {
+        var current = cancellation.get();
+        return () -> closed || (current != null && current.getAsBoolean());
+    }
+
+    @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+        return prepared(texts, Role.DOCUMENT, false);
+    }
+
+    @Override public List<float[]> embed(List<String> texts, Role role) throws IOException {
+        return embedOn(texts, role, role == Role.QUERY);
+    }
+
+    @Override public void validateIdentity() throws IOException {
+        if (identityProblem != null) { throw new IOException(identityProblem); }
+        if (verified || store.present()) {
+            try {
+                if (!hashes.equals(store.hashes())) { throw new IOException("Model hash changed"); }
+            } catch (IOException e) {
+                identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
+                state = identityProblem;
+                throw new IOException(identityProblem, e);
+            }
+        }
+    }
+
+    @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
+        return embedOn(texts, role, forQuery);
+    }
+
+    private List<float[]> embedOn(List<String> texts, Role role, boolean forQuery) throws IOException {
+        String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+        return prepared(texts.stream().map(t -> prefix + t).toList(), role, forQuery);
+    }
+
+    private List<float[]> prepared(List<String> texts, Role role, boolean forQuery) throws IOException {
+        if (breaker != null) { throw new IOException(breaker); }
+        if (identityProblem != null) { throw new IOException(identityProblem); }
+        var slot = forQuery ? query : bulk;
+        BooleanSupplier stop = cancelled();
+        try {
+            while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
+        }
+        try {
+            // The query slot never takes the bulk lock, including during canary checks.
+            ModelStore.checkCancelled(stop);
+            if (breaker != null) { throw new IOException(breaker); }
+            try {
+                var process = connect(slot, forQuery, stop);
+                var result = new ArrayList<float[]>();
+                for (var chunk : SidecarProtocol.chunks(texts, 32, s -> notice = s)) {
+                    ModelStore.checkCancelled(stop);
+                    var reply = process.call("embed", Map.of("texts", chunk, "role", role.name().toLowerCase(Locale.ROOT)),
+                        Duration.ofSeconds(120), stop);
+                    result.addAll(SidecarProtocol.decode(reply, descriptor.outputDim(), chunk.size()));
+                }
+                state = "ready";
+                return result;
+            } catch (IOException e) {
+                slot.close();
+                if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
+                    state = e.getMessage() + HINT;
+                    if (!state.startsWith("Model missing") && !state.startsWith("Model bundle missing") && !state.startsWith("Model not published")
+                        && !state.startsWith("Model download")) { failure(state); }
+                }
+                throw e;
+            } finally { slot.last = clock.getAsLong(); }
+        } finally { slot.lock.unlock(); }
+    }
+
+    private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop) throws IOException {
+        if (slot.process != null && slot.process.alive()) { return slot.process; }
+        if (slot.process != null) {
+            slot.close();
+            throw new IOException("Sidecar crashed");
+        }
+        store.ensure(Boolean.TRUE.equals(download.get()) && !forQuery, stop, s -> state = s);
+        if (!hashes.equals(store.hashes())) { throw new IOException("Local model files changed; restart EDT and rebuild"); }
+        state = "starting " + (forQuery ? "query" : "bulk");
+        slot.process = spawn(stop);
+        int pool = forQuery ? 1 : sessions;
+        int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
+        var info = slot.process.call("configure", Map.ofEntries(
+            Map.entry("model_path", store.directory.toString()), Map.entry("model_file", ModelStore.MODEL),
+            Map.entry("max_length", 512), Map.entry("truncate_dim", descriptor.truncateDim()),
+            Map.entry("sessions", pool), Map.entry("intra_threads", threads), Map.entry("micro_batch", 1),
+            Map.entry("query_prefix", ""), Map.entry("document_prefix", ""), Map.entry("device", "cpu")),
+            Duration.ofMinutes(3), stop);
+        try {
+            if (!info.get("configured").getAsBoolean()
+                || !hashes.get(ModelStore.MODEL).equals(info.get("model_fingerprint").getAsString())
+                || info.get("model_dim").getAsInt() != ProviderDescriptor.USER2.outputDim()
+                || info.get("dim").getAsInt() != descriptor.outputDim() || info.get("max_length").getAsInt() != 512
+                || info.get("sessions").getAsInt() != pool || info.get("intra_threads").getAsInt() != threads
+                || info.get("inference_batch_size").getAsInt() != 1 || info.get("query_batch_size").getAsInt() != 1
+                || !"cpu".equals(info.get("device").getAsString()) || !info.get("query_prefix").getAsString().isEmpty()
+                || !info.get("module_chain").toString().equals("[\"mean_pooling\",\"l2_normalize\"]")
+                || !info.get("document_prefix").getAsString().isEmpty()) {
+                throw new IOException("Sidecar configuration or model fingerprint mismatch");
+            }
+            var actual = info.getAsJsonObject("file_sha256");
+            if (!actual.keySet().equals(hashes.keySet())) { throw new IOException("Unexpected sidecar model files"); }
+            for (var entry : hashes.entrySet()) {
+                if (!entry.getValue().equals(actual.get(entry.getKey()).getAsString())) {
+                    throw new IOException("Sidecar model bundle fingerprint mismatch");
+                }
+            }
+        } catch (RuntimeException e) { throw new IOException("Invalid sidecar configure response", e); }
+        verified = true;
+        slot.generation++;
+        return slot.process;
+    }
+
+    private SidecarProcess spawn(BooleanSupplier stop) throws IOException {
+        var future = new CompletableFuture<SidecarProcess>();
+        boolean handedOff = false;
+        try {
+            spawner.execute(() -> {
+                try {
+                    var child = new SidecarProcess(command, windows, log);
+                    if (!future.complete(child)) { child.close(); }
+                } catch (IOException | RuntimeException | LinkageError e) { future.completeExceptionally(e); }
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (true) {
+                ModelStore.checkCancelled(stop);
+                if (System.nanoTime() >= deadline) { throw new TimeoutException(); }
+                try {
+                    SidecarProcess result = future.get(100, TimeUnit.MILLISECONDS);
+                    handedOff = true;
+                    return result;
+                }
+                catch (TimeoutException e) { /* Check stop and the deadline. */ }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
+        } catch (ExecutionException | RejectedExecutionException | TimeoutException e) {
+            throw new IOException("Cannot launch sidecar; check VC++ runtime, antivirus quarantine, AppLocker/WDAC, or glibc >= 2.28", e);
+        } finally {
+            if (!handedOff) {
+                future.thenAccept(SidecarProcess::close);
+                future.cancel(false);
+            }
+        }
+    }
+
+    synchronized void failure(String reason) {
+        long now = clock.getAsLong();
+        while (!failures.isEmpty() && now - failures.peek() > Duration.ofMinutes(5).toMillis()) { failures.remove(); }
+        failures.add(now);
+        if (failures.size() >= 3) { breaker = reason; }
+    }
+
+    private final ScheduledExecutorService idleExecutor = Executors.newSingleThreadScheduledExecutor(
+        r -> SidecarProcess.daemon(r, "EDT sidecar idle unload"));
+
+    void unloadIdle() {
+        for (Slot slot : List.of(bulk, query)) {
+            if (!slot.lock.tryLock()) { continue; }
+            try {
+                if (slot.process != null && clock.getAsLong() - slot.last >= idle.toMillis()) { slot.unload(); }
+            } finally { slot.lock.unlock(); }
+        }
+        if (bulk.process == null && query.process == null && "ready".equals(state)) { state = "idle-unloaded"; }
+    }
+
+    @Override public void close() {
+        closed = true;
+        idleExecutor.shutdownNow();
+        for (Slot slot : List.of(bulk, query)) {
+            slot.lock.lock();
+            try { slot.close(); } finally { slot.lock.unlock(); }
+        }
+        spawner.shutdown();
+    }
+    private static final class Slot {
+        volatile SidecarProcess process;
+        volatile long last;
+        volatile long generation = 1;
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        String phase() {
+            var child = process;
+            return child == null ? "not resident" : child.alive() ? "resident" : "exited";
+        }
+        void close() { if (process != null) { process.close(); process = null; generation++; } }
+        void unload() { if (process != null) { process.idleClose(); process = null; generation++; } }
+    }
+}
+

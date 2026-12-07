@@ -62,9 +62,16 @@ jobs:
           TYCHO=$(sed -n 's|.*<tycho\.version>\(.*\)</tycho\.version>.*|\1|p' bom/pom.xml)
           test -n "$TYCHO"
           echo "tycho-versions-plugin: $TYCHO"
+          # When enabling the native release, activate its modules for set-version as well.
           mvn "org.eclipse.tycho:tycho-versions-plugin:$TYCHO:set-version" \
             -DnewVersion=${{ steps.version.outputs.version }} \
             --batch-mode --no-transfer-progress
+
+      - name: Draft native repository reference
+        if: ${{ false }}
+        run: |
+          sed -i '/<\/site>/i\    <repository-reference location="https://ditrixnew.github.io/EDT-MCP/native/" name="EDT MCP Native Embeddings" enabled="true"/>' \
+            mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml
 
       - name: Maven build
         working-directory: mcp
@@ -84,6 +91,19 @@ jobs:
           cd mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
           zip -r "$GITHUB_WORKSPACE/MCP-EDT.v${{ steps.version.outputs.version }}.zip" .
 
+      # Enable only after both upstream binary assets and hashes are pinned.
+      - name: Draft native p2 channel
+        if: ${{ false }}
+        id: native
+        run: |
+          bash source/semantic-native-release.sh
+          NATIVE=mcp/repositories/com.ditrix.edt.mcp.server.semantic.native.repository/target/repository
+          mkdir native-release
+          cp "$NATIVE"/plugins/*.jar "$NATIVE"/features/*.jar native-release/
+          python3 source/semantic-native-mapping.py "$NATIVE" "$GITHUB_REF_NAME"
+          (cd "$NATIVE" && zip "$GITHUB_WORKSPACE/native-release/native-p2-metadata.zip" content.* artifacts.xml p2.index)
+          echo 'files=native-release/*' >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -91,4 +111,5 @@ jobs:
           files: |
             MCP-EDT.v*.zip
             edt-mcp-proxy-v*.jar
+            ${{ steps.native.outputs.files }}
           generate_release_notes: true

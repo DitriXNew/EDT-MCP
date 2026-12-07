@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import static org.junit.Assert.*;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.nio.*;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import com.google.gson.*;
+
+public class SidecarProviderTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test public void framesAndChunksUseUtf8AndUnicodeScalars() {
+        var notices = new ArrayList<String>();
+        String large = "\ud83d\ude00".repeat(65537);
+        var chunks = SidecarProtocol.chunks(Collections.nCopies(40, large), 1024, notices::add);
+        assertEquals(40, notices.size());
+        assertTrue(chunks.size() > 1);
+        for (var chunk : chunks) {
+            assertTrue(SidecarProtocol.request(123, "embed", Map.of("texts", chunk, "role", "query")).length < SidecarProtocol.MAX_LINE);
+            assertEquals(65536, chunk.get(0).codePointCount(0, chunk.get(0).length()));
+        }
+        assertEquals(2, SidecarProtocol.chunks(Collections.nCopies(1025, "a"), 2048, notices::add).size());
+    }
+
+    @Test public void validatesResponseAndErrors() throws Exception {
+        var result = SidecarProtocol.response("{\"id\":7,\"ok\":true,\"result\":{\"dim\":2,\"encoding\":\"base64-f32le\",\"vectors\":[]}}", 7);
+        result.getAsJsonArray("vectors").add(encoded(1, 0));
+        assertArrayEquals(new float[]{1, 0}, SidecarProtocol.decode(result, 2, 1).get(0), 0);
+        result.getAsJsonArray("vectors").set(0, new JsonPrimitive(encoded(0, 0)));
+        assertThrows(IOException.class, () -> SidecarProtocol.decode(result, 2, 1));
+        assertThrows(IOException.class, () -> SidecarProtocol.response("{\"id\":8,\"ok\":true,\"result\":{}}", 7));
+        assertTrue(SidecarProtocol.error("model_load_failed").contains("model files"));
+        assertTrue(SidecarProtocol.error("request_too_large").contains("limits"));
+    }
+
+    private static String encoded(float... values) {
+        var bytes = ByteBuffer.allocate(values.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (float value : values) { bytes.putFloat(value); }
+        return Base64.getEncoder().encodeToString(bytes.array());
+    }
+
+    private ModelStore fixture() throws Exception {
+        var folder = temp.newFolder().toPath();
+        var assets = new ArrayList<ModelStore.Asset>();
+        for (var a : ModelStore.ASSETS) {
+            Path file = folder.resolve(a.name());
+            Files.createDirectories(file.getParent());
+            String content = switch (a.name()) {
+                case "tokenizer_config.json" -> "{\"pad_token\":\"pad\",\"model_max_length\":512}";
+                case "1_Pooling/config.json" -> "{\"pooling_mode\":\"mean\",\"include_prompt\":true}";
+                default -> "{}";
+            };
+            Files.writeString(file, content);
+            assets.add(new ModelStore.Asset(a.name(), Files.size(file), ModelStore.sha256(file)));
+        }
+        return new ModelStore(folder, true, "", HttpClient.newHttpClient(), assets);
+    }
+
+    private List<String> fake(ModelStore store, Path marker) throws Exception {
+        var cfg = new Gson().toJson(Map.ofEntries(
+            Map.entry("model_fingerprint", store.hashes().get(ModelStore.MODEL)), Map.entry("dim", 2),
+            Map.entry("configured", true), Map.entry("model_dim", 768), Map.entry("device", "cpu"),
+            Map.entry("max_length", 512), Map.entry("intra_threads", Math.min(2, Runtime.getRuntime().availableProcessors())),
+            Map.entry("inference_batch_size", 1), Map.entry("query_batch_size", 1),
+            Map.entry("module_chain", List.of("mean_pooling", "l2_normalize")),
+            Map.entry("file_sha256", store.hashes()), Map.entry("query_prefix", ""), Map.entry("document_prefix", "")));
+        Path config = temp.newFile("config.txt").toPath();
+        Files.writeString(config, cfg);
+        Path source = temp.newFile("FakeSidecar.java").toPath();
+        Files.writeString(source, """
+            import java.io.*;
+            import java.nio.file.*;
+            public class FakeSidecar {
+                public static void main(String[] args) throws Exception {
+                    var in = new BufferedReader(new InputStreamReader(System.in));
+                    for (String line; (line = in.readLine()) != null;) {
+                        var m = java.util.regex.Pattern.compile("\\"id\\":([0-9]+)").matcher(line);
+                        if (!m.find()) { throw new IllegalArgumentException(line); }
+                        String prefix = "{\\"id\\":" + m.group(1) + ",\\"ok\\":true,\\"result\\":";
+                        if (line.contains("\\"method\\":\\"configure\\"")) {
+                            System.err.write(new byte[256 * 1024]);
+                            System.err.flush();
+                            var sessions = java.util.regex.Pattern.compile("\\"sessions\\":([0-9]+)").matcher(line);
+                            sessions.find();
+                            String cfg = Files.readString(Path.of(args[0]));
+                            System.out.println(prefix + cfg.substring(0, cfg.length()-1) + ",\\"sessions\\":" + sessions.group(1) + "}}");
+                        } else {
+                            if (line.contains("BLOCK")) {
+                                Files.writeString(Path.of(args[1]), "blocked");
+                                Thread.sleep(60000);
+                            }
+                            System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"AACAPwAAAAA=\\"]}}");
+                        }
+                    }
+                }
+            }
+            """);
+        String java = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        return List.of(Path.of(System.getProperty("java.home"), "bin", java).toString(), source.toString(), config.toString(), marker.toString());
+    }
+
+    @Test public void processSplitStopAndIdle() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("blocked");
+        var now = new AtomicLong();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 2,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20), s -> {}, now::get)) {
+            var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+            session.check();
+            String identity = session.generationIdentity();
+            String canaries = session.canaryHeader();
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                var stopped = new AtomicBoolean();
+                var bulk = executor.submit(() -> {
+                    var end = provider.beginRun(stopped::get);
+                    try { return provider.embed(List.of("BLOCK"), EmbeddingProvider.Role.DOCUMENT); }
+                    finally { end.run(); }
+                });
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                while (!Files.exists(marker) && !bulk.isDone() && System.nanoTime() < deadline) { Thread.sleep(50); }
+                if (bulk.isDone()) { bulk.get(); }
+                assertTrue("bulk did not reach blocked request", Files.exists(marker));
+                assertArrayEquals(new float[]{1,0}, session.query("query", identity, canaries), 0);
+                assertFalse(bulk.isDone());
+                stopped.set(true);
+                assertThrows(ExecutionException.class, () -> bulk.get(5, TimeUnit.SECONDS));
+                now.set(21000);
+                provider.unloadIdle();
+                assertTrue(provider.status(), provider.status().contains("idle-unloaded"));
+                assertArrayEquals(new float[]{1,0}, session.query("again", identity, canaries), 0);
+            } finally { executor.shutdownNow(); }
+        }
+    }
+
+    @Test public void breakerWindow() throws Exception {
+        var store = fixture();
+        var now = new AtomicLong();
+        try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, now::get)) {
+            provider.failure("first");
+            now.set(301000);
+            provider.failure("second"); provider.failure("third");
+            assertFalse(provider.status().contains("breaker open"));
+            provider.failure("fourth");
+            assertTrue(provider.status().contains("breaker open: fourth"));
+            assertThrows(IOException.class, () -> provider.rawEmbed(List.of("x")));
+        }
+    }
+
+    @Test public void threeSpawnFailuresOpenBreaker() throws Exception {
+        var store = fixture();
+        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent-sidecar").toString()),
+            false, store, 2, 1, 1, Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            for (int i = 0; i < 3; i++) {
+                assertTrue(assertThrows(IOException.class, () -> provider.rawEmbed(List.of("x"))).getMessage()
+                    .contains("Cannot launch sidecar"));
+            }
+            assertTrue(provider.status(), provider.status().contains("breaker open"));
+            assertTrue(provider.status().contains("AppLocker/WDAC"));
+            assertTrue(provider.status().contains("EDT_MCP_SEMANTIC_PROVIDER=openai"));
+        }
+    }
+
+    @Test public void localModelChangeCannotReuseIdentity() throws Exception {
+        var store = fixture();
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            provider.validateIdentity();
+            Files.writeString(store.directory.resolve(ModelStore.MODEL), "replacement");
+            assertTrue(assertThrows(IOException.class, provider::validateIdentity).getMessage().contains("changed"));
+            assertTrue(provider.unavailableReason().contains("restart EDT"));
+            assertThrows(IOException.class, () -> provider.rawEmbed(List.of("x")));
+        }
+    }
+
+    @Test public void bundleAndSettings() throws Exception {
+        var store = fixture();
+        store.checkBundle();
+        Files.writeString(store.directory.resolve("tokenizer_config.json"), "{}");
+        assertThrows(IOException.class, store::checkBundle);
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "1",
+            "EDT_MCP_SEMANTIC_IDLE_MINUTES", "2", "EDT_MCP_SEMANTIC_MODEL_MIRROR", "invalid"));
+        assertEquals(1, settings.bulkSessions());
+        assertEquals(Duration.ofMinutes(2), settings.idleTimeout());
+        assertEquals(1, settings.problems().size());
+        int cores = Runtime.getRuntime().availableProcessors();
+        var overBudget = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "4",
+            "EDT_MCP_SEMANTIC_INTRA_THREADS", Integer.toString(cores)));
+        assertEquals(Math.max(1, Math.min(4, cores / 2)), overBudget.bulkSessions());
+        assertEquals(Math.min(2, cores), overBudget.intraThreads());
+        assertTrue(overBudget.problems().get(0).contains("exceeds twice"));
+    }
+
+    @Test public void fragmentLookupHonorsPlatformAndMissingBundle() throws Exception {
+        assertTrue(assertThrows(IOException.class, () -> SidecarEmbeddingProvider.nativeExecutable("macosx", "x86_64", id -> null))
+            .getMessage().contains("not available"));
+        assertTrue(assertThrows(IOException.class, () -> SidecarEmbeddingProvider.nativeExecutable("win32", "x86_64", id -> null))
+            .getMessage().contains("not installed"));
+        Path path = temp.newFile("rcore-sidecar.exe").toPath();
+        var url = path.toUri().toURL();
+        var fragment = (org.osgi.framework.Bundle) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{org.osgi.framework.Bundle.class}, (proxy, method, args) -> {
+                assertEquals("getEntry", method.getName());
+                assertEquals("bin/rcore-sidecar.exe", args[0]);
+                return url;
+            });
+        assertEquals(path, SidecarEmbeddingProvider.nativeExecutable("win32", "x86_64", id -> {
+            assertEquals("com.ditrix.edt.mcp.server.semantic.native.win32.x86_64", id);
+            return fragment;
+        }));
+    }
+
+    @Test public void resumableVerifiedDownloadAndLock() throws Exception {
+        var fixture = fixture();
+        var destination = temp.newFolder().toPath();
+        var assets = new ArrayList<ModelStore.Asset>();
+        for (var asset : ModelStore.ASSETS) {
+            Path original = fixture.directory.resolve(asset.name());
+            assets.add(new ModelStore.Asset(asset.name(), Files.size(original), ModelStore.sha256(original)));
+        }
+        var requestedRange = new AtomicReference<String>();
+        var requests = new AtomicInteger();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            String name = exchange.getRequestURI().getPath().substring(1).replace("1_Pooling-", "1_Pooling/");
+            byte[] content = Files.readAllBytes(fixture.directory.resolve(name));
+            String range = exchange.getRequestHeaders().getFirst("Range");
+            int offset = 0;
+            if (range != null) {
+                requestedRange.set(range);
+                offset = Integer.parseInt(range.substring(6, range.length()-1));
+                exchange.getResponseHeaders().set("Content-Range", "bytes " + offset + "-" + (content.length-1) + "/" + content.length);
+            }
+            exchange.sendResponseHeaders(offset == 0 ? 200 : 206, content.length-offset);
+            try (var out = exchange.getResponseBody()) { out.write(content, offset, content.length-offset); }
+        });
+        server.start();
+        try {
+            var store = new ModelStore(destination, false, "http://127.0.0.1:" + server.getAddress().getPort(),
+                HttpClient.newHttpClient(), assets);
+            assertThrows(IOException.class, () -> store.ensure(false, () -> false, s -> {}));
+            assertEquals(0, requests.get());
+            Path model = destination.resolve(ModelStore.MODEL);
+            Path partial = destination.resolve(ModelStore.MODEL + ".part");
+            Files.writeString(partial, "{");
+            var executor = Executors.newSingleThreadExecutor();
+            try (var channel = java.nio.channels.FileChannel.open(destination.resolve(".download.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                var lock = channel.lock();
+                var entered = new CountDownLatch(1);
+                var future = executor.submit(() -> {
+                    store.ensure(true, () -> false, s -> { if (s.contains("waiting")) { entered.countDown(); } });
+                    return null;
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                assertFalse(Files.exists(model));
+                lock.release();
+                future.get(15, TimeUnit.SECONDS);
+            } finally { executor.shutdownNow(); }
+            assertEquals("bytes=1-", requestedRange.get());
+            assertTrue(store.present());
+            assertFalse(Files.exists(partial));
+            assertEquals(store.expectedHashes(), store.hashes());
+            Files.delete(model);
+            Files.writeString(partial, "xx");
+            assertThrows(IOException.class, () -> store.ensure(true, () -> false, s -> {}));
+            assertFalse(Files.exists(model));
+            assertFalse(Files.exists(partial));
+        } finally { server.stop(0); }
+    }
+
+    @Test public void realModel() throws Exception {
+        var executable = System.getenv("EDT_MCP_TEST_SIDECAR");
+        var directory = System.getenv("EDT_MCP_TEST_MODEL_DIR");
+        Assume.assumeTrue("Set both real model test variables", executable != null || directory != null);
+        assertNotNull(executable); assertNotNull(directory);
+        assertTrue(Files.isRegularFile(Path.of(executable)));
+        var store = new ModelStore(Path.of(directory), true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
+        try (var provider = new SidecarEmbeddingProvider(List.of(executable),
+            System.getProperty("os.name").startsWith("Windows"), store, 256,
+            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            var texts = List.of("Find a customer by code", "Read the object attribute", "Calculate the total amount");
+            var query = provider.embed(texts, EmbeddingProvider.Role.QUERY);
+            var bulk = provider.canary(texts, EmbeddingProvider.Role.QUERY, false);
+            var documents = provider.embed(texts, EmbeddingProvider.Role.DOCUMENT);
+            var queryDocuments = provider.canary(texts, EmbeddingProvider.Role.DOCUMENT, true);
+            var url = getClass().getResource("/data/user2-reference-f32le.txt");
+            assertNotNull(url);
+            List<String> reference;
+            try (var in = url.openStream()) {
+                reference = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+            }
+            assertEquals(3, reference.size());
+            for (int i = 0; i < 3; i++) {
+                assertEquals(256, query.get(i).length);
+                assertEquals(1, EmbeddingProvider.validate(query.get(i), 256), 0.00001);
+                assertEquals(1, EmbeddingProvider.validate(documents.get(i), 256), 0.00001);
+                for (int j = 0; j < 256; j++) {
+                    assertEquals(Float.floatToRawIntBits(query.get(i)[j]), Float.floatToRawIntBits(bulk.get(i)[j]));
+                    assertEquals(Float.floatToRawIntBits(documents.get(i)[j]), Float.floatToRawIntBits(queryDocuments.get(i)[j]));
+                }
+                float[] expected = new float[256];
+                ByteBuffer.wrap(Base64.getDecoder().decode(reference.get(i))).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(expected);
+                double dot = 0;
+                for (int j = 0; j < 256; j++) { dot += (double)expected[j] * query.get(i)[j]; }
+                double cosine = dot / (EmbeddingProvider.validate(expected, 256) * EmbeddingProvider.validate(query.get(i), 256));
+                System.out.println("USER2 reference probe " + i + " cosine: " + cosine);
+                assertTrue("reference cosine " + cosine, cosine >= 0.99);
+            }
+        }
+    }
+}

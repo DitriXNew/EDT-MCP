@@ -27,19 +27,22 @@ final class VectorSession {
         this.clock = clock; this.queryTimeout = queryTimeout;
         identity = provider.descriptor().identity();
     }
-    private List<float[]> canaries() throws IOException {
-        return List.of(provider.embed(List.of(CANARIES.get(0)), EmbeddingProvider.Role.QUERY).get(0),
-            provider.embed(List.of(CANARIES.get(1)), EmbeddingProvider.Role.DOCUMENT).get(0));
+    private List<float[]> canaries(boolean forQuery) throws IOException {
+        return List.of(provider.canary(List.of(CANARIES.get(0)), EmbeddingProvider.Role.QUERY, forQuery).get(0),
+            provider.canary(List.of(CANARIES.get(1)), EmbeddingProvider.Role.DOCUMENT, forQuery).get(0));
     }
-    private List<float[]> sample() throws IOException {
-        try { return canaries(); }
+    private List<float[]> sample(boolean forQuery) throws IOException {
+        try { return canaries(forQuery); }
         catch (EmbeddingProvider.DimensionMismatch e) { return List.of(); }
     }
 
     void check() throws IOException {
         var previous = cache.header(identity);
         List<float[]> actual;
-        try { actual = sample(); }
+        try {
+            provider.validateIdentity();
+            actual = sample(false);
+        }
         catch (IOException failure) {
             try { cache.recordCheckFailure(identity, previous); }
             catch (IOException cacheFailure) { failure.addSuppressed(cacheFailure); }
@@ -91,11 +94,14 @@ final class VectorSession {
         var release = provider.beginQuery(queryTimeout);
         try {
             var current = queryHeader(generationIdentity, generationCanaries);
-            if (!generationIdentity.equals(queryValidated)) {
-                if (!EmbeddingProvider.matches(current.canaries(), sample())) {
+            // A restarted query process is validated again; read-only with respect to the worker's header.
+            String validated = generationIdentity + "#" + provider.queryGeneration();
+            if (!validated.equals(queryValidated)) {
+                provider.validateIdentity();
+                if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
                     throw new IOException("Embedding model mismatch on query; restart indexing");
                 }
-                queryValidated = generationIdentity;
+                queryValidated = validated;
             }
             float[] result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0);
             queryHeader(generationIdentity, generationCanaries);

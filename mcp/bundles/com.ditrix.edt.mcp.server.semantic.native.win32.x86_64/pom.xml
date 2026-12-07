@@ -1,0 +1,17 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.ditrix.edt.mcp</groupId><artifactId>bundles</artifactId><version>1.0.0-SNAPSHOT</version><relativePath>../pom.xml</relativePath></parent>
+  <artifactId>com.ditrix.edt.mcp.server.semantic.native.win32.x86_64</artifactId>
+  <packaging>eclipse-plugin</packaging>
+  <properties><native.input>${semantic.native}/win32.x86_64</native.input></properties>
+  <build><plugins>
+    <plugin><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
+      <executions><execution><phase>generate-resources</phase><goals><goal>run</goal></goals>
+        <configuration><target><copy file="${native.input}/rcore-sidecar.exe" todir="${project.basedir}/bin"/><copy file="${native.input}/DirectML.dll" todir="${project.basedir}/bin"/></target></configuration>
+      </execution></executions>
+    </plugin>
+    <plugin><artifactId>maven-clean-plugin</artifactId><version>3.2.0</version><configuration><filesets><fileset><directory>${project.basedir}/bin</directory></fileset></filesets></configuration></plugin>
+  </plugins></build>
+  <profiles><profile><id>native-windows-local</id><activation><property><name>semantic.native.win</name></property></activation><properties><native.input>${semantic.native.win}</native.input></properties></profile></profiles>
+</project>
+

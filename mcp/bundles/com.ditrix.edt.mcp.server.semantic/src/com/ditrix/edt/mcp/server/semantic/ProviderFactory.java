@@ -21,7 +21,7 @@ final class ProviderFactory {
     static Selection create(SemanticSettings settings, SemanticHost.Kind kind) {
         Map<String, String> env = settings.environment();
         if ("none".equals(settings.providerKind())) { return new Selection(null, "Embedding provider disabled"); }
-        if ("builtin".equals(settings.providerKind())) { return new Selection(null, "Built-in embedding provider not installed in this build"); }
+        if ("builtin".equals(settings.providerKind())) { return builtin(settings); }
         if (!"openai".equals(settings.providerKind())) { return new Selection(null, "Unknown embedding provider; use openai, builtin or none"); }
         try {
             String model = env.getOrDefault("EDT_MCP_SEMANTIC_MODEL", ProviderDescriptor.USER2.model());
@@ -55,6 +55,34 @@ final class ProviderFactory {
         }
     }
 
+    private static Selection builtin(SemanticSettings settings) {
+        try {
+            if (settings.problems().stream().anyMatch(p -> p.startsWith("EDT_MCP_SEMANTIC_MODEL_DIR "))) {
+                return new Selection(null, "Invalid self-provided model directory; correct EDT_MCP_SEMANTIC_MODEL_DIR");
+            }
+            var nativePath = SidecarEmbeddingProvider.nativeExecutable();
+            var env = settings.environment();
+            var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL);
+            builder.proxy(jvmProxySelector());
+            try { installEclipseProxy(builder); } catch (LinkageError e) { /* Optional proxy service. */ }
+            boolean supplied = env.containsKey("EDT_MCP_SEMANTIC_MODEL_DIR");
+            var path = java.nio.file.Path.of(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_DIR",
+                java.nio.file.Path.of(System.getProperty("user.home"), ".edt-mcp", "models", "user2-1c-onnx", ModelStore.REVISION).toString()));
+            var store = new ModelStore(path, supplied, env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR", ModelStore.MIRROR),
+                builder.build(), ModelStore.ASSETS);
+            if (!ProviderDescriptor.USER2.model().equals(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL", ProviderDescriptor.USER2.model()))) {
+                return new Selection(null, "Built-in engine supports only USER2-1C-code" + SidecarEmbeddingProvider.HINT);
+            }
+            return new Selection(new SidecarEmbeddingProvider(List.of(nativePath.toString()),
+                "win32".equals(org.eclipse.core.runtime.Platform.getOS()), store,
+                Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "256")), settings.bulkSessions(),
+                settings.intraThreads(), settings.idleTimeout(),
+                message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
+                    .warn("Embedding sidecar: " + message), System::currentTimeMillis), "");
+        } catch (Exception | LinkageError e) {
+            return new Selection(null, "Built-in provider unavailable: " + e.getMessage() + SidecarEmbeddingProvider.HINT);
+        }
+    }
     static void storeApiKey(String key) throws org.eclipse.equinox.security.storage.StorageException, java.io.IOException {
         var node = SecurePreferencesFactory.getDefault().node("com.ditrix.edt.mcp.server.semantic");
         if (key.isBlank()) { node.remove("apiKey"); }
@@ -141,4 +169,3 @@ final class ProviderFactory {
         return selector;
     }
 }
-

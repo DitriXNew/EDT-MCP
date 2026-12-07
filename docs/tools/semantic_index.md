@@ -14,7 +14,8 @@ Start, inspect, rebuild or clear the semantic index; poll or cancel its job with
 Requires optional semantic-search in EDT 2026.2+. Choose an `action`:
 
 - `start`: start or resume indexing.
-- `status`: inspect readiness, coverage and the current job ID.
+- `status`: inspect readiness, coverage, per-project code language, provider/model identity and
+  progress (including built-in model download and sidecar state), and the current job ID.
 - `reindex`: rebuild the index.
 - `clearIndex`: clear only this project's index and manifest; the shared cache is unchanged.
 

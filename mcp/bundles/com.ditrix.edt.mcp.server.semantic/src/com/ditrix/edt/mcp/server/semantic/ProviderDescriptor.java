@@ -18,7 +18,7 @@ record ProviderDescriptor(String model, String queryTemplate, String documentTem
     }
 
     String identity() {
-        return MethodExtractor.hash(String.join("", List.of(model, queryTemplate, documentTemplate, chain,
+        return SemanticHash.text(String.join("", List.of(model, queryTemplate, documentTemplate, chain,
             Integer.toString(outputDim), Integer.toString(truncateDim), revision, localFileHash)
             .stream().map(s -> s.length() + ":" + s).toList()));
     }

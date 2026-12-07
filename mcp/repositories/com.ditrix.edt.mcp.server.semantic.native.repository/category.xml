@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<site>
+    <feature id="com.ditrix.edt.mcp.server.semantic.native" version="0.0.0"><category name="native"/></feature>
+    <category-def name="native" label="EDT MCP Built-in Embeddings"/>
+</site>

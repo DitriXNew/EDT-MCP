@@ -1,0 +1,1 @@
+instructions.configure=org.eclipse.equinox.p2.touchpoint.natives.chmod(targetDir:${artifact.location}/bin,targetFile:rcore-sidecar,permissions:755);
