@@ -99,6 +99,33 @@ public class VectorLayerTest {
         assertTrue(cache.header(session.identity).pending());
     }
 
+    @Test public void restartedQueryProcessIsRevalidatedOnTheQueryProcess() throws Exception {
+        var queryCanaries = new AtomicInteger();
+        var generation = new java.util.concurrent.atomic.AtomicLong(1);
+        var provider = new Provider() {
+            @Override public long queryGeneration() { return generation.get(); }
+            @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
+                if (forQuery) { queryCanaries.incrementAndGet(); }
+                return super.canary(texts, role, forQuery);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        assertEquals(0, queryCanaries.get());
+        String id = session.generationIdentity(), canaries = session.canaryHeader();
+        session.query("a", id, canaries);
+        session.query("b", id, canaries);
+        assertEquals(2, queryCanaries.get());
+        generation.set(2);
+        session.query("c", id, canaries);
+        assertEquals(4, queryCanaries.get());
+        // A restarted query process with another model must not answer.
+        generation.set(3);
+        provider.vector = new float[]{4, -3, 12};
+        assertThrows(IOException.class, () -> session.query("d", id, canaries));
+        assertEquals(0, session.epoch());
+    }
+
     @Test public void repeatedQueryFailureUsesCooldown() throws Exception {
         var calls = new AtomicInteger();
         var provider = new Provider() {
