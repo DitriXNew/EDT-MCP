@@ -20,6 +20,7 @@ ASSETS = {
     "1_Pooling/config.json": "1_Pooling-config.json",
 }
 SOURCE = "PruhaNLP/USER2-1C-code"
+MODEL_STORE = "mcp/bundles/com.ditrix.edt.mcp.server.semantic/src/com/ditrix/edt/mcp/server/semantic/ModelStore.java"
 
 
 def sha256(path):
@@ -33,9 +34,19 @@ def java_rows(rows):
         for name, size, sha in rows)
 
 
-def check_java(rows):
-    java = ROOT / "mcp/bundles/com.ditrix.edt.mcp.server.semantic/src/com/ditrix/edt/mcp/server/semantic/ModelStore.java"
-    text = java.read_text(encoding="utf-8")
+def check_java(rows, tag, target=None):
+    if target:
+        text = subprocess.run(
+            ["git", "show", f"{target}:{MODEL_STORE}"], cwd=ROOT,
+            check=True, capture_output=True, encoding="utf-8").stdout
+    else:
+        text = (ROOT / MODEL_STORE).read_text(encoding="utf-8")
+    source = target or "working tree"
+    tags = re.findall(r'(?m)^\s*static final String (?:UNPUBLISHED_)?MODEL_RELEASE_TAG\s*=\s*"([^"]+)";', text)
+    if len(tags) != 1:
+        raise ValueError(f"Cannot resolve ModelStore release-tag constant in {source}")
+    if tags[0] != tag:
+        raise ValueError(f"ModelStore in {source} pins {tags[0]!r}, but requested release tag is {tag!r}")
     block = text.split("ASSETS = List.of(", 1)[1].split(");", 1)[0]
     model = re.search(r'Static final String MODEL\s*=\s*"([^"]+)";', text, re.IGNORECASE)
     if model is None:
@@ -44,10 +55,11 @@ def check_java(rows):
                 re.findall(r'new Asset\((?:"([^"]+)"|MODEL),\s*(\d+),\s*"([0-9a-f]{64})"\)', block)]
     if expected != rows or block.count("new Asset(") != len(rows):
         raise ValueError("Staged size/SHA-256 table differs from ModelStore.ASSETS")
-    print("Exact ModelStore.ASSETS match (all seven entries).")
+    print(f"Exact ModelStore release tag and ASSETS match in {source} (all seven entries).")
 
 
-def stage(model, output, version, compare_java):
+def stage(model, output, version, compare_java, target=None):
+    tag = f"semantic-model-user2-1c-onnx-int8-{version}"
     manifest = json.loads((model / "export_manifest.json").read_text(encoding="utf-8"))
     revision = manifest["revision"]
     if manifest["source"] != SOURCE or not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -63,7 +75,7 @@ def stage(model, output, version, compare_java):
         rows.append((name, size, sha))
     print("ModelStore.ASSETS entries:\n" + java_rows(rows))
     if compare_java:
-        check_java(rows)
+        check_java(rows, tag, target)
     output.mkdir(parents=True, exist_ok=False)
     files = []
     for name, size, sha in rows:
@@ -82,7 +94,6 @@ def stage(model, output, version, compare_java):
     checksums = output / "SHA256SUMS"
     checksums.write_text("".join(f"{sha256(f)}  {f.name}\n" for f in files), encoding="utf-8")
     files.append(checksums)
-    tag = f"semantic-model-user2-1c-onnx-int8-{version}"
     notes = output / "release-notes.md"
     table = "\n".join(f"| {name} | {ASSETS[name]} | {size} | {sha} |" for name, size, sha in rows)
     packages = ", ".join(f"{k}=={v}" for k, v in manifest["packages"].items())
@@ -121,7 +132,10 @@ def main():
         p.error("version must be major.minor.patch")
     if args.create_draft and not re.fullmatch(r"[0-9a-fA-F]{40}", args.target or ""):
         p.error("--create-draft requires --target with an explicit commit SHA")
-    tag, notes, files = stage(args.model_dir, args.stage_dir, args.version, args.check_model_store)
+    if args.target and not re.fullmatch(r"[0-9a-fA-F]{40}", args.target):
+        p.error("--target must be an explicit commit SHA")
+    tag, notes, files = stage(args.model_dir, args.stage_dir, args.version,
+                              args.create_draft or args.check_model_store, args.target)
     print(f"Staged {len(files)} assets for {tag}")
     if args.create_draft:
         subprocess.run(["gh", "release", "create", tag, "--repo", "DitriXNew/EDT-MCP",
