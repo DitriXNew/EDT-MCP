@@ -42,7 +42,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   happy call returns the clear, actionable "not available" sentinel (guard #7).
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
-    - the real success contract (a LanguageTool other than 1.11), OR
+    - the real success contract (LanguageTool installed, outside the LanguageTool workflow), OR
     - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present; in the
       LanguageTool workflow, which pins 1.11, exactly its 'Project "TestConfiguration" is not translatable.'
       and never success), OR
@@ -111,7 +111,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
     if r.is_error:
         assert_languagetool_error(r, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
     else:
-        # LanguageTool other than 1.11 installed: assert the FrontMatter success contract.
+        # LanguageTool installed, outside the LanguageTool workflow: assert the FrontMatter success contract.
         assert_languagetool_success_allowed(PROJECT)
         assert_ok(r, "translate_configuration happy path")
         # FrontMatter must tag the producing tool — a tool that emitted a generic

@@ -3684,8 +3684,8 @@ def assert_languagetool_error(r, action, api, project):
 
     Without LanguageTool only the server's not-available sentinel for the action's API is right. In the
     LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E, LanguageTool 1.11 pinned) only that version's refusal of
-    the fixture is, relayed as "<action> failed: <reason>". With another LanguageTool (local runs only) a relayed
-    reason that contains the project name passes.
+    the fixture is, relayed as "<action> failed: <reason>". Outside that workflow, with LanguageTool installed, a
+    relayed reason that contains the project name passes.
     """
     err = r.error_text()
     if err == "LanguageTool %s is not available. Install LanguageTool in EDT." % api:

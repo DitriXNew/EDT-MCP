@@ -107,7 +107,7 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
         assert_languagetool_error(r, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)
     else:
         assert_languagetool_success_allowed(PROJECT)
-        # LanguageTool other than 1.11 installed: assert the FrontMatter success contract. The
+        # LanguageTool installed, outside the LanguageTool workflow: assert the FrontMatter success contract. The
         # document must echo the producing tool, the requested project, the
         # requested language, and report success — a broken tool that ran but
         # mis-rendered (or silently no-op'd) would not produce all four.

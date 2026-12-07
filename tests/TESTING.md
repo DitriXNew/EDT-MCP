@@ -221,7 +221,7 @@ platform is installed, so the live-infobase tests skip.
 The same suite on an EDT that also has 1C:LanguageTool installed (`variant`, `extra-p2`, `extra-ius`
 inputs of `e2e-tests.yml`), as a workflow of its own with its own check,
 `E2E Test Results (EDT 2026.2, languagetool)`. It runs on master pushes, weekly, by hand, and on a pull
-request only when a path that reaches LanguageTool changes. There the translation tools reach
+request only when one of its listed paths changes. There the translation tools reach
 LanguageTool's code; `EDT_MCP_LANGUAGETOOL_E2E=1` makes the translation tests fail if LanguageTool did
 not load, take only LanguageTool 1.11's exact refusal of the fixture for each action (never a success
 answer), and makes `_edt_log_ratchet` count LanguageTool's own ERROR entries too. `e2e-2026.2.yml`
