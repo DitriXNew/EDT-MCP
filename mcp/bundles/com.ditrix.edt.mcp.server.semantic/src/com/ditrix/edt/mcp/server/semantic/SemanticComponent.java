@@ -14,6 +14,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 
 public final class SemanticComponent
 {
+    private static volatile KeywordSearchService guiService;
+    static KeywordSearchService guiService() { return guiService; }
     private SemanticHost host;
     private KeywordSearchService search;
     private IResourceChangeListener listener;
@@ -24,7 +26,9 @@ public final class SemanticComponent
     public void activate(BundleContext context)
     {
         search = new KeywordSearchService(host, Platform.getStateLocation(context.getBundle()).toFile().toPath(),
-            SemanticSettings.from(System.getenv()));
+            host.kind() == SemanticHost.Kind.GUI ? SemanticPreferences.settings(SemanticPreferences.node())
+                : SemanticSettings.from(System.getenv()));
+        if (host.kind() == SemanticHost.Kind.GUI) { guiService = search; }
         try {
             var service = search;
             listener = event -> {
@@ -45,12 +49,13 @@ public final class SemanticComponent
                         return true;
                     });
                 } catch (org.eclipse.core.runtime.CoreException e) { return; }
-                if (!projects.isEmpty()) { service.changed(projects); }
+                if (!projects.isEmpty()) { service.changed(projects); service.fireChanged(); }
             };
             ResourcesPlugin.getWorkspace().addResourceChangeListener(listener, IResourceChangeEvent.POST_CHANGE);
             registration = context.registerService(SemanticSearchService.class, search, null);
         }
         catch (RuntimeException e) {
+            guiService = null;
             try { removeListener(); } finally { search.close(); search = null; }
             throw e;
         }
@@ -65,6 +70,7 @@ public final class SemanticComponent
 
     public void deactivate()
     {
+        guiService = null;
         try {
             removeListener();
         } finally {

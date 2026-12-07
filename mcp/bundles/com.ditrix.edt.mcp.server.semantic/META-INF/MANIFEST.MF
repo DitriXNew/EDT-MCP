@@ -5,10 +5,17 @@ Bundle-Vendor: DitriX
 Bundle-SymbolicName: com.ditrix.edt.mcp.server.semantic;singleton:=true
 Bundle-Version: 1.0.0.qualifier
 Bundle-RequiredExecutionEnvironment: JavaSE-17
+Bundle-Localization: plugin
 Service-Component: OSGI-INF/semantic.xml
 Require-Bundle: com.ditrix.edt.mcp.server.semantic.api;bundle-version="[1.0.0,2.0.0)",
  org.apache.lucene.core;bundle-version="[10.3,10.4)",
- org.apache.lucene.analysis-common;bundle-version="[10.3,10.4)"
+ org.apache.lucene.analysis-common;bundle-version="[10.3,10.4)",
+ org.eclipse.ui,
+ org.eclipse.ui.ide,
+ org.eclipse.ui.workbench.texteditor,
+ org.eclipse.jface.text,
+ org.eclipse.core.commands,
+ org.eclipse.equinox.preferences
 Import-Package: com.google.gson,
  com.sun.jna;resolution:=optional,
  com.sun.jna.win32;resolution:=optional,
@@ -24,4 +31,5 @@ Import-Package: com.google.gson,
  org.eclipse.emf.ecore,
  org.eclipse.xtext.nodemodel,
  org.eclipse.xtext.nodemodel.util,
- org.osgi.framework
+ org.osgi.framework,
+ org.osgi.service.prefs

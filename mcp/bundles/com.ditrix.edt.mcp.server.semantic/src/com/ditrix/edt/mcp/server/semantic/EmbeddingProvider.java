@@ -15,6 +15,7 @@ interface EmbeddingProvider {
     default long queryGeneration() { return 0; }
     default String unavailableReason() { return null; }
     default void validateIdentity() throws IOException {}
+    default List<float[]> embedDocumentQuery(List<String> texts) throws IOException { return embed(texts, Role.DOCUMENT); }
     default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) { return beginRun(cancelled); }
     default boolean remote() { return false; }

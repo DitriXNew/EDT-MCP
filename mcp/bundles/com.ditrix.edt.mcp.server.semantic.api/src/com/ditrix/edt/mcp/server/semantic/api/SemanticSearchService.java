@@ -30,11 +30,16 @@ public interface SemanticSearchService
 
     /** A phase-local rate; null values mean that an estimate is not yet available. */
     record PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds,
-        Long embeddedDocuments, Long cacheHits)
+        Long embeddedDocuments, Long cacheHits, Integer percent)
     {
         public PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds)
         {
-            this(state, documentsPerSecond, estimatedRemainingDocuments, etaSeconds, null, null);
+            this(state, documentsPerSecond, estimatedRemainingDocuments, etaSeconds, null, null, null);
+        }
+
+        public PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds,
+            Long embeddedDocuments, Long cacheHits) {
+            this(state, documentsPerSecond, estimatedRemainingDocuments, etaSeconds, embeddedDocuments, cacheHits, null);
         }
 
         public String describe()
@@ -110,6 +115,8 @@ public interface SemanticSearchService
     default void exportCache(java.nio.file.Path file) throws java.io.IOException { throw new UnsupportedOperationException(); }
     default CacheImport importCache(java.nio.file.Path file) throws java.io.IOException { throw new UnsupportedOperationException(); }
 
+    /** Search with the document prompt, excluding the selected declaration. */
+    default SearchResult similar(SearchRequest request, Location selection) { throw new UnsupportedOperationException(); }
     SearchResult search(SearchRequest request);
     String start(String projectName);
     IndexStatus status(String projectName);

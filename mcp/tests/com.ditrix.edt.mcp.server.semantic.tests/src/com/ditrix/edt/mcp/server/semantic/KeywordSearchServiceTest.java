@@ -574,6 +574,37 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void similarMethodUsesPublishedVectorWithoutEmbeddingAndExcludesSelf() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.customSource = "Procedure FindProduct() Export\nEndProcedure\n";
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().getAbsolutePath()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            provider.observed.clear();
+            var location = new Location("base", "CommonModules/M0/Module.bsl", 1, 1);
+            var result = service.similar(request(), location);
+            assertTrue(result.coverage().message(), result.coverage().message().startsWith("Dense"));
+            assertEquals(1, result.hits().size());
+            assertEquals("CommonModules/M1/Module.bsl", result.hits().get(0).location().path());
+            assertTrue("An indexed document does not call the provider", provider.observed.isEmpty());
+            host.sourceOverrides.put("base/CommonModules/M0/Module.bsl",
+                "// changed description\nProcedure FindProduct() Export\nEndProcedure\n");
+            var changed = service.similar(request(), new Location("base", location.path(), 2, 2));
+            assertEquals(1, changed.hits().size());
+            assertTrue(provider.observed.stream().anyMatch(s -> s.startsWith("d:") && s.contains("FindProduct")));
+            provider.observed.clear();
+            host.sourceOverrides.put("base/CommonModules/M0/Module.bsl",
+                "Procedure FindProduct() Export\nEndProcedure\nProcedure PrivateMethod()\nEndProcedure\n");
+            var unindexed = service.similar(request(), new Location("base", location.path(), 3, 3));
+            assertEquals(2, unindexed.hits().size());
+            assertTrue(provider.observed.stream().anyMatch(s -> s.startsWith("d:") && s.contains("PrivateMethod")));
+        }
+    }
+
     @Test public void fullBuildAndClear() throws Exception
     {
         var host = new Host(false);

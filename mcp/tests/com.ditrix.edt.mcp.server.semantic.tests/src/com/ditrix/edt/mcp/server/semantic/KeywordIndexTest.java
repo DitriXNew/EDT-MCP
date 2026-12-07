@@ -47,6 +47,25 @@ public class KeywordIndexTest
         }
     }
 
+    @Test public void similarReusesStoredVectorAndExcludesOnlyItsOwnDeclaration() throws Exception {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        var selected = doc("Needle", ModuleKind.common, false, true, "meaning");
+        try (var build = index.new Build()) {
+            build.add(selected, new float[]{1, 0}, "selected");
+            build.add(doc("Similar", ModuleKind.common, false, true, "meaning"), new float[]{1, 0}, "similar");
+            build.checkpoint(Map.of("generation", "test"));
+            assertArrayEquals(new float[]{1, 0}, index.storedVector(selected), 0.0001f);
+            assertNull(index.storedVector(doc("Needle", ModuleKind.common, false, true, "changed")));
+            var request = request("meaning", Set.of(), true, 0);
+            var dense = index.search(request, Set.of("base"), index.storedVector(selected), false, selected);
+            assertEquals(1, dense.total());
+            assertEquals("Similar", ((MethodHit)dense.hits().get(0)).methodName());
+            var lexical = index.search(request, Set.of("base"), null, false, selected);
+            assertEquals(1, lexical.total());
+            assertEquals("Similar", ((MethodHit)lexical.hits().get(0)).methodName());
+        }
+    }
+
     @Test public void generationCommitAndPruneReference() throws Exception
     {
         var workspace = temp.newFolder().toPath();

@@ -86,7 +86,22 @@ final class VectorSession {
     String generationIdentity() throws IOException { return identity + ":" + epoch(); }
     String key(String text) throws IOException { return VectorCache.key(text, identity, epoch()); }
 
+    boolean storedGenerationValid(String generationIdentity, String generationCanaries) throws IOException {
+        var current = cache.header(identity);
+        return !current.pending() && !current.canaries().isEmpty()
+            && (identity + ":" + current.epoch()).equals(generationIdentity)
+            && EmbeddingProvider.matches(current.canaries(), parseCanaries(generationCanaries));
+    }
+
+    float[] documentQuery(String text, String generationIdentity, String generationCanaries) throws IOException {
+        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.DOCUMENT);
+    }
+
     float[] query(String text, String generationIdentity, String generationCanaries) throws IOException {
+        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.QUERY);
+    }
+
+    private float[] embedQuery(String text, String generationIdentity, String generationCanaries, EmbeddingProvider.Role role) throws IOException {
         var failed = queryFailure;
         if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
             throw new IOException(failed.reason() + "; query retry cooldown");
@@ -110,7 +125,7 @@ final class VectorSession {
                         }
                         queryValidated = validated;
                     }
-                    float[] result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0);
+                    float[] result = (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);
                     validatedQueryHeader(generationIdentity, generationCanaries);
                     if ((generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
                         queryFailure = null;

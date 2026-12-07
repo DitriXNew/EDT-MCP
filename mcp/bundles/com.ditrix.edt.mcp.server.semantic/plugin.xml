@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+  <extension point="org.eclipse.ui.preferencePages">
+    <page id="com.ditrix.edt.mcp.server.semantic.preferences" name="%title" category="com.ditrix.edt.mcp.server.preferences" class="com.ditrix.edt.mcp.server.semantic.SemanticPreferencePage"/>
+  </extension>
+  <extension point="org.eclipse.ui.views">
+    <view id="com.ditrix.edt.mcp.server.semantic.view" name="%title" class="com.ditrix.edt.mcp.server.semantic.SemanticSearchView" restorable="true"/>
+  </extension>
+  <extension point="org.eclipse.ui.commands">
+    <command id="com.ditrix.edt.mcp.server.semantic.show" name="%title"/>
+    <command id="com.ditrix.edt.mcp.server.semantic.similar" name="%similar"/>
+  </extension>
+  <extension point="org.eclipse.ui.handlers">
+    <handler commandId="com.ditrix.edt.mcp.server.semantic.show" class="com.ditrix.edt.mcp.server.semantic.ShowSemanticSearchHandler"/>
+    <handler commandId="com.ditrix.edt.mcp.server.semantic.similar" class="com.ditrix.edt.mcp.server.semantic.FindSimilarHandler"/>
+  </extension>
+  <extension point="org.eclipse.ui.bindings">
+    <key commandId="com.ditrix.edt.mcp.server.semantic.show" contextId="org.eclipse.ui.contexts.window" sequence="M1+M2+M3+K" schemeId="org.eclipse.ui.defaultAcceleratorConfiguration"/>
+  </extension>
+  <extension point="org.eclipse.ui.menus">
+    <menuContribution locationURI="toolbar:org.eclipse.ui.trim.status?after=com.ditrix.edt.mcp.server.statusBar">
+      <toolbar id="com.ditrix.edt.mcp.server.semantic.statusBar">
+        <control class="com.ditrix.edt.mcp.server.semantic.SemanticStatusContribution" id="com.ditrix.edt.mcp.server.semantic.status"/>
+      </toolbar>
+    </menuContribution>
+    <menuContribution locationURI="popup:#BslEditorContext?after=additions">
+      <command commandId="com.ditrix.edt.mcp.server.semantic.similar" label="%similar" style="push"/>
+    </menuContribution>
+  </extension>
+  <extension point="org.eclipse.ui.quickAccess">
+    <computer class="com.ditrix.edt.mcp.server.semantic.SemanticQuickAccess" name="%title" requiresUIAccess="false"/>
+  </extension>
+</plugin>

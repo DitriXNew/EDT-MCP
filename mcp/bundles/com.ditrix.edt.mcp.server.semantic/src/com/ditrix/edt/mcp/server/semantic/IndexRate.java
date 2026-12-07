@@ -25,6 +25,10 @@ final class IndexRate
         this.started = clock.getAsLong();
     }
 
+    synchronized int percent() {
+        return totalModules == 0 ? 100 : (int)Math.min(100, processedModules * 100 / totalModules);
+    }
+
     synchronized long documents() { return documents; }
 
     synchronized void resume(long modules, long added)
@@ -69,14 +73,14 @@ final class IndexRate
         boolean warming = elapsed < WARMUP_MS || processedModules == 0;
         Double rate = warming ? null : Double.valueOf(windowDocuments * 1000.0 / Math.min(elapsed, WINDOW_MS));
         if (remainingModules == 0) {
-            return new PhaseProgress("Checkpointing", rate, 0L, 0L);
+            return new PhaseProgress("Checkpointing", rate, 0L, 0L, null, null, percent());
         }
         if (warming) {
-            return new PhaseProgress("Warming up", null, remaining, null);
+            return new PhaseProgress("Warming up", null, remaining, null, null, null, percent());
         }
         double moduleRate = windowModules * 1000.0 / Math.min(elapsed, WINDOW_MS);
         Long eta = moduleRate > 0 ? Long.valueOf((long) Math.ceil(remainingModules / moduleRate)) : null;
-        return new PhaseProgress(moduleRate > 0 ? "Indexing" : "Waiting for modules", rate, remaining, eta);
+        return new PhaseProgress(moduleRate > 0 ? "Indexing" : "Waiting for modules", rate, remaining, eta, null, null, percent());
     }
     synchronized PhaseProgress embeddingSnapshot(Long remaining)
     {
@@ -92,6 +96,6 @@ final class IndexRate
         }
         String state = remaining != null && remaining == 0 ? "Checkpointing"
             : warming ? "Warming up" : rate > 0 ? "Embedding" : "Waiting for embeddings";
-        return new PhaseProgress(state, rate, remaining, eta);
+        return new PhaseProgress(state, rate, remaining, eta, null, null, percent());
     }
 }

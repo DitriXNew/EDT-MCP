@@ -30,12 +30,13 @@ final class ProviderFactory {
                     "", "", "endpoint", Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1536")),
                     Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM",
                         env.getOrDefault("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1536"))), "", ""));
-            descriptor = new ProviderDescriptor(model, descriptor.queryTemplate(), descriptor.documentTemplate(),
-                descriptor.chain(), descriptor.outputDim(),
+            descriptor = new ProviderDescriptor(model, env.getOrDefault("EDT_MCP_SEMANTIC_QUERY_TEMPLATE", descriptor.queryTemplate()),
+                env.getOrDefault("EDT_MCP_SEMANTIC_DOCUMENT_TEMPLATE", descriptor.documentTemplate()),
+                env.getOrDefault("EDT_MCP_SEMANTIC_CHAIN", descriptor.chain()), descriptor.outputDim(),
                 Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", Integer.toString(descriptor.truncateDim()))),
                 env.getOrDefault("EDT_MCP_SEMANTIC_REVISION", descriptor.revision()), descriptor.localFileHash());
             String key = kind == SemanticHost.Kind.HEADLESS ? env.getOrDefault("EDT_MCP_SEMANTIC_API_KEY", "")
-                : SecurePreferencesFactory.getDefault().node("com.ditrix.edt.mcp.server.semantic").get("apiKey", "");
+                : SemanticPreferences.apiKey();
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
             ProxySelector selector = jvmProxySelector();
             builder.proxy(selector);
@@ -84,7 +85,10 @@ final class ProviderFactory {
         }
     }
     static void storeApiKey(String key) throws org.eclipse.equinox.security.storage.StorageException, java.io.IOException {
-        var node = SecurePreferencesFactory.getDefault().node("com.ditrix.edt.mcp.server.semantic");
+        storeApiKey(SecurePreferencesFactory.getDefault().node(SemanticPreferences.ID), key);
+    }
+    static void storeApiKey(org.eclipse.equinox.security.storage.ISecurePreferences node, String key)
+        throws org.eclipse.equinox.security.storage.StorageException, java.io.IOException {
         if (key.isBlank()) { node.remove("apiKey"); }
         else { node.put("apiKey", key, true); }
         node.flush();

@@ -222,6 +222,10 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         }
     }
 
+    @Override public List<float[]> embedDocumentQuery(List<String> texts) throws IOException {
+        return embedOn(texts, Role.DOCUMENT, true);
+    }
+
     @Override public void validateIdentity() throws IOException {
         // The leased process was configured against pinned hashes before publication.
         // Do not perform potentially blocking model I/O on the query thread.

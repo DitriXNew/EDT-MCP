@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.function.*;
+import java.nio.file.Path;
+import org.eclipse.core.resources.*;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.text.ITextSelection;
+import org.eclipse.swt.widgets.*;
+import org.eclipse.ui.*;
+import org.eclipse.ui.ide.IDE;
+import org.eclipse.ui.texteditor.ITextEditor;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
+import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
+
+final class SemanticUi {
+    static volatile String lastProject;
+    static final String VIEW = SemanticPreferences.ID + ".view";
+    static final String BSL = "com._1c.g5.v8.dt.bsl.Bsl";
+    static final ExecutorService WORK = Executors.newCachedThreadPool(r -> {
+        var t = new Thread(r, "Semantic UI worker"); t.setDaemon(true); return t;
+    });
+    static KeywordSearchService service() {
+        if (!PlatformUI.isWorkbenchRunning()) { return null; }
+        return SemanticComponent.guiService();
+    }
+    static List<String> projects() {
+        return Arrays.stream(ResourcesPlugin.getWorkspace().getRoot().getProjects())
+            .filter(p -> p.isOpen() && p.getFolder("src").exists()).map(IProject::getName).sorted().toList();
+    }
+    static IFile file(IEditorPart editor) {
+        if (editor == null || !BSL.equals(editor.getSite().getId())) { return null; }
+        return editor.getEditorInput().getAdapter(IFile.class);
+    }
+    static String activeProject(IWorkbenchWindow window) {
+        var page = window == null ? null : window.getActivePage();
+        var file = page == null ? null : file(page.getActiveEditor());
+        return file == null ? null : file.getProject().getName();
+    }
+    static SearchRequest request(String project, String query, int limit) {
+        return new SearchRequest(project, query, Set.of(), Visibility.all, true, Set.of(Source.methods), limit, 0);
+    }
+    static void async(Control owner, Runnable operation) {
+        var display = owner.getDisplay();
+        WORK.execute(() -> {
+            try { operation.run(); }
+            catch (Exception e) {
+                display.asyncExec(() -> {
+                    if (!owner.isDisposed()) { MessageDialog.openError(owner.getShell(), text("title"), String.valueOf(e.getMessage())); }
+                });
+            }
+        });
+    }
+    static void clearCache(Control owner, Runnable refreshed) {
+        var service = service();
+        if (service == null) { return; }
+        var display = owner.getDisplay();
+        async(owner, () -> {
+            CacheStatus status;
+            try { status = service.cacheStatus(); }
+            catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage()); }
+            display.asyncExec(() -> {
+                if (!owner.isDisposed() && MessageDialog.openConfirm(owner.getShell(), text("clearCache"), UiState.clearMessage(status))) {
+                    async(owner, () -> {
+                        try { service.clearCache(); }
+                        catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage()); }
+                        display.asyncExec(() -> { if (!owner.isDisposed()) { refreshed.run(); } });
+                    });
+                }
+            });
+        });
+    }
+    static SemanticSearchView show(IWorkbenchWindow window) {
+        if (!PlatformUI.isWorkbenchRunning() || window == null || window.getActivePage() == null) { return null; }
+        try {
+            var view = (SemanticSearchView) window.getActivePage().showView(VIEW);
+            view.setFocus();
+            return view;
+        } catch (PartInitException e) {
+            MessageDialog.openError(window.getShell(), text("title"), e.getMessage());
+            return null;
+        }
+    }
+    static IFile file(Location location) {
+        return ResourcesPlugin.getWorkspace().getRoot().getProject(location.projectName()).getFile("src/" + location.path());
+    }
+    static String preview(Hit hit) throws Exception {
+        var location = hit.location();
+        var file = file(location);
+        if (!file.exists()) { return text("previewUnavailable") + "\n" + hit.text(); }
+        try (var in = file.getContents()) {
+            var lines = new String(in.readAllBytes(), java.nio.charset.Charset.forName(file.getCharset())).lines().toList();
+            int from = Math.max(0, location.startLine() - 1);
+            if (from >= lines.size() || location.endLine() > lines.size()) { return text("previewUnavailable") + "\n" + hit.text(); }
+            return String.join("\n", lines.subList(from, Math.min(lines.size(), location.endLine())));
+        }
+    }
+    static void open(IWorkbenchWindow window, Hit hit) {
+        try {
+            var editor = IDE.openEditor(window.getActivePage(), file(hit.location()), true);
+            if (editor instanceof ITextEditor textEditor) {
+                var document = textEditor.getDocumentProvider().getDocument(editor.getEditorInput());
+                int line = hit.location().startLine() - 1;
+                if (line >= 0 && line < document.getNumberOfLines()) {
+                    textEditor.selectAndReveal(document.getLineOffset(line), 0);
+                }
+            }
+        } catch (Exception e) { MessageDialog.openError(window.getShell(), text("title"), e.getMessage()); }
+    }
+    static String hitLabel(Hit hit) {
+        if (hit instanceof MethodHit method) {
+            String[] lines = method.text().split("\\R", 3);
+            String call = lines[0].split(";", 2)[0];
+            return call + (lines.length > 1 && !lines[1].isBlank() ? " — " + lines[1] : "")
+                + (lines[0].contains("; non-exported") ? " [" + text("nonExported") + "]" : "")
+                + (method.deprecated() ? " [" + text("deprecated") + "]" : "");
+        }
+        return hit.location().path();
+    }
+}

@@ -40,6 +40,12 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     }
     private String source(String name) { return sources.getOrDefault(PREFIX + name, "default"); }
 
+    List<String> documentationFolders() { return folders("DOC_DIRS"); }
+    List<String> testFolders() { return folders("TEST_DIRS"); }
+    private List<String> folders(String key) {
+        return java.util.Arrays.stream(environment.getOrDefault(PREFIX + key, "").split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
+            .map(String::strip).filter(v -> !v.isEmpty()).toList();
+    }
     String providerKind() { return environment.getOrDefault(PREFIX + "PROVIDER", "builtin"); }
     int bulkSessions() { return Integer.parseInt(environment.getOrDefault(PREFIX + "BULK_SESSIONS",
         Integer.toString(defaultSessions(cores)))); }

@@ -6,6 +6,32 @@ engine additionally requires the optional native feature for Windows x86_64
 or Linux x86_64. On macOS and when that fragment is absent, search stays
 keyword-only unless an embeddings server is configured.
 
+## IDE setup and search
+
+Open Preferences → MCP Server → Semantic search to choose a provider, scope,
+and local or managed model. The OpenAI-compatible option accepts a base URL,
+model, query/document prefixes, module chain, output and truncation dimensions,
+timeout and optional revision. The API key is kept in Eclipse secure storage,
+not ordinary preferences. Restart EDT to apply provider and scope changes.
+
+Start indexing explicitly from the Semantic search status indicator next to MCP,
+or with the indexing tool. The indicator shows each project's keyword and vector
+progress, including estimated rates and time remaining; its menu also stops,
+reindexes or clears a project index. Cache export, import and confirmed clearing
+are available on the preference page. Clearing the shared cache affects all
+registered workspaces, not just the current project.
+
+Open the Semantic search view with Ctrl+Alt+Shift+K (Windows/Linux); type a
+query or enable Follow selection in BSL editors. Results can be filtered and
+opened at their source lines. Quick Access (Ctrl+3) offers a small result list.
+Use Find similar methods in the BSL context menu to find duplicates of the
+enclosing saved method, or use a selected comment as a natural-language query.
+A selected code fragment is not a separate search mode.
+
+Documentation and test folder lists are saved but are not indexed in this wave.
+In headless mode use the `EDT_MCP_SEMANTIC_DOC_DIRS` and
+`EDT_MCP_SEMANTIC_TEST_DIRS` environment variables (OS path separator).
+
 ## Model and settings
 
 The default model is PruhaNLP/USER2-1C-code, upstream revision
