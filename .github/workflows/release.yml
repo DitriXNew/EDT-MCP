@@ -6,7 +6,16 @@ on:
       - 'v*'
 
 jobs:
+  sidecar:
+    if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' }}
+    uses: ./.github/workflows/sidecar.yml
+    permissions:
+      contents: read
+
   release:
+    needs: sidecar
+    # A skipped or failed optional native build must not suppress the product release.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -55,7 +64,8 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Draft native repository reference
-        if: ${{ false }}
+        id: native-reference
+        if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' && needs.sidecar.result == 'success' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -104,13 +114,22 @@ jobs:
           cd mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
           zip -r "$GITHUB_WORKSPACE/MCP-EDT.v${{ steps.version.outputs.version }}.zip" .
 
-      # Enable only after both upstream binary assets and hashes are pinned.
+      - name: Download native sidecar artifacts
+        if: ${{ steps.native-reference.outcome == 'success' }}
+        continue-on-error: true
+        id: native-input
+        uses: actions/download-artifact@v7
+        with:
+          pattern: sidecar-*
+          path: native-artifacts
+
+      # Native assets are built in this workflow run, not downloaded from another release.
       - name: Draft native p2 channel
-        if: ${{ false }}
+        if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' && steps.native-input.outcome == 'success' }}
         continue-on-error: true
         id: native
         run: |
-          bash source/semantic-native-release.sh
+          bash source/semantic-native-release.sh native-artifacts
           NATIVE=mcp/repositories/com.ditrix.edt.mcp.server.semantic.native.repository/target/repository
           mkdir native-release
           cp "$NATIVE"/plugins/*.jar "$NATIVE"/features/*.jar native-release/

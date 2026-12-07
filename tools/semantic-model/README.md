@@ -57,6 +57,6 @@ This invokes gh release create with --draft in DitriXNew/EDT-MCP using the
 tag semantic-model-user2-1c-onnx-int8-1.0.0, the generated title/notes,
 and the staged assets. It does not publish the draft. Inspect and publish
 manually. Never overwrite an existing version or asset; rebuilds require
-a new version and new Java SHA-256/size pins. The previous placeholder
-tag semantic-user2-1c-onnx-int8-v1 must be replaced in ModelStore with
-the new versioned tag.
+a new version and new Java SHA-256/size pins. ModelStore pins this versioned
+tag now. To validate the exact commit without creating a draft, pass
+`--dry-run --check-model-store --target <full-commit-SHA>`.

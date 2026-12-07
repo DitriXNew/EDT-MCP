@@ -93,7 +93,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
-| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (not yet published) |
+| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
 | `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
 | `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds) |

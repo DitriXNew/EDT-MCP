@@ -17,7 +17,7 @@ components. Java applies the document/query templates. The CPU engine uses
 | --- | --- |
 | `EDT_MCP_SEMANTIC_PROVIDER` | `builtin`; use `openai` for an embeddings server, `none` for keyword only |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | Self-provided model directory; never downloaded or modified by the plugin |
-| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned model release, not yet published |
+| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned release semantic-model-user2-1c-onnx-int8-1.0.0 |
 | `EDT_MCP_SEMANTIC_BULK_SESSIONS` | min(4, max(1, CPU logical cores / 2)) |
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | 2 (1 on a single-core host) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | 10 |
@@ -50,8 +50,8 @@ or search. Eclipse proxy settings and the JVM truststore apply; an HTTPS proxy
 requiring Basic authentication needs
 `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
 
-Until the model release is published, point to the exported model folder or
-configure a verified mirror. A missing or failed model does not prevent
+If the pinned model release or an asset returns HTTP 404, point to the exported
+model folder or configure a verified mirror. A missing or failed model does not prevent
 keyword indexing. Use `EDT_MCP_SEMANTIC_PROVIDER=openai` to select a compatible
 embeddings server instead.
 Publishing the model requires the Apache-2.0 license text and a NOTICE
@@ -70,19 +70,41 @@ glibc 2.28 or newer.
 ## Native build (developer, not enabled in CI)
 
 The ordinary build and release ZIP contain no native payload. To build the
-native feature and its separate p2 repository, provide an unpacked input:
+native feature and its separate p2 repository, provide unpacked inputs:
 
-    <native-root>/win32.x86_64/rcore-sidecar.exe
-    <native-root>/win32.x86_64/DirectML.dll
-    <native-root>/linux.x86_64/rcore-sidecar
+    <native-root>/win32.x86_64/
+        rcore-sidecar.exe
+        DirectML.dll
+        THIRD-PARTY-NOTICES
+        onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
+        directml-licenses/{LICENSE.txt,LICENSE-CODE.txt,ThirdPartyNotices.txt}
+    <native-root>/linux.x86_64/
+        rcore-sidecar
+        libonnxruntime.so.1.24.2
+        libonnxruntime.so.1
+        THIRD-PARTY-NOTICES
+        onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
+
+Use the extracted archives from the in-repository sidecar workflow, or copy
+the listed files and directories from a local build of
+[native/embed-sidecar](../native/embed-sidecar/README.md) including the
+generated notices and licenses. The Linux fragment materializes the SONAME
+alias from the versioned library as a regular file; unrelated Cargo files
+are not included.
 
 Run from `mcp/`: `mvn clean verify -Dsemantic.native=<native-root>`.
 For a local Windows-only fragment build, use
-`mvn clean verify -Dsemantic.native.win=<windows-binary-directory>`.
-These are explicit developer inputs, not release downloads. The production
-release script rejects the unpublished release tag and unpinned hashes.
+`mvn clean verify -Dsemantic.native.win=<windows-release-directory>`
+(e.g. the absolute path to the staged `target/x86_64-pc-windows-msvc/release`).
+
+To reproduce release packaging, download the two workflow artifacts into
+`native-artifacts/sidecar-windows/` and `native-artifacts/sidecar-linux/`
+and run `bash source/semantic-native-release.sh native-artifacts`. Both
+archives are SHA-256 verified before either is extracted.
 
 The native feature and repository are separate from the main site. The
-draft release and deploy steps remain disabled until both platform assets
-are pinned; they are intended to publish versioned native JARs as release
-assets and metadata under `_site/native/`.
+release and deployment gates are off unless the repository variable
+`SEMANTIC_NATIVE_RELEASE` is set to `true`. When enabled, the release calls
+the sidecar workflow at the same ref, publishes the native JARs as product
+release assets and deploys native p2 metadata under `_site/native/`.
+Model release tags never trigger product update-site deployment.
