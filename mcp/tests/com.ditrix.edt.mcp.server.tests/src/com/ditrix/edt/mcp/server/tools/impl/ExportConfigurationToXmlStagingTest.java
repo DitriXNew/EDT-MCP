@@ -876,6 +876,7 @@ public class ExportConfigurationToXmlStagingTest
          * waitSeconds=0 may observe a job that finished before it returned) as it is. */
         String done(String pending)
         {
+            // An already-final answer is checked by the caller's content assertions (success vs refusal).
             if (!isPending(pending)) { return pending; }
             String id = jobId(pending);
             var result = jobs.await(id, 5000);
@@ -897,17 +898,26 @@ public class ExportConfigurationToXmlStagingTest
                 if (isPending(answer))
                 {
                     String text = done(answer);
-                    awaitSlotRelease(jobId(answer));
+                    String id = jobId(answer);
+                    awaitSlotRelease(id);
+                    released.add(id);
                     return text;
                 }
                 java.util.regex.Matcher busy = JOB_ID_FIELD.matcher(answer);
                 if (!answer.contains("is owned by an active project job") || !busy.find()) { return answer; } //$NON-NLS-1$
                 String previousJob = busy.group(1);
+                // Admission refusing a job whose release was already proven is a production bug, not the race.
+                assertFalse("busy refusal names an already released job: " + answer, //$NON-NLS-1$
+                    released.contains(previousJob));
                 assertEquals(BackgroundJobs.Status.DONE, jobs.await(previousJob, 5000).getStatus());
                 awaitSlotRelease(previousJob);
+                released.add(previousJob);
             }
             throw new AssertionError("still busy after waiting for every previous job: " + destination); //$NON-NLS-1$
         }
+
+        /** Jobs whose slot release this fixture has already proven. */
+        private final java.util.Set<String> released = new java.util.HashSet<>();
 
         private static final java.util.regex.Pattern JOB_ID_FIELD = java.util.regex.Pattern
             .compile("\"jobId\"\\s*:\\s*\"([^\"]+)\""); //$NON-NLS-1$
