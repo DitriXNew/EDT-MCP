@@ -3638,11 +3638,12 @@ def assert_languagetool_error(r, action, api, project):
     must START with it. LanguageTool 1.11's refusals (in EDT's default English locale) name the project, except
     "No projects to process found.", so the reason must name the requested project or be that one; a placeholder
     such as "Failed" fails, and so does a refusal naming another project. In the LanguageTool workflow
-    (EDT_MCP_LANGUAGETOOL_E2E set), which pins LanguageTool 1.11, the reason must be one of its three refusal texts
-    exactly. In any run, one of those texts for the requested project passes once the probe has answered, whatever
-    the name holds; the other checks read only other reasons. Outside the LanguageTool workflow, whatever the
-    LanguageTool version, a LanguageTool failure that names the project also
-    passes: the answer is the same, and what tells them apart is the log level, which _edt_log_ratchet checks at
+    (EDT_MCP_LANGUAGETOOL_E2E set), which pins LanguageTool 1.11, the reason must be one of the refusal texts of
+    the action's API exactly: synchronization has all three, generate_translation_strings only "None of specified
+    languages ...". In any run, any of the three texts for the requested project skips the other checks once the
+    probe has answered, whatever the name holds; they read only other reasons. Outside the LanguageTool workflow,
+    whatever the LanguageTool version, a LanguageTool failure that names the project also passes: the answer is
+    the same, and what tells them apart is the log level, which _edt_log_ratchet checks at
     the end of a full run. So does a wrong language: LanguageTool refuses the e2e fixture whatever language is
     passed. Limits: in the "... in the project: X" form the name must end its line, so a version that writes
     more after it, even a full stop, fails here (in 1.11 "... in the project: X." refuses "X."), and a name
@@ -3665,11 +3666,12 @@ def assert_languagetool_error(r, action, api, project):
     prefix = action + " failed: "
     if not err.startswith(prefix):
         raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>', got: %r" % (prefix, err[:300]))
-    refusals_1_11 = ('Project "%s" is not translatable.' % project,
-                     "None of specified languages found in the project: " + project,
-                     "No projects to process found.")
+    # In 1.11 only synchronization raises the first and the last of these (the IMessagesList of each API).
+    none_of = "None of specified languages found in the project: " + project
+    sync_refusals = ('Project "%s" is not translatable.' % project, none_of, "No projects to process found.")
+    refusals_1_11 = {"ISynchronizeProjectApi": sync_refusals, "IGenerateTranslationStringsApi": (none_of,)}[api]
     # A 1.11 refusal for this project is right whatever the name holds, so none of the checks below reads it.
-    exact = err[len(prefix):] in refusals_1_11
+    exact = err[len(prefix):] in sync_refusals
     if not exact and api + " is not available" in err:
         raise E2EAssertion("the not-available sentinel must be returned as is, not wrapped: %r" % err[:300])
     # Without LanguageTool only the sentinel is right; an action-prefixed error there is a regression.
@@ -3677,6 +3679,9 @@ def assert_languagetool_error(r, action, api, project):
         raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
                            "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
     if exact:
+        if LANGUAGETOOL_EXPECTED and err[len(prefix):] not in refusals_1_11:
+            raise E2EAssertion("in LanguageTool 1.11 only synchronization gives this refusal, so %s reached "
+                               "another API: %r" % (action, err[:300]))
         return
     # The LanguageTool workflow pins LanguageTool 1.11, so there the reason must be one of its refusal texts
     # exactly; outside that workflow (EDT_MCP_LANGUAGETOOL_E2E unset), whatever the LanguageTool version, only

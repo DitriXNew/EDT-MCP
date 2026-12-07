@@ -48,6 +48,20 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                 self.run_case(action, api, answer.format(action=action, api=api), probe, expected,
                               project.format(action=action, api=api))
 
+    def sync_refusal(self, answer, probe, expected=False, project=PROJECT):
+        """A refusal that in LanguageTool 1.11 only synchronization raises: right for translate_configuration,
+        and for generate_translation_strings only outside the LanguageTool workflow, which pins 1.11."""
+        for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
+                            ("Generate translation strings", "IGenerateTranslationStringsApi")):
+            with self.subTest(action=action):
+                args = (action, api, answer.format(action=action, api=api), probe, expected,
+                        project.format(action=action, api=api))
+                if expected and api == "IGenerateTranslationStringsApi":
+                    with self.assertRaises(self.harness.E2EAssertion):
+                        self.run_case(*args)
+                else:
+                    self.run_case(*args)
+
     def rejects(self, answer, probe, expected=False, project=PROJECT):
         for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
                             ("Generate translation strings", "IGenerateTranslationStringsApi")):
@@ -59,7 +73,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.accepts("LanguageTool {api} is not available. Install LanguageTool in EDT.", "absent")
 
     def test_languagetool_refusals_pass_with_languagetool(self):
-        self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed")
+        self.sync_refusal('{action} failed: Project "TestConfiguration" is not translatable.', "installed")
         self.accepts("{action} failed: None of specified languages found in the project: TestConfiguration", "installed")
         self.accepts("{action} failed: No projects to process found.", "installed")
 
@@ -120,10 +134,10 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                      "Install LanguageTool in EDT.", "installed")
 
     def test_the_languagetool_workflow_takes_only_its_refusal_texts(self):
-        for reason in ('Project "TestConfiguration" is not translatable.',
-                       "None of specified languages found in the project: TestConfiguration",
-                       "No projects to process found."):
-            self.accepts("{action} failed: " + reason, "installed", expected=True)
+        self.accepts("{action} failed: None of specified languages found in the project: TestConfiguration",
+                     "installed", expected=True)
+        for reason in ('Project "TestConfiguration" is not translatable.', "No projects to process found."):
+            self.sync_refusal("{action} failed: " + reason, "installed", expected=True)
         self.rejects("{action} failed: Failed for TestConfiguration", "installed", expected=True)
         self.rejects("{action} failed: TestConfiguration", "installed", expected=True)
         # Exactly the text: a refusal with a tail, a leading space or another case is not the refusal.
@@ -136,8 +150,18 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         # Without the pinned version the looser rule holds: the reason names the project.
         self.accepts("{action} failed: Failed for TestConfiguration", "installed")
 
+    def test_generate_takes_only_its_own_refusal_where_languagetool_is_expected(self):
+        # The automated review of PR #1125 (eighth round): a synchronization refusal from the generate action means
+        # it reached the wrong API.
+        for reason in ('Project "TestConfiguration" is not translatable.', "No projects to process found."):
+            with self.assertRaises(self.harness.E2EAssertion):
+                self.run_case("Generate translation strings", "IGenerateTranslationStringsApi",
+                              "Generate translation strings failed: " + reason, "installed", True)
+            self.run_case("Generate translation strings", "IGenerateTranslationStringsApi",
+                          "Generate translation strings failed: " + reason, "installed", False)
+
     def test_refusals_pass_where_languagetool_is_expected(self):
-        self.accepts('{action} failed: Project "TestConfiguration" is not translatable.', "installed", expected=True)
+        self.sync_refusal('{action} failed: Project "TestConfiguration" is not translatable.', "installed", expected=True)
 
     def test_a_project_name_with_spaces_or_dots_is_read_whole(self):
         # The automated review of PR #1125 (fourth round): MCP_PROJECT may name such a project.
@@ -145,7 +169,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
             for expected in (False, True):
                 self.accepts("{action} failed: None of specified languages found in the project: " + name,
                              "installed", expected=expected, project=name)
-                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                self.sync_refusal('{action} failed: Project "%s" is not translatable.' % name, "installed",
                              expected=expected, project=name)
         self.rejects("{action} failed: None of specified languages found in the project: My Configuration",
                      "installed", project="My")
@@ -161,7 +185,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         for expected in (False, True):
             self.accepts("{action} failed: None of specified languages found in the project: My (copy)",
                          "installed", expected=expected, project="My (copy)")
-            self.accepts('{action} failed: Project "My (copy)" is not translatable.', "installed",
+            self.sync_refusal('{action} failed: Project "My (copy)" is not translatable.', "installed",
                          expected=expected, project="My (copy)")
         self.accepts("{action} failed: Failed for My (copy)", "installed", project="My (copy)")
         # The name as a whole word, in its case.
@@ -175,7 +199,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                      "installed")
         # In the 1.11 refusal the quoted name runs up to its known suffix, whatever it holds.
         for expected in (False, True):
-            self.accepts('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
+            self.sync_refusal('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
                          project='a".b')
         for expected in (False, True):
             self.rejects('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
@@ -185,7 +209,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                      "installed", project="a")
         # The automated review of PR #1125 (sixth round): a name holding the suffix and a space.
         for expected in (False, True):
-            self.accepts('{action} failed: Project "a" is not translatable. b" is not translatable.', "installed",
+            self.sync_refusal('{action} failed: Project "a" is not translatable. b" is not translatable.', "installed",
                          expected=expected, project='a" is not translatable. b')
             self.rejects('{action} failed: Project "a" is not translatable. b" is not translatable.', "installed",
                          expected=expected, project="a")
@@ -198,7 +222,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.rejects("{action} failed: Failed in the project: a\nand in the project: b", "installed", project="a")
         # The name may hold a line break.
         for expected in (False, True):
-            self.accepts('{action} failed: Project "a" is not translatable.\nb" is not translatable.', "installed",
+            self.sync_refusal('{action} failed: Project "a" is not translatable.\nb" is not translatable.', "installed",
                          expected=expected, project='a" is not translatable.\nb')
         self.rejects('{action} failed: Project "a" is not translatable.\nb" is not translatable.', "installed",
                      project="a")
@@ -210,9 +234,10 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         # an API's not-available text or a stack frame included; elsewhere they still fail.
         for name in ("{api} is not available", "at a.B(C.java:1)"):
             for expected in (False, True):
-                for text in ('{action} failed: Project "%s" is not translatable.',
-                             "{action} failed: None of specified languages found in the project: %s"):
-                    self.accepts(text % name, "installed", expected=expected, project=name)
+                self.sync_refusal('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                                  expected=expected, project=name)
+                self.accepts("{action} failed: None of specified languages found in the project: %s" % name,
+                             "installed", expected=expected, project=name)
         self.rejects("{action} failed: Cannot read the project: {api} is not available", "installed",
                      project="{api} is not available")
         self.rejects("{action} failed: Failed for X\n\tat a.B(C.java:1)", "installed", project="X")
@@ -224,14 +249,14 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         # The suffix ends the refusal: a name may hold the suffix itself, a quote and a space, or 'project: '.
         for name in ('a" is not translatable', 'a" b', 'a" project: b'):
             for expected in (False, True):
-                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                self.sync_refusal('{action} failed: Project "%s" is not translatable.' % name, "installed",
                              expected=expected, project=name)
         for expected in (False, True):
             self.rejects('{action} failed: Project "a" is not translatable" is not translatable.', "installed",
                          expected=expected, project="a")
         # The suffix ends at its full stop only before whitespace or the end, not before other punctuation.
         for expected in (False, True):
-            self.accepts('{action} failed: Project "a" is not translatable.-b" is not translatable.', "installed",
+            self.sync_refusal('{action} failed: Project "a" is not translatable.-b" is not translatable.', "installed",
                          expected=expected, project='a" is not translatable.-b')
             self.rejects('{action} failed: Project "a" is not translatable.-b" is not translatable.', "installed",
                          expected=expected, project="a")
@@ -244,13 +269,13 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         # A quote before a quote or any letter does not close a quoted name; a quote at the end does.
         for name in ('a"', 'a"\u0431'):
             for expected in (False, True):
-                self.accepts('{action} failed: Project "%s" is not translatable.' % name, "installed",
+                self.sync_refusal('{action} failed: Project "%s" is not translatable.' % name, "installed",
                              expected=expected, project=name)
         self.rejects('{action} failed: Project "TestConfiguration" is not translatable; see Project "Other"',
                      "installed")
         # A quoted name may itself hold a quote.
-        self.accepts('{action} failed: Project "a"b" is not translatable.', "installed", project='a"b')
-        self.accepts('{action} failed: Project "a"b" is not translatable.', "installed", expected=True, project='a"b')
+        self.sync_refusal('{action} failed: Project "a"b" is not translatable.', "installed", project='a"b')
+        self.sync_refusal('{action} failed: Project "a"b" is not translatable.', "installed", expected=True, project='a"b')
         self.rejects('{action} failed: Project "a"b" is not translatable.', "installed", project="a")
         # The whole name, not its end, and not a word inside a longer one.
         self.rejects("{action} failed: None of specified languages found in the project: My Configuration",
@@ -261,7 +286,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.rejects("{action} failed: None of specified languages found in the project: Other\nTestConfiguration",
                      "installed")
         # A name may itself hold 'project: '; only the quoted form names it then.
-        self.accepts('{action} failed: Project "a project: b" is not translatable.', "installed", expected=True,
+        self.sync_refusal('{action} failed: Project "a project: b" is not translatable.', "installed", expected=True,
                      project="a project: b")
 
     def test_the_languagetool_workflow_compares_the_untrimmed_reason(self):
