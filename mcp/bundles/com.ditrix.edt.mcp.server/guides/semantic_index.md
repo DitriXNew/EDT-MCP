@@ -1,0 +1,11 @@
+## Usage
+
+Requires the optional semantic-search feature in EDT 2026.2 or later.
+
+- `start`: start or resume indexing.
+- `status`: inspect readiness, coverage and the current job ID.
+- `reindex`: rebuild the index.
+- `clearIndex`: clear only this project's index and manifest; the shared cache is unchanged.
+
+Poll a returned job ID with `get_job_status`, passing the same projectName for proxy
+routing. To stop, preview with `cancel_job` and repeat with confirm=true.

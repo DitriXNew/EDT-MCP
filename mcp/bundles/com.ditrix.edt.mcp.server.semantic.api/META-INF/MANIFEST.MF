@@ -1,0 +1,13 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: EDT MCP Semantic Search API
+Bundle-Vendor: DitriX
+Bundle-SymbolicName: com.ditrix.edt.mcp.server.semantic.api
+Bundle-Version: 1.0.0.qualifier
+Bundle-RequiredExecutionEnvironment: JavaSE-17
+Automatic-Module-Name: com.ditrix.edt.mcp.server.semantic.api
+Export-Package: com.ditrix.edt.mcp.server.semantic.api;
+ uses:="com._1c.g5.v8.bm.core,com._1c.g5.v8.dt.bsl.model,org.eclipse.core.runtime"
+Import-Package: com._1c.g5.v8.bm.core,
+ com._1c.g5.v8.dt.bsl.model,
+ org.eclipse.core.runtime

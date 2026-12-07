@@ -138,7 +138,7 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 |---|---|---|
 | `core` | Project/module navigation, source reads and tool discovery | [Core](docs/tools/README.md#core) |
 | `metadata` | Discover, create, edit and refactor metadata and DCS. Check extension properties with `get_metadata_details(controlledMismatches: true)`. | [Metadata](docs/tools/README.md#metadata) |
-| `code` | Read/write methods, navigate symbols and inspect calls | [Code](docs/tools/README.md#code) |
+| `code` | Read/write methods, semantic search and index, navigate symbols and inspect calls | [Code](docs/tools/README.md#code) |
 | `debug` | Breakpoints, stepping, variables and expressions | [Debug](docs/tools/README.md#debug) |
 | `testing` | Run and debug YAXUnit tests | [Testing](docs/tools/README.md#testing) |
 | `profiling` | Capture, compare and exchange performance profiles; capture and analyze technological logs | [Profiling](docs/tools/README.md#profiling) |

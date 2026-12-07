@@ -14,6 +14,17 @@ final class ToolMigrationTestSupport
     {
     }
 
+    /** Exact v30 additions, independent of the production maps. */
+    static Set<String> withSemanticV30(String presetId, Set<String> prior)
+    {
+        Set<String> expected = new java.util.HashSet<>(prior);
+        if ("analysis-only".equals(presetId) || "code-review".equals(presetId)) {
+            expected.add("semantic_index");
+        }
+        if ("analysis-only".equals(presetId)) { expected.add("semantic_search"); }
+        return expected;
+    }
+
     /** Historical steps remain literal assertions; append only later declared obligations. */
     static void addReadOnlyAdditionsAfter(int testedVersion, ToolPreset preset, Set<String> expected)
     {

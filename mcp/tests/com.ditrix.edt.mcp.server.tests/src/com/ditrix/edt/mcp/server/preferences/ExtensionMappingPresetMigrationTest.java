@@ -38,13 +38,13 @@ public class ExtensionMappingPresetMigrationTest
                     : disabledSibling
                         ? Set.of("owner_disabled", "modify_metadata", "set_extension_object_mapping") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         : Set.of("owner_disabled"); //$NON-NLS-1$
-                assertEquals(preset.getId(), expected, ToolSettingsService.parseDisabledTools(
+                assertEquals(preset.getId(), ToolMigrationTestSupport.withSemanticV30(preset.getId(), expected), ToolSettingsService.parseDisabledTools(
                     store.getString(PreferenceConstants.PREF_DISABLED_TOOLS)));
                 assertEquals(preset.isReadOnly() || disabledSibling
                     ? List.of(PreferenceConstants.PREF_DISABLED_TOOLS, PreferenceConstants.PREF_TOOL_PREFS_MIGRATION)
                     : List.of(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
                 assertEquals(preset.getId(), store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
-                assertEquals(29, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+                assertEquals(30, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
                 store.setValue(PreferenceConstants.PREF_DISABLED_TOOLS, "owner_disabled"); //$NON-NLS-1$
                 writes.clear();
                 ToolSettingsService.ensureMigratedForTest(store);
@@ -70,12 +70,12 @@ public class ExtensionMappingPresetMigrationTest
             Set<String> expected = preset.isReadOnly()
                 ? Set.of("owner_disabled", "modify_metadata", "clone_metadata_set") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 : Set.of("owner_disabled", "modify_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals(preset.getId(), expected, ToolSettingsService.parseDisabledTools(
+            assertEquals(preset.getId(), ToolMigrationTestSupport.withSemanticV30(preset.getId(), expected), ToolSettingsService.parseDisabledTools(
                 store.getString(PreferenceConstants.PREF_DISABLED_TOOLS)));
             assertEquals(preset.isReadOnly()
                 ? List.of(PreferenceConstants.PREF_DISABLED_TOOLS, PreferenceConstants.PREF_TOOL_PREFS_MIGRATION)
                 : List.of(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
-            assertEquals(29, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+            assertEquals(30, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
             writes.clear();
             ToolSettingsService.ensureMigratedForTest(store);
             assertTrue(writes.isEmpty());

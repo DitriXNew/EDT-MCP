@@ -1,0 +1,17 @@
+"""Core-only contract: the optional semantic-search provider is not installed."""
+from harness import call, assert_error_quality, assert_no_diff, e2e_test, PROJECT
+
+@e2e_test(tool="semantic_index", kind="read")
+def test_optional_feature_not_installed():
+    result = call("semantic_index", {"projectName": PROJECT, "action": "status"})
+    assert result.is_error, result.text
+    assert_error_quality(result.error_text(), names=["Semantic search is not installed"],
+                         suggests=["Install", "EDT 2026.2+"])
+    assert_no_diff()
+
+@e2e_test(tool="semantic_index", kind="read")
+def test_invalid_enum_is_actionable():
+    result = call("semantic_index", {"projectName": PROJECT, "action": "wrong"})
+    assert result.is_error, result.text
+    assert_error_quality(result.error_text(), names=["action", "wrong"], suggests=["use start"])
+    assert_no_diff()

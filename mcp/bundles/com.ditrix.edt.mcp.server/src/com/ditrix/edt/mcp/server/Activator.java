@@ -83,6 +83,7 @@ public class Activator extends AbstractUIPlugin
 
     /** In-process bridge exposed to sibling OSGi bundles by string service name. */
     private ServiceRegistration<?> bridgeRegistration;
+    private volatile CoreSemanticHost semanticHost;
 
     /**
      * EDT platform service access (OSGi service trackers + their getters).
@@ -193,6 +194,7 @@ public class Activator extends AbstractUIPlugin
             // Run startup orchestration (group service + UI integrations) in the
             // same order as before.
             orchestrator.start(headless);
+            publishSemanticHost(context, null);
 
             logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
         });
@@ -207,7 +209,12 @@ public class Activator extends AbstractUIPlugin
         restartEvidence.startThen(getBundle().getBundleContext(), () -> {
             publishBridge(getBundle().getBundleContext());
             orchestrator.start(true);
-            new McpCoreStartup(System::getenv).start();
+            publishSemanticHost(getBundle().getBundleContext(), lifetime);
+            try { new McpCoreStartup(System::getenv).start(); }
+            catch (RuntimeException | Error e) {
+                closeHeadlessLifetime();
+                throw e;
+            }
         });
     }
 
@@ -289,8 +296,32 @@ public class Activator extends AbstractUIPlugin
 
     private void closeHeadlessLifetime()
     {
-        HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
-        if (lifetime != null) { lifetime.close(); }
+        CoreSemanticHost host = semanticHost;
+        semanticHost = null;
+        try { if (host != null) { host.close(); } }
+        finally {
+            HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
+            if (lifetime != null) { lifetime.close(); }
+        }
+    }
+
+    private void publishSemanticHost(BundleContext context, HeadlessLifetime lifetime)
+    {
+        var host = new CoreSemanticHost(context, lifetime);
+        semanticHost = host;
+        try { host.publish(context); }
+        catch (RuntimeException | Error e) {
+            semanticHost = null;
+            try { host.close(); }
+            catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
+            throw e;
+        }
+    }
+
+    public com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService getSemanticSearchService()
+    {
+        CoreSemanticHost host = semanticHost;
+        return host == null ? null : host.searchService();
     }
 
     private void unregisterBridge()

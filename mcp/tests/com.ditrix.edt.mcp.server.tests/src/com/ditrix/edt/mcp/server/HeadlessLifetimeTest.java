@@ -30,6 +30,74 @@ public class HeadlessLifetimeTest
         }
     }
 
+    @Test public void boundedLeaseExpiresOnceAndRearmsIdle() {
+        Clock clock = new Clock(); AtomicInteger expired = new AtomicInteger(); AtomicInteger exits = new AtomicInteger();
+        try (var lifetime = new HeadlessLifetime(IDLE, clock, exits::incrementAndGet)) {
+            var lease = lifetime.boundedLease(Duration.ofHours(6), expired::incrementAndGet);
+            assertEquals(Duration.ofHours(6).toNanos(), clock.delays.get(1).longValue());
+            clock.tasks.get(0).run();
+            assertEquals(0, exits.get());
+            Runnable expiry = clock.tasks.get(1);
+            expiry.run(); expiry.run(); lease.close();
+            assertEquals(1, expired.get());
+            clock.fire();
+            assertEquals(1, exits.get());
+        }
+    }
+
+    @Test public void releasedLeaseCannotExpire() {
+        Clock clock = new Clock(); AtomicInteger expired = new AtomicInteger();
+        try (var lifetime = new HeadlessLifetime(IDLE, clock, () -> { })) {
+            var lease = lifetime.boundedLease(Duration.ofHours(6), expired::incrementAndGet);
+            Runnable expiry = clock.tasks.get(1);
+            lease.close(); expiry.run();
+            assertEquals(0, expired.get());
+            assertEquals(3, clock.tasks.size());
+        }
+    }
+
+    @Test public void preDrainRunsBeforeDrainAndContainsFailure() {
+        Clock clock = new Clock(); AtomicInteger order = new AtomicInteger();
+        try (var lifetime = new HeadlessLifetime(IDLE, clock, () -> { })) {
+            var lease = lifetime.boundedLease(Duration.ofHours(6), () -> fail("Unexpected expiry"));
+            lifetime.registerPreDrain(() -> {
+                assertEquals(0, order.getAndIncrement());
+                lease.close();
+            });
+            lifetime.registerPreDrain(() -> { throw new IllegalStateException("contained"); });
+            lifetime.requestShutdown(() -> assertEquals(1, order.getAndIncrement()));
+            assertEquals(2, order.get());
+            assertNull(lifetime.tool());
+        }
+    }
+
+    @Test public void preDrainTimeoutDoesNotPreventDrain() throws Exception {
+        Clock clock = new Clock(); AtomicInteger drained = new AtomicInteger();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        try (var lifetime = new HeadlessLifetime(IDLE, clock, () -> { })) {
+            lifetime.registerPreDrain(() -> {
+                entered.countDown();
+                try { new java.util.concurrent.CountDownLatch(1).await(); }
+                catch (InterruptedException e) { interrupted.countDown(); }
+            });
+            lifetime.requestShutdown(drained::incrementAndGet);
+            assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(interrupted.await(1, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, drained.get());
+        }
+    }
+
+    @Test public void closedLifetimeDoesNotDeliverQueuedLeaseExpiry() {
+        Clock clock = new Clock(); AtomicInteger expired = new AtomicInteger();
+        var lifetime = new HeadlessLifetime(IDLE, clock, () -> { });
+        var lease = lifetime.boundedLease(Duration.ofHours(6), expired::incrementAndGet);
+        Runnable expiry = clock.tasks.get(1);
+        lifetime.close();
+        expiry.run(); lease.close();
+        assertEquals(0, expired.get());
+    }
+
     @Test public void zeroDisablesTheTimer() {
         Clock clock = new Clock();
         try (var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> fail("Disabled"))) {

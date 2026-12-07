@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
+import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.Pagination;
+import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
+
+public class SemanticSearchTool implements IMcpTool
+{
+    public static final String NAME = "semantic_search";
+    private static final int DEFAULT_LIMIT = 10;
+    private static final int MAX_LIMIT = 50;
+    private final Supplier<SemanticSearchService> service;
+
+    public SemanticSearchTool() { this(SemanticToolSupport::service); }
+    SemanticSearchTool(Supplier<SemanticSearchService> service) { this.service = service; }
+
+    @Override public String getName() { return NAME; }
+    @Override public String getDescription()
+    {
+        return "Find existing BSL methods by meaning (also project documentation and Gherkin tests). "
+            + "Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. "
+            + "Write the query in the configuration's code language (named in every result).";
+    }
+    @Override public ResponseType getResponseType() { return ResponseType.MARKDOWN; }
+    @Override public String getInputSchema()
+    {
+        return JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "Configuration or extension; searches the whole configuration and extensions.", true)
+            .stringProperty("query", "Natural language or identifier.", true)
+            .property("moduleKinds", "Methods only; defaults to indexed scope.", SemanticToolSupport.enumArray(ModuleKind.class))
+            .enumProperty("visibility", "Methods only; defaults to exported.", "publicApi", "internalApi", "exported", "all")
+            .booleanProperty("includeDeprecated", "Include deprecated methods (default true).")
+            .property("sources", "Defaults to all three sources.", SemanticToolSupport.enumArray(Source.class))
+            .integerProperty(McpKeys.LIMIT, "Page size (default 10, maximum 50).")
+            .integerProperty("offset", "Number of hits to skip (default 0).")
+            .build();
+    }
+
+    @Override public String execute(Map<String, String> params)
+    {
+        var required = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        if (required != null) { return required; }
+        required = JsonUtils.requireArgument(params, "query", ". Provide natural language or an identifier.");
+        if (required != null) { return required; }
+        try {
+            String project = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+            String query = JsonUtils.extractStringArgument(params, "query");
+            if (project.isBlank()) { throw new IllegalArgumentException("projectName is blank; use list_projects."); }
+            if (query.isBlank()) { throw new IllegalArgumentException("query is blank; provide natural language or an identifier."); }
+            SemanticToolSupport.validateEnumArray("moduleKinds", JsonUtils.extractStringArgument(params, "moduleKinds"));
+            SemanticToolSupport.validateEnumArray("sources", JsonUtils.extractStringArgument(params, "sources"));
+            var kinds = SemanticToolSupport.enumValues(ModuleKind.class, "moduleKinds",
+                JsonUtils.extractArrayArgument(params, "moduleKinds"), Set.of());
+            String visibility = JsonUtils.extractStringArgument(params, "visibility");
+            var scope = visibility == null ? Visibility.exported
+                : SemanticToolSupport.enumValue(Visibility.class, "visibility", visibility);
+            String deprecated = JsonUtils.extractStringArgument(params, "includeDeprecated");
+            if (deprecated != null && !deprecated.equalsIgnoreCase("true") && !deprecated.equalsIgnoreCase("false")) {
+                throw new IllegalArgumentException("includeDeprecated='" + deprecated + "' is invalid; use true or false.");
+            }
+            var sources = SemanticToolSupport.enumValues(Source.class, "sources",
+                JsonUtils.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
+            if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
+            int limit = Pagination.clampLimit(JsonUtils.extractStrictInt(params, McpKeys.LIMIT, DEFAULT_LIMIT,
+                1, Integer.MAX_VALUE), MAX_LIMIT);
+            int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
+            var provider = service.get();
+            if (provider == null) { return SemanticToolSupport.notInstalled(); }
+            return render(provider.search(new SearchRequest(project, query, kinds, scope,
+                JsonUtils.extractBooleanArgument(params, "includeDeprecated", true), sources, limit, offset)), offset);
+        } catch (RuntimeException e) {
+            return ToolResult.error("Semantic search failed: " + e.getMessage() + " Check semantic_index action=status and retry.").toJson();
+        }
+    }
+
+    private static String render(SearchResult result, int offset)
+    {
+        var out = new StringBuilder("# Semantic search\n\n");
+        out.append(SemanticToolSupport.coverage(result.coverage()));
+        out.append("\n**Found:** ").append(result.total());
+        if (result.hits().isEmpty() && offset >= result.total() && offset > 0) {
+            out.append(" (offset beyond the last hit)");
+        } else {
+            out.append(Pagination.pageNotice(offset, result.hits().size(), result.total()));
+        }
+        out.append("\n\n").append(MarkdownUtils.tableHeader("Source", "Project", "Path", "Lines", "Title / locator", "Text"));
+        for (var hit : result.hits()) {
+            var location = hit.location();
+            String title;
+            if (hit instanceof MethodHit method) {
+                title = method.signature() + (method.deprecated() ? " [deprecated]" : "")
+                    + "; methodName=" + method.methodName() + "; declaration=" + method.declarationOrdinal()
+                    + "; hash=" + method.contentHash() + "; read with "
+                    + (method.duplicateName() ? "read_module_source startLine/endLine" : "read_method_source");
+            } else if (hit instanceof DocumentationHit doc) {
+                title = String.join(" > ", doc.headings());
+            } else {
+                var test = (TestHit) hit;
+                title = test.kind() == TestKind.scenario
+                    ? "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
+                    : "step";
+                if (test.kind() == TestKind.step) {
+                    title += "; usage=" + test.usageCount() + "; examples=" + test.examples().stream()
+                        .map(example -> example.projectName() + "/" + example.path() + ":" + example.startLine() + "-" + example.endLine())
+                        .collect(java.util.stream.Collectors.joining(", "));
+                }
+            }
+            out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), location.path(),
+                location.startLine() + "-" + location.endLine(), title, hit.text()));
+        }
+        return out.toString();
+    }
+}

@@ -63,6 +63,22 @@ public class GetJobStatusToolTest
     }
 
     @Test
+    public void semanticJobSourceIsPolledWithProjectRoutingParameter()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-1", "semantic_index",
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.RUNNING,
+            1, 0, 3, java.util.List.of(), null, null, null);
+        org.mockito.Mockito.when(source.await("semantic-1", 0)).thenReturn(snapshot);
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
+            assertContains(tool.execute(Map.of("jobId", "semantic-1", "projectName", "P", "waitSeconds", "0")),
+                "semantic-1", "semantic_index", "running");
+        }
+        assertContains(tool.execute(Map.of("jobId", "semantic-1", "waitSeconds", "0")), "Unknown or expired");
+    }
+
+    @Test
     public void testMissingAndBlankJobIdAreActionable()
     {
         assertContains(tool.execute(Map.of()), "jobId is required", "tool that started"); //$NON-NLS-1$ //$NON-NLS-2$

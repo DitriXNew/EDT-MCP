@@ -17,6 +17,7 @@
   <name>Bundles</name>
 
   <modules>
+    <module>com.ditrix.edt.mcp.server.semantic.api</module>
     <module>com.ditrix.edt.mcp.server</module>
   </modules>
 

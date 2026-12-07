@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
+
+public class SemanticSearchToolTest
+{
+    @Test public void descriptionIsExact()
+    {
+        assertEquals("Find existing BSL methods by meaning (also project documentation and Gherkin tests). "
+            + "Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. "
+            + "Write the query in the configuration's code language (named in every result).",
+            new SemanticSearchTool(() -> null).getDescription());
+    }
+
+    @Test public void schemaDeclaresExactRequiredAndOptionalParameters()
+    {
+        var schema = com.google.gson.JsonParser.parseString(new SemanticSearchTool(() -> null).getInputSchema()).getAsJsonObject();
+        var properties = schema.getAsJsonObject("properties");
+        assertEquals("Page size (default 10, maximum 50).",
+            properties.getAsJsonObject("limit").get("description").getAsString());
+        assertEquals(Set.of("projectName", "query", "moduleKinds", "visibility", "includeDeprecated", "sources", "limit", "offset"),
+            properties.keySet());
+        assertEquals("[\"projectName\",\"query\"]", schema.getAsJsonArray("required").toString());
+        assertEquals("[\"methods\",\"documentation\",\"tests\"]",
+            properties.getAsJsonObject("sources").getAsJsonObject("items").getAsJsonArray("enum").toString());
+        assertEquals("[\"common\",\"manager\",\"object\",\"other\",\"form\"]",
+            properties.getAsJsonObject("moduleKinds").getAsJsonObject("items").getAsJsonArray("enum").toString());
+    }
+
+    @Test public void absentServiceIsActionable()
+    {
+        String result = new SemanticSearchTool().execute(Map.of("projectName", "P", "query", "find"));
+        assertTrue(JsonUtils.isErrorResponse(result));
+        assertTrue(result, result.contains("optional semantic-search feature"));
+        assertTrue(result, result.contains("2026.2+"));
+    }
+
+    @Test public void mapsAllParametersAndRendersPage()
+    {
+        var service = mock(SemanticSearchService.class);
+        var coverage = new Coverage(Readiness.indexing, List.of(new SourceCoverage(Source.methods,
+            "common|manager", 2, 3, 0, "pending")), "Partial", Map.of("ERP", "Russian", "MyExt", "English"));
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 8, List.of(
+            new MethodHit(new Location("P", "CommonModules/X|Y/Module.bsl", 2, 4),
+                "Find", 2, "hash", true, true, "Find()", "one|two\nthree"),
+            new DocumentationHit(new Location("P", "docs/a.md", 5, 6), List.of("Heading"), "text"))));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of(
+            "projectName", "P", "query", "Find", "moduleKinds", "[\"common\",\"form\"]",
+            "visibility", "all", "includeDeprecated", "false", "sources", "[\"methods\",\"documentation\"]",
+            "limit", "2", "offset", "3"));
+        var captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(service).search(captor.capture());
+        assertEquals(new SearchRequest("P", "Find", Set.of(ModuleKind.common, ModuleKind.form), Visibility.all,
+            false, Set.of(Source.methods, Source.documentation), 2, 3), captor.getValue());
+        assertTrue(result, result.contains("Code language: Russian (ERP); English (MyExt). Write queries in it."));
+        assertTrue(result, result.contains("next page: offset=5"));
+        assertTrue(result, result.contains("X\\|Y"));
+        assertTrue(result, result.contains("one\\|two"));
+        assertTrue(result, result.contains("read_module_source startLine/endLine"));
+        assertTrue(result, result.contains("[deprecated]"));
+        assertTrue(result, result.contains("documentation"));
+    }
+
+    @Test public void defaultsAndNotIndexed()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.notIndexed, List.of(), null, Map.of()), 0, List.of()));
+        var tool = new SemanticSearchTool(() -> service);
+        String result = tool.execute(Map.of("projectName", "P", "query", "q"));
+        verify(service).search(new SearchRequest("P", "q", Set.of(), Visibility.exported, true,
+            Set.of(Source.values()), 10, 0));
+        assertTrue(result, result.contains("semantic_index action=start"));
+        assertTrue(result, result.contains("Code language: unavailable."));
+    }
+
+    @Test public void clampsLimitToToolMaximum()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(
+            new Coverage(Readiness.ready, List.of(), null, Map.of("P", "English")), 0, List.of()));
+        var tool = new SemanticSearchTool(() -> service);
+        tool.execute(Map.of("projectName", "P", "query", "q", "limit", "51"));
+        verify(service).search(new SearchRequest("P", "q", Set.of(), Visibility.exported, true,
+            Set.of(Source.values()), 50, 0));
+    }
+
+    @Test public void coverageCopiesCodeLanguagesAndEscapesValues()
+    {
+        var service = mock(SemanticSearchService.class);
+        var languages = new HashMap<>(Map.of("P_[ext]|A\nB", "English*"));
+        var coverage = new Coverage(Readiness.ready, List.of(), null, languages);
+        languages.clear();
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 0, List.of()));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("projectName", "P", "query", "q"));
+        assertTrue(result, result.contains("Code language: English\\* (P\\_\\[ext\\]\\|A B). Write queries in it."));
+    }
+
+    @Test public void rendersTestSourceAndPreservesCyrillicQuery()
+    {
+        var service = mock(SemanticSearchService.class);
+        var location = new Location("P", "tests/a.feature", 10, 12);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of("P", "Russian")),
+            1, List.of(new TestHit(location, TestKind.step, "Feature", "Scenario", List.of("@tag"),
+                "Нажать кнопку", 4, List.of(location)))));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("projectName", "P",
+            "query", "Нажать кнопку", "sources", "[\"tests\"]"));
+        verify(service).search(new SearchRequest("P", "Нажать кнопку", Set.of(), Visibility.exported,
+            true, Set.of(Source.tests), 10, 0));
+        assertTrue(result, result.contains("tests/a.feature:10-12"));
+        assertTrue(result, result.contains("usage=4"));
+        assertTrue(result, result.contains("Нажать кнопку"));
+    }
+
+    @Test public void rejectsInvalidArgumentsBeforeProviderCall()
+    {
+        var service = mock(SemanticSearchService.class);
+        var tool = new SemanticSearchTool(() -> service);
+        assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("projectName", "P"))));
+        for (var entry : Map.of("moduleKinds", "[\"bogus\"]", "visibility", "bogus",
+            "sources", "[\"bogus\"]", "limit", "0", "offset", "-1", "includeDeprecated", "maybe").entrySet()) {
+            String result = tool.execute(Map.of("projectName", "P", "query", "q", entry.getKey(), entry.getValue()));
+            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, result.contains(entry.getKey()));
+        }
+        verifyZeroInteractions(service);
+    }
+}

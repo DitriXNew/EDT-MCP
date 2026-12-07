@@ -11,9 +11,11 @@ import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -72,6 +74,7 @@ public class CancelJobTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "Project owning the job (for Multi-EDT routing).")
             .stringProperty(KEY_JOB_ID,
                 "Background job id returned by the tool that started the job.", true) //$NON-NLS-1$
             .booleanProperty(KEY_CONFIRM,
@@ -89,6 +92,7 @@ public class CancelJobTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
         String required = JsonUtils.requireArgument(params, KEY_JOB_ID,
             ". Pass the id returned by the tool that started the job."); //$NON-NLS-1$
         if (required != null)
@@ -114,6 +118,12 @@ public class CancelJobTool implements IMcpTool
             }
             if (snapshot == null)
             {
+                try { snapshot = SemanticJobs.await(jobId, 0); }
+                catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                    + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
+            }
+            if (snapshot == null)
+            {
                 return unknownJobError(jobId);
             }
             String capabilityWarning = snapshot.getCancellationPreview();
@@ -133,6 +143,12 @@ public class CancelJobTool implements IMcpTool
         if (cancellation == null && validations != null)
         {
             cancellation = validations.cancel(jobId);
+        }
+        if (cancellation == null)
+        {
+            try { cancellation = SemanticJobs.cancel(jobId); }
+            catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
         }
         if (cancellation == null)
         {

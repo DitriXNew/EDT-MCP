@@ -426,6 +426,10 @@
         },
         "jobId": {
           "type": "string"
+        },
+        "projectName": {
+          "description": "Project owning the job (for Multi-EDT routing).",
+          "type": "string"
         }
       },
       "required": [
@@ -3104,6 +3108,10 @@
     "inputSchema": {
       "properties": {
         "jobId": {
+          "type": "string"
+        },
+        "projectName": {
+          "description": "Project owning the job (for Multi-EDT routing).",
           "type": "string"
         },
         "waitSeconds": {
@@ -6110,6 +6118,111 @@
       "type": "object"
     },
     "name": "search_in_dcs",
+    "outputSchema": null
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Start, inspect, rebuild or clear the semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index').",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "description": "clearIndex removes this project's index and manifest, not the shared cache.",
+          "enum": [
+            "start",
+            "status",
+            "reindex",
+            "clearIndex"
+          ],
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectName",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "semantic_index",
+    "outputSchema": null
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in the configuration's code language (named in every result).",
+    "inputSchema": {
+      "properties": {
+        "includeDeprecated": {
+          "description": "Include deprecated methods (default true).",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Page size (default 10, maximum 50).",
+          "type": "integer"
+        },
+        "moduleKinds": {
+          "description": "Methods only; defaults to indexed scope.",
+          "items": {
+            "enum": [
+              "common",
+              "manager",
+              "object",
+              "other",
+              "form"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "projectName": {
+          "description": "Configuration or extension; searches the whole configuration and extensions.",
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "sources": {
+          "description": "Defaults to all three sources.",
+          "items": {
+            "enum": [
+              "methods",
+              "documentation",
+              "tests"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "visibility": {
+          "description": "Methods only; defaults to exported.",
+          "enum": [
+            "publicApi",
+            "internalApi",
+            "exported",
+            "all"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectName",
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "semantic_search",
     "outputSchema": null
   },
   {

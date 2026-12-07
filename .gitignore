@@ -4,6 +4,8 @@
 **/.settings/
 
 /mcp/bundles/com.ditrix.edt.mcp.server/target
+/mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/target
+/mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/bin
 /mcp/tests/com.ditrix.edt.mcp.server.tests/target
 /mcp/tests/com.ditrix.edt.mcp.server.tests/bin
 nulq

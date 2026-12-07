@@ -11,10 +11,12 @@ import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -69,6 +71,7 @@ public class GetJobStatusTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "Project owning the job (for Multi-EDT routing).")
             .stringProperty(KEY_JOB_ID,
                 "Background job id returned by the tool that started the job.", true) //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
@@ -87,6 +90,7 @@ public class GetJobStatusTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
         String required = JsonUtils.requireArgument(params, KEY_JOB_ID,
             ". Pass the id returned by the tool that started the job."); //$NON-NLS-1$
         if (required != null)
@@ -115,6 +119,12 @@ public class GetJobStatusTool implements IMcpTool
         if (snapshot == null && validations != null)
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
+        }
+        if (snapshot == null)
+        {
+            try { snapshot = SemanticJobs.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds)); }
+            catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                + "' is unavailable: " + e.getMessage() + ". Retry get_job_status for this project.").toJson(); }
         }
         if (snapshot == null)
         {

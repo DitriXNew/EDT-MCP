@@ -417,4 +417,27 @@ public class CancelJobToolTest
             assertTrue("Expected '" + part + "' in: " + value, value.contains(part)); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
+    @Test
+    public void semanticCancellationIsTwoPhase()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-1", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.RUNNING,
+            1, 0, 3, java.util.List.of(), null, null, null);
+        org.mockito.Mockito.when(source.await("semantic-1", 0)).thenReturn(snapshot);
+        org.mockito.Mockito.when(source.cancel("semantic-1")).thenReturn(
+            new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(
+                com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATION_REQUESTED,
+                snapshot, "Checkpoint requested"));
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+             var pool = new BackgroundJobs(20, 2)) {
+            var adapter = new CancelJobTool(pool);
+            String preview = adapter.execute(Map.of("jobId", "semantic-1", "projectName", "P"));
+            assertTrue(preview, preview.contains("No change was made"));
+            org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).cancel("semantic-1");
+            String confirmed = adapter.execute(Map.of("jobId", "semantic-1", "projectName", "P", "confirm", "true"));
+            assertTrue(confirmed, confirmed.contains("Checkpoint requested"));
+            org.mockito.Mockito.verify(source).cancel("semantic-1");
+        }
+    }
 }
