@@ -26,6 +26,11 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     private final Duration timeout;
     private final boolean scaleTimeout;
     private final Delay delay;
+    private final ThreadLocal<Long> queryDeadline = new ThreadLocal<>();
+    @Override public Runnable beginQuery(Duration budget) {
+        queryDeadline.set(System.nanoTime() + budget.toNanos());
+        return queryDeadline::remove;
+    }
     private final ThreadLocal<java.util.function.BooleanSupplier> cancellation = new ThreadLocal<>();
 
     @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled) {
@@ -92,6 +97,13 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
 
     private List<float[]> request(List<String> texts) throws IOException {
         Duration requestTimeout = scaleTimeout ? Duration.ofSeconds(10 + texts.size()) : timeout;
+        Long deadline = queryDeadline.get();
+        if (deadline != null) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) { throw new IOException("Embedding query timed out"); }
+            requestTimeout = Duration.ofNanos(Math.min(remaining, requestTimeout.toNanos()));
+        }
+        int retries = deadline == null ? 2 : 0;
         for (int attempt = 0; ; attempt++) {
             try {
                 checkCancelled();
@@ -100,7 +112,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                 var body = new Gson().toJson(Map.of("model", descriptor.model(), "input", texts));
                 var response = send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(), requestTimeout);
                 int status = response.statusCode();
-                if ((status == 429 || status >= 500) && attempt < 2) {
+                if ((status == 429 || status >= 500) && attempt < retries) {
                     long pause = Math.max(250L << attempt, retryAfter(response));
                     if (pause > requestTimeout.toMillis()) { throw new RateLimited(); }
                     waitDelay(pause);
@@ -126,7 +138,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                     return java.util.Arrays.asList(vectors);
                 } catch (RuntimeException e) { throw new IOException("Invalid embedding response"); }
             } catch (java.net.http.HttpTimeoutException e) {
-                if (attempt >= 2) { throw new IOException("Embedding endpoint timed out"); }
+                if (attempt >= retries) { throw new IOException("Embedding endpoint timed out"); }
                 try { waitDelay(250L << attempt); }
                 catch (InterruptedException interrupted) { throw interrupted(); }
             } catch (InterruptedException e) {
@@ -141,7 +153,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                 if (e.getMessage() != null && (e.getMessage().startsWith("Embedding ") || e.getMessage().equals("Invalid embedding response"))) {
                     throw e;
                 }
-                if (attempt >= 2) { throw new IOException("Embedding endpoint unavailable"); }
+                if (attempt >= retries) { throw new IOException("Embedding endpoint unavailable"); }
                 try { waitDelay(250L << attempt); }
                 catch (InterruptedException interrupted) { throw interrupted(); }
             } catch (ProviderFactory.ProxyConfigurationException e) { throw new IOException(e.getMessage()); }

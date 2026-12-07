@@ -84,11 +84,17 @@ jobs:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -Dsemantic.coreOnly
 
+      - name: Verify core-only p2 metadata
+        run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.core.repository/target/repository core
+
       - name: Maven build
         working-directory: mcp
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+
+      - name: Verify full p2 metadata
+        run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository full
 
       - name: Merge unit coverage
         working-directory: mcp

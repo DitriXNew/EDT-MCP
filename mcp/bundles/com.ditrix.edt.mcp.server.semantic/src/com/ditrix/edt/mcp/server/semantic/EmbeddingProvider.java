@@ -10,6 +10,8 @@ interface EmbeddingProvider {
     ProviderDescriptor descriptor();
     List<float[]> rawEmbed(List<String> preparedTexts) throws IOException;
     default boolean remote() { return false; }
+    // Query-side budget covers canaries and the actual query together.
+    default Runnable beginQuery(java.time.Duration timeout) { return () -> {}; }
     // Scope cancellation to the ingestion thread, never an unrelated query.
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled) { return () -> {}; }
 

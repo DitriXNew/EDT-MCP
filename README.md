@@ -89,8 +89,13 @@ To enable an OpenAI-compatible embeddings endpoint, set `EDT_MCP_SEMANTIC_PROVID
 set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated vectors
 above 1024 dimensions are refused; truncate only if the model supports it.
 `EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
-(1–3600 seconds; default 10 + number of texts in the request). Timeouts and transient HTTP
-failures have bounded retries; failed vectors do not prevent keyword publication.
+(1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
+failures have bounded retries. Searches use a separate, single-attempt total query budget
+(`EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`, 1–30 seconds, default 3), with a 60-second
+keyword-only cooldown after a query failure. A failed vector refresh still publishes keywords and
+keeps matching vectors from the preceding compatible generation. The coverage reports the reason
+for an incomplete vector refresh. Queries cannot confirm model drift; two worker observations
+at least five seconds apart are required to change the model epoch.
 SOCKS proxies are refused rather than bypassed; for an HTTPS proxy using Basic
 authentication, configure `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
 The remote auto-embedding dirty document cap defaults to 500 (`EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP`); explicit start confirms a
@@ -99,8 +104,14 @@ paused refresh. The cache is shared across workspaces under the user home unless
 endpoint; its retention policy governs remote data. Use `EDT_MCP_SEMANTIC_PROVIDER=none` for
 keyword-only operation. Vectors are stored as binary16 and ranked by exhaustive
 filtered dot product. The shared cache uses a checksummed append-only pack per identity
-epoch; pruning scans registered indexes outside the cache lock and defers while any
-indexing run is active.
+epoch with a random pack generation header. Pruning scans registered indexes and compacts
+packs outside the cache lock, then rechecks the cache generation before swapping files.
+It defers while any indexing run is active, skips unreadable registered workspaces
+with a reported count, and runs automatically at most daily when packs total at least 64 MiB
+(seven-day grace). A synthetic 100,000-entry, 256-dimensional pack on JDK 25/Windows
+retained approximately 19.7 MB of heap for its offset index (197 bytes per entry) and
+59.0 MB on disk. The 100k × 256 latency benchmark is opt-in via
+`-Dedt.mcp.semantic.benchmark=true`; CI runs a small deterministic ranking oracle instead.
 
 **Form screenshots:** before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
 

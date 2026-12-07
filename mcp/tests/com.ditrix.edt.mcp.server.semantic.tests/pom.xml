@@ -4,12 +4,13 @@
   <artifactId>com.ditrix.edt.mcp.server.semantic.tests</artifactId>
   <packaging>eclipse-test-plugin</packaging>
   <name>EDT MCP Semantic Search Tests</name>
+  <properties><edt.mcp.semantic.benchmark>false</edt.mcp.semantic.benchmark></properties>
   <build><plugins><plugin>
     <groupId>org.eclipse.tycho</groupId><artifactId>tycho-surefire-plugin</artifactId><version>${tycho.version}</version>
     <configuration>
       <useUIHarness>false</useUIHarness><useUIThread>false</useUIThread>
       <includes><include>**/*Test.java</include></includes>
-      <argLine>${tycho.testArgLine} -Duser.language=en -Duser.country=US</argLine>
+      <argLine>${tycho.testArgLine} -Duser.language=en -Duser.country=US -Dedt.mcp.semantic.benchmark=${edt.mcp.semantic.benchmark}</argLine>
     </configuration>
     </plugin>
   <plugin>

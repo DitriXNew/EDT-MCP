@@ -102,48 +102,77 @@ final class KeywordIndex
         try (var directory = new NIOFSDirectory(path)) {
             if (!DirectoryReader.indexExists(directory)) { return null; }
             try (var reader = DirectoryReader.open(directory)) {
-                var data = new HashMap<>(reader.getIndexCommit().getUserData());
-                if (details && data.containsKey("details")) {
-                    String file = data.remove("details");
-                    if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
-                    try (var in = new java.io.DataInputStream(Files.newInputStream(path.resolve(file)))) {
-                        int count = in.readInt();
-                        if (count < 0) { throw new IOException("Invalid manifest details count"); }
-                        for (int i = 0; i < count; i++) { data.put(in.readUTF(), in.readUTF()); }
-                    }
-                }
-                for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits")) {
-                    if (data.containsKey(key)) {
-                        try {
-                            if (Long.parseLong(data.get(key)) < 0) { throw new NumberFormatException(); }
-                        } catch (NumberFormatException e) { throw new IOException("Invalid semantic manifest field: " + key, e); }
-                    }
-                }
-                return new Manifest(Map.copyOf(data), reader.numDocs());
+                return readManifest(path, reader, details);
             }
         }
     }
 
-    Map<String, String> embedHashes() throws IOException
+    private static Manifest readManifest(Path path, DirectoryReader reader, boolean details) throws IOException {
+        var data = new HashMap<>(reader.getIndexCommit().getUserData());
+        if (data.containsKey("details")) {
+            String file = data.get("details");
+            if (details) { data.remove("details"); }
+            try {
+                if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
+                Path detailPath = path.resolve(file);
+                if (!Files.isRegularFile(detailPath) || !Files.isReadable(detailPath) || Files.size(detailPath) < 4
+                    || data.containsKey("detailsBytes") && !data.get("detailsBytes").equals(Long.toString(Files.size(detailPath)))) {
+                    throw new IOException("Missing or unreadable manifest details");
+                }
+                if (details) {
+                    var entries = new HashMap<String, String>();
+                    try (var in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(detailPath)))) {
+                        int count = in.readInt();
+                        if (count < 0 || count > Files.size(detailPath) / 4) { throw new IOException("Invalid manifest details count"); }
+                        for (int i = 0; i < count; i++) { entries.put(in.readUTF(), in.readUTF()); }
+                        if (in.read() != -1) { throw new IOException("Invalid manifest details tail"); }
+                    }
+                    data.putAll(entries);
+                }
+            } catch (IOException e) {
+                data.put("detailsProblem", "Missing or unreadable semantic manifest details; rebuild required");
+            }
+        }
+        if (details) { data.remove("detailsBytes"); }
+        for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits")) {
+            if (data.containsKey(key)) {
+                try {
+                    if (Long.parseLong(data.get(key)) < 0) { throw new NumberFormatException(); }
+                } catch (NumberFormatException e) { throw new IOException("Invalid semantic manifest field: " + key, e); }
+            }
+        }
+        return new Manifest(Map.copyOf(data), reader.numDocs());
+    }
+
+    record PriorVector(String embedHash, String cacheKey, byte[] encoded) {
+        float[] vector() { return HalfVector.decode(encoded); }
+    }
+
+    Map<String, PriorVector> previousVectors() throws IOException
     {
-        var hashes = new HashMap<String, String>();
-        if (!Files.isDirectory(path)) { return hashes; }
+        var prior = new HashMap<String, PriorVector>();
+        if (!Files.isDirectory(path)) { return prior; }
         try (var directory = new NIOFSDirectory(path)) {
-            if (!DirectoryReader.indexExists(directory)) { return hashes; }
+            if (!DirectoryReader.indexExists(directory)) { return prior; }
             try (var reader = DirectoryReader.open(directory)) {
                 for (var leaf : reader.leaves()) {
                     var live = leaf.reader().getLiveDocs();
                     var fields = leaf.reader().storedFields();
+                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
-                        if (live == null || live.get(i)) {
+                        if ((live == null || live.get(i)) && values.advanceExact(i)) {
                             var doc = fields.document(i, Set.of("key", "embedHash", "vectorKey"));
-                            if (doc.get("vectorKey") != null) { hashes.put(doc.get("key"), doc.get("embedHash")); }
+                            if (doc.get("vectorKey") != null) {
+                                var bytes = values.binaryValue();
+                                prior.put(doc.get("key"), new PriorVector(doc.get("embedHash"), doc.get("vectorKey"),
+                                    java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length)));
+                            }
                         }
                     }
                 }
             }
         }
-        return hashes;
+        return prior;
     }
 
     static Analyzer analyzer()
@@ -258,6 +287,7 @@ final class KeywordIndex
             details.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:")).limit(10)
                 .forEach(e -> summary.put(e.getKey(), e.getValue()));
             summary.put("details", file);
+            summary.put("detailsBytes", Long.toString(Files.size(path.resolve(file))));
             writer.setLiveCommitData(summary.entrySet());
             writer.commit();
             try (var files = Files.list(path)) {
@@ -331,53 +361,69 @@ final class KeywordIndex
 
     Page search(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid) throws IOException
     {
-        if (!request.sources().contains(Source.methods) || !Files.isDirectory(path)) {
-            return new Page(0, List.of());
-        }
+        return searchSnapshot(request, projects, vector, hybrid, null).page();
+    }
+
+    record SearchSnapshot(Manifest manifest, Page page, boolean generationChanged) { }
+
+    SearchSnapshot searchSnapshot(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid,
+        String expectedGeneration) throws IOException {
+        if (!Files.isDirectory(path)) { return new SearchSnapshot(null, new Page(0, List.of()), vector != null); }
         try (var directory = new NIOFSDirectory(path)) {
-            if (!DirectoryReader.indexExists(directory)) { return new Page(0, List.of()); }
+            if (!DirectoryReader.indexExists(directory)) { return new SearchSnapshot(null, new Page(0, List.of()), vector != null); }
             try (var reader = DirectoryReader.open(directory)) {
-                var searcher = new IndexSearcher(reader);
-                searcher.setSimilarity(new BM25Similarity());
-                Query filters = filters(request, projects);
-                Query exact = terms("exact", exactTokens(request.query()));
-                Query pinned = new BooleanQuery.Builder().add(filters, Occur.FILTER)
-                    .add(exact, Occur.MUST).build();
-                Query rest = new BooleanQuery.Builder().add(filters, Occur.FILTER)
-                    .add(bm25(request.query()), Occur.MUST).add(exact, Occur.MUST_NOT).build();
-                int pins = searcher.count(pinned);
-                if (vector != null) {
-                    var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
-                    var nearest = nearest(searcher, nonPinned, vector, 100);
-                    var ranked = new ArrayList<ScoreDoc>();
-                    if (hybrid) {
-                        Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
-                        fuse(scores, searcher.search(rest, 100).scoreDocs);
-                        fuse(scores, nearest);
-                        scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
-                            .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
-                    } else { ranked.addAll(List.of(nearest)); }
-                    var results = new ArrayList<Hit>();
-                    if (request.offset() < pins) {
-                        append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
-                    }
-                    int offset = Math.max(0, request.offset() - pins);
-                    for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
-                        appendHit(searcher, ranked.get(i), false, hybrid ? "RRF" : "KNN", results);
-                    }
-                    return new Page(pins + ranked.size(), results);
-                }
-                int other = searcher.count(rest);
-                var results = new ArrayList<Hit>();
-                if (request.offset() < pins) {
-                    append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
-                }
-                int restOffset = Math.max(0, request.offset() - pins);
-                int remaining = Math.min(request.limit() - results.size(), other - restOffset);
-                if (remaining > 0) { append(searcher, rest, restOffset, remaining, false, results); }
-                return new Page(pins + other, results);
+                var manifest = readManifest(path, reader, false);
+                boolean changed = vector != null && expectedGeneration != null &&
+                    !expectedGeneration.equals(manifest.data().get("generation"));
+                Page page = request.sources().contains(Source.methods)
+                    ? search(reader, request, projects, changed ? null : vector, hybrid)
+                    : new Page(0, List.of());
+                return new SearchSnapshot(manifest, page, changed);
             }
         }
+    }
+
+    private Page search(DirectoryReader reader, SearchRequest request, Set<String> projects, float[] vector, boolean hybrid)
+        throws IOException {
+        var searcher = new IndexSearcher(reader);
+        searcher.setSimilarity(new BM25Similarity());
+        Query filters = filters(request, projects);
+        Query exact = terms("exact", exactTokens(request.query()));
+        Query pinned = new BooleanQuery.Builder().add(filters, Occur.FILTER)
+            .add(exact, Occur.MUST).build();
+        Query rest = new BooleanQuery.Builder().add(filters, Occur.FILTER)
+            .add(bm25(request.query()), Occur.MUST).add(exact, Occur.MUST_NOT).build();
+        int pins = searcher.count(pinned);
+        if (vector != null) {
+            var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
+            var nearest = nearest(searcher, nonPinned, vector, 100);
+            var ranked = new ArrayList<ScoreDoc>();
+            if (hybrid) {
+                Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
+                fuse(scores, searcher.search(rest, 100).scoreDocs);
+                fuse(scores, nearest);
+                scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
+                    .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
+            } else { ranked.addAll(List.of(nearest)); }
+            var results = new ArrayList<Hit>();
+            if (request.offset() < pins) {
+                append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
+            }
+            int offset = Math.max(0, request.offset() - pins);
+            for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
+                appendHit(searcher, ranked.get(i), false, hybrid ? "RRF" : "KNN", results);
+            }
+            return new Page(pins + ranked.size(), results);
+        }
+        int other = searcher.count(rest);
+        var results = new ArrayList<Hit>();
+        if (request.offset() < pins) {
+            append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
+        }
+        int restOffset = Math.max(0, request.offset() - pins);
+        int remaining = Math.min(request.limit() - results.size(), other - restOffset);
+        if (remaining > 0) { append(searcher, rest, restOffset, remaining, false, results); }
+        return new Page(pins + other, results);
     }
 
     static ScoreDoc[] nearest(IndexSearcher searcher, Query filter, float[] query, int limit) throws IOException {

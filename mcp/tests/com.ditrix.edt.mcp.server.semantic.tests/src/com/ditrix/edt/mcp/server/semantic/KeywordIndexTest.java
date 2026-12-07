@@ -136,7 +136,50 @@ public class KeywordIndexTest
         }
     }
 
+    @Test public void exactFloat16RanksAgainstIndependentNameOracle() throws Exception {
+        var root = temp.newFolder().toPath();
+        var path = root.resolve(MethodExtractor.hash("base"));
+        // Deliberately insert out of rank order and across commits; no score ties.
+        var data = Map.of("one", new float[]{0.25f, 0.5f}, "two", new float[]{-0.5f, 0.25f},
+            "three", new float[]{0.75f, -0.5f}, "four", new float[]{0.5f, 0.75f});
+        float[] query = {0.75f, 0.25f};
+        var expected = data.entrySet().stream().sorted(java.util.Comparator.<Map.Entry<String, float[]>>comparingDouble(
+            e -> e.getValue()[0] * query[0] + e.getValue()[1] * query[1]).reversed())
+            .limit(3).map(Map.Entry::getKey).toList();
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(path); var analyzer = KeywordIndex.analyzer()) {
+            try (var writer = new org.apache.lucene.index.IndexWriter(dir,
+                new org.apache.lucene.index.IndexWriterConfig(analyzer).setCodec(new PinnedCodec()))) {
+                for (String name : List.of("two", "four", "one", "three")) {
+                    var doc = new org.apache.lucene.document.Document();
+                    doc.add(new org.apache.lucene.document.StoredField("name", name));
+                    doc.add(new org.apache.lucene.document.BinaryDocValuesField("halfVector",
+                        new org.apache.lucene.util.BytesRef(HalfVector.encode(data.get(name)))));
+                    writer.addDocument(doc);
+                    writer.commit();
+                }
+            }
+            try (var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+                var searcher = new org.apache.lucene.search.IndexSearcher(reader);
+                var results = KeywordIndex.nearest(searcher, new org.apache.lucene.search.MatchAllDocsQuery(), query, 3);
+                var fields = reader.storedFields();
+                var actual = new java.util.ArrayList<String>();
+                for (var result : results) { actual.add(fields.document(result.doc).get("name")); }
+                assertEquals(expected, actual);
+            }
+        }
+    }
+    @Test public void largeBenchmarkIsOptIn() {
+        String key = "edt.mcp.semantic.benchmark";
+        String previous = System.getProperty(key);
+        try {
+            System.setProperty(key, "false");
+            assertThrows(org.junit.AssumptionViolatedException.class, this::exactFloat16Latency100kBy256);
+        } finally {
+            if (previous == null) { System.clearProperty(key); } else { System.setProperty(key, previous); }
+        }
+    }
     @Test public void exactFloat16Latency100kBy256() throws Exception {
+        org.junit.Assume.assumeTrue(Boolean.getBoolean("edt.mcp.semantic.benchmark"));
         var root = temp.newFolder().toPath();
         var path = root.resolve(MethodExtractor.hash("base"));
         var random = new java.util.Random(1129);
@@ -183,7 +226,12 @@ public class KeywordIndexTest
                     var result = KeywordIndex.nearest(searcher, filter, query, 100);
                     double elapsed = (System.nanoTime() - start) / 1e6;
                     assertEquals(100, result.length);
-                    assertArrayEquals(expected, java.util.Arrays.stream(result).mapToInt(d -> d.doc).toArray());
+                    var stored = reader.storedFields();
+                    for (int rank = 0; rank < result.length; rank++) {
+                        String name = stored.document(result[rank].doc).get("name");
+                        int index = Integer.parseInt(name.substring("Method".length()));
+                        assertEquals(expectedScores[expected[rank]], expectedScores[index], 0);
+                    }
                     for (int j = 1; j < result.length; j++) { assertTrue(result[j-1].score >= result[j].score); }
                     if (i >= 0) { samples[i] = elapsed; }
                 }

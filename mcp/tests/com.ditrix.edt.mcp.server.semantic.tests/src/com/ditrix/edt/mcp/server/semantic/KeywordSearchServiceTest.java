@@ -138,6 +138,160 @@ public class KeywordSearchServiceTest
         return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
     }
 
+    @Test public void oversizedCacheIsCompactedAtMostOnceDailyAfterRun() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var cacheRoot = temp.newFolder().toPath();
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cacheRoot.toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var pack = cacheRoot.resolve(provider.descriptor().identity()).resolve("0/vectors.pack");
+            long original = java.nio.file.Files.size(pack);
+            long oversized = 64L * 1024 * 1024;
+            // Simulate a large obsolete tail without constructing 100k documents in unit CI.
+            try (var file = new java.io.RandomAccessFile(pack.toFile(), "rw")) { file.setLength(oversized); }
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(original, java.nio.file.Files.size(pack));
+            assertTrue(service.status("base").coverage().message().contains("1/1 methods have vectors"));
+            try (var file = new java.io.RandomAccessFile(pack.toFile(), "rw")) { file.setLength(oversized); }
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals("The shared daily maintenance slot is already used", oversized, java.nio.file.Files.size(pack));
+        }
+    }
+    @Test public void generationCommitsWithoutHoldingSearchMonitor() throws Exception {
+        var initial = new Host(false);
+        initial.family = List.of("base");
+        initial.methodModules = 2;
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(initial, root, settings)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(true);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.blockAt = 2;
+        host.customSource = "Procedure NewProduct() Export\nEndProcedure\n";
+        var index = new KeywordIndex(root, "base");
+        String before = index.summary().data().get("generation");
+        try (var service = new KeywordSearchService(host, root, settings)) {
+            var job = service.start("base");
+            var field = KeywordSearchService.class.getDeclaredField("ioLock");
+            field.setAccessible(true);
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                synchronized (field.get(service)) {
+                    host.resume.countDown();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (before.equals(index.summary().data().get("generation")) && System.nanoTime() < deadline) {
+                        Thread.yield();
+                    }
+                    assertNotEquals("The Lucene commit must not wait for the search monitor", before,
+                        index.summary().data().get("generation"));
+                }
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(job, 30000).state());
+        }
+    }
+    @Test public void queryCanaryFailureDoesNotPoisonRunningWorker() throws Exception {
+        var host = new Host(true);
+        host.family = List.of("base");
+        var fail = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
+                if (texts.get(0).startsWith("q:") && fail.getAndDecrement() > 0) { throw new java.io.IOException("Query timeout"); }
+                return super.rawEmbed(texts);
+            }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                fail.set(2);
+                assertTrue(service.search(request()).coverage().message().contains("Keyword-only"));
+                assertTrue(service.search(request()).coverage().message().contains("Keyword-only"));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+            assertTrue(service.status("base").coverage().message(), service.status("base").coverage().message().contains("20/20 methods have vectors"));
+        }
+    }
+
+    @Test public void resumeRetriesOnlySkippedAndChangedModules() throws Exception {
+        var host = new Host(true);
+        host.family = List.of("base");
+        host.fingerprints = true;
+        host.failPath = "CommonModules/M0/Module.bsl";
+        host.onLoad = n -> {
+            if (n == 2) { host.sourceOverrides.put("base/CommonModules/M1/Module.bsl",
+                "Procedure Changed() Export\nEndProcedure\n"); }
+        };
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(host, root, settings)) {
+            var id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                service.cancel(id);
+            } finally { host.resume.countDown(); }
+            assertEquals(State.CANCELLED, service.await(id, 30000).state());
+            assertEquals(2, service.status("base").coverage().sources().get(0).skipped());
+        }
+        host.failPath = null;
+        host.onLoad = n -> {};
+        int before = host.modules.get();
+        try (var service = new KeywordSearchService(host, root, settings)) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertEquals(4, host.modules.get() - before);
+            assertEquals(0, service.status("base").coverage().sources().get(0).skipped());
+            assertEquals(20, service.status("base").coverage().sources().get(0).indexed());
+        }
+    }
+
+    @Test public void partialExtractionDoesNotRestoreDeletedMethods() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        host.customSource = "Procedure FindProduct() Export\nEndProcedure\nProcedure Deleted() Export\nEndProcedure\n";
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.customSource = "Procedure FindProduct() Export\nEndProcedure\nProcedure Broken(";
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, service.status("base").coverage().sources().get(0).indexed());
+            assertEquals(1, service.status("base").coverage().sources().get(0).skipped());
+            assertTrue(service.status("base").coverage().sources().get(0).detail().contains("Partial extraction"));
+        }
+        try (var fresh = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, fresh.await(fresh.start("base"), 30000).state());
+            assertEquals(1, fresh.status("base").coverage().sources().get(0).indexed());
+            assertTrue(fresh.status("base").coverage().sources().get(0).detail().contains("Partial extraction"));
+        }
+    }
+
+    @Test public void missingDetailsDoesNotBlockRebuild() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var root = temp.newFolder().toPath();
+        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var dir = root.resolve(MethodExtractor.hash("base"));
+            try (var files = java.nio.file.Files.list(dir)) {
+                for (var file : files.filter(p -> p.getFileName().toString().startsWith("semantic-details-")).toList()) {
+                    java.nio.file.Files.delete(file);
+                }
+            }
+            var warning = service.status("base").coverage().message();
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertTrue(warning, warning.contains("details"));
+        }
+    }
     @Test public void vectorRoutingReconciliationAndFallback() throws Exception
     {
         var host = new Host(false);
@@ -818,7 +972,7 @@ public class KeywordSearchServiceTest
         var calls = new AtomicInteger();
         var provider = new VectorLayerTest.Provider() {
             @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
-                if (texts.stream().anyMatch(t -> t.contains("RefreshTarget") || t.contains("FailureTarget"))) {
+                if (texts.stream().anyMatch(t -> t.startsWith("d:") && (t.contains("RefreshTarget") || t.contains("FailureTarget")))) {
                     calls.incrementAndGet();
                     if (failures.getAndDecrement() > 0) { throw new java.io.EOFException(); }
                 }
@@ -834,14 +988,17 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(2, calls.get());
             assertTrue(service.status("base").coverage().message().contains("2/2 methods have vectors"));
-            host.customSource = "Procedure FailureTarget() Export\nEndProcedure\n";
+            service.clearCache();
+            host.sourceOverrides.put("base/CommonModules/M1/Module.bsl", "Procedure FailureTarget() Export\nEndProcedure\n");
             failures.set(100);
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(4, calls.get());
             var request = new SearchRequest("base", "FailureTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
             var result = service.search(request);
             assertEquals(2, result.total());
-            assertTrue(result.coverage().message(), result.coverage().message().contains("Keyword-only (BM25): EOFException"));
+            assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
+            assertTrue(result.coverage().message(), result.coverage().message().contains("1/2 methods have vectors"));
+            assertTrue(result.coverage().message(), result.coverage().message().contains("EOFException"));
         }
     }
 

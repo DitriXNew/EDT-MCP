@@ -32,6 +32,119 @@ public class VectorLayerTest {
         }
     }
 
+    @Test public void pruneDoesNotHoldGlobalLockWhileCopyingPack() throws Exception {
+        var cache = new VectorCache(temp.newFolder().toPath(), () -> 0L);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        var batch = session.documents(List.of("keep", "drop"));
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var referenced = new AbstractSet<String>() {
+            @Override public Iterator<String> iterator() { return Set.of(batch.keys().get(0)).iterator(); }
+            @Override public int size() { return 1; }
+            @Override public boolean contains(Object key) {
+                entered.countDown();
+                try { release.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
+                return batch.keys().get(0).equals(key);
+            }
+        };
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var pruning = pool.submit(() -> cache.prune(Duration.ZERO, workspaces -> referenced));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var anotherCacheOperation = pool.submit(() -> cache.locked(() -> true));
+            try {
+                assertTrue(anotherCacheOperation.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            } finally { release.countDown(); }
+            assertEquals(1, pruning.get(5, java.util.concurrent.TimeUnit.SECONDS).intValue());
+            assertNotNull(cache.get(session.identity, 0, batch.keys().get(0), 2));
+        } finally { release.countDown(); pool.shutdownNow(); }
+    }
+    @Test public void pruneSkipsUnreadableRegisteredWorkspace() throws Exception {
+        var cache = new VectorCache(temp.newFolder().toPath(), () -> 0L);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        var batch = session.documents(List.of("unreferenced"));
+        var workspace = temp.newFolder().toPath();
+        var corrupted = Files.createDirectory(workspace.resolve("broken"));
+        Files.write(corrupted.resolve("segments_1"), new byte[]{1,2,3});
+        cache.register(workspace);
+        assertEquals(1, cache.prune(Duration.ZERO));
+        assertEquals(1, cache.lastPruneSkipped());
+        assertNull(cache.get(session.identity, 0, batch.keys().get(0), 2));
+    }
+
+    @Test public void failedRunCleanupStillReleasesRunFileLock() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root);
+        var run = cache.beginRun();
+        java.nio.file.Path lock = root.resolve("cache.lock");
+        Files.delete(lock);
+        Files.createDirectory(lock);
+        assertThrows(IOException.class, run::close);
+        Files.delete(lock);
+        assertEquals(0, cache.clear());
+    }
+    @Test public void queryChecksNeverConfirmPendingMismatch() throws Exception {
+        var cache = new VectorCache(temp.newFolder().toPath());
+        var provider = new Provider();
+        var session = new VectorSession(provider, cache);
+        session.check();
+        String id = session.generationIdentity(), canaries = session.canaryHeader();
+        provider.vector = new float[]{4,-3,12};
+        assertThrows(IOException.class, session::check);
+        assertThrows(IOException.class, () -> session.query("query", id, canaries));
+        assertEquals(0, cache.header(session.identity).epoch());
+        assertTrue(cache.header(session.identity).pending());
+    }
+
+    @Test public void repeatedQueryFailureUsesCooldown() throws Exception {
+        var calls = new AtomicInteger();
+        var provider = new Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                if (failure) { calls.incrementAndGet(); }
+                return super.rawEmbed(texts);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        String id = session.generationIdentity(), canaries = session.canaryHeader();
+        provider.failure = true;
+        assertThrows(IOException.class, () -> session.query("a", id, canaries));
+        int before = calls.get();
+        assertThrows(IOException.class, () -> session.query("b", id, canaries));
+        assertEquals(before, calls.get());
+    }
+
+    @Test public void replacedPackWithNoFileKeyCannotReuseStaleOffsets() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("a", "b", "c"));
+        var other = new VectorCache(root);
+        other.clear();
+        var writer = new VectorSession(new Provider(), other);
+        writer.check();
+        writer.documents(List.of("d"));
+        writer.documents(List.of("e", "f", "g"));
+        // Simulate a filesystem where the replacement's fileKey is indistinguishable.
+        var field = VectorCache.class.getDeclaredField("indexes");
+        field.setAccessible(true);
+        var states = (Map<?, ?>) field.get(cache);
+        var state = states.values().iterator().next();
+        try {
+            var fileKey = state.getClass().getDeclaredField("fileKey");
+            fileKey.setAccessible(true);
+            var pack = root.resolve(session.identity).resolve("0/vectors.pack");
+            fileKey.set(state, Files.readAttributes(pack, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+        } catch (NoSuchFieldException expected) { /* Generation header replaces fileKey. */ }
+        session.documents(List.of("h"));
+        for (String key : List.of("d","e","f","g","h")) {
+            assertNotNull(key, cache.get(session.identity, 0, session.key(key), 2));
+        }
+    }
     @Test public void templatesTruncationAndValidation() throws Exception {
         var provider = new Provider();
         assertArrayEquals(new float[]{0.6f, 0.8f}, provider.embed(List.of("a"), EmbeddingProvider.Role.QUERY).get(0), 0.00001f);
@@ -51,7 +164,8 @@ public class VectorLayerTest {
         first.check();
         assertEquals(1, first.documents(List.of("doc")).embedded());
         var b = new Provider();
-        var second = new VectorSession(b, new VectorCache(path));
+        var time = new AtomicLong(100_000);
+        var second = new VectorSession(b, new VectorCache(path, time::get));
         second.check();
         assertEquals(1, second.documents(List.of("doc")).hits());
         b.failure = true;
@@ -61,6 +175,9 @@ public class VectorLayerTest {
         b.vector = new float[]{4,-3,12};
         assertThrows(IOException.class, second::check);
         assertEquals(0, new VectorCache(path).header(second.identity).epoch());
+        assertThrows(IOException.class, second::check);
+        assertEquals(0, new VectorCache(path).header(second.identity).epoch());
+        time.addAndGet(5000);
         assertThrows(IOException.class, second::check);
         assertEquals(1, new VectorCache(path).header(second.identity).epoch());
         assertThrows(IOException.class, () -> first.documents(List.of("doc")));
@@ -180,7 +297,8 @@ public class VectorLayerTest {
     }
 
     @Test public void periodicCanariesStopIngestionAndTolerateSmallDrift() throws Exception {
-        var cache = new VectorCache(temp.newFolder().toPath());
+        var time = new AtomicLong(100_000);
+        var cache = new VectorCache(temp.newFolder().toPath(), time::get);
         var provider = new Provider();
         var session = new VectorSession(provider, cache);
         session.check();
@@ -191,6 +309,9 @@ public class VectorLayerTest {
         provider.vector = new float[]{4,-3,12};
         assertThrows(IOException.class, () -> session.documents(List.of("not cached")));
         assertEquals(0, cache.header(session.identity).epoch());
+        assertThrows(IOException.class, session::check);
+        assertEquals(0, cache.header(session.identity).epoch());
+        time.addAndGet(5000);
         assertThrows(IOException.class, session::check);
         assertEquals(1, cache.header(session.identity).epoch());
         session.check();
@@ -220,13 +341,17 @@ public class VectorLayerTest {
     }
 
     @Test public void dimensionChangeConfirmedAndThenRefused() throws Exception {
-        var cache = new VectorCache(temp.newFolder().toPath());
+        var time = new AtomicLong(100_000);
+        var cache = new VectorCache(temp.newFolder().toPath(), time::get);
         var provider = new Provider();
         var session = new VectorSession(provider, cache);
         session.check();
         provider.vector = new float[]{1,2};
         assertThrows(IOException.class, session::check);
         assertEquals(0, cache.header(session.identity).epoch());
+        assertThrows(IOException.class, session::check);
+        assertEquals(0, cache.header(session.identity).epoch());
+        time.addAndGet(5000);
         assertThrows(IOException.class, session::check);
         assertEquals(1, cache.header(session.identity).epoch());
         assertThrows(IOException.class, session::check);
@@ -243,6 +368,36 @@ public class VectorLayerTest {
         assertEquals("en", KeywordIndex.queryScript("Find value"));
     }
 
+    @Test public void queryHttpFailureDoesNotRetryOrDelay() throws Exception {
+        var calls = new AtomicInteger();
+        var delays = new ArrayList<Long>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                if (calls.incrementAndGet() > 2) {
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                byte[] body = "{\"data\":[{\"index\":0,\"embedding\":[3,4,12]}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                "", 64, HttpClient.newHttpClient(), Duration.ofSeconds(10), delays::add);
+            var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+            session.check();
+            String identity = session.generationIdentity(), canaries = session.canaryHeader();
+            assertThrows(IOException.class, () -> session.query("first", identity, canaries));
+            assertEquals(3, calls.get());
+            assertTrue(delays.isEmpty());
+            assertThrows(IOException.class, () -> session.query("second", identity, canaries));
+            assertEquals(3, calls.get());
+        } finally { server.stop(0); }
+    }
     @Test public void httpTimeoutIsActionable() throws Exception {
         var release = new java.util.concurrent.CountDownLatch(1);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -356,6 +511,21 @@ public class VectorLayerTest {
         assertEquals(1, restarted.documents(List.of("before")).hits());
     }
 
+    @Test public void headerlessPackMigrationPreservesEntries() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("a", "b"));
+        var pack = root.resolve(session.identity).resolve("0/vectors.pack");
+        byte[] original = Files.readAllBytes(pack);
+        int legacyLength = 2 * (78 + 4);
+        Files.write(pack, Arrays.copyOfRange(original, original.length - legacyLength, original.length));
+        assertEquals(2, session.documents(List.of("a", "b")).hits());
+        session.documents(List.of("c"));
+        assertEquals(24 + 3 * (78 + 4), Files.size(pack));
+        assertEquals(3, session.documents(List.of("a", "b", "c")).hits());
+    }
     @Test public void packedFloat16CacheRecoversTailAndCorruptHeader() throws Exception {
         var root = temp.newFolder().toPath();
         var session = new VectorSession(new Provider(), new VectorCache(root));
@@ -364,13 +534,13 @@ public class VectorLayerTest {
         var directory = root.resolve(session.identity);
         var pack = directory.resolve("0/vectors.pack");
         assertTrue(Files.isRegularFile(pack));
-        assertEquals(3 * (78 + 4), Files.size(pack));
+        assertEquals(24 + 3 * (78 + 4), Files.size(pack));
         Files.write(pack, new byte[]{1,2,3}, java.nio.file.StandardOpenOption.APPEND);
         var restarted = new VectorSession(new Provider(), new VectorCache(root));
         restarted.check();
         assertEquals(3, restarted.documents(List.of("a", "b", "c")).hits());
         assertEquals(1, restarted.documents(List.of("d")).embedded());
-        assertEquals(4 * (78 + 4), Files.size(pack));
+        assertEquals(24 + 4 * (78 + 4), Files.size(pack));
         Files.write(directory.resolve("header"), new byte[0]);
         Files.write(directory.resolve("write-123.tmp"), new byte[]{1});
         var repaired = new VectorSession(new Provider(), new VectorCache(root));
@@ -629,7 +799,8 @@ public class VectorLayerTest {
     }
 
     @Test public void failedScheduledCheckBreaksMismatchConfirmationButKeepsQuarantine() throws Exception {
-        var cache = new VectorCache(temp.newFolder().toPath());
+        var time = new AtomicLong(100_000);
+        var cache = new VectorCache(temp.newFolder().toPath(), time::get);
         var provider = new Provider();
         var session = new VectorSession(provider, cache);
         session.check();
@@ -643,6 +814,9 @@ public class VectorLayerTest {
         provider.failure = false;
         assertThrows(IOException.class, session::check);
         assertEquals(0, cache.header(session.identity).epoch());
+        assertThrows(IOException.class, session::check);
+        assertEquals(0, cache.header(session.identity).epoch());
+        time.addAndGet(5000);
         assertThrows(IOException.class, session::check);
         assertEquals(1, cache.header(session.identity).epoch());
     }

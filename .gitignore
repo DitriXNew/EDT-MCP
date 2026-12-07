@@ -17,6 +17,7 @@ nulq
 nul
 /source/*
 !/source/compile.sh
+!/source/VerifySemanticRepository.java
 !/source/verify-oldest-platform.sh
 !/source/check-edt-visibility.py
 log.log

@@ -13,10 +13,18 @@ final class VectorSession {
     final String identity;
     private VectorCache.Header header;
     private int batches;
-    private boolean queryChecked;
+    private volatile String queryValidated;
+    private volatile QueryFailure queryFailure;
+    private record QueryFailure(String identity, long at, String reason) { }
+    private final java.util.function.LongSupplier clock;
+    private final java.time.Duration queryTimeout;
 
     VectorSession(EmbeddingProvider provider, VectorCache cache) {
+        this(provider, cache, System::currentTimeMillis, java.time.Duration.ofSeconds(3));
+    }
+    VectorSession(EmbeddingProvider provider, VectorCache cache, java.util.function.LongSupplier clock, java.time.Duration queryTimeout) {
         this.provider = provider; this.cache = cache;
+        this.clock = clock; this.queryTimeout = queryTimeout;
         identity = provider.descriptor().identity();
     }
     private List<float[]> canaries() throws IOException {
@@ -35,19 +43,17 @@ final class VectorSession {
         catch (IOException failure) {
             try { cache.recordCheckFailure(identity, previous); }
             catch (IOException cacheFailure) { failure.addSuppressed(cacheFailure); }
-            synchronized (this) { header = null; queryChecked = false; }
+            synchronized (this) { header = null; }
             throw failure;
         }
         var next = cache.observe(identity, previous, actual);
         synchronized (this) {
             if (next.pending() || next.epoch() != previous.epoch() || next.canaries().isEmpty()) {
                 header = null;
-                queryChecked = false;
                 throw new IOException(next.pending() ? "Embedding model mismatch; awaiting next canary check"
                     : "Embedding model drift or epoch changed; restart indexing");
             }
             header = next;
-            queryChecked = true;
             batches = 0;
         }
     }
@@ -58,8 +64,15 @@ final class VectorSession {
     }
 
     void requireCurrentEpoch(String generationIdentity) throws IOException {
-        var current = snapshot();
         var persisted = cache.header(identity);
+        if (persisted.pending() || !(identity + ":" + persisted.epoch()).equals(generationIdentity)) {
+            throw new IOException("Vector generation belongs to another embedding identity or epoch");
+        }
+        boolean unvalidated;
+        synchronized (this) { unvalidated = header == null; }
+        if (unvalidated) { check(); }
+        var current = snapshot();
+        persisted = cache.header(identity);
         if (!(identity + ":" + current.epoch()).equals(generationIdentity)
             || persisted.epoch() != current.epoch() || persisted.pending() || persisted.canaries().isEmpty()) {
             throw new IOException("Vector generation belongs to another embedding identity or epoch");
@@ -71,29 +84,44 @@ final class VectorSession {
     String key(String text) throws IOException { return VectorCache.key(text, identity, epoch()); }
 
     float[] query(String text, String generationIdentity, String generationCanaries) throws IOException {
+        var failed = queryFailure;
+        if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
+            throw new IOException(failed.reason() + "; query retry cooldown");
+        }
+        var release = provider.beginQuery(queryTimeout);
         try {
-            boolean needsCheck;
-            synchronized (this) { needsCheck = header == null || !queryChecked; }
-            if (needsCheck) {
-                check();
-                synchronized (this) { queryChecked = true; }
-            }
-            var current = snapshot();
-            requireCurrentEpoch(generationIdentity);
-            if (!EmbeddingProvider.matches(current.canaries(), parseCanaries(generationCanaries))) {
-                throw new IOException("Vector generation canaries differ; restart indexing");
+            var current = queryHeader(generationIdentity, generationCanaries);
+            if (!generationIdentity.equals(queryValidated)) {
+                if (!EmbeddingProvider.matches(current.canaries(), sample())) {
+                    throw new IOException("Embedding model mismatch on query; restart indexing");
+                }
+                queryValidated = generationIdentity;
             }
             float[] result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0);
-            requireCurrentEpoch(generationIdentity);
+            queryHeader(generationIdentity, generationCanaries);
+            queryFailure = null;
             return result;
         } catch (IOException e) {
-            synchronized (this) { queryChecked = false; }
+            queryValidated = null;
+            queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             throw e;
+        } finally { release.run(); }
+    }
+
+    private VectorCache.Header queryHeader(String generationIdentity, String generationCanaries) throws IOException {
+        var current = cache.header(identity);
+        if (!(identity + ":" + current.epoch()).equals(generationIdentity) || current.pending()
+            || current.canaries().isEmpty() || !EmbeddingProvider.matches(current.canaries(), parseCanaries(generationCanaries))) {
+            throw new IOException("Vector generation belongs to another embedding identity or epoch; restart indexing");
         }
+        return current;
     }
     record Batch(List<float[]> vectors, List<String> keys, int hits, int embedded) { }
 
     Batch documents(List<String> texts) throws IOException {
+        boolean unvalidated;
+        synchronized (this) { unvalidated = header == null; }
+        if (unvalidated) { check(); }
         var current = snapshot();
         boolean due;
         synchronized (this) { due = ++batches >= 16; }

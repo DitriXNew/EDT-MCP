@@ -244,6 +244,12 @@ main() {
 
     run_maven "$mvn" "$mcp_dir" "$skip_tests" "$core_only"
 
+    local repository_mode=full
+    if [[ "$core_only" == "true" ]]; then
+        repository_mode=core
+    fi
+    java "$(to_windows_path "$SCRIPT_DIR/VerifySemanticRepository.java")" "$(to_windows_path "$repo_dir")" "$repository_mode"
+
     local archive_name="${archive_prefix}${version}.zip"
     local zip_path
     zip_path="$(package_zip "$repo_dir" "$output_dir" "$archive_name")"

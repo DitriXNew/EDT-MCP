@@ -333,20 +333,36 @@ public class CoreSemanticHostTest
             }
         }
     }
-    @Test public void optionalFeatureVersionCategoryAndBothBuildConfigurationsArePinned() throws Exception
+    @Test public void optionalFeatureAndCoreRepositoryModelAreSeparated() throws Exception
     {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
-        while (root != null && !Files.isRegularFile(root.resolve(".github/workflows/build.yml"))) { root = root.getParent(); }
+        while (root != null && !Files.isRegularFile(root.resolve("mcp/pom.xml"))) { root = root.getParent(); }
         assertNotNull(root);
-        String feature = Files.readString(root.resolve("mcp/features/com.ditrix.edt.mcp.server.semantic.feature/feature.xml"));
-        assertTrue(feature.contains("<includes id=\"com.ditrix.edt.mcp.server.feature\" version=\"0.0.0\"/>"));
-        String category = Files.readString(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml"));
-        assertTrue(category.contains("<category name=\"edt-mcp-semantic\"/>"));
-        assertTrue(category.contains("<category-def name=\"edt-mcp-semantic\""));
-        String manifest = Files.readString(root.resolve("mcp/bundles/com.ditrix.edt.mcp.server.semantic/META-INF/MANIFEST.MF"));
-        assertTrue(manifest.contains("org.apache.lucene.core;bundle-version=\"[10.3,10.4)\""));
-        String build = Files.readString(root.resolve(".github/workflows/build.yml"));
-        assertTrue(build.contains("-Dsemantic.coreOnly"));
-        assertTrue(build.contains("bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report"));
+        var factory = com.ditrix.edt.mcp.server.utils.SecureXml.documentBuilderFactory();
+        var parser = factory.newDocumentBuilder();
+        var feature = parser.parse(root.resolve("mcp/features/com.ditrix.edt.mcp.server.semantic.feature/feature.xml").toFile());
+        var include = (org.w3c.dom.Element) feature.getElementsByTagName("includes").item(0);
+        assertEquals("com.ditrix.edt.mcp.server.feature", include.getAttribute("id"));
+        assertEquals("0.0.0", include.getAttribute("version"));
+        var category = parser.parse(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml").toFile());
+        var definitions = category.getElementsByTagName("category-def");
+        boolean optionalCategory = false;
+        for (int i = 0; i < definitions.getLength(); i++) {
+            optionalCategory |= "edt-mcp-semantic".equals(((org.w3c.dom.Element) definitions.item(i)).getAttribute("name"));
+        }
+        assertTrue(optionalCategory);
+        var core = parser.parse(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.core.repository/category.xml").toFile());
+        var features = core.getElementsByTagName("feature");
+        assertEquals(1, features.getLength());
+        assertEquals("com.ditrix.edt.mcp.server.feature", ((org.w3c.dom.Element) features.item(0)).getAttribute("id"));
+        try (var input = Files.newInputStream(root.resolve("mcp/bundles/com.ditrix.edt.mcp.server.semantic/META-INF/MANIFEST.MF"))) {
+            var manifest = new java.util.jar.Manifest(input);
+            var clauses = org.eclipse.osgi.util.ManifestElement.parseHeader("Require-Bundle",
+                manifest.getMainAttributes().getValue("Require-Bundle"));
+            var versions = new java.util.HashMap<String, String>();
+            for (var clause : clauses) { versions.put(clause.getValue(), clause.getAttribute("bundle-version")); }
+            assertEquals("[10.3,10.4)", versions.get("org.apache.lucene.core"));
+            assertEquals("[10.3,10.4)", versions.get("org.apache.lucene.analysis-common"));
+        }
     }
 }
