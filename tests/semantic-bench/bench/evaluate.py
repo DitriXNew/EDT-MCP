@@ -215,7 +215,9 @@ def main():
     ap.add_argument("--report", default="")
     ap.add_argument("--allow-missing", action="store_true",
                     help="score despite targets missing from the corpus (they count as never retrieved)")
+    ap.add_argument("--corpus-map", default="", help="e.g. erp=erp5k: score an intent's erp targets on a subcorpus")
     a = ap.parse_args()
+    corpus_map = dict(p.split("=", 1) for p in a.corpus_map.split(",") if p)
 
     intents = []
     for path in a.intents:
@@ -230,6 +232,7 @@ def main():
     cases, misses, n_targets, empty = [], [], 0, []
     for it in intents:
         for corpus_name, targets in it["targets"].items():
+            corpus_name = corpus_map.get(corpus_name, corpus_name)
             if corpus_name not in corpora:
                 corpora[corpus_name] = Corpus(corpus_name, a.scope, a.variant)
             grades, missing = target_grades(corpora[corpus_name].docs, targets)
