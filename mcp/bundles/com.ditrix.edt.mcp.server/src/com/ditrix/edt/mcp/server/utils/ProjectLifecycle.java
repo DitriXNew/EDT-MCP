@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.jobs.Job;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -74,7 +75,35 @@ public final class ProjectLifecycle
 
         Boolean restartPending(IProject project);
 
+        /**
+         * Whether EDT's restart queue holds a request for this project itself - no base, no job scan. The one
+         * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}).
+         */
+        Boolean ownRestartQueued(IProject project);
+
         Boolean bmModelRegistered(IProject project);
+    }
+
+    /** The reads behind {@link Platform#restartPending}, a seam for headless tests of its order and reach. */
+    interface RestartReads
+    {
+        /** Whether EDT's restart queue holds a request for the project. */
+        boolean queued(IProject project);
+
+        /** The base of a dependent project, or {@code null}. */
+        IProject baseOf(IProject project);
+
+        /** Every job the job manager knows, or {@code null} when it cannot say. */
+        Job[] jobs();
+
+        /** Whether the job has not ended (its state is not NONE). */
+        boolean notEnded(Job job);
+
+        /** The projects a restart job lists; {@code null} = unreadable. */
+        Collection<IDtProject> rootsOf(Job job);
+
+        /** The names of the projects EDT restarts together with {@code root}; {@code null} = unreadable. */
+        Collection<String> dependentsOf(IDtProject root);
     }
 
     /** The production reads. */
@@ -194,7 +223,9 @@ public final class ProjectLifecycle
          *
          * @param projectName the project named in the call
          * @param operationName the tool that did not run
-         * @return the refusal, ending with the transient retry rule, or {@code null}
+         * @return the refusal, or {@code null}; only a pending restart ends with the transient retry rule
+         *         (waiting ends it), a registered context that is not running ends with the bounded
+         *         {@link ProjectLifecycle#STARTING_ADVICE}
          */
         public String writeRefusalOrNull(String projectName, String operationName)
         {
@@ -207,15 +238,27 @@ public final class ProjectLifecycle
                         + " was refused before any change. " + describe() //$NON-NLS-1$
                         + ". Poll list_projects until the project reads 'ready'. Please wait and retry."; //$NON-NLS-1$
                 case STARTING:
-                    return "EDT has not finished starting the context of project '" + projectName //$NON-NLS-1$
-                        + "' (EDT holds the project, but its context has not reached the STARTED state yet). " //$NON-NLS-1$
-                        + McpConstants.NOTHING_RAN + " " + operationName //$NON-NLS-1$
-                        + " was refused before any change. " + describe() //$NON-NLS-1$
-                        + ". Poll list_projects until the project reads 'ready'; if it stays 'starting', run " //$NON-NLS-1$
-                        + "clean_project on it or close and reopen the project in EDT. Please wait and retry."; //$NON-NLS-1$
+                    return "EDT holds project '" + projectName //$NON-NLS-1$
+                        + "' but reports its context as not in the STARTED state, " //$NON-NLS-1$
+                        + startingCause() + " " + McpConstants.NOTHING_RAN + " " + operationName //$NON-NLS-1$ //$NON-NLS-2$
+                        + " was refused before any change. " + describe() + ". " + STARTING_ADVICE; //$NON-NLS-1$ //$NON-NLS-2$
                 default:
                     return null;
             }
+        }
+
+        /**
+         * Why a registered context may not be started, for the STARTING phase. RESTARTING wins over STARTING, so
+         * here a pending restart is never TRUE: either none is pending (EDT will not start it by itself - it may
+         * be stranded after a failed restart) or that could not be read.
+         */
+        String startingCause()
+        {
+            return Boolean.FALSE.equals(restartPending)
+                ? "and no restart of it is pending: it may still be starting (just after an import or a start), " //$NON-NLS-1$
+                    + "or it was left stopped by a failed restart, which EDT does not retry by itself." //$NON-NLS-1$
+                : "and whether a restart of it is pending is not known: it may still be starting, or it " //$NON-NLS-1$
+                    + "was left stopped by a failed restart."; //$NON-NLS-1$
         }
 
         private static Object fact(Boolean value)
@@ -228,6 +271,15 @@ public final class ProjectLifecycle
             return value == null ? "unknown" : value.toString(); //$NON-NLS-1$
         }
     }
+
+    /**
+     * The bounded next step for a registered context that is not started (writer refusal and list_projects): a
+     * short poll, then the recovery. Deliberately WITHOUT the transient retry rule - waiting does not end a
+     * stranded context, and clean_project (not gated by the lifecycle) does.
+     */
+    public static final String STARTING_ADVICE = "Check list_projects once or twice over the next minute; if the " //$NON-NLS-1$
+        + "project still reads 'starting' with no restart pending, waiting will not help: run clean_project on it " //$NON-NLS-1$
+        + "(it is the recovery and is not refused for this) or close and reopen the project in EDT."; //$NON-NLS-1$
 
     private ProjectLifecycle()
     {
@@ -287,6 +339,94 @@ public final class ProjectLifecycle
         return read(projectName).writeRefusalOrNull(projectName, operationName);
     }
 
+    /**
+     * The re-check made ON the UI thread right before a write (#1106). EDT's restart jobs need the UI thread, so
+     * only reads that cannot wait for anything a restart job holds are made here (checked with javap against EDT
+     * 2026.2, see MODEL.md section 13): {@code getDtProject} and {@code isStarted} are {@code ConcurrentHashMap}
+     * lookups without a monitor; {@code isDtProjectScheduledToRestart} takes only the restart-queue monitor, whose
+     * holders do a map put/clear, {@code Job.schedule} or {@code Object.wait} (which releases it) and never wait
+     * for the UI thread. NOT made here: the base lookup (V8 project manager), the job scan with its reflective
+     * reads and {@code getDependentProjects}, the nature read and the BM model manager - the full {@link #read}
+     * made just before the hand-off covers them. A project EDT does not hold is not applicable here (the full
+     * read already judged it). Facts not re-read are {@code null}; a pending restart is only ever {@code TRUE}.
+     */
+    public static Snapshot readOnUiThread(IProject project, Platform platform)
+    {
+        if (project == null || !platform.existsAndOpen(project)
+            || !Boolean.TRUE.equals(platform.dtProjectRegistered(project)))
+        {
+            return Snapshot.notApplicable();
+        }
+        Boolean queued = Boolean.TRUE.equals(platform.ownRestartQueued(project)) ? Boolean.TRUE : null;
+        return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), queued, null);
+    }
+
+    /** The UI-thread writer re-check on the named project (see {@link #readOnUiThread}). */
+    public static String uiThreadWriteRefusalOrNull(String projectName, String operationName)
+    {
+        if (projectName == null || projectName.isBlank())
+        {
+            return null;
+        }
+        try
+        {
+            return readOnUiThread(ProjectContext.of(projectName).project(), PLATFORM)
+                .writeRefusalOrNull(projectName, operationName);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Cannot re-check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+    }
+
+    /**
+     * Whether a restart is pending for the project: its own queue entry, then its base's, then a restart job that
+     * has not ended and reaches it ({@link RestartJobFailureSignal#restarts}). The queue is asked first: the
+     * watchdog moves a request from the queue into a job under the lock the queue query takes (see
+     * {@link ProjectRestartBarrier}), so this order cannot miss the hand-over. A request for the base restarts the
+     * project as its dependent; a job whose project list cannot be read counts as reaching it.
+     *
+     * @return {@code TRUE}/{@code FALSE}, or {@code null} when the jobs or a read failed
+     */
+    static Boolean restartPending(IProject project, RestartReads reads)
+    {
+        try
+        {
+            if (reads.queued(project))
+            {
+                return Boolean.TRUE;
+            }
+            IProject base = reads.baseOf(project);
+            if (base != null && reads.queued(base))
+            {
+                return Boolean.TRUE;
+            }
+            Collection<String> bases = base == null ? List.of() : List.of(base.getName());
+            Job[] jobs = reads.jobs();
+            if (jobs == null)
+            {
+                return null;
+            }
+            Function<Job, Collection<IDtProject>> rootsOf = reads::rootsOf;
+            Function<IDtProject, Collection<String>> dependentsOf = reads::dependentsOf;
+            for (Job job : jobs)
+            {
+                if (reads.notEnded(job)
+                    && RestartJobFailureSignal.restarts(job, project.getName(), bases, rootsOf, dependentsOf))
+                {
+                    return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Cannot read pending restarts of project '" + project.getName() + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+    }
+
     private static final class EdtPlatform implements Platform
     {
         @Override
@@ -325,11 +465,7 @@ public final class ProjectLifecycle
             return ProjectStateChecker.readStarted(Activator.getDefault(), project);
         }
 
-        /**
-         * The queue is asked first, then the jobs: the watchdog moves a request from the queue into a job under
-         * the lock the queue query takes (see {@link ProjectRestartBarrier}), so this order cannot miss the
-         * hand-over. A request for the base restarts the project as its dependent.
-         */
+        /** See {@link ProjectLifecycle#restartPending(IProject, RestartReads)}. */
         @Override
         public Boolean restartPending(IProject project)
         {
@@ -341,32 +477,63 @@ public final class ProjectLifecycle
             {
                 return null;
             }
+            return ProjectLifecycle.restartPending(project, new RestartReads()
+            {
+                @Override
+                public boolean queued(IProject candidate)
+                {
+                    return EdtPlatform.queued(manager, bootstrap, candidate);
+                }
+
+                @Override
+                public IProject baseOf(IProject candidate)
+                {
+                    return ExtensionOriginUtils.resolveBaseProject(candidate);
+                }
+
+                @Override
+                public Job[] jobs()
+                {
+                    return Job.getJobManager().find(null);
+                }
+
+                @Override
+                public boolean notEnded(Job job)
+                {
+                    return job.getState() != Job.NONE;
+                }
+
+                @Override
+                public Collection<IDtProject> rootsOf(Job job)
+                {
+                    return RestartJobFailureSignal.restartJobRoots(job);
+                }
+
+                @Override
+                public Collection<String> dependentsOf(IDtProject root)
+                {
+                    return RestartJobFailureSignal.dependentsOf(root);
+                }
+            });
+        }
+
+        @Override
+        public Boolean ownRestartQueued(IProject project)
+        {
+            Activator activator = Activator.getDefault();
+            IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
+            IDtProjectResourceLifecycleBootstrap bootstrap =
+                activator == null ? null : activator.getDtProjectLifecycleBootstrap();
+            if (manager == null || bootstrap == null)
+            {
+                return null;
+            }
             try
             {
-                IProject base = ExtensionOriginUtils.resolveBaseProject(project);
-                if (queued(manager, bootstrap, project) || base != null && queued(manager, bootstrap, base))
-                {
-                    return Boolean.TRUE;
-                }
-                Collection<String> bases = base == null ? List.of() : List.of(base.getName());
-                Job[] jobs = Job.getJobManager().find(null);
-                if (jobs == null)
-                {
-                    return null;
-                }
-                for (Job job : jobs)
-                {
-                    if (job.getState() != Job.NONE && RestartJobFailureSignal.restarts(job, project.getName(), bases,
-                        RestartJobFailureSignal::restartJobRoots, RestartJobFailureSignal::dependentsOf))
-                    {
-                        return Boolean.TRUE;
-                    }
-                }
-                return Boolean.FALSE;
+                return queued(manager, bootstrap, project);
             }
             catch (RuntimeException e)
             {
-                Activator.logInfo("Cannot read pending restarts of project '" + project.getName() + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return null;
             }
         }

@@ -29,7 +29,10 @@ public class ProjectLifecycleTest
         Boolean started = Boolean.TRUE;
         Boolean pending = Boolean.FALSE;
         Boolean model = Boolean.TRUE;
+        Boolean ownQueued = Boolean.FALSE;
         boolean lifecycleRead;
+        /** Set by a test of the UI-thread re-check: a read it must not make fails the test. */
+        boolean uiThread;
 
         @Override
         public boolean existsAndOpen(IProject project)
@@ -40,6 +43,7 @@ public class ProjectLifecycleTest
         @Override
         public Boolean hasEdtNature(IProject project)
         {
+            assertFalse("the nature read on the UI thread", uiThread); //$NON-NLS-1$
             return nature;
         }
 
@@ -59,13 +63,22 @@ public class ProjectLifecycleTest
         @Override
         public Boolean restartPending(IProject project)
         {
+            assertFalse("the full restart read (base, jobs) on the UI thread", uiThread); //$NON-NLS-1$
             lifecycleRead = true;
             return pending;
         }
 
         @Override
+        public Boolean ownRestartQueued(IProject project)
+        {
+            lifecycleRead = true;
+            return ownQueued;
+        }
+
+        @Override
         public Boolean bmModelRegistered(IProject project)
         {
+            assertFalse("the BM model manager on the UI thread", uiThread); //$NON-NLS-1$
             lifecycleRead = true;
             return model;
         }
@@ -105,8 +118,13 @@ public class ProjectLifecycleTest
         assertTrue(refusal, refusal.endsWith("Please wait and retry.")); //$NON-NLS-1$
     }
 
+    /**
+     * A registered context that is not started, with no restart pending, may be stranded after a failed restart:
+     * EDT does not start it by itself, so the refusal gives a bounded poll and then clean_project - and NOT the
+     * transient retry rule (the e2e harness would retry it in a loop, and waiting does not end it).
+     */
     @Test
-    public void aRegisteredContextThatIsNotStartedIsStartingAndRefused()
+    public void aRegisteredContextThatIsNotStartedIsRefusedWithBoundedAdviceNotTheRetryRule()
     {
         Fixed platform = new Fixed();
         platform.started = Boolean.FALSE;
@@ -114,11 +132,56 @@ public class ProjectLifecycleTest
         Snapshot snapshot = read(platform);
         assertEquals(Phase.STARTING, snapshot.phase());
         String refusal = snapshot.writeRefusalOrNull("TestConfiguration", "create_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(refusal,
-            refusal.contains("has not finished starting the context of project 'TestConfiguration'")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("EDT holds project 'TestConfiguration' but reports its context as " //$NON-NLS-1$
+            + "not in the STARTED state, and no restart of it is pending")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("left stopped by a failed restart, which EDT does not retry")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("Nothing ran. create_metadata was refused")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("BM model registered: unknown")); //$NON-NLS-1$
-        assertTrue(refusal, refusal.endsWith("Please wait and retry.")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.endsWith(ProjectLifecycle.STARTING_ADVICE));
+        assertTrue(refusal, refusal.contains("run clean_project on it")); //$NON-NLS-1$
+        assertFalse(refusal, refusal.toLowerCase().contains("please wait and retry")); //$NON-NLS-1$
+        assertFalse(refusal, refusal.toLowerCase().contains("project is building")); //$NON-NLS-1$
+
+        platform.pending = null;
+        String unknown = read(platform).writeRefusalOrNull("TestConfiguration", "create_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(unknown, unknown.contains("whether a restart of it is pending is not known")); //$NON-NLS-1$
+        assertTrue(unknown, unknown.endsWith(ProjectLifecycle.STARTING_ADVICE));
+    }
+
+    /**
+     * The UI-thread re-check reads only the cheap facts: registration, the project's own restart-queue entry and
+     * isStarted - never the full restart read (base lookup, job scan), the nature or the BM model manager.
+     */
+    @Test
+    public void theUiThreadReadMakesOnlyTheCheapReads()
+    {
+        Fixed platform = new Fixed();
+        platform.uiThread = true;
+        Snapshot healthy = ProjectLifecycle.readOnUiThread(PROJECT, platform);
+        assertEquals(Phase.STARTED, healthy.phase());
+        assertNull(healthy.writeRefusalOrNull("TestConfiguration", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("not re-read, so unknown - never false", healthy.restartPending()); //$NON-NLS-1$
+        assertNull(healthy.bmModelRegistered());
+
+        platform.ownQueued = Boolean.TRUE;
+        Snapshot queued = ProjectLifecycle.readOnUiThread(PROJECT, platform);
+        assertEquals(Phase.RESTARTING, queued.phase());
+        assertTrue(queued.writeRefusalOrNull("TestConfiguration", "delete_metadata") //$NON-NLS-1$ //$NON-NLS-2$
+            .endsWith("Please wait and retry.")); //$NON-NLS-1$
+
+        platform.ownQueued = null;
+        platform.started = Boolean.FALSE;
+        assertEquals(Phase.STARTING, ProjectLifecycle.readOnUiThread(PROJECT, platform).phase());
+
+        // EDT does not hold it (or cannot say): the full read before the hand-off already judged it
+        platform.registered = Boolean.FALSE;
+        assertEquals(Phase.NOT_APPLICABLE, ProjectLifecycle.readOnUiThread(PROJECT, platform).phase());
+        platform.registered = null;
+        assertEquals(Phase.NOT_APPLICABLE, ProjectLifecycle.readOnUiThread(PROJECT, platform).phase());
+        platform.open = false;
+        assertEquals(Phase.NOT_APPLICABLE, ProjectLifecycle.readOnUiThread(PROJECT, platform).phase());
+        assertEquals(Phase.NOT_APPLICABLE, ProjectLifecycle.readOnUiThread(null, platform).phase());
+        assertNull(ProjectLifecycle.uiThreadWriteRefusalOrNull("", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The normal short window after a healthy start keeps the bounded settle: no fast refusal. */

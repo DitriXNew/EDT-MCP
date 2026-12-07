@@ -297,6 +297,15 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     {
         try
         {
+            // #1106: the full lifecycle snapshot again, OFF the UI thread and right before the hand-off - a
+            // restart may have begun during the pre-flight. Its reads (base lookup, job scan, BM model manager)
+            // must not run on the UI thread, which EDT's restart jobs need; the UI thread re-checks only the
+            // cheap facts (uiThreadRefusalOrNull).
+            String lateLifecycle = lifecycleRefusalOrNull(projectName);
+            if (lateLifecycle != null)
+            {
+                return preMutationRefusal(lateLifecycle);
+            }
             var display = ReadToolExecution.workbenchExecutor();
             Runnable uiThreadWork = () -> WriteScope.runWithScope(scope, () -> {
                 // Bound around the tool's own work so that submitting an export IS declaring one:
@@ -304,11 +313,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 // whatever scope is bound.
                 try
                 {
-                    // The lifecycle is asked again right before the work: a restart may have begun during the
-                    // pre-flight (#1106).
-                    resultRef.set(recheckedOnUiThread(() -> firstRefusal(
-                        ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-                        () -> lifecycleRefusalOrNull(projectName)), () -> invocation.execute(params, call)));
+                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName),
+                        () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
                 {
@@ -840,7 +846,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
     /**
      * The lifecycle pre-gate (#1106): a refusal when EDT is known to be restarting the project or has not started
-     * its registered context, else {@code null}. Reads only cheap snapshots (no wait, no transaction, no SWT);
+     * its registered context, else {@code null}. Asked before the pre-flight and again right before the UI-thread
+     * hand-off, never on the UI thread. Reads only snapshots (no wait, no transaction, no SWT);
      * unknown facts, missing/closed/non-EDT projects and a started context whose model is momentarily missing
      * return {@code null}, leaving their specific errors and the bounded settle in charge. Overridable as a
      * test seam.
@@ -851,6 +858,38 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected String lifecycleRefusalOrNull(String projectName)
     {
         return ProjectLifecycle.writeRefusalOrNull(projectName, getName());
+    }
+
+    /**
+     * The re-check made ON the UI thread right before the tool's own work: a checkout reload, then the cheap
+     * lifecycle re-check (#1106) - never the full snapshot ({@link #lifecycleRefusalOrNull}), whose reads may
+     * wait on what an EDT restart job holds while that job waits for this thread.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return the refusal, or {@code null} to write
+     */
+    final String uiThreadRefusalOrNull(String projectName)
+    {
+        return firstRefusal(checkoutReloadOnUiThreadOrNull(projectName),
+            () -> uiThreadLifecycleRefusalOrNull(projectName));
+    }
+
+    /** The checkout-reload refusal asked on the UI thread; overridable as a test seam. */
+    protected String checkoutReloadOnUiThreadOrNull(String projectName)
+    {
+        return ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
+    }
+
+    /**
+     * The UI-thread lifecycle re-check (#1106): only the project's own restart-queue entry and the plain
+     * registration/{@code isStarted} lookups ({@link ProjectLifecycle#readOnUiThread}). Overridable as a test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return the refusal, or {@code null} to go on
+     */
+    protected String uiThreadLifecycleRefusalOrNull(String projectName)
+    {
+        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, getName());
     }
 
     /** The first non-null refusal: {@code first}, else the lazily asked {@code second}. */

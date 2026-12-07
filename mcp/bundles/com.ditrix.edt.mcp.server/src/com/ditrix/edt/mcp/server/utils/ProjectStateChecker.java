@@ -343,7 +343,8 @@ public final class ProjectStateChecker
      * The verdict {@code list_projects} shows: the derived-data/context verdict of
      * {@link #checkProjectState(IProject)}, except that a READY verdict is not kept when the lifecycle
      * snapshot DEFINITELY contradicts it (#1106): a pending restart or a not-started context reads
-     * {@code building}, a started context of an EDT project without a registered BM model reads
+     * {@code building} (the latter with the bounded {@link ProjectLifecycle#STARTING_ADVICE}, not "poll until
+     * ready": it may be stranded), a started context of an EDT project without a registered BM model reads
      * {@code unknown}. Unknown lifecycle facts never downgrade a verdict, and a not-ready verdict keeps its
      * own reason; the snapshot sentence is appended to its explanation either way.
      */
@@ -369,9 +370,13 @@ public final class ProjectStateChecker
                         + "'ready'", //$NON-NLS-1$
                     facts);
             case STARTING:
+                // Not 'poll until ready': a context with no restart pending may be stranded, and only
+                // clean_project (or a reopen) ends that - the same bounded advice the writers' refusal gives.
+                String starting = "EDT holds this project but reports its context as not in the STARTED " //$NON-NLS-1$
+                    + "state, " //$NON-NLS-1$
+                    + lifecycle.startingCause() + " " + ProjectLifecycle.STARTING_ADVICE; //$NON-NLS-1$
                 return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_STARTING,
-                    "EDT holds this project, but its context has not reached the STARTED state yet", //$NON-NLS-1$
-                    STARTING_CONTEXT + ". " + facts); //$NON-NLS-1$
+                    starting.substring(0, starting.length() - 1), facts);
             case STARTED:
                 if (Boolean.FALSE.equals(lifecycle.bmModelRegistered()))
                 {

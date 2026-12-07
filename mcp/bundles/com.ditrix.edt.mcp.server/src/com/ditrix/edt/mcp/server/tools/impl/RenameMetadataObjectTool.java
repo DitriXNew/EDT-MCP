@@ -643,6 +643,14 @@ public class RenameMetadataObjectTool implements IMcpTool
             }
             return withAutoBuildNote(renamed, BuildUtils.isAutoBuilding());
         };
+        // #1106: a project EDT is known to be restarting or starting is refused here, before a preview job is
+        // started (which would first answer "accepted") and before the confirm's build wait and settle. The
+        // settler asks again inside the job/pre-flight, and the confirm once more right before the rename.
+        String lifecycle = lifecycleRefusalOrNull(projectName);
+        if (lifecycle != null)
+        {
+            return ToolResult.error(lifecycle).toJson();
+        }
         if (!confirm)
         {
             return startOrAttachJob(projectName, objectFqn, newName, excludeText, maxResults,
@@ -671,6 +679,13 @@ public class RenameMetadataObjectTool implements IMcpTool
         try
         {
             IRenameAction withBaseline = (progress, monitor) -> {
+                // After the settle, off the UI thread, right before the rename: a restart that began during the
+                // pre-flight refuses here instead of running into the restarting project (#1106).
+                String late = lifecycleRefusalOrNull(projectName);
+                if (late != null)
+                {
+                    return ToolResult.error(late).toJson();
+                }
                 try
                 {
                     markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
@@ -696,6 +711,18 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             observation.creatorHold().run();
         }
+    }
+
+    /**
+     * The lifecycle pre-gate (#1106), see {@link ProjectLifecycle#writeRefusalOrNull(String, String)}. Package-visible
+     * test seam.
+     *
+     * @param projectName the project named in the call
+     * @return the refusal, or {@code null} to go on
+     */
+    String lifecycleRefusalOrNull(String projectName)
+    {
+        return ProjectLifecycle.writeRefusalOrNull(projectName, NAME);
     }
 
     /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */

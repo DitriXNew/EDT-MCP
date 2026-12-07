@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -43,6 +44,10 @@ public class ProjectStateCheckerListingStateTest
         assertEquals(NotReadyReason.CONTEXT_STARTING, result.getReason());
         assertTrue(result.getReasonText(), result.getReasonText().contains("BM model registered: unknown")); //$NON-NLS-1$
         assertTrue(result.getReasonText(), result.getReasonText().contains("clean_project")); //$NON-NLS-1$
+        // #1106 review: the same bounded advice as the writers' refusal - it may be stranded, so no endless poll
+        assertTrue(result.getReasonText(), result.getReasonText().contains("no restart of it is pending")); //$NON-NLS-1$
+        assertTrue(result.getReasonText(), result.getReasonText().contains("waiting will not help")); //$NON-NLS-1$
+        assertFalse(result.getReasonText(), result.getReasonText().contains("until it reads 'ready'")); //$NON-NLS-1$
     }
 
     @Test

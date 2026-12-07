@@ -74,9 +74,55 @@ public class WriteGateCheckoutReloadTest
         assertTrue("AbstractMetadataWriteTool.java not found", source != null); //$NON-NLS-1$
         String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
         String flat = text.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(flat.contains("recheckedOnUiThread(() -> firstRefusal( " //$NON-NLS-1$
-            + "ProjectStateChecker.checkoutReloadErrorOrNull(projectName), " //$NON-NLS-1$
-            + "() -> lifecycleRefusalOrNull(projectName))")); //$NON-NLS-1$
+        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName), " //$NON-NLS-1$
+            + "() -> invocation.execute(params, call))")); //$NON-NLS-1$
+    }
+
+    /** A write tool whose gates are seams; the full lifecycle snapshot must never be asked by the UI re-check. */
+    private static final class Gates extends com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool
+    {
+        String reload;
+        String cheap;
+        int cheapCalls;
+
+        @Override
+        protected String lifecycleRefusalOrNull(String projectName)
+        {
+            throw new AssertionError("the full lifecycle snapshot was read on the UI thread"); //$NON-NLS-1$
+        }
+
+        @Override
+        protected String checkoutReloadOnUiThreadOrNull(String projectName)
+        {
+            return reload;
+        }
+
+        @Override
+        protected String uiThreadLifecycleRefusalOrNull(String projectName)
+        {
+            cheapCalls++;
+            assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
+            return cheap;
+        }
+    }
+
+    /**
+     * #1106 review: EDT's restart jobs need the UI thread, so the UI-thread re-check asks only the cheap lifecycle
+     * read (own restart-queue entry, isStarted) - after the reload, and never the full snapshot.
+     */
+    @Test
+    public void theUiThreadReCheckAsksOnlyTheCheapLifecycleRead()
+    {
+        Gates gates = new Gates();
+        assertEquals(null, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$
+        assertEquals(1, gates.cheapCalls);
+
+        gates.cheap = "restarting"; //$NON-NLS-1$
+        assertEquals("restarting", ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        gates.reload = RELOAD;
+        assertEquals(RELOAD, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration")); //$NON-NLS-1$
+        assertEquals("not asked after a reload refusal", 2, gates.cheapCalls); //$NON-NLS-1$
     }
 
     /**

@@ -175,6 +175,66 @@ public class WriteLifecycleGateTest
         assertRefusedBeforeAnything(modify.execute(modifyParams));
     }
 
+    private RenameMetadataObjectTool rename(String lifecycleRefusal)
+    {
+        return new RenameMetadataObjectTool((projectName, timeoutMs) -> {
+            settles.incrementAndGet();
+            return "settled-refusal"; //$NON-NLS-1$
+        })
+        {
+            @Override
+            String lifecycleRefusalOrNull(String projectName)
+            {
+                gateCalls.incrementAndGet();
+                assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
+                return lifecycleRefusal;
+            }
+
+            @Override
+            String startOrAttachJob(String projectName, String objectFqn, String newName, boolean excludeText,
+                int maxResults, int waitSeconds, long timeoutMs, IRenameAction action)
+            {
+                uiWork.incrementAndGet();
+                return "job started"; //$NON-NLS-1$
+            }
+        };
+    }
+
+    private static Map<String, String> renameParams(String confirm)
+    {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("projectName", "TestConfiguration"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("objectFqn", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("newName", "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("confirm", confirm); //$NON-NLS-1$
+        return params;
+    }
+
+    /**
+     * #1106 review: a rename preview of a restarting project is refused at once - no preview job is started (it
+     * would first answer "accepted" and refuse only inside the job), no settle.
+     */
+    @Test
+    public void aRenamePreviewOnARestartingProjectIsRefusedBeforeAJobStarts()
+    {
+        assertRefusedBeforeAnything(rename(REFUSAL).execute(renameParams("false"))); //$NON-NLS-1$
+        assertEquals(1, gateCalls.get());
+    }
+
+    @Test
+    public void aRenameConfirmOnARestartingProjectIsRefusedBeforeItsSettle()
+    {
+        assertRefusedBeforeAnything(rename(REFUSAL).execute(renameParams("true"))); //$NON-NLS-1$
+    }
+
+    /** A healthy preview still starts its job (where the settle runs). */
+    @Test
+    public void aRenamePreviewTheGateLetsThroughStartsItsJob()
+    {
+        assertEquals("job started", rename(null).execute(renameParams("false"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, gateCalls.get());
+    }
+
     /** rename_metadata_object: the gate sits in front of the build wait and the cascade settle. */
     @Test
     public void aRenameOnARestartingProjectIsRefusedBeforeItsSettle()
