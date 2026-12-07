@@ -425,6 +425,22 @@ public final class ProjectLifecycle
         return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), queued, null);
     }
 
+    /**
+     * The lifecycle for a {@code list_projects} row. A caller ON the UI thread (the in-process bridge runs a tool on
+     * its caller's thread) gets only the cheap UI-thread snapshot ({@link #readOnUiThread}); the facts it does not
+     * read stay unknown and are reported as such, never as confirming. Any other caller gets the full {@link #read}.
+     */
+    public static Snapshot readForListing(IProject project)
+    {
+        return readForListing(project, PLATFORM, onUiThread());
+    }
+
+    /** {@link #readForListing(IProject)} with the platform and the thread decision given. */
+    static Snapshot readForListing(IProject project, Platform platform, boolean onUiThread)
+    {
+        return onUiThread ? readOnUiThread(project, platform) : read(project, platform);
+    }
+
     /** The UI-thread writer re-check on the named project without an earlier fact (see {@link #readOnUiThread}). */
     public static String uiThreadWriteRefusalOrNull(String projectName, String operationName)
     {

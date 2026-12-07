@@ -60,6 +60,18 @@ public class ProjectStateCheckerListingStateTest
             result.getReasonText().contains("cause and how long it lasts are unknown")); //$NON-NLS-1$
     }
 
+    /** #1106 review: an unreadable context-started fact does not keep 'ready' next to a definitely absent model. */
+    @Test
+    public void readyDerivedDataWithAnUnknownContextAndNoRegisteredModelReadsUnknown()
+    {
+        ProjectStateResult result = ProjectStateChecker.listingState(READY, snapshot(true, null, false, false));
+        assertEquals("unknown", result.getStateValue()); //$NON-NLS-1$
+        assertEquals(NotReadyReason.MODEL_NOT_REGISTERED, result.getReason());
+        assertTrue(result.getReasonText(), result.getReasonText().contains("no BM model registered")); //$NON-NLS-1$
+        // an unknown model fact still keeps ready
+        assertTrue(ProjectStateChecker.listingState(READY, snapshot(true, null, false, null)).isReady());
+    }
+
     /**
      * #1106 review: EDT registered the project between the lifecycle read (not held) and the state read (ready). The
      * row does not read 'ready' next to phase notStarted.

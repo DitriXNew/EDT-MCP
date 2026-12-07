@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
@@ -123,9 +124,10 @@ public class ListProjectsTool implements IMcpTool
             {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put(KEY_NAME, project.getName());
-                ProjectLifecycle.Snapshot lifecycle = ProjectLifecycle.read(project);
-                ProjectStateResult stateResult = ProjectStateChecker.listingState(
-                    ProjectStateChecker.checkProjectState(project), lifecycle);
+                ListingState listing = listingState(project, ProjectLifecycle::readForListing,
+                    ProjectStateChecker::checkProjectState);
+                ProjectLifecycle.Snapshot lifecycle = listing.lifecycle;
+                ProjectStateResult stateResult = listing.state;
                 row.put(KEY_STATE, stateResult.getStateValue());
                 putReason(row, stateResult);
                 row.put(KEY_PATH, project.getLocation() != null
@@ -189,8 +191,8 @@ public class ListProjectsTool implements IMcpTool
                 
                 for (IProject project : projects)
                 {
-                    ProjectStateResult stateResult = ProjectStateChecker.listingState(
-                        ProjectStateChecker.checkProjectState(project), ProjectLifecycle.read(project));
+                    ProjectStateResult stateResult = listingState(project, ProjectLifecycle::readForListing,
+                        ProjectStateChecker::checkProjectState).state;
 
                     // EDT project check and natures
                     String edtStatus = "-"; //$NON-NLS-1$
@@ -226,6 +228,32 @@ public class ListProjectsTool implements IMcpTool
             + " | " + MarkdownUtils.escapeForTable(path) + " | " + (open ? "Yes" : "No") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + " | " + edtStatus + " | " + MarkdownUtils.escapeForTable(natures) //$NON-NLS-1$ //$NON-NLS-2$
             + " | " + reasonCell(state) + " |\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A row's lifecycle snapshot and the state verdict derived from it. */
+    static final class ListingState
+    {
+        final ProjectLifecycle.Snapshot lifecycle;
+        final ProjectStateResult state;
+
+        ListingState(ProjectLifecycle.Snapshot lifecycle, ProjectStateResult state)
+        {
+            this.lifecycle = lifecycle;
+            this.state = state;
+        }
+    }
+
+    /**
+     * Reads the lifecycle FIRST and the derived-data state second, in both output formats: the split-read
+     * diagnostic of {@link ProjectStateChecker#listingState} assumes that order (a registration seen only by the
+     * later read means EDT just started the project).
+     */
+    static ListingState listingState(IProject project, Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader,
+        Function<IProject, ProjectStateResult> stateReader)
+    {
+        ProjectLifecycle.Snapshot lifecycle = lifecycleReader.apply(project);
+        ProjectStateResult verdict = stateReader.apply(project);
+        return new ListingState(lifecycle, ProjectStateChecker.listingState(verdict, lifecycle));
     }
 
     /** JSON keeps the raw explanation, and ready rows omit the optional field. */

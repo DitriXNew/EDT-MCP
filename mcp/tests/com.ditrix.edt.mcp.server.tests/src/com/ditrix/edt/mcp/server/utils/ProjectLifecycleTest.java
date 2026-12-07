@@ -184,6 +184,23 @@ public class ProjectLifecycleTest
         assertNull(ProjectLifecycle.uiThreadWriteRefusalOrNull("", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** #1106 review: a listing made on the UI thread uses only the cheap snapshot; others get the full read. */
+    @Test
+    public void aListingOnTheUiThreadReadsOnlyTheCheapSnapshot()
+    {
+        Fixed platform = new Fixed();
+        platform.uiThread = true; // fails the test on a nature read or the full restart read
+        Snapshot cheap = ProjectLifecycle.readForListing(PROJECT, platform, true);
+        assertEquals(Phase.STARTED, cheap.phase());
+        assertNull("not read on the UI thread: unknown, never confirming", cheap.bmModelRegistered()); //$NON-NLS-1$
+        assertNull(cheap.restartPending());
+
+        platform.uiThread = false;
+        Snapshot full = ProjectLifecycle.readForListing(PROJECT, platform, false);
+        assertEquals(Boolean.TRUE, full.bmModelRegistered());
+        assertEquals(Boolean.FALSE, full.restartPending());
+    }
+
     /**
      * #1106 review (P1): a project EDT held off the UI thread right before the hand-off and no longer holds when the
      * UI thread runs the write (a restart dropped its DtProject) is refused - not turned into "not applicable",

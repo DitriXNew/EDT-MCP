@@ -386,10 +386,13 @@ public final class ProjectStateChecker
                         + "earlier): it has just started; call list_projects again", //$NON-NLS-1$
                     facts);
             case STARTED:
+            case UNKNOWN:
+                // UNKNOWN (the context-started fact could not be read) is covered too: a definite "no model
+                // registered" contradicts 'ready' whatever the other facts say.
                 if (Boolean.FALSE.equals(lifecycle.bmModelRegistered()))
                 {
                     return new ProjectStateResult(ProjectState.UNKNOWN, NotReadyReason.MODEL_NOT_REGISTERED,
-                        "The context is started but EDT has no BM model registered for this project; the cause " //$NON-NLS-1$
+                        "EDT has no BM model registered for this project; the cause " //$NON-NLS-1$
                             + "and how long it lasts are unknown (normal for a few seconds after a start). " //$NON-NLS-1$
                             + "Model-based tools refuse until it is registered; if it stays, run clean_project " //$NON-NLS-1$
                             + "on it or close and reopen the project in EDT", //$NON-NLS-1$
