@@ -591,18 +591,35 @@ public final class FormElementWriter
         public final String ownerName;
         /** Programmatic Name of the form to create, e.g. {@code ItemForm}. */
         public final String formName;
+        /** The full owner address of a form owned by a NESTED external data source object; else {@code null}. */
+        private final String nestedOwnerFqn;
 
         FormObjectRef(String ownerType, String ownerName, String formName)
+        {
+            this(ownerType, ownerName, formName, null);
+        }
+
+        FormObjectRef(String ownerType, String ownerName, String formName, String nestedOwnerFqn)
         {
             this.ownerType = ownerType;
             this.ownerName = ownerName;
             this.formName = formName;
+            this.nestedOwnerFqn = nestedOwnerFqn;
         }
 
-        /** The {@code Type.Object} owner FQN of the new form. */
+        /**
+         * The owner FQN of the new form: {@code Type.Object}, or the full address of the nested external
+         * data source Table / Cube / DimensionTable that owns it.
+         */
         public String ownerFqn()
         {
-            return ownerType + "." + ownerName; //$NON-NLS-1$
+            return nestedOwnerFqn != null ? nestedOwnerFqn : ownerType + "." + ownerName; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /** Whether the owner is a nested object of an external data source (not a top-level object). */
+        public boolean isNested()
+        {
+            return nestedOwnerFqn != null;
         }
     }
 
@@ -629,6 +646,34 @@ public final class FormElementWriter
             return new FormObjectRef(p[0], p[1], p[3]);
         }
         return null;
+    }
+
+    /**
+     * If {@code normFqn} addresses a FORM OBJECT to CREATE on a NESTED object of an external data source -
+     * {@code ExternalDataSource.E.Table.T.Form.F}, {@code ExternalDataSource.E.Cube.C.Form.F} (6 parts) or
+     * {@code ExternalDataSource.E.Cube.C.DimensionTable.DT.Form.F} (8 parts), a form token second from the
+     * end and the source token first (either language) - returns the parsed reference whose
+     * {@link FormObjectRef#ownerFqn()} is the nested owner's address; otherwise {@code null}. Only the
+     * SHAPE is judged here: whether the owner exists and is a Table, Cube or DimensionTable is decided
+     * against the model by the create tool, so a wrong owner kind gets a precise refusal.
+     * <p>
+     * Kept apart from {@link #parseFormObjectCreate}, which the read / delete / modify tools share and
+     * which stays the exact 4-part grammar.
+     */
+    public static FormObjectRef parseNestedFormObjectCreate(String normFqn)
+    {
+        if (normFqn == null)
+        {
+            return null;
+        }
+        String[] p = normFqn.split("\\."); //$NON-NLS-1$
+        if ((p.length != 6 && p.length != 8) || !isFormToken(p[p.length - 2])
+            || !"ExternalDataSource".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
+        {
+            return null;
+        }
+        String owner = String.join(".", Arrays.copyOfRange(p, 0, p.length - 2)); //$NON-NLS-1$
+        return new FormObjectRef(p[0], p[1], p[p.length - 1], owner);
     }
 
     // Russian kind / form tokens, built from code points so this source stays pure ASCII (the same
