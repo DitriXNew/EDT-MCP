@@ -6,8 +6,17 @@ $allowed = @(
     'CRYPT32.dll', 'IPHLPAPI.dll', 'ntdll.dll', 'OLE32.dll', 'OLEAUT32.dll',
     'PSAPI.dll', 'secur32.dll', 'SHELL32.dll', 'USER32.dll', 'USERENV.dll',
     'WS2_32.dll', 'dbghelp.dll', 'VERSION.dll', 'NORMALIZ.dll', 'RPCRT4.dll',
-    'msvcrt.dll', 'ucrtbase.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll',
-    'MSVCP140.dll', 'DirectML.dll'
+    'msvcrt.dll', 'ucrtbase.dll', 'dxgi.dll', 'd3d12.dll', 'SETUPAPI.dll',
+    'api-ms-win-core-synch-l1-2-0.dll', 'api-ms-win-core-path-l1-1-0.dll',
+    'api-ms-win-crt-string-l1-1-0.dll', 'api-ms-win-crt-runtime-l1-1-0.dll',
+    'api-ms-win-crt-heap-l1-1-0.dll', 'api-ms-win-crt-stdio-l1-1-0.dll',
+    'api-ms-win-crt-convert-l1-1-0.dll', 'api-ms-win-crt-filesystem-l1-1-0.dll',
+    'api-ms-win-crt-time-l1-1-0.dll', 'api-ms-win-crt-math-l1-1-0.dll',
+    'api-ms-win-crt-locale-l1-1-0.dll',
+    'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll',
+    # The actual ORT/MSVC link also imports this companion in the same
+    # documented x64 Visual C++ Redistributable (not an extra bundled DLL).
+    'MSVCP140_1.dll', 'DirectML.dll'
 )
 
 $output = dumpbin.exe /dependents $Executable
@@ -33,8 +42,7 @@ foreach ($line in $output) {
     $dep = $Matches[1]
     $deps += $dep
     $seenEntry = $true
-    # Windows Universal CRT API-set DLLs are OS contracts.
-    if ($dep -notin $allowed -and $dep -notmatch '^api-ms-win-crt-[a-z]+-l[0-9]+-[0-9]+-[0-9]+\.dll$') {
+    if ($dep -notin $allowed) {
         throw "Unexpected sidecar dependency: $dep"
     }
 }
