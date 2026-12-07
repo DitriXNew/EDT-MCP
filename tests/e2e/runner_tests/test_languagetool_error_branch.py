@@ -150,6 +150,11 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         self.rejects("{action} failed: None of specified languages found in the project: My", "installed",
                      project="My.")
         self.rejects('{action} failed: Project "My." is not translatable.', "installed", project="My")
+        # A full stop after the name is part of it: this is the 1.11 refusal for 'My..' and for 'a.'.
+        self.rejects("{action} failed: None of specified languages found in the project: My..", "installed",
+                     project="My.")
+        self.rejects("{action} failed: None of specified languages found in the project: a.", "installed",
+                     project="a")
         # A name with regex characters, read whole in both forms.
         for expected in (False, True):
             self.accepts("{action} failed: None of specified languages found in the project: My (copy)",
@@ -172,9 +177,35 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         for expected in (False, True):
             self.rejects('{action} failed: Project "a".b" is not translatable.', "installed", expected=expected,
                          project="a")
-        # Each refusal up to its own suffix: the same project twice is still that project.
-        self.accepts('{action} failed: Project "a" is not translatable. Project "a" is not translatable.',
+        # One refusal runs up to its final suffix: this text is the refusal for 'a" is not translatable. Project "a'.
+        self.rejects('{action} failed: Project "a" is not translatable. Project "a" is not translatable.',
                      "installed", project="a")
+        # The automated review of PR #1125 (sixth round): a name holding the suffix and a space.
+        for expected in (False, True):
+            self.accepts('{action} failed: Project "a" is not translatable. b" is not translatable.', "installed",
+                         expected=expected, project='a" is not translatable. b')
+            self.rejects('{action} failed: Project "a" is not translatable. b" is not translatable.', "installed",
+                         expected=expected, project="a")
+        # An exact refusal is not parsed: the name may hold a quoted 'Project "b"'.
+        for expected in (False, True):
+            self.accepts('{action} failed: None of specified languages found in the project: My Project "b"',
+                         "installed", expected=expected, project='My Project "b"')
+        # A 'project: ' name ends its line, and every one counts.
+        self.accepts("{action} failed: Failed in the project: a\nSee the log.", "installed", project="a")
+        self.rejects("{action} failed: Failed in the project: a\nand in the project: b", "installed", project="a")
+        # The name may hold a line break.
+        for expected in (False, True):
+            self.accepts('{action} failed: Project "a" is not translatable.\nb" is not translatable.', "installed",
+                         expected=expected, project='a" is not translatable.\nb')
+        self.rejects('{action} failed: Project "a" is not translatable.\nb" is not translatable.', "installed",
+                     project="a")
+        # A quoted name is closed by a quote before a non-word character, not by the last quote; a quote before a
+        # letter does not close it.
+        self.accepts('{action} failed: Cannot read Project "a" from "b".', "installed", project="a")
+        self.rejects('{action} failed: Cannot read Project "a"b".', "installed", project="a")
+        # A refusal followed by more text is not one refusal: every quoted name in it counts.
+        self.rejects('{action} failed: Project "TestConfiguration" is not translatable. See Project "Other".',
+                     "installed")
         self.rejects('{action} failed: Project "a" is not translatable; Project "b" is not translatable.',
                      "installed", project="a")
         # The suffix ends the refusal: a name may hold the suffix itself, a quote and a space, or 'project: '.
