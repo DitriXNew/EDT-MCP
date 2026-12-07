@@ -95,10 +95,11 @@ A bare scalar literal is accepted as shorthand for a ONE-ELEMENT replacement: `{
 
 ## Setting a field list (inputByString / dataLockFields)
 
-`inputByString` ("Ввод по строке") and `dataLockFields` ("Поля блокировки данных") of a Catalog, Document, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes, ExchangePlan, BusinessProcess or Task are `FIELD_LIST` properties: lists of the object's OWN fields. The value is a JSON ARRAY of field addresses and is FULL-REPLACE - the array becomes the exact list, in that order, and `[]` clears it; a bare address string is a one-element list. A field address is the name EDT itself stores in the `.mdo`:
+`inputByString` ("Ввод по строке") and `dataLockFields` ("Поля блокировки данных") of a Catalog, Document, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes, ExchangePlan, BusinessProcess or Task - and of an external data source Table, which also has `keyFields` - are `FIELD_LIST` properties: lists of the object's OWN fields. The value is a JSON ARRAY of field addresses and is FULL-REPLACE - the array becomes the exact list, in that order, and `[]` clears it; a bare address string is a one-element list. A field address is the name EDT itself stores in the `.mdo`:
 - `<Type>.<Object>.StandardAttribute.<Name>` for a standard attribute (`Code`, `Description`, `Number`, ...), e.g. `Catalog.Products.StandardAttribute.Description`;
 - `<Type>.<Object>.Attribute.<Name>` for an attribute, `Task.<Object>.AddressingAttribute.<Name>` and `ChartOfAccounts.<Object>.AccountingFlag.<Name>` for those kinds;
-- `CommonAttribute.<Name>` for a common attribute's field.
+- `CommonAttribute.<Name>` for a common attribute's field;
+- `ExternalDataSource.<Source>.Table.<Table>.Field.<Name>` for a field of an external data source Table (`keyFields`, `inputByString`, `dataLockFields`): only that Table's own fields, a field of another Table is refused. EDT offers every Table field as a key field (not its fixed `Ref`); `inputByString` and `dataLockFields` follow the field's type as above. `tableDataType=ObjectData` with exactly one key field needs it to be of a primitive type (String, Number, Boolean, Date, UUID, BinaryData) - otherwise EDT leaves its own validation marker.
 
 The type and kind tokens may be Russian, and a standard attribute may be named by its Russian name: `Справочник.Товары.СтандартныйРеквизит.Наименование` is `Catalog.Товары.StandardAttribute.Description`. An attribute is named by its programmatic Name, never by its synonym. Whatever the input spelling, the list is stored - and read back by get_metadata_details - in English, exactly as in the `.mdo`, so sending Current back unchanged names the same fields.
 
