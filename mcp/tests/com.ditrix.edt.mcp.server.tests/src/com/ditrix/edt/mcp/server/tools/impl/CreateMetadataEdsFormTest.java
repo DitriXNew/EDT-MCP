@@ -109,12 +109,28 @@ public class CreateMetadataEdsFormTest
         assertNull(MetadataNodeResolver.resolveUniqueAddress(f.scope(), CUBE + ".DimensionTable.Missing", false)); //$NON-NLS-1$
     }
 
+    /** Gives the table {@code keys} fresh key fields and the data / table type under test. */
+    private static com._1c.g5.v8.dt.metadata.mdclass.Table table(int keys,
+        com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType dataType,
+        com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType tableType)
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.Table table = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createTable(), "T"); //$NON-NLS-1$
+        for (int i = 0; i < keys; i++)
+        {
+            com._1c.g5.v8.dt.mcore.Field key = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createField();
+            key.setName("K" + i); //$NON-NLS-1$
+            table.getKeyFields().add(key);
+        }
+        table.setTableDataType(dataType);
+        table.setTableType(tableType);
+        return table;
+    }
+
     @Test
-    public void eachOwnerOffersExactlyTheDesignerFormKinds()
+    public void cubeAndDimensionTableOfferTheirDesignerFormKinds()
     {
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
-        assertEquals(java.util.EnumSet.of(FormType.OBJECT, FormType.RECORD, FormType.LIST, FormType.CHOICE),
-            FormGenerationSupport.nestedFormTypes(f.table));
         assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.RECORD_SET, FormType.LIST),
             FormGenerationSupport.nestedFormTypes(f.cube));
         assertEquals(java.util.EnumSet.of(FormType.OBJECT, FormType.LIST, FormType.CHOICE),
@@ -123,12 +139,52 @@ public class CreateMetadataEdsFormTest
     }
 
     @Test
+    public void tableFormKindsFollowTheDesignerConditions()
+    {
+        var object = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.OBJECT_DATA;
+        var nonObject = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.NONOBJECT_DATA;
+        var plain = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.TABLE;
+        var expression = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.EXPRESSION;
+        // No key field: no object / choice; record and list.
+        assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(0, object, plain)));
+        assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(0, nonObject, plain)));
+        // One key, ObjectData: object, choice and list, but no record.
+        assertEquals(java.util.EnumSet.of(FormType.OBJECT, FormType.CHOICE, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(1, object, plain)));
+        // One key, NonobjectData: no object / choice; record is allowed again.
+        assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(1, nonObject, plain)));
+        // Composite key: no object / choice; record and list whatever the data type.
+        assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(2, object, plain)));
+        assertEquals(java.util.EnumSet.of(FormType.RECORD, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(2, nonObject, plain)));
+        // An Expression table never gets a record form; the object / choice condition ignores the table type.
+        assertEquals(java.util.EnumSet.of(FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(0, nonObject, expression)));
+        assertEquals(java.util.EnumSet.of(FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(2, object, expression)));
+        assertEquals(java.util.EnumSet.of(FormType.OBJECT, FormType.CHOICE, FormType.LIST),
+            FormGenerationSupport.nestedFormTypes(table(1, object, expression)));
+    }
+
+    @Test
     public void omittedFormTypeDefaultsPerOwner()
     {
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
-        assertEquals(FormType.OBJECT, FormGenerationSupport.resolveNestedType(null, f.table));
+        var object = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.OBJECT_DATA;
+        var nonObject = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.NONOBJECT_DATA;
+        var plain = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.TABLE;
+        var expression = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.EXPRESSION;
         assertEquals(FormType.OBJECT, FormGenerationSupport.resolveNestedType(null, f.dimensionTable));
         assertEquals(FormType.RECORD, FormGenerationSupport.resolveNestedType(null, f.cube));
+        // A Table: OBJECT if allowed, else RECORD, else LIST.
+        assertEquals(FormType.OBJECT, FormGenerationSupport.resolveNestedType(null, table(1, object, plain)));
+        assertEquals(FormType.RECORD, FormGenerationSupport.resolveNestedType(null, table(0, nonObject, plain)));
+        assertEquals(FormType.RECORD, FormGenerationSupport.resolveNestedType(null, table(2, object, plain)));
+        assertEquals(FormType.LIST, FormGenerationSupport.resolveNestedType(null, table(0, nonObject, expression)));
         assertEquals(FormType.RECORD_SET, FormGenerationSupport.resolveNestedType("record_set", f.cube)); //$NON-NLS-1$
         rejected(() -> FormGenerationSupport.resolveNestedType("nonsense", f.table), "nonsense", "Use OBJECT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -137,7 +193,9 @@ public class CreateMetadataEdsFormTest
     public void everyOfferedKindValidates()
     {
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
-        for (MdObject owner : new MdObject[] {f.table, f.cube, f.dimensionTable})
+        var object = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.OBJECT_DATA;
+        var plain = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.TABLE;
+        for (MdObject owner : new MdObject[] {f.table, f.cube, f.dimensionTable, table(1, object, plain)})
         {
             for (FormType type : FormGenerationSupport.nestedFormTypes(owner))
             {
@@ -145,22 +203,48 @@ public class CreateMetadataEdsFormTest
             }
         }
         // setAsDefault is fine for the kinds that have a slot.
-        FormGenerationSupport.validateNested(f.table, FormType.OBJECT, true, null);
+        FormGenerationSupport.validateNested(table(1, object, plain), FormType.OBJECT, true, null);
         FormGenerationSupport.validateNested(f.table, FormType.RECORD, true, null);
         FormGenerationSupport.validateNested(f.cube, FormType.LIST, true, null);
         FormGenerationSupport.validateNested(f.dimensionTable, FormType.CHOICE, true, null);
     }
 
     @Test
-    public void kindsTheDesignerDoesNotOfferAreRefusedNamingTheOffered()
+    public void tableKindsTheDesignerDoesNotOfferAreRefusedNamingTheCondition()
+    {
+        var object = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.OBJECT_DATA;
+        var nonObject = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType.NONOBJECT_DATA;
+        var plain = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.TABLE;
+        var expression = com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType.EXPRESSION;
+        // No key field, composite key, NonobjectData: OBJECT and CHOICE name the condition and list RECORD, LIST.
+        for (FormType type : new FormType[] {FormType.OBJECT, FormType.CHOICE})
+        {
+            rejected(() -> FormGenerationSupport.validateNested(table(0, object, plain), type, false, null),
+                "exactly one key field (keyFields)", "RECORD, LIST"); //$NON-NLS-1$ //$NON-NLS-2$
+            rejected(() -> FormGenerationSupport.validateNested(table(2, object, plain), type, false, null),
+                "2 key field(s)", "RECORD, LIST"); //$NON-NLS-1$ //$NON-NLS-2$
+            rejected(() -> FormGenerationSupport.validateNested(table(1, nonObject, plain), type, false, null),
+                "NONOBJECT_DATA", "RECORD, LIST"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // RECORD on a single-key object table names the object kinds that table takes instead.
+        rejected(() -> FormGenerationSupport.validateNested(table(1, object, plain), FormType.RECORD, false, null),
+            "not a single-key", "OBJECT, LIST, CHOICE"); //$NON-NLS-1$ //$NON-NLS-2$
+        // RECORD on an Expression table names tableType.
+        rejected(() -> FormGenerationSupport.validateNested(table(0, nonObject, expression), FormType.RECORD, false,
+            null), "tableType Expression", "offers for this Table: LIST"); //$NON-NLS-1$ //$NON-NLS-2$
+        // RECORD_SET never belongs to a Table.
+        rejected(() -> FormGenerationSupport.validateNested(table(1, object, plain), FormType.RECORD_SET, false, null),
+            "RECORD_SET", "OBJECT, LIST, CHOICE"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void kindsTheDesignerDoesNotOfferForCubeAndDimensionTableAreRefused()
     {
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
         rejected(() -> FormGenerationSupport.validateNested(f.cube, FormType.OBJECT, false, null),
             "OBJECT", "RECORD, RECORD_SET, LIST"); //$NON-NLS-1$ //$NON-NLS-2$
         rejected(() -> FormGenerationSupport.validateNested(f.cube, FormType.CHOICE, false, null),
             "CHOICE", "Cube"); //$NON-NLS-1$ //$NON-NLS-2$
-        rejected(() -> FormGenerationSupport.validateNested(f.table, FormType.RECORD_SET, false, null),
-            "RECORD_SET", "OBJECT, RECORD, LIST, CHOICE"); //$NON-NLS-1$ //$NON-NLS-2$
         rejected(() -> FormGenerationSupport.validateNested(f.dimensionTable, FormType.RECORD, false, null),
             "RECORD", "OBJECT, LIST, CHOICE"); //$NON-NLS-1$ //$NON-NLS-2$
         rejected(() -> FormGenerationSupport.validateNested(f.dimensionTable, FormType.RECORD_SET, false, null),
@@ -173,7 +257,7 @@ public class CreateMetadataEdsFormTest
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
         rejected(() -> FormGenerationSupport.validateNested(f.cube, FormType.RECORD_SET, true, null),
             "RECORD_SET", "setAsDefault=false"); //$NON-NLS-1$ //$NON-NLS-2$
-        rejected(() -> FormGenerationSupport.validateNested(f.table, FormType.OBJECT, false,
+        rejected(() -> FormGenerationSupport.validateNested(f.table, FormType.RECORD, false,
             Collections.emptyList()), "objectFields", "Omit objectFields"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

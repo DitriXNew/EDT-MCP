@@ -23,6 +23,8 @@ import com._1c.g5.v8.dt.form.generator.IFormGenerator;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Cube;
 import com._1c.g5.v8.dt.metadata.mdclass.DimensionTable;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableDataType;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSourceTableType;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.RegisterWriteMode;
@@ -113,16 +115,30 @@ public final class FormGenerationSupport
     }
 
     /**
-     * The form kinds the EDT designer offers for a nested external data source owner: a Table takes
-     * object, record, list and choice forms; a Cube record, record set and list forms; a cube dimension
-     * table object, list and choice forms. Empty for any other owner.
+     * The form kinds the EDT designer offers for a nested external data source owner, judged on the owner's
+     * current state exactly as the wizard's {@code FormTypeInfoProvider} does. A Cube: record, record set and
+     * list. A cube dimension table: object, list and choice. A Table: list always; object and choice only for
+     * a table with exactly one key field whose {@code tableDataType} is not NonobjectData; record only for a
+     * table whose {@code tableType} is not Expression and that is not a single-key ObjectData table. Empty for
+     * any other owner.
      */
     public static EnumSet<FormType> nestedFormTypes(Object owner)
     {
         String kind = nestedOwnerKind(owner);
         if ("Table".equals(kind)) //$NON-NLS-1$
         {
-            return EnumSet.of(FormType.OBJECT, FormType.RECORD, FormType.LIST, FormType.CHOICE);
+            Table table = (Table)owner;
+            EnumSet<FormType> offered = EnumSet.of(FormType.LIST);
+            if (offersObjectAndChoice(table))
+            {
+                offered.add(FormType.OBJECT);
+                offered.add(FormType.CHOICE);
+            }
+            if (offersRecord(table))
+            {
+                offered.add(FormType.RECORD);
+            }
+            return offered;
         }
         if ("Cube".equals(kind)) //$NON-NLS-1$
         {
@@ -135,6 +151,41 @@ public final class FormGenerationSupport
         return EnumSet.noneOf(FormType.class);
     }
 
+    /** Wizard condition for OBJECT and CHOICE: exactly one key field and a data type other than NonobjectData. */
+    private static boolean offersObjectAndChoice(Table table)
+    {
+        return table.getKeyFields().size() == 1
+            && table.getTableDataType() != ExternalDataSourceTableDataType.NONOBJECT_DATA;
+    }
+
+    /** Wizard condition for RECORD: not an Expression table, and not a single-key ObjectData table. */
+    private static boolean offersRecord(Table table)
+    {
+        return table.getTableType() != ExternalDataSourceTableType.EXPRESSION
+            && (table.getKeyFields().size() != 1
+                || table.getTableDataType() != ExternalDataSourceTableDataType.OBJECT_DATA);
+    }
+
+    /** Why the designer does not offer {@code type} for a Table, naming the property that decides it. */
+    private static String tableReason(Table table, FormType type)
+    {
+        String state = "table '" + table.getName() + "' has " + table.getKeyFields().size() //$NON-NLS-1$ //$NON-NLS-2$
+            + " key field(s), tableDataType " + table.getTableDataType() + ", tableType " //$NON-NLS-1$ //$NON-NLS-2$
+            + table.getTableType();
+        if (type == FormType.OBJECT || type == FormType.CHOICE)
+        {
+            return type + " needs a Table with exactly one key field (keyFields) and a tableDataType other than " //$NON-NLS-1$
+                + "NONOBJECT_DATA; " + state; //$NON-NLS-1$
+        }
+        if (type == FormType.RECORD)
+        {
+            return "RECORD needs a Table whose tableType is not EXPRESSION and that is not a single-key " //$NON-NLS-1$
+                + "OBJECT_DATA table (an object table with one key field takes OBJECT and CHOICE instead); " //$NON-NLS-1$
+                + state;
+        }
+        return null;
+    }
+
     /** The offered kinds in a stable, designer-like order (not the platform enum's declaration order). */
     private static String offeredNames(EnumSet<FormType> offered)
     {
@@ -142,14 +193,29 @@ public final class FormGenerationSupport
             .filter(offered::contains).map(Enum::name).collect(Collectors.joining(", ")); //$NON-NLS-1$
     }
 
-    /** The form kind used when {@code formType} is omitted: RECORD for a Cube, OBJECT otherwise. */
+    /**
+     * The form kind used when {@code formType} is omitted: RECORD for a Cube, OBJECT for a DimensionTable, and
+     * for a Table the first kind the designer offers in the order OBJECT, RECORD, LIST (LIST is always offered).
+     */
     public static FormType resolveNestedType(String requested, MdObject owner)
     {
-        if (requested == null)
+        if (requested != null)
         {
-            return owner instanceof Cube ? FormType.RECORD : FormType.OBJECT;
+            return resolveType(requested, "Table"); //$NON-NLS-1$
         }
-        return resolveType(requested, "Table"); //$NON-NLS-1$
+        if (owner instanceof Cube)
+        {
+            return FormType.RECORD;
+        }
+        EnumSet<FormType> offered = nestedFormTypes(owner);
+        for (FormType type : new FormType[] {FormType.OBJECT, FormType.RECORD, FormType.LIST})
+        {
+            if (offered.contains(type))
+            {
+                return type;
+            }
+        }
+        return FormType.OBJECT;
     }
 
     /**
@@ -164,8 +230,10 @@ public final class FormGenerationSupport
         String kind = nestedOwnerKind(owner);
         if (!offered.contains(type))
         {
+            String reason = owner instanceof Table ? tableReason((Table)owner, type) : null;
             throw invalid("formType '" + type + "' is not offered for an external data source " + kind //$NON-NLS-1$ //$NON-NLS-2$
-                + ". The designer offers: " + offeredNames(offered) //$NON-NLS-1$
+                + (reason == null ? "" : " (" + reason + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ". The designer offers for this " + kind + ": " + offeredNames(offered) //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Choose one of them."); //$NON-NLS-1$
         }
         if (objectFields != null)

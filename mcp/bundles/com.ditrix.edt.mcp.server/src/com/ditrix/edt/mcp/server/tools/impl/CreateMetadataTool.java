@@ -515,7 +515,9 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             && FormElementWriter.parseNestedFormObjectCreate(normFqn) == null)
         {
             return ToolResult.error("generateContent=true and formType require an owned form FQN "
-                + "('Type.Object.Form.FormName'); '" + fqn
+                + "('Type.Object.Form.FormName', or for an external data source " //$NON-NLS-1$
+                + "'ExternalDataSource.E.Table.T.Form.F' / 'ExternalDataSource.E.Cube.C.Form.F' / " //$NON-NLS-1$
+                + "'ExternalDataSource.E.Cube.C.DimensionTable.DT.Form.F'); '" + fqn //$NON-NLS-1$
                 + "' is not one. Omit these options or create an owned form.").toJson();
         }
         if (insertPosition != null)
@@ -2989,7 +2991,10 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             if (owner == null)
             {
                 return () -> ToolResult.error("Owner object not found: " + ref.ownerFqn() + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "Use get_metadata_objects to list available objects." //$NON-NLS-1$
+                    + (ref.isNested()
+                        ? "External data source members cannot be listed by get_metadata_objects; use " //$NON-NLS-1$
+                            + "get_metadata_details on the data source to see its tables and cubes." //$NON-NLS-1$
+                        : "Use get_metadata_objects to list available objects.") //$NON-NLS-1$
                     + ctx.scope.addressingHint(ref.ownerFqn())).toJson();
             }
             if (ref.isNested() && FormGenerationSupport.nestedOwnerKind(owner) == null)

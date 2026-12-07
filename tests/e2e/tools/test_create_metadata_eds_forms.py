@@ -3,11 +3,17 @@ e2e tests for create_metadata of managed FORMS owned by a nested object of an ex
 (issue #1130): a Table (ExternalDataSource.E.Table.T.Form.F), a Cube (...Cube.C.Form.F) and a cube
 DimensionTable (...Cube.C.DimensionTable.DT.Form.F).
 
-The form kinds are the ones the EDT designer offers for each owner - Table: OBJECT, RECORD, LIST, CHOICE;
-Cube: RECORD, RECORD_SET, LIST; DimensionTable: OBJECT, LIST, CHOICE. generateContent runs the designer's
+The form kinds are the ones the EDT designer offers for each owner - Cube: RECORD, RECORD_SET, LIST;
+DimensionTable: OBJECT, LIST, CHOICE; Table: LIST always, OBJECT and CHOICE only for a table with exactly one
+key field and a data type other than NonobjectData, RECORD only for a table that is not an Expression table
+and not a single-key ObjectData table. generateContent runs the designer's
 form wizard, setAsDefault fills the owner's default-form slot of that kind (a Cube record set has none).
 Another kind, an unknown owner, an owner that is not a Table / Cube / DimensionTable, a duplicate and
 objectFields are refused before anything is written.
+
+TODO(#1131): the OBJECT / CHOICE success cases of a single-key ObjectData Table need keyFields, which
+modify_metadata cannot set on this branch; add them once #1131 is merged. Until then OBJECT / CHOICE are
+tested as refusals on a table without a key field.
 
 The data source, table, cube and dimension table are created here through create_metadata; no file is
 added to a fixture directory. reset: kind="write-metadata" -> the orchestrator restores the fixture and
@@ -63,6 +69,15 @@ def _seed(*owners):
         assert_ok(_create(owner), "create " + owner)
 
 
+def _modify_table(fqn, **values):
+    assert wait_for_project_ready(), "EDT must finish indexing before modify"
+    result = call("modify_metadata", {
+        "projectName": PROJECT, "fqn": fqn,
+        "properties": [{"name": name, "value": value} for name, value in values.items()],
+    })
+    assert_ok(result, "modify " + fqn)
+
+
 def _form_files(owner_dir, name):
     """Every Form.form of a form called `name` somewhere below the owner's directory."""
     found = []
@@ -84,12 +99,12 @@ def _poll_form_file(owner_dir, name, ctx, timeout=30):
         time.sleep(0.5)
 
 
-def _assert_created(result, owner_fqn, name, ctx, canonical=True):
+def _assert_created(result, owner_fqn, name, ctx):
     assert_ok(result, ctx)
     s = result.structured or {}
     if s.get("action") != "created" or s.get("name") != name or s.get("persisted") is not True:
         _fail("expected action=created, name=%s, persisted=true [%s]: %r" % (name, ctx, s))
-    if canonical and s.get("fqn") != owner_fqn + ".Form." + name:
+    if s.get("fqn") != owner_fqn + ".Form." + name:
         _fail("expected fqn %s.Form.%s [%s]: %r" % (owner_fqn, name, ctx, s))
 
 
@@ -113,17 +128,52 @@ def _check_kind(owner_fqn, owner_dir, owner_name, name, kind, slot, set_default=
 
 
 # ------------------------------------------------------------
-# Happy - a Table owns object, record, list and choice forms
+# Happy - a Table without a key field owns record and list forms (the fresh table is NonobjectData)
 # ------------------------------------------------------------
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
-def test_eds_form_table_object_record_list_choice():
+def test_eds_form_table_record_and_list():
     _seed(TABLE)
-    for name, kind, slot in (("ObjForm", "OBJECT", "defaultObjectForm"),
-                             ("RecForm", "RECORD", "defaultRecordForm"),
-                             ("ListForm", "LIST", "defaultListForm"),
-                             ("ChoiceForm", "CHOICE", "defaultChoiceForm")):
-        _check_kind(TABLE, TABLE_DIR, "T", name, kind, slot)
+    _check_kind(TABLE, TABLE_DIR, "T", "RecForm", "RECORD", "defaultRecordForm")
+    _check_kind(TABLE, TABLE_DIR, "T", "ListForm", "LIST", "defaultListForm")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_omitted_form_type_is_record_without_a_key_field():
+    _seed(TABLE)
+    r = _create(TABLE + ".Form.Default", generateContent=True, setAsDefault=True)
+    _assert_created(r, TABLE, "Default", "an omitted formType on a Table without a key field")
+    _assert_registered(TABLE_DIR, "T", "Default", "defaultRecordForm", "RECORD is the keyless Table default")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_object_and_choice_need_a_key_field():
+    # TODO(#1131): once modify_metadata sets keyFields, add the success case: one key field + ObjectData
+    # takes OBJECT and CHOICE and refuses RECORD; a composite key takes RECORD and refuses OBJECT / CHOICE.
+    _seed(TABLE)
+    before = tree_snapshot()
+    for kind in ("OBJECT", "CHOICE"):
+        e = assert_error(_create(TABLE + ".Form.Bad", formType=kind), kind + " on a table without a key field")
+        assert_error_quality(e, names=[kind, "keyFields"], suggests=["RECORD, LIST"], ctx=kind + " keyless")
+        assert_tree_unchanged(before, ctx="refused %s must write nothing" % kind)
+    # ObjectData alone does not help: the table still has no single key field.
+    _modify_table(TABLE, tableDataType="ObjectData")
+    before = tree_snapshot()
+    e = assert_error(_create(TABLE + ".Form.Bad", formType="OBJECT"), "OBJECT on an ObjectData table without key")
+    assert_error_quality(e, names=["OBJECT", "keyFields"], suggests=["RECORD, LIST"], ctx="ObjectData keyless")
+    assert_tree_unchanged(before, ctx="refused OBJECT on an ObjectData table must write nothing")
+    _check_kind(TABLE, TABLE_DIR, "T", "RecForm", "RECORD", "defaultRecordForm")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_record_is_refused_for_an_expression_table():
+    _seed(TABLE)
+    _modify_table(TABLE, tableType="Expression", expressionInDataSource="SELECT 1")
+    before = tree_snapshot()
+    e = assert_error(_create(TABLE + ".Form.Bad", formType="RECORD"), "RECORD on an Expression table")
+    assert_error_quality(e, names=["RECORD", "tableType"], suggests=["LIST"], ctx="Expression table")
+    assert_tree_unchanged(before, ctx="refused RECORD on an Expression table must write nothing")
+    _check_kind(TABLE, TABLE_DIR, "T", "ListForm", "LIST", "defaultListForm")
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
@@ -131,7 +181,7 @@ def test_eds_form_table_russian_tokens_empty_form_not_default():
     _seed(TABLE)
     fqn = RU_EDS + "." + SOURCE + "." + RU_TABLE + ".T." + RU_FORM + ".RuForm"
     r = _create(fqn)
-    _assert_created(r, TABLE, "RuForm", "create an empty form through Russian tokens", canonical=False)
+    _assert_created(r, TABLE, "RuForm", "create an empty form through Russian tokens")
     _assert_registered(TABLE_DIR, "T", "RuForm", None, "Russian address, no generateContent / setAsDefault")
     _poll_form_file(TABLE_DIR, "RuForm", "the empty form still has its content file")
 
@@ -187,16 +237,16 @@ def test_eds_form_refusals_leave_the_tree_unchanged():
         # (fqn, options, text that the error names, text that tells what to do)
         (CUBE + ".Form.Bad", {"formType": "OBJECT"}, ["OBJECT"], ["RECORD, RECORD_SET, LIST"]),
         (CUBE + ".Form.Bad", {"formType": "CHOICE"}, ["CHOICE"], ["Cube"]),
-        (TABLE + ".Form.Bad", {"formType": "RECORD_SET"}, ["RECORD_SET"], ["OBJECT, RECORD, LIST, CHOICE"]),
+        (TABLE + ".Form.Bad", {"formType": "RECORD_SET"}, ["RECORD_SET"], ["RECORD, LIST"]),
         (DIM + ".Form.Bad", {"formType": "RECORD"}, ["RECORD"], ["OBJECT, LIST, CHOICE"]),
         (DIM + ".Form.Bad", {"formType": "nonsense"}, ["nonsense"], ["OBJECT"]),
         (CUBE + ".Form.Bad", {"formType": "RECORD_SET", "setAsDefault": True}, ["RECORD_SET"],
          ["setAsDefault=false"]),
-        (TABLE + ".Form.Bad", {"formType": "OBJECT", "objectFields": []}, ["objectFields"],
+        (TABLE + ".Form.Bad", {"formType": "RECORD", "objectFields": []}, ["objectFields"],
          ["Omit objectFields"]),
-        (EDS + ".Table.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_objects"]),
-        (CUBE + ".DimensionTable.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_objects"]),
-        (EDS + ".Cube.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_objects"]),
+        (EDS + ".Table.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_details"]),
+        (CUBE + ".DimensionTable.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_details"]),
+        (EDS + ".Cube.Missing.Form.Bad", {}, ["Missing"], ["get_metadata_details"]),
         (TABLE + ".Form.Taken", {}, ["Taken"], ["exists"]),
         (TABLE + ".Form.Taken", {"expectedNotExists": True}, ["Taken"], ["expectedNotExists"]),
         (TABLE + ".Form.1Bad", {}, ["1Bad"], ["letter"]),
