@@ -11,9 +11,8 @@ form wizard, setAsDefault fills the owner's default-form slot of that kind (a Cu
 Another kind, an unknown owner, an owner that is not a Table / Cube / DimensionTable, a duplicate and
 objectFields are refused before anything is written.
 
-TODO(#1131): the OBJECT / CHOICE success cases of a single-key ObjectData Table need keyFields, which
-modify_metadata cannot set on this branch; add them once #1131 is merged. Until then OBJECT / CHOICE are
-tested as refusals on a table without a key field.
+A single-key ObjectData Table (keyFields set through modify_metadata) takes OBJECT / CHOICE and refuses
+RECORD; a table without a key field takes RECORD / LIST and refuses OBJECT / CHOICE.
 
 The data source, table, cube and dimension table are created here through create_metadata; no file is
 added to a fixture directory. reset: kind="write-metadata" -> the orchestrator restores the fixture and
@@ -76,6 +75,25 @@ def _modify_table(fqn, **values):
         "properties": [{"name": name, "value": value} for name, value in values.items()],
     })
     assert_ok(result, "modify " + fqn)
+
+
+def _make_single_key_object_table(timeout=90):
+    """Table T with one field Id as its only key field and tableDataType=ObjectData (set via modify_metadata)."""
+    _seed(TABLE)
+    field = TABLE + ".Field.Id"
+    assert_ok(_create(field), "create the key field")
+    _modify_table(TABLE, tableDataType="ObjectData")
+    deadline = time.time() + timeout
+    while True:
+        assert wait_for_project_ready(), "EDT must finish indexing before modify"
+        r = call("modify_metadata", {"projectName": PROJECT, "fqn": TABLE,
+                                     "properties": [{"name": "keyFields", "value": [field]}]})
+        if not r.is_error:
+            break
+        if time.time() >= deadline:
+            _fail("keyFields never accepted the new field: %r" % (r,))
+        time.sleep(1.0)
+    poll_disk_contains_all(TABLE_DIR + "/T.mdo", ["<keyFields>"], ctx="the key field is stored")
 
 
 def _form_files(owner_dir, name):
@@ -148,8 +166,6 @@ def test_eds_form_table_omitted_form_type_is_record_without_a_key_field():
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_eds_form_table_object_and_choice_need_a_key_field():
-    # TODO(#1131): once modify_metadata sets keyFields, add the success case: one key field + ObjectData
-    # takes OBJECT and CHOICE and refuses RECORD; a composite key takes RECORD and refuses OBJECT / CHOICE.
     _seed(TABLE)
     before = tree_snapshot()
     for kind in ("OBJECT", "CHOICE"):
@@ -163,6 +179,30 @@ def test_eds_form_table_object_and_choice_need_a_key_field():
     assert_error_quality(e, names=["OBJECT", "keyFields"], suggests=["RECORD, LIST"], ctx="ObjectData keyless")
     assert_tree_unchanged(before, ctx="refused OBJECT on an ObjectData table must write nothing")
     _check_kind(TABLE, TABLE_DIR, "T", "RecForm", "RECORD", "defaultRecordForm")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_single_key_object_data_takes_object_and_choice():
+    _make_single_key_object_table()
+    _check_kind(TABLE, TABLE_DIR, "T", "ObjForm", "OBJECT", "defaultObjectForm")
+    _check_kind(TABLE, TABLE_DIR, "T", "ChoForm", "CHOICE", "defaultChoiceForm")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_single_key_object_data_refuses_record():
+    _make_single_key_object_table()
+    before = tree_snapshot()
+    e = assert_error(_create(TABLE + ".Form.Bad", formType="RECORD"), "RECORD on a single-key ObjectData table")
+    assert_error_quality(e, names=["RECORD"], ctx="single-key ObjectData table")
+    assert_tree_unchanged(before, ctx="refused RECORD on a single-key ObjectData table must write nothing")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_form_table_single_key_object_data_omitted_form_type_is_object():
+    _make_single_key_object_table()
+    r = _create(TABLE + ".Form.Default", generateContent=True, setAsDefault=True)
+    _assert_created(r, TABLE, "Default", "an omitted formType on a single-key ObjectData table")
+    _assert_registered(TABLE_DIR, "T", "Default", "defaultObjectForm", "OBJECT is the single-key default")
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
