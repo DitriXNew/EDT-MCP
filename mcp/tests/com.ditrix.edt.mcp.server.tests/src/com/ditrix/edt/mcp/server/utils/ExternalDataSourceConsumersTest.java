@@ -74,15 +74,16 @@ public class ExternalDataSourceConsumersTest
         }
     }
 
-    @Test public void tableFieldListsRemainExplicitlyUnavailable()
+    @Test public void tableFieldListsAcceptAClear()
     {
+        // #1131: the three table lists are field lists now; an empty value clears them without a refusal.
         for (EStructuralFeature feature : List.of(MdClassPackage.Literals.TABLE__KEY_FIELDS,
             MdClassPackage.Literals.TABLE__INPUT_BY_STRING, MdClassPackage.Literals.TABLE__DATA_LOCK_FIELDS))
         {
-            String refusal = FieldListSupport.resolve(f.table, feature, feature.getName(), new JsonArray(),
-                new ArrayList<>());
-            assertNotNull(refusal);
-            assertTrue(refusal, refusal.contains("is not a field list of this object"));
+            List<String> resolved = new ArrayList<>();
+            String refusal = FieldListSupport.resolve(f.table, feature, feature.getName(), new JsonArray(), resolved);
+            assertNull(refusal, refusal);
+            assertTrue(resolved.isEmpty());
         }
         var generated = mock(com._1c.g5.v8.dt.mcore.Field.class);
         when(generated.eContainer()).thenReturn(f.table);
