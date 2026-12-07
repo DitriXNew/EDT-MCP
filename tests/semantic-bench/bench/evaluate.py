@@ -9,6 +9,7 @@ Cells are query language x code language: ru->ru, en->ru, ru->en, en->en.
 import argparse
 import json
 import math
+import warnings
 from collections import defaultdict
 
 import numpy as np
@@ -134,13 +135,37 @@ def rank(system, query, qvec_for, corpus, dim):
     return list(np.argsort(-scores)[:200])
 
 
-def bootstrap_diff(a, b, n=10000, seed=7):
-    """Paired difference a-b over intents (rows hold per-intent pooled scores); returns mean, lo, hi."""
+def score_matrix(results_s, cells, ids):
+    """Per-intent nDCG per cell as an (intents x cells) array; NaN where an intent has no query in that cell."""
+    m = np.full((len(ids), len(cells)), np.nan)
+    for j, c in enumerate(cells):
+        for i, iid in enumerate(ids):
+            v = results_s.get(c, {}).get(iid)
+            if v is not None:
+                m[i, j] = v[0]
+    return m
+
+
+def pooled_score(m, cells):
+    """Declared cell weights over cell means: sum_c W_c * mean_c / sum of W_c over the cells present.
+
+    Averaging per-intent weighted scores instead would re-weight the cells whenever an intent covers
+    only some cells (each intent lives in one code-language corpus)."""
+    w = np.array([WEIGHTS[c] for c in cells])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a cell absent from a resample is NaN, excluded below
+        means = np.nanmean(m, axis=-2)
+    present = ~np.isnan(means)
+    return np.where(present, means, 0).dot(w) / (present * w).sum(axis=-1)
+
+
+def bootstrap_diff(ma, mb, cells, n=10000, seed=7):
+    """Paired difference of the pooled estimator, resampling intents; returns point, lo, hi."""
     rng = np.random.default_rng(seed)
-    a, b = np.asarray(a), np.asarray(b)
-    idx = rng.integers(0, len(a), size=(n, len(a)))
-    diffs = (a[idx] - b[idx]).mean(axis=1)
-    return float((a - b).mean()), float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
+    idx = rng.integers(0, ma.shape[0], size=(n, ma.shape[0]))
+    diffs = pooled_score(ma[idx], cells) - pooled_score(mb[idx], cells)
+    point = pooled_score(ma, cells) - pooled_score(mb, cells)
+    return float(point), float(np.nanpercentile(diffs, 2.5)), float(np.nanpercentile(diffs, 97.5))
 
 
 def main():
@@ -203,28 +228,21 @@ def main():
     print(f"\nnDCG@10 / Hit@10, scope={a.scope}, variant={a.variant}, dim={a.dim or 'full'}, split={a.split}")
     print("| system | " + " | ".join(f"{c} (n={len(results[systems[0]][c])})" for c in cells) + " | pooled nDCG |")
     print("|---|" + "---|" * (len(cells) + 1))
-    pooled = {}
+    ids = sorted({iid for s in systems for c in cells for iid in results[s][c]})
+    mats = {s: score_matrix(results[s], cells, ids) for s in systems}
     for s in systems:
         row = []
         for c in cells:
             vals = list(results[s][c].values())
             row.append(f"{np.mean([v[0] for v in vals]):.3f} / {np.mean([v[1] for v in vals]):.2f}")
-        # Per-intent pooled score: weighted mean over the cells that intent has.
-        per_intent = defaultdict(dict)
-        for c in cells:
-            for iid, v in results[s][c].items():
-                per_intent[iid][c] = v[0]
-        pooled[s] = {iid: sum(WEIGHTS[c] * v for c, v in cv.items()) / sum(WEIGHTS[c] for c in cv)
-                     for iid, cv in per_intent.items()}
-        print(f"| {s} | " + " | ".join(row) + f" | {np.mean(list(pooled[s].values())):.3f} |")
+        print(f"| {s} | " + " | ".join(row) + f" | {pooled_score(mats[s], cells):.3f} |")
 
-    if a.baseline in pooled:
+    if a.baseline in mats:
         print(f"\nPaired difference vs {a.baseline} (pooled nDCG@10 points, 95% bootstrap CI by intent):")
-        ids = sorted(pooled[a.baseline])
         for s in systems:
             if s == a.baseline:
                 continue
-            m, lo, hi = bootstrap_diff([pooled[s][i] for i in ids], [pooled[a.baseline][i] for i in ids])
+            m, lo, hi = bootstrap_diff(mats[s], mats[a.baseline], cells)
             print(f"  {s}: {100 * m:+.1f} [{100 * lo:+.1f}, {100 * hi:+.1f}]")
 
     if a.report:
