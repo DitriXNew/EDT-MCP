@@ -5450,6 +5450,11 @@ public final class FormElementWriter
         {
             return invalid;
         }
+        String ambiguous = formPrefixAmbiguity(formModel, container, cmdName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, container, cmdName);
         if (command == null)
         {
@@ -9028,6 +9033,11 @@ public final class FormElementWriter
             return "Provide the form command to point the button at in the 'command' property " //$NON-NLS-1$
                 + "(e.g. {name:'command', value:'Refresh'})."; //$NON-NLS-1$
         }
+        String ambiguous = formPrefixAmbiguity(formModel, button, commandName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, button, commandName);
         if (command == null)
         {
@@ -9037,7 +9047,12 @@ public final class FormElementWriter
         return null;
     }
 
-    /** Custom-first command resolution shared by button creation and rebinding. */
+    /**
+     * Custom-first command resolution shared by button creation and rebinding. Accepted spellings:
+     * the bare form-command name, {@code Form.Command.<Name>} (what EDT stores in
+     * {@code <commandName>}), the full form-command FQN of THIS form, and the standard-command
+     * addresses with or without a leading {@code Form.}. The full FQN of ANOTHER form never resolves.
+     */
     private static EObject resolveButtonCommand(EObject formModel, EObject buttonOrContainer,
         String commandName)
     {
@@ -9048,6 +9063,67 @@ public final class FormElementWriter
         }
 
         String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        String localName = ownFormCommandName(formModel, parts);
+        if (localName != null)
+        {
+            return findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), localName);
+        }
+        if (formCommandAddressPrefix(parts) != null)
+        {
+            // The full FQN of a command of another form (or of an unverifiable one): never the local
+            // command of the same name.
+            return null;
+        }
+
+        if (parts.length > 2 && isFormToken(parts[0]))
+        {
+            // Form.StandardCommand.<Name> / Form.Item.<Item>.StandardCommand.<Name>: the documented
+            // Form.-prefixed meaning wins; the legacy reading (an item literally named "Form") only
+            // when the prefixed one does not resolve. Both resolving differently is refused earlier by
+            // formPrefixAmbiguity.
+            String stripped = commandName.substring(parts[0].length() + 1);
+            EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
+                stripped.split("\\.", -1)); //$NON-NLS-1$
+            return prefixed != null ? prefixed
+                : resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+        }
+        return resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+    }
+
+    /**
+     * Refusal text when a {@code Form.}-prefixed standard-command address has two different
+     * resolutions (the form-root meaning and the legacy {@code <Item>.StandardCommand.<Name>} reading
+     * with an item named {@code Form}); {@code null} otherwise.
+     */
+    private static String formPrefixAmbiguity(EObject formModel, EObject buttonOrContainer,
+        String commandName)
+    {
+        if (commandName == null)
+        {
+            return null;
+        }
+        String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        if (parts.length <= 2 || !isFormToken(parts[0]))
+        {
+            return null;
+        }
+        String stripped = commandName.substring(parts[0].length() + 1);
+        EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
+            stripped.split("\\.", -1)); //$NON-NLS-1$
+        EObject legacy = resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+        if (prefixed == null || legacy == null || prefixed == legacy)
+        {
+            return null;
+        }
+        return "Button command '" + commandName + "' is ambiguous: it reads both as '" + stripped //$NON-NLS-1$ //$NON-NLS-2$
+            + "' (the form's own standard command) and as a standard command of the form item named '" //$NON-NLS-1$
+            + parts[0] + "'. Use '" + stripped + "' for the form command or 'Item." + commandName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "' for the item command."; //$NON-NLS-1$
+    }
+
+    private static EObject resolveStandardCommand(EObject formModel, EObject buttonOrContainer,
+        String commandName, String[] parts)
+    {
         if (parts.length == 2 && "StandardCommand".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
         {
             return findStandardCommand(formModel, parts[1]);
@@ -9066,6 +9142,107 @@ public final class FormElementWriter
 
         EObject itemCommand = findStandardCommand(itemSource, commandName);
         return itemCommand != null ? itemCommand : findStandardCommand(formModel, commandName);
+    }
+
+    /**
+     * The command Name when {@code parts} is {@code Form.Command.<Name>} or the full command FQN of
+     * THIS form ({@code <Type>.<Object>.Form.<Form>.Command.<Name>} / {@code CommonForm.<Form>.Command.<Name>},
+     * English or Russian tokens); otherwise {@code null}.
+     */
+    private static String ownFormCommandName(EObject formModel, String[] parts)
+    {
+        if (parts.length == 3 && isFormToken(parts[0]) && isNestedKind(parts[1], "Command")) //$NON-NLS-1$
+        {
+            return parts[2];
+        }
+        String[] prefix = formCommandAddressPrefix(parts);
+        if (prefix == null)
+        {
+            return null;
+        }
+        String[] own = ownFormAddress(formModel);
+        String[] named = formAddressOf(prefix);
+        if (own == null || named == null || own.length != named.length)
+        {
+            return null;
+        }
+        // Position 0 is the owner TYPE token (English or Russian); the rest are Names.
+        if (!own[0].equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(named[0])))
+        {
+            return null;
+        }
+        for (int i = 1; i < own.length; i++)
+        {
+            if (!own[i].equalsIgnoreCase(named[i]))
+            {
+                return null;
+            }
+        }
+        return parts[parts.length - 1];
+    }
+
+    /**
+     * The tokens before {@code Command.<Name>} when {@code parts} is shaped like a form-command FQN
+     * ({@code <form address>.Command.<Name>}), else {@code null}.
+     */
+    private static String[] formCommandAddressPrefix(String[] parts)
+    {
+        if (parts.length < 4 || !isNestedKind(parts[parts.length - 2], "Command")) //$NON-NLS-1$
+        {
+            return null;
+        }
+        String[] prefix = Arrays.copyOfRange(parts, 0, parts.length - 2);
+        return formAddressOf(prefix) != null ? prefix : null;
+    }
+
+    /** {@code [Type, Object, Form]} or {@code [CommonForm, Form]} of a form address, or {@code null}. */
+    private static String[] formAddressOf(String[] prefix)
+    {
+        if (prefix.length == 4 && isFormToken(prefix[2]))
+        {
+            return new String[] {prefix[0], prefix[1], prefix[3]};
+        }
+        if (prefix.length == 2 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(prefix[0]))) //$NON-NLS-1$
+        {
+            return new String[] {"CommonForm", prefix[1]}; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /**
+     * The identity of the form being edited as {@code [OwnerEnglishType, OwnerName, FormName]} or
+     * {@code [CommonForm, FormName]}, read from the content form's {@code mdForm} link (or its
+     * container); {@code null} when it cannot be determined.
+     */
+    private static String[] ownFormAddress(EObject formModel)
+    {
+        EObject mdForm = null;
+        EStructuralFeature link = formModel.eClass().getEStructuralFeature(FEATURE_MD_FORM);
+        if (link instanceof EReference && !link.isMany())
+        {
+            mdForm = (EObject)formModel.eGet(link);
+        }
+        if (mdForm == null)
+        {
+            mdForm = formModel.eContainer();
+        }
+        String formName = mdForm != null ? stringFeature(mdForm, FEATURE_NAME) : null;
+        if (formName == null || formName.isEmpty())
+        {
+            return null;
+        }
+        if ("CommonForm".equals(mdForm.eClass().getName())) //$NON-NLS-1$
+        {
+            // A top-level form: its container (the Configuration) is not an owner object.
+            return new String[] {"CommonForm", formName}; //$NON-NLS-1$
+        }
+        EObject owner = mdForm.eContainer();
+        String ownerName = owner != null ? stringFeature(owner, FEATURE_NAME) : null;
+        if (owner != null && ownerName != null && !ownerName.isEmpty())
+        {
+            return new String[] {owner.eClass().getName(), ownerName, formName};
+        }
+        return null;
     }
 
     /** The nearest Table/FormField ancestor whose standard commands are relevant to the button. */
@@ -9122,19 +9299,108 @@ public final class FormElementWriter
         return null;
     }
 
-    /** Missing-command error with the standard commands actually visible from this button. */
+    /** Maximum number of the form's own commands named in a missing-command error. */
+    private static final int MAX_LISTED_FORM_COMMANDS = 20;
+
+    /**
+     * Missing-command error: the form's own commands, the standard commands actually visible from this
+     * button and the accepted value formats. A foreign-form FQN gets its own message, and the advice to
+     * create a command is given only when no form command of that name exists.
+     */
     private static String buttonCommandNotFound(EObject formModel, EObject buttonOrContainer,
         String commandName)
     {
+        String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        String[] prefix = formCommandAddressPrefix(parts);
+        if (prefix != null && ownFormCommandName(formModel, parts) == null)
+        {
+            String[] own = ownFormAddress(formModel);
+            String named = commandName.substring(0, commandName.length() - parts[parts.length - 1].length() - 1);
+            return "Button command '" + commandName + "' addresses a command of '" + named //$NON-NLS-1$ //$NON-NLS-2$
+                + "', which is not the form being edited" //$NON-NLS-1$
+                + (own == null ? " (the form's own address could not be determined)" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + ". A button runs a command of its own form: pass the bare name or " //$NON-NLS-1$
+                + "'Form.Command.<Name>'" //$NON-NLS-1$
+                + (own != null && own.length == 3
+                    ? " (or '" + own[0] + "." + own[1] + ".Form." + own[2] + ".Command.<Name>')" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                + ". Form commands: " + formCommandNames(formModel) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String leaf = parts[parts.length - 1];
+        // The "pass the bare name" hint is only right for bare-dotted / Form.Command.* shapes; a
+        // StandardCommand address that failed to resolve names a STANDARD command, and steering it to
+        // a same-named custom command would silently pick a different one.
+        boolean leafIsFormCommand = !hasStandardCommandSegment(parts)
+            && findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), leaf) != null;
         EObject itemSource = owningItemStandardCommandSource(formModel, buttonOrContainer);
         List<String> available = new ArrayList<>();
         appendAvailableStandardCommands(available, itemSource, false);
         appendAvailableStandardCommands(available, formModel, true);
-        return "Button command '" + commandName + "' not found. Available standard commands: " //$NON-NLS-1$ //$NON-NLS-2$
+        return "Button command '" + commandName + "' not found. Form commands: " //$NON-NLS-1$ //$NON-NLS-2$
+            + formCommandNames(formModel) + ". Available standard commands: " //$NON-NLS-1$
             + (available.isEmpty() ? "(none)" : String.join(", ", available)) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Use one of those names (English or Russian), qualify an ambiguous name as " //$NON-NLS-1$
-            + "'StandardCommand.<Name>' or 'Item.<ItemName>.StandardCommand.<Name>', or create a " //$NON-NLS-1$
-            + "custom form command first with create_metadata on the form's Command FQN."; //$NON-NLS-1$
+            + ". Accepted formats: a form command as '<Name>' or 'Form.Command.<Name>' or this form's full Command FQN; a standard " //$NON-NLS-1$
+            + "command by its English or Russian name, qualified as 'StandardCommand.<Name>' or " //$NON-NLS-1$
+            + "'Item.<ItemName>.StandardCommand.<Name>' (a leading 'Form.' is optional). " //$NON-NLS-1$
+            + (leafIsFormCommand
+                ? "A form command named '" + leaf + "' exists on this form: pass '" + leaf //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' or 'Form.Command." + leaf + "'." //$NON-NLS-1$ //$NON-NLS-2$
+                : "To use a new command, create it first with create_metadata on the form's " //$NON-NLS-1$
+                    + "Command FQN."); //$NON-NLS-1$
+    }
+
+    private static boolean hasStandardCommandSegment(String[] parts)
+    {
+        for (String part : parts)
+        {
+            if ("StandardCommand".equalsIgnoreCase(part)) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The form-level spelling stored for the button's command ({@code Form.Command.<Name>}) when it
+     * points at a custom form command, else {@code null} (a standard command keeps the caller's spelling).
+     */
+    public static String storedCustomCommandRef(EObject formModel, EObject button)
+    {
+        EStructuralFeature cmdFeat = button.eClass().getEStructuralFeature("commandName"); //$NON-NLS-1$
+        if (!(cmdFeat instanceof EReference) || cmdFeat.isMany())
+        {
+            return null;
+        }
+        Object target = button.eGet(cmdFeat);
+        if (target instanceof EObject && referenceList(formModel, FEATURE_FORM_COMMANDS).contains(target))
+        {
+            return "Form.Command." + stringFeature((EObject)target, FEATURE_NAME); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The form's own command names (the format to pass), bounded; {@code (none)} when it has none. */
+    private static String formCommandNames(EObject formModel)
+    {
+        List<String> names = new ArrayList<>();
+        for (EObject command : referenceList(formModel, FEATURE_FORM_COMMANDS))
+        {
+            String name = stringFeature(command, FEATURE_NAME);
+            if (name != null && !name.isEmpty())
+            {
+                names.add(name);
+            }
+        }
+        if (names.isEmpty())
+        {
+            return "(none)"; //$NON-NLS-1$
+        }
+        if (names.size() <= MAX_LISTED_FORM_COMMANDS)
+        {
+            return String.join(", ", names); //$NON-NLS-1$
+        }
+        return String.join(", ", names.subList(0, MAX_LISTED_FORM_COMMANDS)) + " (+" //$NON-NLS-1$ //$NON-NLS-2$
+            + (names.size() - MAX_LISTED_FORM_COMMANDS) + " more)"; //$NON-NLS-1$
     }
 
     private static void appendAvailableStandardCommands(List<String> available, EObject source,
