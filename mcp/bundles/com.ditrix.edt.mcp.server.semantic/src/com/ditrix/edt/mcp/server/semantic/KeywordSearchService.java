@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -26,8 +26,25 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final Path root;
     private final SemanticSettings settings;
     private final LongSupplier clock;
-    private static final PhaseProgress VECTOR_PROGRESS = new PhaseProgress("Not supported", null, null, null);
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+    private final VectorSession vectors;
+    private final String providerReason;
+    private final VectorCache cache;
+    private final PhaseProgress unavailable;
+    private final Map<String, String> queryProblems = new java.util.concurrent.ConcurrentHashMap<>();
+    @Override public CacheStatus cacheStatus() throws IOException { return new CacheStatus(cache.size(), cache.registeredWorkspaces()); }
+    @Override public int pruneCache(java.time.Duration grace) throws IOException { return cache.prune(grace); }
+    @Override public int clearCache() throws IOException { return cache.clear(); }
+    @Override public void exportCache(Path file) throws IOException {
+        if (vectors == null) { throw new IOException(providerReason); }
+        vectors.check(); cache.exportTo(vectors.identity, file);
+    }
+    @Override public CacheImport importCache(Path file) throws IOException {
+        if (vectors == null) { throw new IOException(providerReason); }
+        vectors.check();
+        var result = cache.importFrom(vectors.identity, file, vectors.provider.descriptor().truncateDim());
+        return new CacheImport(result.imported(), result.skipped());
+    }
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "EDT semantic indexing");
         thread.setDaemon(true);
         return thread;
@@ -38,6 +55,45 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final SemanticHost.Registration jobSource;
     private final SemanticHost.Registration preDrain;
     private boolean draining;
+    private final Set<String> changedProjects = new java.util.HashSet<>();
+    private final Set<String> paused = new java.util.HashSet<>();
+    private java.util.concurrent.ScheduledFuture<?> refresh;
+
+    synchronized void changed(Set<String> projects) {
+        if (draining || !settings.enabled()) { return; }
+        changedProjects.addAll(projects);
+        if (refresh != null) { refresh.cancel(false); }
+        refresh = executor.schedule(this::refreshChanged, 2, TimeUnit.SECONDS);
+    }
+
+    private void refreshChanged() {
+        Set<String> projects;
+        synchronized (this) {
+            projects = Set.copyOf(changedProjects);
+            changedProjects.clear();
+        }
+        for (String project : projects) {
+            try { autoRefresh(project); }
+            catch (RuntimeException | IOException e) {
+                // The next explicit status/start remains available if a project is closed or removed.
+            }
+        }
+    }
+
+    String autoRefresh(String project) throws IOException {
+        List<String> family;
+        try { family = host.configurationProjects(project); }
+        catch (RuntimeException e) {
+            String base = KeywordIndex.previouslyIndexedBase(root, project);
+            if (base == null || base.equals(project)) { return null; }
+            family = host.configurationProjects(base);
+        }
+        if (index(family.get(0)).manifest() == null) { return null; }
+        synchronized (this) {
+            if (draining || paused.contains(family.get(0))) { return null; }
+            return enqueue(family, false, true);
+        }
+    }
 
     KeywordSearchService(SemanticHost host, Path root, SemanticSettings settings)
     {
@@ -46,7 +102,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     KeywordSearchService(SemanticHost host, Path root, SemanticSettings settings, LongSupplier clock)
     {
+        this(host, root, settings, clock, ProviderFactory.create(settings, host.kind()));
+    }
+
+    KeywordSearchService(SemanticHost host, Path root, SemanticSettings settings, LongSupplier clock,
+        ProviderFactory.Selection selection)
+    {
         this.clock = clock;
+        cache = new VectorCache(settings.cachePath());
+        vectors = selection.provider() == null ? null : new VectorSession(selection.provider(), cache);
+        providerReason = selection.reason();
+        unavailable = new PhaseProgress(providerReason.isBlank() ? "Warming up" : providerReason, null, null, null);
         this.host = host;
         this.root = root;
         this.settings = settings;
@@ -63,10 +129,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         if (!settings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
         List<String> family = host.configurationProjects(project);
-        return enqueue(family, clear);
+        synchronized (this) {
+            paused.remove(family.get(0));
+            return enqueue(family, clear, false);
+        }
     }
 
-    private synchronized String enqueue(List<String> family, boolean clear)
+    private synchronized String enqueue(List<String> family, boolean clear, boolean automatic)
     {
         if (draining) { throw new IllegalStateException("Semantic indexing is stopping"); }
         String base = family.get(0);
@@ -75,7 +144,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (!clear && !previous.clear) { return previous.id; }
             throw new IllegalStateException("An index job is running; cancel it and wait before retrying.");
         }
-        Job job = new Job(base, family, clear);
+        Job job = new Job(base, family, clear, unavailable, automatic);
         active.put(base, job);
         jobs.put(job.id, job);
         while (jobs.size() > 100) {
@@ -99,6 +168,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 if (!job.stopping()) {
                     if (job.clear) {
                         synchronized (ioLock) { index(job.base).clear(); }
+                        queryProblems.remove(job.base);
                         cleared = true;
                     } else { rebuild(job); }
                 }
@@ -127,14 +197,34 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             manifest.put("lang:" + project, modules.codeLanguage());
             total += (int) modules.paths().stream().filter(p -> settings.scope().includes(MethodExtractor.kind(p))).count();
         }
+        manifest.put("base", job.base);
         manifest.put("scope", settings.scope().name());
         manifest.put("generation", UUID.randomUUID().toString());
         manifest.put("total", Integer.toString(total));
         if (job.stopping()) { return; }
         job.rate = new IndexRate(clock, total);
         int processed = 0, skipped = 0;
+        var previousManifest = index(job.base).manifest();
+        boolean existing = previousManifest != null;
+        if (vectors != null) {
+            try {
+                cache.register(root);
+                vectors.check();
+                manifest.put("vectorIdentity", vectors.generationIdentity());
+                manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
+                manifest.put("canaries", vectors.canaryHeader());
+                job.vectorRate = new IndexRate(clock, total);
+            } catch (IOException e) { job.vectorError = e.getMessage(); }
+        } else { job.vectorError = providerReason; }
+        var pending = new ArrayList<MethodDocument>();
+        var fingerprints = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
+        var recent = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
+        boolean checkRemoteCap = job.automatic && vectors != null && vectors.provider.remote();
+        Map<String, String> previousHashes = checkRemoteCap && existing
+            && java.util.Objects.equals(previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity"))
+            ? index(job.base).embedHashes() : Map.of();
         try (var build = index(job.base).new Build()) {
-            checkpoint(build, manifest, job, processed, skipped, false);
+            if (!existing) { checkpoint(build, manifest, job, processed, skipped, false); }
             outer: for (var entry : projects.entrySet()) {
                 var project = entry.getKey();
                 var modules = entry.getValue();
@@ -142,7 +232,20 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     if (job.stopping()) { break outer; }
                     if (!settings.scope().includes(MethodExtractor.kind(path))) { continue; }
                     long added = 0;
+                    var address = new ModuleAddress(project, path);
+                    var fingerprint = host.moduleFingerprint(project, path);
                     var module = host.loadModule(project, path);
+                    if (fingerprint != null && (module == null
+                        || !fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
+                        || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
+                        module = null;
+                    }
+                    if (fingerprint != null && module != null) {
+                        fingerprints.put(address, fingerprint);
+                        recent.put(address, fingerprint);
+                        manifest.put("fingerprint:" + project + "/" + path,
+                            fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
+                    }
                     if (module == null) {
                         skipped++;
                         job.progress("Could not load " + project + "/" + path);
@@ -155,28 +258,119 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             job.progress("Could not extract " + project + "/" + path + ": " + e.getMessage());
                         }
                         for (var method : methods) {
-                            if (settings.scope().includes(method)) { build.add(method); added++; }
+                            if (settings.scope().includes(method)) { pending.add(method); added++; }
                         }
                     }
                     job.rate.moduleCompleted(added);
+
                     processed++;
-                    if (processed % CHECKPOINT_MODULES == 0) {
-                        checkpoint(build, manifest, job, processed, skipped, false);
+                    if (!checkRemoteCap && (processed % CHECKPOINT_MODULES == 0 || pending.size() >= 256)) {
+                        flush(build, pending, manifest, job, processed);
+                        if (!existing) {
+                            verifyFingerprints(recent);
+                            checkpoint(build, manifest, job, processed, skipped, false);
+                            recent.clear();
+                        }
                     }
                 }
             }
-            checkpoint(build, manifest, job, processed, skipped, !job.stopping());
+            if (checkRemoteCap && !job.stopping()) {
+                long dirty = 0, chars = 0;
+                for (var method : pending) {
+                    if (!MethodExtractor.hash(method.embedText()).equals(previousHashes.get(method.key()))) {
+                        dirty++; chars += method.embedText().length();
+                    }
+                }
+                if (dirty > settings.remoteDirtyCap()) {
+                    synchronized (this) { paused.add(job.base); }
+                    job.stop("Remote embedding paused: " + dirty + " dirty documents (approximately "
+                        + Math.round(chars / 3.0) + " tokens); confirm with semantic_index action=start");
+                    return;
+                }
+            }
+            flush(build, pending, manifest, job, processed);
+            if (vectors != null && existing && job.vectorError != null
+                && Long.parseLong(previousManifest.data().getOrDefault("vectorCount", "0")) > 0) {
+                job.stop("Vector indexing stopped: " + job.vectorError + "; previous generation retained");
+                return;
+            }
+            if (!existing || !job.stopping() && skipped == 0) {
+                verifyFingerprints(job.stopping() ? recent : fingerprints);
+                if (!job.stopping()) {
+                    if (!host.configurationProjects(job.base).equals(job.family)) {
+                        throw new IOException("Configuration membership changed during indexing; retry");
+                    }
+                    for (var entry : projects.entrySet()) {
+                        if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
+                            throw new IOException("Module enumeration changed during indexing; retry");
+                        }
+                    }
+                }
+                checkpoint(build, manifest, job, processed, skipped, !job.stopping());
+            }
         }
+    }
+
+    private record ModuleAddress(String project, String path) { }
+
+    private void verifyFingerprints(Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints) throws IOException {
+        for (var e : fingerprints.entrySet()) {
+            if (!e.getValue().equals(host.moduleFingerprint(e.getKey().project(), e.getKey().path()))) {
+                throw new IOException("Saved module changed during indexing; retry: " + e.getKey().path());
+            }
+        }
+    }
+
+    private void flush(KeywordIndex.Build build, List<MethodDocument> pending, Map<String, String> manifest, Job job, int processed)
+        throws IOException
+    {
+        long before = job.embedded;
+        for (int start = 0; start < pending.size(); start += settings.embeddingBatchSize()) {
+            var batch = pending.subList(start, Math.min(start + settings.embeddingBatchSize(), pending.size()));
+            VectorSession.Batch result = null;
+            if (job.vectorError == null && !job.stopping()) {
+                try {
+                    result = vectors.documents(batch.stream().map(MethodDocument::embedText).toList());
+                    job.cacheHits += result.hits();
+                    job.embedded += result.embedded();
+                    job.vectorCount += batch.size();
+                } catch (IOException e) {
+                    job.vectorError = e.getMessage();
+                    job.progress("Vector indexing stopped: " + job.vectorError);
+                }
+            }
+            for (int i = 0; i < batch.size(); i++) {
+                var method = batch.get(i);
+                build.add(method, result == null ? null : result.vectors().get(i),
+                    result == null ? null : vectors.key(method.embedText()),
+                    manifest.getOrDefault("fingerprint:" + method.project() + "/" + method.path(), ""));
+            }
+        }
+        if (job.vectorRate != null && job.vectorError == null) {
+            job.vectorRate.modulesCompleted(processed - job.vectorModules, job.embedded - before);
+            job.vectorModules = processed;
+        }
+        pending.clear();
+        manifest.put("vectorCount", Long.toString(job.vectorCount));
+        manifest.put("cacheHits", Long.toString(job.cacheHits));
+        manifest.put("embedded", Long.toString(job.embedded));
+        if (job.vectorError != null) { manifest.put("vectorReason", job.vectorError); }
     }
 
     private void checkpoint(KeywordIndex.Build build, Map<String, String> manifest, Job job,
         int processed, int skipped, boolean complete) throws IOException
     {
+        if (job.vectorError == null && manifest.containsKey("vectorIdentity")) {
+            try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
+            catch (IOException e) { job.vectorError = e.getMessage(); }
+        }
+        if (job.vectorError != null) { manifest.put("vectorReason", job.vectorError); }
         manifest.put("processed", Integer.toString(processed));
         manifest.put("skipped", Integer.toString(skipped));
         manifest.put("complete", Boolean.toString(complete && skipped == 0));
         manifest.put("reason", job.stopping() ? job.stopReason : skipped > 0 ? "Some modules were unavailable" : "");
         synchronized (ioLock) { build.checkpoint(manifest); }
+        queryProblems.remove(job.base);
         job.progress("Checkpoint: " + processed + "/" + manifest.get("total") + " modules; " + job.phaseMessage());
     }
 
@@ -203,7 +397,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             try { manifest = index(base).manifest(); }
             catch (IOException e) { throw new IllegalStateException("Cannot read semantic manifest", e); }
         }
-        return new IndexStatus(coverage(manifest, job, null, family),
+        return new IndexStatus(coverage(manifest, job, null, family, null),
             job != null && job.state == State.RUNNING ? job.id : null);
     }
 
@@ -214,18 +408,47 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Job job = coverageJob(base);
         KeywordIndex.Manifest manifest;
         KeywordIndex.Page page;
-        synchronized (ioLock) {
-            try {
-                var index = index(base);
-                manifest = index.manifest();
-                page = settings.enabled() && manifest != null ? index.search(request, Set.copyOf(family))
+        String route = null;
+        var index = index(base);
+        try {
+            synchronized (ioLock) { manifest = index.manifest(); }
+            float[] queryVector = null;
+            boolean hybrid = false;
+            if (settings.enabled() && manifest != null && vectors != null &&
+                manifest.data().containsKey("vectorIdentity") &&
+                !manifest.data().containsKey("vectorReason") &&
+                Long.parseLong(manifest.data().getOrDefault("vectorCount", "0")) > 0) {
+                String script = KeywordIndex.queryScript(request.query());
+                String code = manifest.data().getOrDefault("lang:" + base, "");
+                String codeScript = "Russian".equalsIgnoreCase(code) || "ru".equalsIgnoreCase(code) ? "ru" : "en";
+                hybrid = script.equals(codeScript);
+                try {
+                    cache.register(root);
+                    queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"));
+                    route = (hybrid ? "Hybrid (RRF)" : "Dense (KNN)") + "; query script " + script + ", code script " + codeScript;
+                    queryProblems.remove(base);
+                } catch (IOException e) {
+                    route = "Keyword-only (BM25): " + e.getMessage() + "; query script " + script + ", code script " + codeScript
+                        + "; requested route " + (hybrid ? "hybrid" : "dense");
+                    queryProblems.put(base, route);
+                }
+            }
+            synchronized (ioLock) {
+                var current = index.manifest();
+                if (queryVector != null && (current == null || !java.util.Objects.equals(
+                    current.data().get("generation"), manifest.data().get("generation")))) {
+                    queryVector = null;
+                    route = "Keyword-only (BM25): generation changed during query; retry";
+                }
+                manifest = current;
+                page = settings.enabled() && manifest != null ? index.search(request, Set.copyOf(family), queryVector, hybrid)
                     : new KeywordIndex.Page(0, List.of());
-            } catch (IOException e) { throw new IllegalStateException("Cannot search semantic index", e); }
-        }
-        return new SearchResult(coverage(manifest, job, request, family), page.total(), page.hits());
+            }
+        } catch (IOException e) { throw new IllegalStateException("Cannot search semantic index", e); }
+        return new SearchResult(coverage(manifest, job, request, family, route), page.total(), page.hits());
     }
 
-    private Coverage coverage(KeywordIndex.Manifest manifest, Job job, SearchRequest request, List<String> family)
+    private Coverage coverage(KeywordIndex.Manifest manifest, Job job, SearchRequest request, List<String> family, String route)
     {
         var data = manifest == null ? Map.<String, String>of() : manifest.data();
         var languages = new LinkedHashMap<String, String>();
@@ -270,9 +493,26 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (readiness == Readiness.stopped && reason.isEmpty()) {
             reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
         }
-        String message = settings.enabled() ? "Keyword-only (BM25; embedding search is not supported by this feature version). "
+        String mode = route != null ? route : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
+            : vectors == null ? "Keyword-only (BM25): " + providerReason
+            : data.containsKey("vectorReason") ? "Keyword-only (BM25): " + data.get("vectorReason")
+            : data.containsKey("vectorIdentity") && !data.get("vectorIdentity").startsWith(vectors.identity + ":")
+                ? "Keyword-only (BM25): vector generation belongs to another provider identity"
+            : Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0 ? "Vector generation available; language-routed hybrid/dense"
+            : "Keyword-only (BM25): no vector generation ready";
+        if (request != null && route == null) {
+            String script = KeywordIndex.queryScript(request.query());
+            String language = languages.get(family.get(0));
+            if (language != null) {
+                String codeScript = "Russian".equalsIgnoreCase(language) || "ru".equalsIgnoreCase(language) ? "ru" : "en";
+                mode += "; query script " + script + ", code script " + codeScript
+                    + "; requested route " + (script.equals(codeScript) ? "hybrid" : "dense");
+            }
+        }
+        String message = settings.enabled() ? mode + ". "
             + (manifest == null ? "" : "Generation " + data.get("generation") + "; "
-                + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; snapshot, reindex to refresh. ")
+                + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
+                + data.getOrDefault("vectorCount", "0") + "/" + manifest.count() + " methods have vectors; snapshot, reindex to refresh. ")
             + reason : "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
         PhaseProgress keyword = job != null && job.state == State.RUNNING
             ? job.phase() : new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null,
@@ -281,7 +521,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : manifest.count(),
                 Math.max(0, total - processed), skipped, detail),
             new SourceCoverage(Source.documentation, "not supported", 0, 0, 0, "Not supported by this feature version"),
-            new SourceCoverage(Source.tests, "not supported", 0, 0, 0, "Not supported by this feature version")), message, languages, keyword, VECTOR_PROGRESS);
+            new SourceCoverage(Source.tests, "not supported", 0, 0, 0, "Not supported by this feature version")), message, languages, keyword, job != null && job.state == State.RUNNING ? job.vectorPhase()
+                    : vectors == null ? unavailable : new PhaseProgress(
+                        data.getOrDefault("vectorReason", data.containsKey("vectorIdentity") ? "Checkpointed" : "Not indexed"),
+                        null, null, null, Long.parseLong(data.getOrDefault("embedded", "0")),
+                        Long.parseLong(data.getOrDefault("cacheHits", "0"))));
     }
 
     @Override public Snapshot await(String jobId, long waitMillis)
@@ -308,6 +552,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         draining = true;
         active.values().forEach(j -> j.stop("Host is shutting down"));
+        if (refresh != null) { refresh.cancel(false); }
         // Signal only: the worker owns checkpoint I/O and lease confirmation.
         executor.shutdown();
     }
@@ -325,18 +570,24 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final String base;
         final List<String> family;
         final boolean clear;
+        final boolean automatic;
         final long started = System.currentTimeMillis();
         final CountDownLatch finished = new CountDownLatch(1);
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile IndexRate rate;
+        volatile IndexRate vectorRate;
+        volatile String vectorError;
+        volatile long vectorCount, embedded, cacheHits;
+        int vectorModules;
+        final PhaseProgress unavailable;
         volatile String stopReason;
         long completed;
         String error;
 
-        Job(String base, List<String> family, boolean clear)
+        Job(String base, List<String> family, boolean clear, PhaseProgress unavailable, boolean automatic)
         {
-            this.base = base; this.family = List.copyOf(family); this.clear = clear;
+            this.base = base; this.family = List.copyOf(family); this.clear = clear; this.unavailable = unavailable; this.automatic = automatic;
             progress("Queued: " + base);
         }
 
@@ -355,9 +606,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 phase.estimatedRemainingDocuments(), null) : phase;
         }
 
+        PhaseProgress vectorPhase() {
+            if (vectorRate == null) { return vectorError == null ? unavailable :
+                new PhaseProgress(vectorError, null, null, null); }
+            var phase = vectorRate.snapshot();
+            return new PhaseProgress(vectorError == null ? phase.state() : vectorError,
+                phase.documentsPerSecond(), phase.estimatedRemainingDocuments(),
+                vectorError == null ? phase.etaSeconds() : null, embedded, cacheHits);
+        }
+
         String phaseMessage()
         {
-            return "Keyword: " + phase().describe() + "; Vector: " + VECTOR_PROGRESS.state();
+            return "Keyword: " + phase().describe() + "; Vector: " + vectorPhase().describe();
         }
 
         boolean stopping() { return stopReason != null; }
@@ -398,4 +658,3 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
 }
-

@@ -60,21 +60,35 @@ For a one-shot Windows install, close EDT and run this with your actual executab
 "<path-to-EDT>\1cedt.exe" -nosplash -application org.eclipse.equinox.p2.director -repository https://ditrixnew.github.io/EDT-MCP/ -installIU com.ditrix.edt.mcp.server.feature.feature.group -profileProperties org.eclipse.update.reconcile=true
 ```
 
-**Optional keyword search:** on EDT 2026.2 or later, also install **EDT MCP Semantic Search (optional)**
+**Optional semantic search:** on EDT 2026.2 or later, also install **EDT MCP Semantic Search (optional)**
 (`com.ditrix.edt.mcp.server.semantic.feature.feature.group`). The main feature works without it.
-Start with `semantic_index action=start` and poll the returned job. `semantic_search` currently
-uses BM25 over BSL method headers and doc comments (not method bodies, documentation folders or tests).
-Indexing covers the configuration and its open extensions, and serves committed partial results during a run.
-No model or embedding service is required.
+Start with `semantic_index action=start` and poll the returned job. `semantic_search` searches BSL method
+headers and doc comments (not method bodies, documentation folders or tests in this version).
+Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
+search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
+Indexing covers the configuration and open extensions, and serves committed partial results during
+the first run. An embedding service is optional; the built-in provider is not installed in this build.
 
 For headless deployments, `EDT_MCP_SEMANTIC_ENABLED` defaults to `true`.
 `EDT_MCP_SEMANTIC_SCOPES` accepts `default` (exported methods except forms), `exported`
 (including forms) or `all` (including private methods). `EDT_MCP_SEMANTIC_MAX_RUN_MINUTES`
-defaults to 360 for headless leases (GUI leases do not expire). Each start/reindex rebuilds the
-configuration's index; stopping leaves the last checkpoint. Status and job progress show a rolling
-60-second keyword throughput and ETA after a 30-second warm-up. The remaining method count is
-estimated from the modules processed so far (the AST pass discovers methods as it goes); the vector
-phase is not supported in this version.
+defaults to 360 for headless leases (GUI leases do not expire).
+Status and job progress report separate keyword and vector throughput (60-second rolling window,
+30-second warm-up), estimated remaining work, ETA, embeddings and cache hits.
+
+To enable an OpenAI-compatible embeddings endpoint, set `EDT_MCP_SEMANTIC_PROVIDER=openai`,
+`EDT_MCP_SEMANTIC_URL` (base URL, default `http://localhost:1234/v1`),
+`EDT_MCP_SEMANTIC_MODEL` (default `PruhaNLP/USER2-1C-code`) and, if required,
+`EDT_MCP_SEMANTIC_API_KEY` in the headless environment. The USER2 descriptor defaults to
+256 dimensions; `EDT_MCP_SEMANTIC_TRUNCATE_DIM` overrides this. For other model IDs,
+set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated vectors
+above 1024 dimensions are refused; truncate only if the model supports it.
+`EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). The remote auto-embedding dirty
+document cap defaults to 500 (`EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP`); explicit start confirms a
+paused refresh. The cache is shared across workspaces under the user home unless
+`EDT_MCP_SEMANTIC_CACHE_DIR` is set. Source headers and queries are sent to the configured
+endpoint; its retention policy governs remote data. Use `EDT_MCP_SEMANTIC_PROVIDER=none` for
+keyword-only operation.
 
 **Form screenshots:** before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
 

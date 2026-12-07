@@ -47,6 +47,10 @@ public class KeywordSearchServiceTest
         boolean failLoad;
         boolean scopeFixture;
         boolean blockEnumeration;
+        boolean closedExtension;
+        volatile String customSource;
+        volatile int methodModules = 20;
+        volatile String baseLanguage = "English";
         volatile List<String> family = List.of("base", "ext");
         volatile SemanticJobSource source;
         volatile Runnable drain;
@@ -59,6 +63,7 @@ public class KeywordSearchServiceTest
             throw new UnsupportedOperationException();
         }
         public List<String> configurationProjects(String p) {
+            if (closedExtension && p.equals("ext")) { throw new IllegalStateException("Extension closed"); }
             if (p.equals("slow")) {
                 resolving.countDown();
                 try { if (!resolve.await(20, TimeUnit.SECONDS)) { throw new IllegalStateException("Test timeout"); } }
@@ -66,7 +71,7 @@ public class KeywordSearchServiceTest
             }
             return family;
         }
-        public String codeLanguage(String p) { return p.equals("base") ? "English" : "Russian"; }
+        public String codeLanguage(String p) { return p.equals("base") ? baseLanguage : "Russian"; }
         public ProjectModules enumerateModules(String p) {
             if (blockEnumeration) {
                 blocked.countDown();
@@ -74,11 +79,11 @@ public class KeywordSearchServiceTest
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
             }
             if (scopeFixture) {
-                return new ProjectModules(p.equals("base") ? "English" : "Russian", false,
+                return new ProjectModules(p.equals("base") ? baseLanguage : "Russian", false,
                     List.of("CommonModules/M/Module.bsl", "Catalogs/X/ManagerModule.bsl", "Catalogs/X/Forms/F/Module.bsl"));
             }
-            return new ProjectModules(p.equals("base") ? "English" : "Russian", false,
-                IntStream.range(0, 20).mapToObj(i -> "CommonModules/M" + i + "/Module.bsl").toList());
+            return new ProjectModules(p.equals("base") ? baseLanguage : "Russian", false,
+                IntStream.range(0, methodModules).mapToObj(i -> "CommonModules/M" + i + "/Module.bsl").toList());
         }
         public Module loadModule(String p, String path) {
             if (failLoad) { throw new IllegalStateException("Synthetic load failure"); }
@@ -91,7 +96,8 @@ public class KeywordSearchServiceTest
                 try { if (!resume.await(20, TimeUnit.SECONDS)) { throw new IllegalStateException("Test timeout"); } }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
             }
-            return (Module) parser.parse(new StringReader("Procedure FindProduct() Export\nEndProcedure\n")).getRootASTElement();
+            return (Module) parser.parse(new StringReader(customSource == null
+                ? "Procedure FindProduct() Export\nEndProcedure\n" : customSource)).getRootASTElement();
         }
         public Kind kind() { return Kind.HEADLESS; }
         public Registration registerJobSource(SemanticJobSource s) { source = s; return () -> source = null; }
@@ -110,6 +116,140 @@ public class KeywordSearchServiceTest
     private static SearchRequest request()
     {
         return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+    }
+
+    @Test public void vectorRoutingReconciliationAndFallback() throws Exception
+    {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.baseLanguage = "Russian";
+        host.methodModules = 2;
+        host.customSource = "Процедура НайтиТовар() Экспорт\nКонецПроцедуры\n";
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            var russian = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var english = new SearchRequest("base", "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            assertTrue(service.search(russian).coverage().message(), service.search(russian).coverage().message().contains("Hybrid (RRF)"));
+            assertTrue(service.search(english).coverage().message(), service.search(english).coverage().message().contains("Dense (KNN)"));
+            assertEquals(2, service.search(english).total());
+            var exact = new SearchRequest("base", "НайтиТовар", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            assertTrue(service.search(exact).hits().get(0).text().contains("exact-name match"));
+            int before = (int) provider.observed.stream().filter(t -> t.startsWith("d:") && t.contains("НайтиТовар")).count();
+            host.customSource = "Процедура НайтиТовар() Экспорт\n  X = 1;\nКонецПроцедуры\n";
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(before, provider.observed.stream().filter(t -> t.startsWith("d:") && t.contains("НайтиТовар")).count());
+            host.customSource = "#Region Internal\nПроцедура НайтиТовар() Экспорт\n  X = 1;\nКонецПроцедуры\n#EndRegion\n";
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(before, provider.observed.stream().filter(t -> t.startsWith("d:") && t.contains("НайтиТовар")).count());
+            assertEquals(Long.valueOf(0), service.status("base").coverage().vectorProgress().embeddedDocuments());
+            assertEquals(Long.valueOf(2), service.status("base").coverage().vectorProgress().cacheHits());
+            host.methodModules = 1;
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, service.search(exact).total());
+            assertEquals(before, provider.observed.stream().filter(t -> t.startsWith("d:") && t.contains("НайтиТовар")).count());
+            provider.failure = true;
+            var fallback = service.search(exact);
+            assertEquals(1, fallback.total());
+            assertTrue(fallback.coverage().message(), fallback.coverage().message().contains("Keyword-only"));
+            assertTrue(fallback.coverage().message().contains("Offline"));
+        }
+    }
+
+    @Test public void remoteDirtyCapRequiresExplicitStart() throws Exception
+    {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        var provider = new VectorLayerTest.Provider() {
+            @Override public boolean remote() { return true; }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
+            "EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP", "1"));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertNull(service.autoRefresh("base"));
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.customSource = "Procedure ChangedProduct() Export\nEndProcedure\n";
+            int count = provider.observed.size();
+            var paused = service.await(service.autoRefresh("base"), 30000);
+            assertEquals(State.CANCELLED, paused.state());
+            assertTrue(paused.result().contains("2 dirty documents"));
+            assertTrue(paused.result().contains("approximately"));
+            assertTrue(provider.observed.subList(count, provider.observed.size()).stream().noneMatch(t -> t.contains("ChangedProduct")));
+            assertNull(service.autoRefresh("base"));
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertTrue(provider.observed.stream().anyMatch(t -> t.contains("ChangedProduct")));
+        }
+    }
+
+    @Test public void laterGenerationSwitchesAtomicallyAndOldProviderCannotEmbed() throws Exception
+    {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var oldHost = new Host(false);
+        var oldProvider = new VectorLayerTest.Provider();
+        String oldMessage;
+        try (var service = new KeywordSearchService(oldHost, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(oldProvider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            oldMessage = service.status("base").coverage().message();
+        }
+        var host = new Host(true);
+        host.customSource = "Procedure ChangedProduct() Export\nEndProcedure\n";
+        var provider = new VectorLayerTest.Provider() {
+            @Override public ProviderDescriptor descriptor() {
+                return new ProviderDescriptor("new", "q:", "d:", "mean", 3, 2, "r", "");
+            }
+        };
+        try (var service = new KeywordSearchService(host, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var result = service.search(request());
+                assertEquals(40, result.total());
+                assertTrue(result.coverage().message(), result.coverage().message().contains("Keyword-only"));
+                assertTrue(result.coverage().message().contains("another embedding identity"));
+                assertTrue(result.coverage().message().contains(oldMessage.substring(oldMessage.indexOf("Generation "), oldMessage.indexOf("; 100%"))));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+            var newResult = service.search(new SearchRequest("base", "ChangedProduct", Set.of(), Visibility.exported, true,
+                Set.of(Source.methods), 50, 0));
+            assertEquals(40, newResult.total());
+            assertTrue(newResult.coverage().message().contains("Hybrid"));
+            assertFalse(newResult.coverage().message().contains(oldMessage.substring(oldMessage.indexOf("Generation "), oldMessage.indexOf("; 100%"))));
+        }
+    }
+
+    @Test public void firstVectorGenerationPublishesPartialCheckpoint() throws Exception
+    {
+        var host = new Host(true);
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var provider = new VectorLayerTest.Provider();
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            clock::get, new ProviderFactory.Selection(provider, ""))) {
+            var id = service.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var result = service.search(request());
+                assertTrue(result.coverage().message(), result.coverage().message().contains("40%"));
+                assertTrue(result.coverage().message().contains("Hybrid"));
+                assertEquals(16, result.total());
+                clock.set(30_000);
+                var progress = service.status("base").coverage();
+                assertEquals(16.0 / 30, progress.keywordProgress().documentsPerSecond(), 0.001);
+                assertEquals(16.0 / 30, progress.vectorProgress().documentsPerSecond(), 0.001);
+                assertEquals(Long.valueOf(45), progress.vectorProgress().etaSeconds());
+                assertEquals(Long.valueOf(16), progress.vectorProgress().embeddedDocuments());
+                assertEquals(Long.valueOf(0), progress.vectorProgress().cacheHits());
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+        }
     }
 
     @Test public void fullBuildAndClear() throws Exception
@@ -155,7 +295,7 @@ public class KeywordSearchServiceTest
                 assertEquals(Readiness.indexing, service.status("base").coverage().readiness());
                 assertEquals(16, service.search(request()).total());
                 assertEquals("Warming up", service.status("base").coverage().keywordProgress().state());
-                assertEquals("Not supported", service.status("base").coverage().vectorProgress().state());
+                assertTrue(service.status("base").coverage().vectorProgress().state().contains("not installed"));
                 assertTrue(host.source.await(id, 0).progress().stream().anyMatch(p -> p.message().contains("Keyword: Warming up")));
                 clock.set(30_000);
                 var keyword = service.status("base").coverage().keywordProgress();
@@ -390,7 +530,10 @@ public class KeywordSearchServiceTest
             assertEquals(Readiness.stopped, result.coverage().readiness());
             assertEquals(Map.of("base", "English"), result.coverage().codeLanguages());
             assertTrue(result.coverage().sources().get(0).detail().contains("membership changed"));
+            host.closedExtension = true;
+            assertEquals(State.DONE, service.await(service.autoRefresh("ext"), 30000).state());
+            assertEquals(Readiness.ready, service.search(request).coverage().readiness());
+            assertEquals(20, service.search(request).total());
         }
     }
 }
-

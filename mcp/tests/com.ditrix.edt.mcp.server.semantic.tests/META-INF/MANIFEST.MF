@@ -6,11 +6,11 @@ Bundle-Version: 1.0.0.qualifier
 Bundle-Vendor: DitriX
 Fragment-Host: com.ditrix.edt.mcp.server.semantic;bundle-version="1.0.0"
 Bundle-RequiredExecutionEnvironment: JavaSE-17
-Import-Package: com._1c.g5.v8.dt.bsl,
+Import-Package: com.sun.net.httpserver,
+ com._1c.g5.v8.dt.bsl,
  com._1c.g5.v8.bm.core,
  com.google.inject,
  org.eclipse.xtext.parser,
  org.junit;version="4.13.0",
  org.junit.function;version="4.13.0",
  org.junit.rules;version="4.13.0"
-

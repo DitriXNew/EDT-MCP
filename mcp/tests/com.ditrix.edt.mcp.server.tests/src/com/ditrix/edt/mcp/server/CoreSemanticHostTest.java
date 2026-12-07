@@ -69,6 +69,7 @@ public class CoreSemanticHostTest
                 assertThrows(IllegalStateException.class, () -> host.registerPreDrain(() -> { }));
                 assertThrows(IllegalStateException.class, () -> host.readBatch("P", "read", (tx, monitor) -> null));
                 assertThrows(IllegalStateException.class, () -> host.loadModule("P", "module"));
+                assertThrows(IllegalStateException.class, () -> host.moduleFingerprint("P", "module"));
                 assertThrows(IllegalStateException.class, host::kind);
                 assertThrows(IllegalStateException.class, host::searchService);
                 host.close(); callback.close(); callback.close(); registration.close(); registration.close();

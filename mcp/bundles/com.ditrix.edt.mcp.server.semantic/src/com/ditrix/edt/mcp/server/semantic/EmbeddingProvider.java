@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+interface EmbeddingProvider {
+    enum Role { QUERY, DOCUMENT }
+    ProviderDescriptor descriptor();
+    List<float[]> rawEmbed(List<String> preparedTexts) throws IOException;
+    default boolean remote() { return false; }
+
+    default List<float[]> embed(List<String> texts, Role role) throws IOException {
+        var descriptor = descriptor();
+        String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+        var vectors = rawEmbed(texts.stream().map(t -> prefix + t).toList());
+        if (vectors == null || vectors.size() != texts.size()) { throw new IOException("Embedding count mismatch"); }
+        var result = new ArrayList<float[]>();
+        for (float[] vector : vectors) {
+            validate(vector, descriptor.outputDim());
+            float[] truncated = java.util.Arrays.copyOf(vector, descriptor.truncateDim());
+            double norm = validate(truncated, truncated.length);
+            for (int i = 0; i < truncated.length; i++) { truncated[i] /= norm; }
+            result.add(truncated);
+        }
+        return result;
+    }
+
+    final class DimensionMismatch extends IOException {
+        DimensionMismatch() { super("Embedding dimension mismatch"); }
+    }
+
+    static double validate(float[] vector, int dimension) throws IOException {
+        if (vector == null || vector.length != dimension) { throw new DimensionMismatch(); }
+        double squared = 0;
+        for (float value : vector) {
+            if (!Float.isFinite(value)) { throw new IOException("Embedding contains non-finite values"); }
+            squared += (double)value * value;
+        }
+        if (squared == 0) { throw new IOException("Embedding has zero norm"); }
+        return Math.sqrt(squared);
+    }
+
+    static boolean matches(List<float[]> a, List<float[]> b) {
+        if (a.size() != b.size()) { return false; }
+        for (int i = 0; i < a.size(); i++) {
+            var x = a.get(i); var y = b.get(i);
+            try {
+                double nx = validate(x, x.length), ny = validate(y, x.length), dot = 0;
+                for (int j = 0; j < x.length; j++) { dot += (double)x[j] * y[j]; }
+                if (dot / (nx * ny) < 0.999) { return false; }
+            } catch (IOException e) { return false; }
+        }
+        return true;
+    }
+}
+

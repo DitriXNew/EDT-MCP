@@ -13,6 +13,10 @@ import java.util.Set;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.document.KnnFloatVectorField;
+import org.apache.lucene.index.VectorSimilarityFunction;
+import org.apache.lucene.search.KnnFloatVectorQuery;
+import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
@@ -46,7 +50,27 @@ final class KeywordIndex
     record Manifest(Map<String, String> data, int count) { }
     record Page(int total, List<Hit> hits) { }
 
-    Manifest manifest() throws IOException
+    Manifest manifest() throws IOException { return readManifest(path); }
+
+    static String previouslyIndexedBase(Path root, String project) throws IOException {
+        if (!Files.isDirectory(root)) { return null; }
+        try (var directories = Files.list(root)) {
+            for (Path candidate : directories.filter(Files::isDirectory).toList()) {
+                if (!candidate.getFileName().toString().matches("[a-f0-9]{64}")) { continue; }
+                var manifest = readManifest(candidate);
+                if (manifest == null || !manifest.data().containsKey("lang:" + project)) { continue; }
+                String base = manifest.data().get("base");
+                if (base != null) { return base; }
+                for (String key : manifest.data().keySet()) {
+                    if (key.startsWith("lang:") && MethodExtractor.hash(key.substring(5))
+                        .equals(candidate.getFileName().toString())) { return key.substring(5); }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Manifest readManifest(Path path) throws IOException
     {
         if (!Files.isDirectory(path)) { return null; }
         try (var directory = new NIOFSDirectory(path)) {
@@ -55,6 +79,28 @@ final class KeywordIndex
                 return new Manifest(Map.copyOf(reader.getIndexCommit().getUserData()), reader.numDocs());
             }
         }
+    }
+
+    Map<String, String> embedHashes() throws IOException
+    {
+        var hashes = new HashMap<String, String>();
+        if (!Files.isDirectory(path)) { return hashes; }
+        try (var directory = new NIOFSDirectory(path)) {
+            if (!DirectoryReader.indexExists(directory)) { return hashes; }
+            try (var reader = DirectoryReader.open(directory)) {
+                for (var leaf : reader.leaves()) {
+                    var live = leaf.reader().getLiveDocs();
+                    var fields = leaf.reader().storedFields();
+                    for (int i = 0; i < leaf.reader().maxDoc(); i++) {
+                        if (live == null || live.get(i)) {
+                            var doc = fields.document(i, Set.of("key", "embedHash", "vectorKey"));
+                            if (doc.get("vectorKey") != null) { hashes.put(doc.get("key"), doc.get("embedHash")); }
+                        }
+                    }
+                }
+            }
+        }
+        return hashes;
     }
 
     static Analyzer analyzer()
@@ -88,7 +134,20 @@ final class KeywordIndex
             }
         }
 
-        void add(MethodDocument method) throws IOException { writer.addDocument(document(method)); }
+        void add(MethodDocument method) throws IOException { add(method, null, null); }
+
+        void add(MethodDocument method, float[] vector, String vectorKey) throws IOException {
+            add(method, vector, vectorKey, "");
+        }
+
+        void add(MethodDocument method, float[] vector, String vectorKey, String moduleFingerprint) throws IOException {
+            Document doc = document(method, moduleFingerprint);
+            if (vector != null) {
+                doc.add(new KnnFloatVectorField("vector", vector, VectorSimilarityFunction.COSINE));
+                stored(doc, "vectorKey", vectorKey);
+            }
+            writer.addDocument(doc);
+        }
 
         void checkpoint(Map<String, String> data) throws IOException
         {
@@ -103,13 +162,15 @@ final class KeywordIndex
         }
     }
 
-    private static Document document(MethodDocument m)
+    private static Document document(MethodDocument m, String moduleFingerprint)
     {
         var d = new Document();
         indexed(d, "project", m.project(), true);
         stored(d, "path", m.path());
         stored(d, "name", m.name());
         stored(d, "key", m.key());
+        stored(d, "embedHash", MethodExtractor.hash(m.embedText()));
+        stored(d, "metaHash", MethodExtractor.hash(m.toString() + moduleFingerprint));
         stored(d, "ordinal", Integer.toString(m.ordinal()));
         stored(d, "duplicate", Boolean.toString(m.duplicate()));
         stored(d, "hash", m.hash());
@@ -151,6 +212,11 @@ final class KeywordIndex
 
     Page search(SearchRequest request, Set<String> projects) throws IOException
     {
+        return search(request, projects, null, false);
+    }
+
+    Page search(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid) throws IOException
+    {
         if (!request.sources().contains(Source.methods) || !Files.isDirectory(path)) {
             return new Page(0, List.of());
         }
@@ -166,6 +232,27 @@ final class KeywordIndex
                 Query rest = new BooleanQuery.Builder().add(filters, Occur.FILTER)
                     .add(bm25(request.query()), Occur.MUST).add(exact, Occur.MUST_NOT).build();
                 int pins = searcher.count(pinned);
+                if (vector != null) {
+                    var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
+                    var nearest = searcher.search(new KnnFloatVectorQuery("vector", vector, 100, nonPinned), 100).scoreDocs;
+                    var ranked = new ArrayList<ScoreDoc>();
+                    if (hybrid) {
+                        Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
+                        fuse(scores, searcher.search(rest, 100).scoreDocs);
+                        fuse(scores, nearest);
+                        scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
+                            .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
+                    } else { ranked.addAll(List.of(nearest)); }
+                    var results = new ArrayList<Hit>();
+                    if (request.offset() < pins) {
+                        append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
+                    }
+                    int offset = Math.max(0, request.offset() - pins);
+                    for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
+                        appendHit(searcher, ranked.get(i), false, hybrid ? "RRF" : "KNN", results);
+                    }
+                    return new Page(pins + ranked.size(), results);
+                }
                 int other = searcher.count(rest);
                 var results = new ArrayList<Hit>();
                 if (request.offset() < pins) {
@@ -179,21 +266,41 @@ final class KeywordIndex
         }
     }
 
+    private static void fuse(Map<Integer, Double> scores, ScoreDoc[] ranking)
+    {
+        for (int i = 0; i < ranking.length; i++) {
+            scores.merge(ranking[i].doc, 1.0 / (60 + i + 1), Double::sum);
+        }
+    }
+
+    static String queryScript(String query)
+    {
+        long letters = query.codePoints().filter(Character::isLetter).count();
+        long cyrillic = query.codePoints().filter(c -> Character.isLetter(c)
+            && c >= 0x0400 && c <= 0x04ff).count();
+        return letters > 0 && 2 * cyrillic >= letters ? "ru" : "en";
+    }
+
     private static void append(IndexSearcher searcher, Query query, int offset, int limit, boolean pinned, List<Hit> hits)
         throws IOException
     {
         var found = searcher.search(query, offset + limit);
         for (int i = offset; i < found.scoreDocs.length; i++) {
-            var score = found.scoreDocs[i];
+            appendHit(searcher, found.scoreDocs[i], pinned, "BM25", hits);
+        }
+    }
+
+    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits)
+        throws IOException
+    {
             var doc = searcher.storedFields().document(score.doc);
             String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + doc.get("visibility")
                 + (Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
                 + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
-                + (pinned ? "; exact-name match" : "; BM25 score: " + score.score) + "\n" + excerpt(doc.get("description"));
+                + (pinned ? "; exact-name match" : "; " + mode + " score: " + score.score) + "\n" + excerpt(doc.get("description"));
             hits.add(new MethodHit(new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end")),
                 doc.get("name"), number(doc,"ordinal"), doc.get("hash"), Boolean.parseBoolean(doc.get("duplicate")),
                 Boolean.parseBoolean(doc.get("deprecated")), doc.get("signature"), text));
-        }
     }
 
     private static String excerpt(String description)
@@ -274,4 +381,3 @@ final class KeywordIndex
         Files.delete(path);
     }
 }
-

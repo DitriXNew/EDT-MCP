@@ -27,8 +27,13 @@ final class IndexRate
 
     synchronized void moduleCompleted(long added)
     {
+        modulesCompleted(1, added);
+    }
+
+    synchronized void modulesCompleted(long modules, long added)
+    {
         long now = clock.getAsLong();
-        processedModules++;
+        processedModules += modules;
         documents += added;
         samples.addLast(new Sample(now, added));
         windowDocuments += added;

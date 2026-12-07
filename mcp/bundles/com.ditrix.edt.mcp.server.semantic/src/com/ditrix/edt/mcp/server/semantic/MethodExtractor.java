@@ -26,6 +26,15 @@ final class MethodExtractor
     private record Region(String name, int start, int end) { }
     private record Declaration(int start, int end, String signature, String contentHash) { }
 
+    static String sourceHash(Module module)
+    {
+        INode root = NodeModelUtils.findActualNodeFor(module);
+        if (root == null) { throw new IllegalArgumentException("Module has no saved source node"); }
+        String source = root.getRootNode().getText();
+        if (source.startsWith("\uFEFF")) { source = source.substring(1); }
+        return hash(source);
+    }
+
     static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module)
     {
         INode root = NodeModelUtils.findActualNodeFor(module);
@@ -228,4 +237,3 @@ final class MethodExtractor
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
 }
-

@@ -26,6 +26,53 @@ public class KeywordIndexTest
         return new SearchRequest("base", query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset);
     }
 
+    @Test public void vectorsRankBeforeLexicalNoiseButExactNamesPin() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        try (var build = index.new Build()) {
+            build.add(doc("Needle", ModuleKind.common, false, true, "same lexical words"), new float[]{0,1}, "a");
+            build.add(doc("Meaning", ModuleKind.common, false, true, "other language"), new float[]{1,0}, "b");
+            build.add(doc("Private", ModuleKind.common, false, false, "same lexical words"), new float[]{1,0}, "c");
+            build.checkpoint(Map.of("generation", "test"));
+            var request = request("same lexical words", Set.of(), true, 0);
+            var dense = index.search(request, Set.of("base"), new float[]{1,0}, false);
+            assertEquals(2, dense.total());
+            assertEquals("Meaning", ((MethodHit)dense.hits().get(0)).methodName());
+            var hybrid = index.search(request, Set.of("base"), new float[]{1,0}, true);
+            assertEquals("Needle", ((MethodHit)hybrid.hits().get(0)).methodName());
+            var pinned = index.search(request("Needle", Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
+            assertEquals("Needle", ((MethodHit)pinned.hits().get(0)).methodName());
+            assertTrue(pinned.hits().get(0).text().contains("exact-name match"));
+        }
+    }
+
+    @Test public void generationCommitAndPruneReference() throws Exception
+    {
+        var workspace = temp.newFolder().toPath();
+        var cache = new VectorCache(temp.newFolder().toPath());
+        var session = new VectorSession(new VectorLayerTest.Provider(), cache);
+        session.check();
+        var vector = session.documents(List.of("doc")).vectors().get(0);
+        cache.register(workspace);
+        var index = new KeywordIndex(workspace, "base");
+        var old = index.new Build();
+        old.add(doc("Old", ModuleKind.common, false, true, "old"), vector, session.key("doc"));
+        old.checkpoint(Map.of("generation","old"));
+        old.close();
+        assertEquals(0, cache.prune(java.time.Duration.ZERO));
+        try (var next = index.new Build()) {
+            next.add(doc("New", ModuleKind.common, false, true, "new"), vector, session.key("doc"));
+            assertEquals("old", index.manifest().data().get("generation"));
+            assertEquals(1, index.search(request("Old", Set.of(), true, 0)).total());
+            assertThrows(IllegalStateException.class, () -> old.add(doc("Late", ModuleKind.common, false, true, "late")));
+            next.checkpoint(Map.of("generation","new"));
+            assertEquals("new", index.manifest().data().get("generation"));
+            assertEquals(1, index.search(request("New", Set.of(), true, 0)).total());
+        }
+        index.clear();
+        assertEquals(1, cache.prune(java.time.Duration.ZERO));
+    }
+
     @Test public void checkpointsExactNamesFiltersAndPaging() throws Exception
     {
         var index = new KeywordIndex(temp.getRoot().toPath(), "base");
@@ -61,4 +108,3 @@ public class KeywordIndexTest
         assertNull(index.manifest());
     }
 }
-

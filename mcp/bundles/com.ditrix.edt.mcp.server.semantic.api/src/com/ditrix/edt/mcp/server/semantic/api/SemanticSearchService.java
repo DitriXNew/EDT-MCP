@@ -29,15 +29,23 @@ public interface SemanticSearchService
     record SourceCoverage(Source source, String scope, long indexed, long pending, long skipped, String detail) { }
 
     /** A phase-local rate; null values mean that an estimate is not yet available. */
-    record PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds)
+    record PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds,
+        Long embeddedDocuments, Long cacheHits)
     {
+        public PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds)
+        {
+            this(state, documentsPerSecond, estimatedRemainingDocuments, etaSeconds, null, null);
+        }
+
         public String describe()
         {
             String rate = documentsPerSecond == null ? "" : String.format(java.util.Locale.ROOT,
                 "; %.1f documents/s", documentsPerSecond);
             String remaining = estimatedRemainingDocuments == null ? "" : "; estimated remaining documents: " + estimatedRemainingDocuments;
             String eta = etaSeconds == null ? "; ETA unavailable" : "; ETA: " + etaSeconds + " s";
-            return state + rate + remaining + eta;
+            return state + rate + remaining + eta
+                + (embeddedDocuments == null ? "" : "; embedded: " + embeddedDocuments)
+                + (cacheHits == null ? "" : "; cache hits: " + cacheHits);
         }
     }
 
@@ -91,6 +99,16 @@ public interface SemanticSearchService
     {
         public SearchResult { hits = List.copyOf(hits); }
     }
+
+    record CacheStatus(long vectorBytes, int registeredWorkspaces) { }
+    record CacheImport(int imported, int skipped) { }
+
+    /** UI-only user-level cache operations; never exposed as MCP tool actions. */
+    default CacheStatus cacheStatus() throws java.io.IOException { throw new UnsupportedOperationException(); }
+    default int pruneCache(java.time.Duration grace) throws java.io.IOException { throw new UnsupportedOperationException(); }
+    default int clearCache() throws java.io.IOException { throw new UnsupportedOperationException(); }
+    default void exportCache(java.nio.file.Path file) throws java.io.IOException { throw new UnsupportedOperationException(); }
+    default CacheImport importCache(java.nio.file.Path file) throws java.io.IOException { throw new UnsupportedOperationException(); }
 
     SearchResult search(SearchRequest request);
     String start(String projectName);

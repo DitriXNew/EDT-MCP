@@ -39,6 +39,10 @@ public interface SemanticHost
     /** Read only the configuration script variant when no indexed manifest is available. */
     String codeLanguage(String projectName);
 
+    /** Saved-byte and metadata fingerprints; null if a host cannot supply them. */
+    record ModuleFingerprint(String sourceBytesHash, String sourceTextHash, String metadataHash) { }
+    default ModuleFingerprint moduleFingerprint(String projectName, String modulePath) { return null; }
+
     /** Load a fresh module AST for a project-relative module path, or null if unavailable. */
     Module loadModule(String projectName, String modulePath);
 

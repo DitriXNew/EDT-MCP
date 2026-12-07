@@ -148,6 +148,35 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         return new ProjectModules(language, oldFormat, paths);
     }
 
+    @Override public ModuleFingerprint moduleFingerprint(String projectName, String modulePath)
+    {
+        ensureOpen();
+        var file = BslModuleUtils.resolveModuleFile(project(projectName), modulePath);
+        if (file == null || !file.exists()) { throw new IllegalStateException("Saved module disappeared: " + modulePath); }
+        try (var in = file.getContents()) {
+            byte[] bytes = in.readAllBytes();
+            String source = new String(bytes, java.nio.charset.Charset.forName(file.getCharset()));
+            if (source.startsWith("\uFEFF")) { source = source.substring(1); }
+            String metadata = "";
+            var parent = file.getParent();
+            var mdo = parent.getFile(new org.eclipse.core.runtime.Path(parent.getName() + ".mdo"));
+            if (mdo.exists()) {
+                try (var meta = mdo.getContents()) { metadata = sha256(meta.readAllBytes()); }
+            }
+            return new ModuleFingerprint(sha256(bytes),
+                sha256(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)), metadata);
+        } catch (java.io.IOException | CoreException e) {
+            throw new IllegalStateException("Cannot fingerprint saved module: " + modulePath, e);
+        }
+    }
+
+    private static String sha256(byte[] bytes)
+    {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
     @Override public Module loadModule(String projectName, String modulePath)
     {
         ensureOpen();

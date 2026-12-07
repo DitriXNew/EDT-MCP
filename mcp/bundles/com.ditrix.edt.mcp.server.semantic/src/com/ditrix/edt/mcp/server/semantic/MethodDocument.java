@@ -13,6 +13,21 @@ record MethodDocument(String project, String path, String name, int ordinal, boo
 
     String key() { return project + "/" + path + "::" + name + "#" + ordinal; }
 
+    String embedText()
+    {
+        String prefix = callPath + "\n" + signature;
+        int remaining = Math.max(0, 768 - prefix.length() - nameWords.length());
+        String tail = description;
+        if (tail.length() > remaining) {
+            int boundary = Math.max(tail.lastIndexOf(". ", remaining), tail.lastIndexOf("\n", remaining));
+            tail = tail.substring(0, boundary > 0 ? boundary + 1 : Math.min(remaining, tail.length()));
+            if (!tail.isEmpty() && Character.isHighSurrogate(tail.charAt(tail.length() - 1))) {
+                tail = tail.substring(0, tail.length() - 1);
+            }
+        }
+        return prefix + "\n" + tail + "\n" + nameWords;
+    }
+
     String visibility()
     {
         if (regions.stream().anyMatch(r -> r.equalsIgnoreCase("Public") || r.equalsIgnoreCase("ПрограммныйИнтерфейс"))) {
@@ -24,4 +39,3 @@ record MethodDocument(String project, String path, String name, int ordinal, boo
         return exported ? "exported" : "private";
     }
 }
-
