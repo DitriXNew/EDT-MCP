@@ -142,6 +142,16 @@ public class CleanProjectToolFamilyPreflightTest
         assertEquals("checked right before the first CLEAN_BUILD only", 1, asked.get());
     }
 
+    @Test public void aStrandedTargetIsCleanedThroughTheLifecycleNotRefused()
+    {
+        FamilyStand stand = FamilyStand.twoConfigurations();
+        stand.node("A").building().started = Boolean.FALSE; // derived data not ready, context reported stopped
+        AtomicInteger cleans = new AtomicInteger();
+        JsonObject result = run(collection(stand, "A"), cleans,
+            targets -> CleanProjectTool.familyAdmission(targets, stand));
+        assertEquals(result.toString(), 1, cleans.get());
+    }
+
     @Test public void anAdmissionThatCannotBeReadIsARefusal()
     {
         FamilyStand stand = FamilyStand.twoConfigurations();

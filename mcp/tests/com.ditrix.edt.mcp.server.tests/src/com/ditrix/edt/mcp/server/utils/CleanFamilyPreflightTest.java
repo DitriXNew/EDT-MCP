@@ -16,8 +16,6 @@ import com.ditrix.edt.mcp.server.utils.CleanFamilyPreflight.Refusal;
 import com.ditrix.edt.mcp.server.utils.CleanFamilyPreflight.Target;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBase;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
 /**
  * #1106 PR-B: the clean admission over the configuration family (stand/work/1106/MODEL.md section 12, F1-F4).
@@ -57,12 +55,20 @@ public class CleanFamilyPreflightTest
         assertTrue(refusal.why(), refusal.why().contains("model sync active"));
     }
 
-    @Test public void aSiblingWithIncompleteDerivedDataRefusesToo()
+    @Test public void aSiblingWithModelSyncOverIncompleteDerivedDataRefusesToo()
     {
         FamilyStand stand = FamilyStand.twoConfigurations();
-        stand.node("B").state = new ProjectStateResult(ProjectState.BUILDING,
-            "Project build in progress (derived data not complete)");
+        stand.node("B").working = "Project build in progress (derived data not complete, model sync active)";
         assertEquals(List.of("B"), clean(stand, "A").busyProjects());
+    }
+
+    @Test public void idleWithIncompleteDerivedDataAndNoModelSyncIsAdmitted()
+    {
+        FamilyStand stand = FamilyStand.twoConfigurations();
+        stand.node("B").idleIncomplete();
+        stand.node("A").idleIncomplete();
+        assertNull("a stuck-incomplete member must not block the clean that recovers it", clean(stand, "A"));
+        assertNull(clean(stand, "Base", "A", "B", "Other", "C"));
     }
 
     @Test public void aBuildingProjectOfAnotherConfigurationNeitherRefusesNorIsNamedAsTheSibling()
@@ -170,9 +176,8 @@ public class CleanFamilyPreflightTest
         assertEquals(List.of("B"), refusal.busyProjects());
         assertTrue(refusal.why(), refusal.why().contains("derived-data state could not be read"));
 
-        stand.node("B").stateThrows = false;
-        stand.node("B").state = new ProjectStateResult(ProjectState.UNKNOWN, "Cannot determine build state");
-        assertTrue(clean(stand, "A").why().contains("build state is unknown"));
+        stand.node("B").started = Boolean.FALSE;
+        assertNull("an unreadable state of a definitely stopped context is not a refusal", clean(stand, "A"));
 
         FamilyStand noRegistry = FamilyStand.twoConfigurations();
         noRegistry.nodes.values().forEach(node -> node.registrationThrows = true);

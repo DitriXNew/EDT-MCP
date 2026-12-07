@@ -183,7 +183,7 @@ public class CleanProjectTool implements IMcpTool
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         
-        return cleanProject(projectName, resolveCleanTimeoutMs(params), true);
+        return cleanProjectImpl(projectName, resolveCleanTimeoutMs(params));
     }
 
     /**
@@ -242,7 +242,7 @@ public class CleanProjectTool implements IMcpTool
      */
     public static String cleanProject(String projectName, long cleanTimeoutMs)
     {
-        return cleanProject(projectName, cleanTimeoutMs, false);
+        return cleanProjectImpl(projectName, cleanTimeoutMs);
     }
 
     private record CleanRequest(CleanCollection collection, RestartSupport support,
@@ -337,13 +337,13 @@ public class CleanProjectTool implements IMcpTool
         }
 
         @Override
-        public ProjectStateChecker.ProjectStateResult derivedData(IDtProject project)
+        public String activeComputation(IDtProject project)
         {
-            return ProjectStateChecker.checkDtProjectState(project);
+            return ProjectStateChecker.activeComputationOrNull(project);
         }
     }
 
-    private static String cleanProject(String projectName, long cleanTimeoutMs, boolean checkBuilding)
+    private static String cleanProjectImpl(String projectName, long cleanTimeoutMs)
     {
         long deadline = System.nanoTime()
             + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS);
@@ -352,23 +352,15 @@ public class CleanProjectTool implements IMcpTool
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
                 IDtProjectManager manager = Activator.getDefault().getDtProjectManager();
                 CleanCollection collection = new CleanCollection();
-                if (checkBuilding && projectName != null && !projectName.isEmpty())
-                {
-                    String building = ProjectStateChecker.buildingErrorOrNull(projectName);
-                    if (building != null)
-                    {
-                        collection.error = ToolResult.error(building).toJson();
-                    }
-                }
-                if (collection.error == null)
-                {
-                    collection = collectProjectsToClean(projectName, manager);
-                }
+                // #1106: no separate named-target "is building" gate - the family gate below covers the target itself,
+                // and the old one refused a stranded context (reason CONTEXT_STARTING) that clean_project recovers.
+                collection = collectProjectsToClean(projectName, manager);
                 IWorkspaceOrchestrator orchestrator = Activator.getDefault().getWorkspaceOrchestrator();
                 CleanFamilyPreflight.Platform family = new FamilyPlatform(manager, orchestrator);
                 if (collection.error == null)
                 {
-                    // #1106: every target - the named one, or all of a clean-all - before anything is touched.
+                    // #1106: every target - the named one, or all of a clean-all - before anything is touched. This
+                    // first check only spares registering listeners; the binding one is right before CLEAN_BUILD.
                     collection.error = familyAdmission(collection.projectsToClean, family);
                 }
                 return new CleanRequest(collection, new RestartSupport(manager, orchestrator,

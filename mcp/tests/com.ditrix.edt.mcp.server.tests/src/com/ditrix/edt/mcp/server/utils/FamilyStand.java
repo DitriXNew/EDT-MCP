@@ -15,8 +15,6 @@ import org.eclipse.core.resources.IProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBase;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
 /**
  * A mutable workspace for {@link CleanFamilyPreflight}: every reading the gate makes is a field a test can set or
@@ -38,7 +36,8 @@ public class FamilyStand implements CleanFamilyPreflight.Platform
         public Boolean nature = Boolean.TRUE;
         public DeclaredBase declared = new DeclaredBase(DeclaredBaseProject.NONE, null);
         public Boolean started = Boolean.TRUE;
-        public ProjectStateResult state = new ProjectStateResult(ProjectState.READY, "Project is ready"); //$NON-NLS-1$
+        /** What the project is computing, or {@code null} when it is not working (ready, or idle but incomplete). */
+        public String working;
         public boolean stateThrows;
 
         Node(String name)
@@ -61,14 +60,20 @@ public class FamilyStand implements CleanFamilyPreflight.Platform
         /** Derived data still computing, in the words the checker uses for a model synchronisation. */
         public Node building()
         {
-            state = new ProjectStateResult(ProjectState.BUILDING,
-                "Project is building: stage NORMAL, pipeline WAITING_STAGE_PROCCESING_END, model sync active"); //$NON-NLS-1$
+            working = "Project is building: stage NORMAL, pipeline WAITING_STAGE_PROCCESING_END, model sync active"; //$NON-NLS-1$
             return this;
         }
 
         public Node ready()
         {
-            state = new ProjectStateResult(ProjectState.READY, "Project is ready"); //$NON-NLS-1$
+            working = null;
+            return this;
+        }
+
+        /** Idle, derived data incomplete, no model sync (e.g. after a failed computation): not working. */
+        public Node idleIncomplete()
+        {
+            working = null;
             return this;
         }
     }
@@ -166,7 +171,7 @@ public class FamilyStand implements CleanFamilyPreflight.Platform
     }
 
     @Override
-    public ProjectStateResult derivedData(IDtProject project)
+    public String activeComputation(IDtProject project)
     {
         reads++;
         Node node = of(project);
@@ -174,7 +179,7 @@ public class FamilyStand implements CleanFamilyPreflight.Platform
         {
             throw new IllegalStateException("derived data unavailable"); //$NON-NLS-1$
         }
-        return node.state;
+        return node.working;
     }
 
     /** Base + extensions A and B, and an unrelated configuration Other with its extension C; all ready. */

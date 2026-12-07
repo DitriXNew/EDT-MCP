@@ -15,8 +15,6 @@ import java.util.Set;
 import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.dt.core.platform.IDtProject;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
 /**
  * The admission of {@code clean_project} over the configuration family of its targets (#1106): a clean restarts
@@ -52,8 +50,11 @@ public final class CleanFamilyPreflight
         /** Whether EDT reports the project's context started; {@code null} = unknown. */
         Boolean started(IProject project);
 
-        /** The derived-data verdict of a registered project; throws or {@code null} = unknown. */
-        ProjectStateResult derivedData(IDtProject project);
+        /**
+         * What a registered project is computing, or {@code null} when it is not working (ready, or idle with
+         * incomplete derived data and no model sync - cleaning is the way out of that); throws = unreadable.
+         */
+        String activeComputation(IDtProject project);
     }
 
     /**
@@ -233,32 +234,25 @@ public final class CleanFamilyPreflight
         {
             return null;
         }
-        ProjectStateResult verdict;
+        String working;
         try
         {
-            verdict = platform.derivedData(dtProject);
+            working = platform.activeComputation(dtProject);
         }
         catch (RuntimeException e)
         {
-            verdict = null;
+            if (Boolean.FALSE.equals(platform.started(project)))
+            {
+                return null;
+            }
+            return "its derived-data state could not be read (" + reason(e) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (verdict != null && verdict.getState() == ProjectState.READY)
+        // Only an actually working project is busy: an idle one with incomplete derived data is what a clean fixes.
+        if (working == null || Boolean.FALSE.equals(platform.started(project)))
         {
             return null;
         }
-        if (Boolean.FALSE.equals(platform.started(project)))
-        {
-            return null;
-        }
-        if (verdict == null)
-        {
-            return "its derived-data state could not be read"; //$NON-NLS-1$
-        }
-        if (verdict.getState() == ProjectState.BUILDING)
-        {
-            return verdict.getMessage();
-        }
-        return "its build state is unknown (" + verdict.getMessage() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        return working;
     }
 
     /**
