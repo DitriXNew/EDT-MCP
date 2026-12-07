@@ -87,7 +87,7 @@ class NativeSiteTests(unittest.TestCase):
                 archive.write(path, path.name)
 
     def invoke(self, command="deploy", tag=TAG):
-        args = [sys.executable, str(SCRIPT), command, tag, str(self.assets)]
+        args = [sys.executable, "-I", str(SCRIPT), command, tag, str(self.assets)]
         if command == "deploy":
             args.append(str(self.site))
         return subprocess.run(args, capture_output=True, text=True)
@@ -108,7 +108,7 @@ class NativeSiteTests(unittest.TestCase):
     def test_native_failure_has_no_dangling_reference_or_native_directory(self):
         # This is the archive published before optional native packaging.
         original = {p.name: p.read_bytes() for p in self.site.iterdir()}
-        preflight = subprocess.run([sys.executable, str(SCRIPT), "ordinary", str(self.site)],
+        preflight = subprocess.run([sys.executable, "-I", str(SCRIPT), "ordinary", str(self.site)],
                                    capture_output=True, text=True)
         self.assertEqual(preflight.returncode, 0, preflight.stderr)
         result = self.invoke()
@@ -120,7 +120,7 @@ class NativeSiteTests(unittest.TestCase):
         refs = ET.SubElement(self.ordinary, "references", size="1")
         ET.SubElement(refs, "repository", uri=URL, type="0", options="1")
         write_content(self.site, self.ordinary)
-        preflight = subprocess.run([sys.executable, str(SCRIPT), "ordinary", str(self.site)],
+        preflight = subprocess.run([sys.executable, "-I", str(SCRIPT), "ordinary", str(self.site)],
                                    capture_output=True, text=True)
         self.assertNotEqual(preflight.returncode, 0)
         self.assertIn("must not reference native/", preflight.stderr)
@@ -168,11 +168,16 @@ class ReleaseSelectionTests(unittest.TestCase):
             fake = path / "gh"
             fake.write_text('#!/usr/bin/env bash\ncat "$FIXTURE"\nexit "$GH_EXIT"\n', encoding="utf-8", newline="\n")
             fake.chmod(0o755)
-            # Use Bash to normalize Windows fixture paths when run from Git Bash.
+            # Git Bash does not normalize Windows paths supplied in environment
+            # variables. Convert before dirname/PATH, and verify the fake gh is
+            # selected so offline tests can never accidentally call live GitHub.
             env = dict(os.environ, FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
                        GITHUB_REPOSITORY="test/repo")
             return subprocess.run(["bash", "-c",
-                'export PATH="$(dirname "$FIXTURE"):$PATH"; bash "$1"', "_", str(SELECT)],
+                'set -e; if command -v cygpath >/dev/null; then '
+                'export FIXTURE="$(cygpath -u "$FIXTURE")"; fi; '
+                'export PATH="$(dirname "$FIXTURE"):$PATH"; '
+                'test "$(command -v gh)" = "$(dirname "$FIXTURE")/gh"; bash "$1"', "_", str(SELECT)],
                 env=env, capture_output=True, text=True)
 
     def test_pagination_ignores_newest_model_and_drafts(self):
