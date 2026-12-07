@@ -98,7 +98,8 @@ recovery is an error. Do not repeat clean; wait or restart EDT. `list_projects` 
 ## Busy configuration (refused before anything changes)
 A clean restarts the services of the whole configuration: the base, its extensions and external-objects projects.
 Before the first refresh or CLEAN_BUILD, and again right before it, the call refuses while a project of the same
-configuration as any target is still building: the target itself, its base, or a sibling extension (for a
+configuration as any target is actually working (pipeline not idle, or a model sync active over incomplete
+derived data): the target itself, its base, or a sibling extension (for a
 clean-all, every target). The error says that EDT did not start the clean build and lists `busyProjects` with
 their state (for example `Project is building: stage ..., model sync active`). Nothing changed; wait until
 `list_projects` reads those projects `ready`, then call again.
@@ -108,12 +109,14 @@ their state (for example `Project is building: stage ..., model sync active`). N
 - A building project whose configuration cannot be read, or an unreadable workspace or project state, also
   refuses: an unknown family is never treated as idle.
 - A project EDT does not hold, or whose context EDT reports stopped, never blocks: cleaning is how such a
-  stranded context is recovered.
+  stranded context is recovered. Neither does a project that is idle with incomplete derived data and no model
+  sync (for example after a failed computation): clean is the way out of that state. A named target is no
+  longer refused by the generic "is building" check, so `clean_project` on a stranded project proceeds.
 - This protects against the clean starting over a busy sibling. It is not a global lock: EDT can begin new work
   after the check.
 
 ## Notes
-- A building project is refused; wait before retrying. Missing/closed project errors name the requested value.
+- A project of the configuration that is actually working is refused (see above); wait before retrying. Missing/closed project errors name the requested value.
 - A named plain Eclipse project is cleaned; EDT lifecycle/DD are inapplicable and the message says so.
   Missing services or unreadable natures do not prove a project is plain.
 - A named BM-model project that EDT has never STARTED (no DtProject) is refused. Clean-all skips such projects, names
