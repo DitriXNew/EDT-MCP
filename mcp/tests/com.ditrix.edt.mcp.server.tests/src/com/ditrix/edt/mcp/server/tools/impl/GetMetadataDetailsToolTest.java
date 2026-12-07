@@ -604,10 +604,13 @@ public class GetMetadataDetailsToolTest
     {
         com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
             com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
+        // The designer default bar of a form file: Left aligned and auto-filled (the model default is Auto/off).
+        bar.setHorizontalAlign(com._1c.g5.v8.dt.form.model.ItemHorizontalAlignment.LEFT);
+        bar.setAutoFill(true);
         String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("no owner: shown: " + md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md, md.contains("does not use the command bar's own visible/enabled")); //$NON-NLS-1$
-        assertTrue(md, md.contains("set commandBarLocation on the owner")); //$NON-NLS-1$
+        assertTrue(md, md.contains("commandBarLocation (Taxi) or showCommandBar (8.5 interface)")); //$NON-NLS-1$
         assertFalse(md, md.contains("the platform shows the command bar")); //$NON-NLS-1$
 
         com._1c.g5.v8.dt.form.model.Form form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
@@ -625,11 +628,25 @@ public class GetMetadataDetailsToolTest
         md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
 
+        // Not the designer default (autoFill off): the editor keeps the bar visible.
+        bar.setAutoFill(false);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+        bar.setAutoFill(true);
+
+        // Unknown interface: showCommandBar is ignored, commandBarLocation decides.
         form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.AUTO);
         form.setShowCommandBar(Boolean.FALSE);
         md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
-        assertTrue("showCommandBar=false: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("showCommandBar=false without the 8.5 interface: shown: " + md, //$NON-NLS-1$
+            md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
+
+        // The 8.5 interface: showCommandBar decides, commandBarLocation None does not hide.
+        form.setInterfaceType(com._1c.g5.v8.dt.mcore.InterfaceType.VERSION8_5);
+        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        assertTrue("8.5 + showCommandBar=false: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
         form.setShowCommandBar(Boolean.TRUE);
+        form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
         md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
     }
@@ -640,6 +657,9 @@ public class GetMetadataDetailsToolTest
     {
         com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
             com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
+        // The designer default bar of a form file: Left aligned and auto-filled (the model default is Auto/off).
+        bar.setHorizontalAlign(com._1c.g5.v8.dt.form.model.ItemHorizontalAlignment.LEFT);
+        bar.setAutoFill(true);
         com._1c.g5.v8.dt.form.model.Table table = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createTable();
         table.setAutoCommandBar(bar);
         table.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
@@ -659,7 +679,7 @@ public class GetMetadataDetailsToolTest
         bar.setEnabled(false);
         String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("enabled is shown as the file stores it and has no effect")); //$NON-NLS-1$
+        assertTrue(md, md.contains("enabled is shown as stored, or the model default")); //$NON-NLS-1$
     }
 
     @Test

@@ -1,12 +1,13 @@
 """get_metadata_details and the form AutoCommandBar visibility (issue #1136).
 
 The platform never uses the bar's own visible/enabled (the file does not write them); the bar's OWNER (the
-form, or a table) decides: commandBarLocation None hides it. The outline must call the bar hidden only then,
-and the assignable view must derive visible from the owner and say the bar's own flags have no effect.
+form, or a table) decides, as in EDT's form editor: commandBarLocation None hides it on the Taxi interface,
+showCommandBar false on the 8.5 interface. The outline must call the bar hidden only then, and the assignable
+view must derive visible from the owner and say the bar's own flags have no effect.
 """
 
 from harness import (
-    E2ESkip, call, assert_ok, assert_contains, assert_not_contains, assert_no_diff, e2e_test,
+    call, assert_ok, assert_contains, assert_not_contains, assert_no_diff, e2e_test,
     wait_for_project_ready, PROJECT,
 )
 
@@ -45,8 +46,7 @@ def test_autocommandbar_hidden_when_form_command_bar_location_is_none():
     r = call("modify_metadata", {
         "projectName": PROJECT, "fqn": FORM,
         "properties": [{"name": "commandBarLocation", "value": "None"}]})
-    if r.is_error:
-        raise E2ESkip("modify_metadata cannot set the form commandBarLocation: %s" % r.error_text()[:200])
+    assert_ok(r, "modify_metadata dispatches commandBarLocation to the form content root")
     wait_for_project_ready()
 
     d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [FORM]})
