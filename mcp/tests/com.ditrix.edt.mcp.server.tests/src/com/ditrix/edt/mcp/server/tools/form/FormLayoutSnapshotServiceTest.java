@@ -36,6 +36,23 @@ public class FormLayoutSnapshotServiceTest
         finally { org.eclipse.core.runtime.Platform.removeLogListener(listener); }
     }
 
+    public static class TypedMember
+    {
+        public String getOriginalFormEntity(Integer element) { return "entity " + element; }
+    }
+    @Test public void oneArgumentMemberIsFoundByItsDeclaredParameterType() throws Exception
+    {
+        var service = new FormLayoutSnapshotService();
+        var oneArg = FormLayoutSnapshotService.class.getDeclaredMethod("invokeOneArg", Object.class, String.class, Object.class);
+        oneArg.setAccessible(true);
+        var failures = FormLayoutSnapshotService.class.getDeclaredField("reflectiveFailures");
+        failures.setAccessible(true);
+        assertEquals("entity 7", oneArg.invoke(service, new TypedMember(), "getOriginalFormEntity", 7));
+        assertTrue(((java.util.Set<?>)failures.get(service)).isEmpty());
+        assertNull(oneArg.invoke(service, new TypedMember(), "getOriginalFormEntity", "not an Integer"));
+        assertEquals(1, ((java.util.Set<?>)failures.get(service)).size());
+    }
+
     @Test public void absentOptionalMembersStayAbsentAndRequiredMembersWarn() throws Exception
     {
         var service = new FormLayoutSnapshotService();

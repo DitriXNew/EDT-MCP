@@ -961,6 +961,10 @@ public class FormLayoutSnapshotService
             Method method = ReflectionUtils.findMethod(target.getClass(), methodName, Object.class);
             if (method == null)
             {
+                method = findOneArgMethod(target.getClass(), methodName, argument);
+            }
+            if (method == null)
+            {
                 method = target.getClass().getMethod(methodName, Object.class);
             }
             method.setAccessible(true); // NOSONAR reflective access is required (EDT internals, no Require-Bundle)
@@ -975,6 +979,23 @@ public class FormLayoutSnapshotService
             }
             return null;
         }
+    }
+
+    /** A one-parameter method declared with a narrower type than Object (EDT's own signatures). */
+    private static Method findOneArgMethod(Class<?> type, String methodName, Object argument)
+    {
+        for (Class<?> c = type; c != null; c = c.getSuperclass())
+        {
+            for (Method method : c.getDeclaredMethods())
+            {
+                if (method.getName().equals(methodName) && method.getParameterCount() == 1 && !method.isSynthetic()
+                    && method.getParameterTypes()[0].isInstance(argument))
+                {
+                    return method;
+                }
+            }
+        }
+        return null;
     }
 
     /** The rendered size; read without a new render, so it matches the layout the elements came from. */
