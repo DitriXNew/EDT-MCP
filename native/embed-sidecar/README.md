@@ -53,8 +53,8 @@ Runtime layout (all files adjacent in the native fragment's `bin/`):
 
 | Platform | Files | Host prerequisites |
 |---|---|---|
-| Windows x86_64 | rcore-sidecar.exe, DirectML.dll | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
-| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (relative symlink to libonnxruntime.so.1.24.2), onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
+| Windows x86_64 | rcore-sidecar.exe, DirectML.dll, THIRD-PARTY-NOTICES, onnxruntime-licenses/, directml-licenses/ | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
+| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (relative symlink to libonnxruntime.so.1.24.2), THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
 
 ONNX Runtime 1.24.2 is statically linked on Windows; no onnxruntime.dll
 is shipped. Linux dynamically links the official CPU-only shared library.
@@ -65,6 +65,18 @@ No system ONNX Runtime installation or `LD_LIBRARY_PATH` is needed. Ship
 the corresponding upstream license and third-party notices alongside it.
 Windows CPU and DirectML are compiled in; the DLL must be present even
 for CPU mode. Never use the system DirectML.dll as a substitute.
+CI checks Windows imports with `dumpbin /dependents` against an allow-list.
+Both archives include `onnxruntime-licenses/LICENSE` and
+`onnxruntime-licenses/ThirdPartyNotices.txt` from the official 1.24.2
+packages. Windows also includes `directml-licenses/LICENSE.txt`,
+`directml-licenses/LICENSE-CODE.txt`, and
+`directml-licenses/ThirdPartyNotices.txt` from Microsoft.AI.DirectML 1.15.4;
+CI checks that the official package contains the exact shipped DLL.
+The `THIRD-PARTY-NOTICES` file is generated with pinned cargo-about 0.9.3
+from the locked dependency graphs of both platforms, failing on unknown
+or unaccepted licenses. Preserve all these files in native fragments.
+Rust is pinned in rust-toolchain.toml; CI pins the Linux image by digest
+and runs transport-only tests on both platforms in addition to release tests.
 
 The reusable workflow .github/workflows/sidecar.yml packages and smoke
 tests each binary in an extracted directory and uploads the archive and

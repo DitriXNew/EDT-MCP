@@ -5,10 +5,12 @@ on:
   push:
     paths:
       - 'native/embed-sidecar/**'
+      - 'tools/semantic-model/**'
       - '.github/workflows/sidecar.yml'
   pull_request:
     paths:
       - 'native/embed-sidecar/**'
+      - 'tools/semantic-model/**'
       - '.github/workflows/sidecar.yml'
   workflow_dispatch:
   workflow_call:
@@ -20,34 +22,60 @@ jobs:
   sidecar-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
+      - name: Install pinned Rust toolchain
+        working-directory: native/embed-sidecar
+        run: rustup show
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Build and test offline sidecar
         shell: pwsh
         run: ./native/embed-sidecar/build-windows.ps1 -Test
+      - name: Test transport-only build
+        working-directory: native/embed-sidecar
+        run: cargo test --locked --no-default-features
+      - name: Test model release guard
+        run: python -B -m unittest discover -s tools/semantic-model -p 'test_release_model.py' -v
+      - name: Check Windows dependencies
+        shell: pwsh
+        run: ./native/embed-sidecar/tools/check-windows-deps.ps1 -Executable native/embed-sidecar/target/x86_64-pc-windows-msvc/release/rcore-sidecar.exe
+      - name: Generate locked dependency notices
+        working-directory: native/embed-sidecar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = 'cargo-about-0.9.3-x86_64-pc-windows-msvc'
+          curl.exe --fail --location --retry 3 --output "$env:RUNNER_TEMP/$asset.tar.gz" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz"
+          if ($LASTEXITCODE) { throw 'cargo-about download failed' }
+          if ((Get-FileHash "$env:RUNNER_TEMP/$asset.tar.gz").Hash -ne '9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02') { throw 'Unexpected cargo-about archive' }
+          tar -xzf "$env:RUNNER_TEMP/$asset.tar.gz" -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { throw 'cargo-about extraction failed' }
+          $env:PATH = "$env:RUNNER_TEMP/$asset;$env:PATH"
+          $dir = 'target/x86_64-pc-windows-msvc/release'
+          cargo about generate --locked --fail -o "$dir/THIRD-PARTY-NOTICES" about.hbs
+          if ($LASTEXITCODE) { throw 'cargo-about failed' }
+          if ((Get-Item "$dir/THIRD-PARTY-NOTICES").Length -le 0) { throw 'Empty notices' }
+          ./tools/stage-windows-licenses.ps1 -ReleaseDir $dir
       - name: Package and smoke-test
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = 'native/embed-sidecar/target/x86_64-pc-windows-msvc/release'
           $archive = 'rcore-sidecar-windows-x86_64.zip'
-          Compress-Archive -LiteralPath "$dir/rcore-sidecar.exe", "$dir/DirectML.dll" -DestinationPath $archive
+          Compress-Archive -LiteralPath "$dir/rcore-sidecar.exe", "$dir/DirectML.dll", "$dir/THIRD-PARTY-NOTICES", "$dir/onnxruntime-licenses", "$dir/directml-licenses" -DestinationPath $archive
           Expand-Archive -LiteralPath $archive -DestinationPath sidecar-smoke
           python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture
           if ($LASTEXITCODE) { throw 'Packaged smoke failed' }
+          Get-ChildItem sidecar-smoke -Recurse -File | Get-FileHash -Algorithm SHA256 | Format-List
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
           "$hash  $archive" | Set-Content -Encoding ascii "$archive.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sidecar-windows
           path: |
@@ -57,22 +85,42 @@ jobs:
 
   sidecar-linux:
     runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_28_x86_64
+    container: quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install TLS build dependencies
         run: dnf install -y openssl-devel
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
+      - name: Install pinned Rust toolchain
+        working-directory: native/embed-sidecar
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" show
       - name: Build and test offline sidecar on glibc 2.28
         working-directory: native/embed-sidecar
         run: bash build-linux.sh
+      - name: Test transport-only build
+        working-directory: native/embed-sidecar
+        run: cargo test --locked --no-default-features
+      - name: Generate locked dependency notices
+        working-directory: native/embed-sidecar
+        run: |
+          set -euo pipefail
+          asset=cargo-about-0.9.3-x86_64-unknown-linux-musl
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl --fail --location --retry 3 --output "$tmp/$asset.tar.gz" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$asset.tar.gz"
+          printf '%s  %s\n' 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 "$tmp/$asset.tar.gz" | sha256sum --check --strict
+          tar -xzf "$tmp/$asset.tar.gz" -C "$tmp"
+          export PATH="$tmp/$asset:$PATH"
+          cargo about generate --locked --fail -o target/release/THIRD-PARTY-NOTICES about.hbs
+          test -s target/release/THIRD-PARTY-NOTICES
       - name: Check runtime ABI
         run: |
           set -euo pipefail
@@ -90,7 +138,7 @@ jobs:
           set -euo pipefail
           archive=rcore-sidecar-linux-x86_64.tar.gz
           tar -czf "$archive" -C native/embed-sidecar/target/release \
-            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses
+            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses THIRD-PARTY-NOTICES
           mkdir sidecar-smoke
           tar -xzf "$archive" -C sidecar-smoke
           test "$(readlink sidecar-smoke/libonnxruntime.so.1)" = libonnxruntime.so.1.24.2
@@ -100,9 +148,9 @@ jobs:
           if grep -Ei 'libssl|libcrypto|not found' <<<"$deps"; then exit 1; fi
           env -u LD_LIBRARY_PATH -u LD_PRELOAD /opt/python/cp312-cp312/bin/python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar --fixture-dir sidecar-fixture
           ls -l sidecar-smoke sidecar-smoke/onnxruntime-licenses
-          sha256sum sidecar-smoke/rcore-sidecar sidecar-smoke/libonnxruntime.so.1.24.2 sidecar-smoke/onnxruntime-licenses/*
+          sha256sum sidecar-smoke/rcore-sidecar sidecar-smoke/libonnxruntime.so.1.24.2 sidecar-smoke/onnxruntime-licenses/* sidecar-smoke/THIRD-PARTY-NOTICES
           sha256sum "$archive" > "$archive.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sidecar-linux
           path: |

@@ -33,7 +33,8 @@ python tools/semantic-model/release_model.py <model-dir> <new-stage-dir> --versi
 
 The script validates every runtime file against export_manifest.json,
 prints the seven Java Asset rows (local names, exact byte lengths and
-SHA-256), compares them with ModelStore.ASSETS when requested, stages only
+SHA-256), compares them and the release tag with ModelStore when requested
+(from the working tree, or the explicit commit given by --target), stages only
 the runtime model files plus LICENSE, NOTICE, export_manifest.json and
 SHA256SUMS, and writes release-notes.md. GitHub release names must be
 flat: 1_Pooling/config.json is uploaded as 1_Pooling-config.json; Java
@@ -46,9 +47,12 @@ After checking the staged files and pinning the intended model version
 in Java, use a fresh staging directory:
 
 ```sh
-python tools/semantic-model/release_model.py <model-dir> <new-stage-dir> --version 1.0.0 --check-model-store --create-draft --target <full-EDT-MCP-commit-SHA>
+python tools/semantic-model/release_model.py <model-dir> <new-stage-dir> --version 1.0.0 --create-draft --target <full-EDT-MCP-commit-SHA>
 ```
 
+Draft creation always verifies the release tag and all seven asset rows in
+ModelStore.java at --target (using git show, not the working tree), even
+without --check-model-store. A mismatch prevents staging and creation.
 This invokes gh release create with --draft in DitriXNew/EDT-MCP using the
 tag semantic-model-user2-1c-onnx-int8-1.0.0, the generated title/notes,
 and the staged assets. It does not publish the draft. Inspect and publish
