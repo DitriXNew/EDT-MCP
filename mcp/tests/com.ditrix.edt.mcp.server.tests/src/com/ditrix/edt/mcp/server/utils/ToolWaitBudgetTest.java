@@ -195,7 +195,7 @@ public class ToolWaitBudgetTest
 
     /** AO1fv class: an inner wait never takes the phase's slack, whatever earlier steps spent. */
     @Test
-    public void innerWaitsLeaveThePhaseSlackAtEveryElapsedPoint()
+    public void innerWaitsLeaveThePhaseSlackAtEveryElapsedPoint() throws InterruptedException
     {
         assertEquals(1234L, ToolWaitBudget.innerWaitMs(1234L));
         for (long elapsed : new long[] {0L, 1_000L, 7_999L, 8_000L, 9_000L, 10_000L})
@@ -203,12 +203,23 @@ public class ToolWaitBudgetTest
             AtomicLong nanos = new AtomicLong();
             BoundedJob.Deadline deadline = new BoundedJob.Deadline(10_000L, nanos::get);
             List<Long> seen = new ArrayList<>();
+            CountDownLatch workDone = new CountDownLatch(1);
             ToolWaitBudget.call("phase", 10_000L, () -> { //$NON-NLS-1$
-                nanos.set(TimeUnit.MILLISECONDS.toNanos(elapsed));
-                seen.add(ToolWaitBudget.innerWaitMs(5_000L));
-                seen.add(ToolWaitBudget.innerWaitMs(60_000L));
-                return "ok"; //$NON-NLS-1$
+                try
+                {
+                    nanos.set(TimeUnit.MILLISECONDS.toNanos(elapsed));
+                    seen.add(ToolWaitBudget.innerWaitMs(5_000L));
+                    seen.add(ToolWaitBudget.innerWaitMs(60_000L));
+                    return "ok"; //$NON-NLS-1$
+                }
+                finally
+                {
+                    workDone.countDown();
+                }
             }, false, deadline, null);
+            // At elapsed == 10_000 the clock jump also expires the phase, so call() may return its timeout answer
+            // before the worker records both waits; the observed waits are only valid once the worker is done.
+            assertTrue("elapsed " + elapsed, workDone.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
             long left = Math.max(0L, 10_000L - elapsed - ToolWaitBudget.PHASE_SLACK_MS);
             assertEquals("elapsed " + elapsed, List.of(Math.min(5_000L, left), left), seen); //$NON-NLS-1$
             assertTrue(seen.get(1) + elapsed + ToolWaitBudget.PHASE_SLACK_MS <= 10_000L || seen.get(1) == 0L);
