@@ -458,34 +458,64 @@ _JOB_STATE_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
 _JOB_RESULT_MARKER = "\n## Result\n\n"
 
 
-def _build_job(args, ctx):
-    """Start a zero-wait build and poll get_job_status until terminal.
+def _poll_job(job_id, ctx):
+    """Poll get_job_status until the job is terminal (bounded by CALL_TIMEOUT).
 
-    Returns (payload, pending): the terminal domain JSON (inline or the job's Result) and whether
-    the start answer really was the pending branch (status running + jobId)."""
-    r = call("build_external_objects", dict(args, waitSeconds=0))
-    s = r.structured or {}
-    if r.is_error or s.get("status") != "running":
-        return (s or json.loads(r.text)), False
-    assert s.get("jobId"), "%s: a pending answer must name its jobId: %r" % (ctx, r.text)
-    assert s.get("success") is True, "%s: pending means accepted: %r" % (ctx, r.text)
-    assert "built" not in s and "results" not in s, "%s: a pending answer claims no build: %r" % (ctx, s)
-    assert_contains(r.text, "get_job_status", ctx + ": polling hint")
-    job_id = s["jobId"]
+    Returns the final status response. Raises E2ECallTimeout if the job is still running."""
     deadline = time.monotonic() + CALL_TIMEOUT
     while True:
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
         assert_ok(status, ctx + ": poll the build job")
         state = _JOB_STATE_RE.search(status.text)
         state = state.group(1) if state else ""
-        if state == "running":
-            if time.monotonic() >= deadline:
-                raise E2ECallTimeout("%s: build job %s still running; outputs and Comments may still "
-                                     "change: %s" % (ctx, job_id, status.text))
+        if state != "running":
+            return status
+        if time.monotonic() >= deadline:
+            raise E2ECallTimeout("%s: build job %s still running; outputs and Comments may still "
+                                 "change: %s" % (ctx, job_id, status.text))
+
+
+def _is_busy_refusal(s):
+    return s.get("success") is False and "owned by an active project job" in (s.get("error") or "")
+
+
+def _build_job(args, ctx):
+    """Start a zero-wait build and poll get_job_status until terminal.
+
+    Returns (payload, pending): the terminal domain JSON (inline or the job's Result) and whether
+    the start answer really was the pending branch (status running + jobId).
+
+    The started job is ALWAYS polled to a terminal state (finally), even when an assertion about the
+    pending answer fails, so it cannot hold the project admission for the next test. A busy refusal
+    naming another job (a leftover of an earlier test) is waited out once and the build retried."""
+    waited_for = set()
+    while True:
+        r = call("build_external_objects", dict(args, waitSeconds=0))
+        s = r.structured or {}
+        if _is_busy_refusal(s) and s.get("jobId") and s["jobId"] not in waited_for:
+            waited_for.add(s["jobId"])
+            _poll_job(s["jobId"], ctx + ": wait for a leftover job")
             continue
-        assert state == "done" and _JOB_RESULT_MARKER in status.text, \
-            "%s: the build job must end done with a Result: %s" % (ctx, status.text)
-        return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1]), True
+        break
+    if r.is_error or s.get("status") != "running":
+        return (s or json.loads(r.text)), False
+    job_id = s.get("jobId")
+    if not job_id:
+        raise AssertionError("%s: a pending answer must name its jobId: %r" % (ctx, r.text))
+    status = None
+    try:
+        assert s.get("success") is True, "%s: pending means accepted: %r" % (ctx, r.text)
+        assert "built" not in s and "results" not in s, "%s: a pending answer claims no build: %r" % (ctx, s)
+        message = s.get("message") or ""
+        assert_contains(message, "get_job_status", ctx + ": polling hint")
+        assert_contains(message, "cancel_job", ctx + ": cancellation hint")
+    finally:
+        status = _poll_job(job_id, ctx)
+    state = _JOB_STATE_RE.search(status.text)
+    state = state.group(1) if state else ""
+    assert state == "done" and _JOB_RESULT_MARKER in status.text, \
+        "%s: the build job must end done with a Result: %s" % (ctx, status.text)
+    return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1]), True
 
 
 def _precondition_absent(payload):
