@@ -200,7 +200,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Compile external 1C data processors and reports into deployable files. NOT self-contained: the project needs an associated infobase AND a resolvable 1C runtime - without either the call fails with a setup error, not a compile error (see create_infobase / set_infobase_credentials). Parameters and examples: get_tool_guide('build_external_objects').",
+    "description": "Compile external 1C data processors and reports into deployable files. NOT self-contained: the project needs an associated infobase AND a resolvable 1C runtime - without either the call fails with a setup error, not a compile error (see create_infobase / set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. Parameters and examples: get_tool_guide('build_external_objects').",
     "inputSchema": {
       "properties": {
         "objectName": {
@@ -216,6 +216,9 @@
         "recordBuildTime": {
           "description": "Optional, default true. When true, the build time is written into each built object's Comment property (\"Время сборки: <yyyy-MM-dd HH:mm:ss>\") and the .mdo is flushed to disk, so the object records when it was last built. Set false to build without modifying the object (no Comment change, no .mdo diff); the build time is still reported in the response message either way.",
           "type": "boolean"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -233,8 +236,17 @@
         "failed": {
           "type": "integer"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
+        },
+        "notBuilt": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "outputDir": {
           "type": "string"
@@ -250,6 +262,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "status": {
+          "type": "string"
         },
         "success": {
           "type": "boolean"
@@ -460,6 +475,12 @@
     "name": "clean_project",
     "outputSchema": {
       "properties": {
+        "busyProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cleanBuildCompleted": {
           "type": "boolean"
         },
