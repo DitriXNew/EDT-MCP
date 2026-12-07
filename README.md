@@ -250,6 +250,14 @@ See [docs/building.md](docs/building.md) for prerequisites, script options and e
 Build from the repository root with `bash source/compile.sh` (JDK 25 and Maven 3.9+).
 The output is a p2 update-site archive for installation through EDT.
 
+### Semantic embedding components
+
+The standalone Rust embedding sidecar is built in this repository. See
+[sidecar build and protocol](native/embed-sidecar/README.md) for the local
+Windows/Linux build and runtime layout, and
+[model release tooling](tools/semantic-model/README.md) for reproducing and
+staging the separately versioned USER2-1C rowwise int8 model.
+
 ## License
 Copyright (C) 2026 DitriX
 
