@@ -152,15 +152,32 @@ public class SemanticSearchToolTest
     {
         var service = mock(SemanticSearchService.class);
         var tool = new SemanticSearchTool(() -> service);
-        for (String token : List.of("true", "FALSE", " 1 ", "0", "YeS", "no")) {
+        for (var entry : Map.of("true", true, "FALSE", false, " 1 ", true, "0", false, "YeS", true, "no", false).entrySet()) {
+            String token = entry.getKey();
             when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
             var params = Map.of("projectName", "P", "query", "q", "includeDeprecated", token);
             assertFalse(token, JsonUtils.isErrorResponse(tool.execute(params)));
             verify(service).search(new SearchRequest("P", "q", Set.of(), Visibility.exported,
-                JsonUtils.extractBooleanArgument(params, "includeDeprecated", true), Set.of(Source.values()), 10, 0));
+                entry.getValue(), Set.of(Source.values()), 10, 0));
             reset(service);
         }
     }
+    @Test public void oversizedLimitNamesRangeAndMaximum()
+    {
+        var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });
+        String result = tool.execute(Map.of("projectName", "P", "query", "q", "limit", "5000000000"));
+        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, result.contains("limit='5000000000' is out of range") && result.contains("maximum page size is 50"));
+    }
+
+    @Test public void providerFailureWithPeriodIsNotDoublePunctuated()
+    {
+        var tool = new SemanticSearchTool(() -> { throw new IllegalStateException("Index closed."); });
+        String result = tool.execute(Map.of("projectName", "P", "query", "q"));
+        assertTrue(result, result.contains("Index closed. Check"));
+        assertFalse(result, result.contains("closed.."));
+    }
+
     @Test public void validationIsNotWrappedAndLimitNamesRealMaximum()
     {
         var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });

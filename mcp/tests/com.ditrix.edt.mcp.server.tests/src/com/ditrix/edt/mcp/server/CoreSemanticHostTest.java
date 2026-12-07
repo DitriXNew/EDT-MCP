@@ -4,6 +4,16 @@ package com.ditrix.edt.mcp.server;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.mock;
 
+import java.lang.reflect.Proxy;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceReference;
+
 import org.junit.Test;
 import org.osgi.framework.FrameworkUtil;
 import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
@@ -74,7 +84,7 @@ public class CoreSemanticHostTest
         var warnings = new java.util.concurrent.CopyOnWriteArrayList<String>();
         HeadlessLifetime.Timer timer = (task, delay) -> { timers.add(task); return () -> { }; };
         try (var lifetime = new HeadlessLifetime(java.time.Duration.ZERO, timer, () -> { }, true,
-                 java.time.Duration.ofMillis(30), java.time.Duration.ofSeconds(15), warnings::add);
+                 java.time.Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE, warnings::add);
              var host = new CoreSemanticHost(context, lifetime)) {
             host.publish(context);
             var lease = host.acquireLease(() -> fail("Unexpected expiry"));
@@ -97,6 +107,78 @@ public class CoreSemanticHostTest
             } finally { lease.close(); closer.join(5000); }
         }
     }
+    private static BundleContext registrationStub(
+        java.util.concurrent.Callable<org.osgi.framework.ServiceRegistration<SemanticHost>> register)
+    {
+        return (BundleContext) Proxy.newProxyInstance(BundleContext.class.getClassLoader(),
+            new Class<?>[] { BundleContext.class }, (proxy, method, args) -> {
+                assertEquals("registerService", method.getName());
+                assertEquals(SemanticHost.class, args[0]);
+                return register.call();
+            });
+    }
+
+    @Test public void publicationAllowsProviderActivationOnAnotherThread() throws Exception
+    {
+        var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
+        try (var host = new CoreSemanticHost(context, null)) {
+            var stub = registrationStub(() -> {
+                var check = new FutureTask<>(host::searchService);
+                var thread = new Thread(check);
+                thread.setDaemon(true);
+                thread.start();
+                check.get(5, TimeUnit.SECONDS);
+                return context.registerService(SemanticHost.class, host, null);
+            });
+            host.publish(stub);
+            assertNotNull(context.getServiceReference(SemanticHost.class));
+        }
+        assertNull(context.getServiceReference(SemanticHost.class));
+    }
+
+    @Test public void closeRacingPublicationUnregistersTheLateService() throws Exception
+    {
+        var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
+        try (var host = new CoreSemanticHost(context, null)) {
+            var stub = registrationStub(() -> {
+                var registration = context.registerService(SemanticHost.class, host, null);
+                var close = new FutureTask<Void>(host::close, null);
+                var thread = new Thread(close);
+                thread.setDaemon(true);
+                thread.start();
+                try {
+                    close.get(5, TimeUnit.SECONDS);
+                    return registration;
+                } catch (Exception e) {
+                    registration.unregister();
+                    throw e;
+                }
+            });
+            host.publish(stub);
+            assertNull(context.getServiceReference(SemanticHost.class));
+        }
+    }
+
+    @Test public void bothStartupEntryPointsUseTheSemanticBridgeOwner() throws Exception
+    {
+        Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        String relative = "bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/Activator.java";
+        while (root != null && !Files.isRegularFile(root.resolve(relative))) {
+            root = root.getParent();
+        }
+        assertNotNull("Cannot locate Activator source", root);
+        String source = Files.readString(root.resolve(relative));
+        String gui = source.substring(source.indexOf("public void start(BundleContext context)"),
+            source.indexOf("void startHeadlessCore("));
+        String headless = source.substring(source.indexOf("void startHeadlessCore("),
+            source.indexOf("public ProjectRestartEvidence getProjectRestartEvidence()"));
+        assertTrue(gui.contains("startSemanticBridge(context, null, () -> orchestrator.start(headless), true)"));
+        assertTrue(headless.contains("startSemanticBridge(context, lifetime, () -> orchestrator.start(true), true)"));
+        assertTrue(headless.contains("rollbackSemanticBridge(e)"));
+        assertFalse(gui.contains("publishBridge("));
+        assertFalse(headless.contains("publishBridge("));
+    }
+
     @Test public void bridgePublicationSeesTrackedProviderAndFailedStartupRollsBack() throws Exception
     {
         var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
@@ -107,8 +189,10 @@ public class CoreSemanticHostTest
                 try (var lifetime = new HeadlessLifetime(java.time.Duration.ZERO, () -> { })) {
                     var activator = new Activator();
                     var seen = new java.util.concurrent.atomic.AtomicReference<SemanticSearchService>();
+                    var bridge = new java.util.concurrent.atomic.AtomicReference<ServiceReference<?>>();
                     org.osgi.framework.ServiceListener listener = event -> {
                         if (event.getType() == org.osgi.framework.ServiceEvent.REGISTERED) {
+                            bridge.set(event.getServiceReference());
                             seen.set(activator.getSemanticSearchService());
                         }
                     };
@@ -118,6 +202,9 @@ public class CoreSemanticHostTest
                             headless ? lifetime : null, () -> { throw new IllegalStateException("startup"); }, true));
                         assertSame(provider, seen.get());
                         assertNull(activator.getSemanticSearchService());
+                        assertNotNull(bridge.get());
+                        assertNull("Failed bridge must be unregistered", bridge.get().getBundle());
+                        assertNull("Failed host must not be registered", context.getServiceReference(SemanticHost.class));
                     } finally { context.removeServiceListener(listener); }
                 }
             }

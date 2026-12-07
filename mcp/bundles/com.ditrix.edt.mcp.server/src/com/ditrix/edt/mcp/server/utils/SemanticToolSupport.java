@@ -22,6 +22,12 @@ public final class SemanticToolSupport
         return activator == null ? null : activator.getSemanticSearchService();
     }
 
+    public static String failureSentence(RuntimeException failure)
+    {
+        String message = PlatformFailures.describe(failure);
+        return message.endsWith(".") ? message : message + ".";
+    }
+
     public static String notInstalled()
     {
         return ToolResult.error("Semantic search is not installed. Install the optional semantic-search feature (EDT 2026.2+).").toJson();

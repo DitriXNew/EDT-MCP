@@ -15,7 +15,6 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
-import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
 
 public class SemanticSearchTool implements IMcpTool
@@ -74,7 +73,13 @@ public class SemanticSearchTool implements IMcpTool
             String rawLimit = JsonUtils.extractStringArgument(params, McpKeys.LIMIT);
             Integer requestedLimit = params.containsKey(McpKeys.LIMIT)
                 ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(DEFAULT_LIMIT);
-            if (requestedLimit == null || requestedLimit < 1) {
+            if (requestedLimit == null) {
+                String problem = JsonUtils.parseIntegralLong(rawLimit) == null
+                    ? "is invalid or out of range" : "is out of range";
+                throw new IllegalArgumentException("limit='" + rawLimit + "' " + problem
+                    + "; use a positive integer; maximum page size is " + MAX_LIMIT + ".");
+            }
+            if (requestedLimit < 1) {
                 throw new IllegalArgumentException("limit='" + rawLimit + "' must be a positive integer; maximum page size is " + MAX_LIMIT + ".");
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
@@ -88,7 +93,7 @@ public class SemanticSearchTool implements IMcpTool
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
             return render(provider.search(request), request.offset());
         } catch (RuntimeException e) {
-            return ToolResult.error("Semantic search failed: " + PlatformFailures.describe(e) + ". Check semantic_index action=status and retry.").toJson();
+            return ToolResult.error("Semantic search failed: " + SemanticToolSupport.failureSentence(e) + " Check semantic_index action=status and retry.").toJson();
         }
     }
 

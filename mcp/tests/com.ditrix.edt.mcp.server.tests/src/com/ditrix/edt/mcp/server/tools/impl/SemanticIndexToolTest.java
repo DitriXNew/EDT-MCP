@@ -74,10 +74,18 @@ public class SemanticIndexToolTest
     @Test public void synchronousClearIsSuccessButStartAndReindexRequireJobIds()
     {
         var tool = new SemanticIndexTool(() -> mock(SemanticSearchService.class));
-        assertEquals("Index cleared", tool.execute(Map.of("projectName", "P", "action", "clearIndex")));
+        assertEquals("# Semantic index: clearIndex\n\nIndex cleared for `P`.", tool.execute(Map.of("projectName", "P", "action", "clearIndex")));
         for (String action : List.of("start", "reindex")) {
             assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("projectName", "P", "action", action))));
         }
+    }
+
+    @Test public void providerFailureWithPeriodIsNotDoublePunctuated()
+    {
+        var tool = new SemanticIndexTool(() -> { throw new IllegalStateException("Index closed."); });
+        String result = tool.execute(Map.of("projectName", "P", "action", "status"));
+        assertTrue(result, result.contains("Index closed. Check"));
+        assertFalse(result, result.contains("closed.."));
     }
 
     @Test public void providerFailureWithNoMessageIsDescribed()

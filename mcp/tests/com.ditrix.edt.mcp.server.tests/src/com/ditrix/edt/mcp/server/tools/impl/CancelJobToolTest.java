@@ -446,15 +446,22 @@ public class CancelJobToolTest
         var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
             "semantic-stopped", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.CANCELLED,
             1, 4, 3, java.util.List.of(), null, null, null);
-        org.mockito.Mockito.when(source.cancel("semantic-stopped")).thenReturn(
-            new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(
-                com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATED, snapshot, null));
-        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
-             var pool = new BackgroundJobs(20, 2)) {
-            var adapter = new CancelJobTool(pool);
-            String result = adapter.execute(Map.of("jobId", "semantic-stopped", "confirm", "true"));
-            assertContains(result, "stopped after cancellation was requested", "last checkpoint");
-            org.junit.Assert.assertFalse(result, result.contains("before its owning tool"));
+        for (var outcome : java.util.List.of(
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATED,
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.CANCELLED)) {
+            org.mockito.Mockito.when(source.cancel("semantic-stopped")).thenReturn(
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(outcome, snapshot, null));
+            try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+                 var pool = new BackgroundJobs(20, 2)) {
+                var adapter = new CancelJobTool(pool);
+                String result = adapter.execute(Map.of("jobId", "semantic-stopped", "confirm", "true"));
+                assertContains(result, "The semantic job stopped after cancellation was requested; the index keeps its last checkpoint.");
+                org.junit.Assert.assertFalse(result, result.contains("handed its work over"));
+                org.junit.Assert.assertFalse(result, result.contains("before its owning tool"));
+                if (outcome == com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.CANCELLED) {
+                    assertContains(result, "The semantic job stopped. Read the cancellation section below.");
+                }
+            }
         }
     }
     @Test public void semanticPreviewAndCancelDescribeTextlessProviderFailures()

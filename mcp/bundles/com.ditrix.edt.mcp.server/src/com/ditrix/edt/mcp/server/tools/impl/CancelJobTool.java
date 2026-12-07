@@ -145,7 +145,8 @@ public class CancelJobTool implements IMcpTool
         {
             cancellation = validations.cancel(jobId);
         }
-        if (cancellation == null)
+        boolean semantic = cancellation == null;
+        if (semantic)
         {
             try { cancellation = SemanticJobs.cancel(jobId); }
             catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
@@ -155,10 +156,10 @@ public class CancelJobTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
-        return renderOutcome(cancellation);
+        return renderOutcome(cancellation, semantic);
     }
 
-    private static String renderOutcome(CancellationResult cancellation)
+    private static String renderOutcome(CancellationResult cancellation, boolean semantic)
     {
         JobSnapshot snapshot = cancellation.getSnapshot();
         CancellationOutcome outcome = cancellation.getOutcome();
@@ -168,6 +169,7 @@ public class CancelJobTool implements IMcpTool
             message = snapshot.getStatus() == BackgroundJobs.Status.RUNNING
                 ? "Cancellation was requested, but the worker has not exited. Keep polling " //$NON-NLS-1$
                     + "get_job_status; interruption alone does not prove the work has stopped." //$NON-NLS-1$
+                : semantic ? "The semantic job stopped. Read the cancellation section below."
                 : "The job was cancelled before `" + snapshot.getOwningTool() //$NON-NLS-1$
                     + "` handed its work over. No external request from this job remains to be " //$NON-NLS-1$
                     + "recalled."; //$NON-NLS-1$

@@ -200,6 +200,7 @@ public class IpcConnectionTest extends StdioTestSupport
             }
             fixture.dispatcher.processRequest(initialize);
             fixture.lifetime.requestShutdown(fixture.drained::countDown);
+            assertTrue(fixture.lifetime.awaitPreDrain(java.time.Duration.ofSeconds(5)));
             if (callPending) { assertEquals(1, fixture.drained.getCount()); }
             else { assertTrue("a host with no call left drains", fixture.drained.await(5, TimeUnit.SECONDS)); }
             fixture.connection.accept(TestFrames.call("4", DrainFixture.TOOL));
@@ -212,7 +213,13 @@ public class IpcConnectionTest extends StdioTestSupport
             assertEquals(type + ": nothing ran - the one form of a call ended without its tool's result",
                 McpProtocolHandler.shuttingDownResponse(4L), byTransport);
             assertEquals("the tool never ran", 1, fixture.executed.getCount());
+            if (callPending) {
+                fixture.dispatch.countDown();
+                assertTrue("the previously admitted call runs", fixture.executed.await(5, TimeUnit.SECONDS));
+                assertEquals("the running call still holds its lease", 1, fixture.drained.getCount());
+            }
             fixture.finishTool.countDown();
+            assertTrue("the pending call releases the drain", fixture.drained.await(5, TimeUnit.SECONDS));
         }
     }
 

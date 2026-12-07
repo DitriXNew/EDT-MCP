@@ -56,7 +56,18 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         }
     }
 
-    synchronized void publish(BundleContext context) { ensureAdmission(); service = context.registerService(SemanticHost.class, this, null); }
+    void publish(BundleContext context)
+    {
+        synchronized (this) { ensureAdmission(); }
+        var registration = context.registerService(SemanticHost.class, this, null);
+        synchronized (this) {
+            if (!closing && !closed) {
+                service = registration;
+                return;
+            }
+        }
+        registration.unregister();
+    }
 
     synchronized SemanticSearchService searchService() { ensureOpen(); return tracker.getService(); }
 

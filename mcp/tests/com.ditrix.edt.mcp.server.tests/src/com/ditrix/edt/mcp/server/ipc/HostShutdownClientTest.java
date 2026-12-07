@@ -686,8 +686,9 @@ public class HostShutdownClientTest
     }
     @org.junit.Test public void semanticStopBudgetFitsHostExitBudget()
     {
-        org.junit.Assert.assertTrue(com.ditrix.edt.mcp.server.HeadlessLifetime.CALLBACK_BUDGET
-            .plus(com.ditrix.edt.mcp.server.HeadlessLifetime.STOP_GRACE).getSeconds()
-            < HostShutdownClient.DEFAULT_TIMEOUT_SECONDS);
+        var teardownMargin = java.time.Duration.ofSeconds(5);
+        assertTrue(com.ditrix.edt.mcp.server.HeadlessLifetime.CALLBACK_BUDGET
+            .plus(com.ditrix.edt.mcp.server.HeadlessLifetime.STOP_GRACE).plus(teardownMargin)
+            .compareTo(java.time.Duration.ofSeconds(HostShutdownClient.DEFAULT_TIMEOUT_SECONDS)) <= 0);
     }
 }

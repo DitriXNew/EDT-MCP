@@ -53,7 +53,7 @@ public interface SemanticHost
      * onExpiry must only signal checkpoint/stop and return. GUI leases do not expire.
      * Callbacks run on daemon threads, are never interrupted, and are awaited for at most three
      * seconds in total per stop phase. The worker closes its lease on exit; an unconfirmed
-     * lease is force-released after the fifteen-second stop grace.
+     * lease is force-released after the ten-second stop grace.
      */
     Registration acquireLease(Duration maximumDuration, Runnable onExpiry);
 

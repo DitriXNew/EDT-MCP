@@ -21,7 +21,7 @@ public class HeadlessLifetimeTest
         final CountDownLatch graceArmed = new CountDownLatch(1);
         @Override public AutoCloseable schedule(Runnable task, long delay) {
             tasks.add(task); delays.add(delay);
-            if (delay == Duration.ofSeconds(15).toNanos()) { graceArmed.countDown(); }
+            if (delay == HeadlessLifetime.STOP_GRACE.toNanos()) { graceArmed.countDown(); }
             return () -> { };
         }
         void fire() { tasks.get(tasks.size() - 1).run(); }
@@ -46,7 +46,7 @@ public class HeadlessLifetimeTest
             expiry.run(); expiry.run();
             await(clock.graceArmed);
             assertEquals(0, exits.get());
-            assertEquals(Duration.ofSeconds(15).toNanos(), clock.delays.get(2).longValue());
+            assertEquals(HeadlessLifetime.STOP_GRACE.toNanos(), clock.delays.get(2).longValue());
             lease.close();
             assertEquals(1, expired.get());
             clock.fire();
@@ -88,7 +88,7 @@ public class HeadlessLifetimeTest
 
     private static HeadlessLifetime controlled(Clock clock, boolean headless, List<String> warnings) {
         return new HeadlessLifetime(Duration.ZERO, clock, () -> { }, headless,
-            Duration.ofMillis(30), Duration.ofSeconds(15), warnings::add);
+            Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE, warnings::add);
     }
 
     @Test public void blockedPreDrainReturnsImmediatelyAndForceReleasesAfterGraceWithoutInterrupting() throws Exception {
@@ -167,7 +167,7 @@ public class HeadlessLifetimeTest
             }
         };
         var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> { }, true,
-            Duration.ofMillis(30), Duration.ofSeconds(15), message -> { }, factory);
+            Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE, message -> { }, factory);
         lifetimeRef.set(lifetime);
         try (lifetime) {
             var lease = lifetime.boundedLease(Duration.ofHours(6), () -> { });
@@ -179,6 +179,60 @@ public class HeadlessLifetimeTest
             lease.close();
         }
     }
+    @Test public void callbackThreadStartFailureDoesNotStrandDrain() throws Exception {
+        var drained = new CountDownLatch(1);
+        java.util.concurrent.ThreadFactory broken = task -> new Thread(task) {
+            @Override public void start() { throw new OutOfMemoryError("cannot create native thread"); }
+        };
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, new Clock(), () -> { }, true,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> { }, broken)) {
+            lifetime.registerPreDrain(() -> fail("Not started"));
+            lifetime.requestShutdown(drained::countDown);
+            assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
+            await(drained);
+            lifetime.quiesce();
+        }
+    }
+
+    @Test public void coordinatorThreadStartFailureFallsBackToInlineDrain() throws Exception {
+        var callbacks = new AtomicInteger();
+        var drained = new CountDownLatch(1);
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, new Clock(), () -> { }, true,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> { },
+            com.ditrix.edt.mcp.server.utils.DaemonThreads.named("callback"),
+            task -> { throw new OutOfMemoryError("cannot create coordinator"); })) {
+            lifetime.registerPreDrain(callbacks::incrementAndGet);
+            lifetime.requestShutdown(drained::countDown);
+            await(drained);
+            assertEquals(1, callbacks.get());
+            lifetime.quiesce();
+        }
+    }
+
+    @Test public void graceTimerFailureReleasesWorkerAndCompletesDrain() throws Exception {
+        var drained = new CountDownLatch(1);
+        var warnings = new AtomicInteger();
+        HeadlessLifetime.Timer timer = (task, delay) -> {
+            if (delay == HeadlessLifetime.STOP_GRACE.toNanos()) {
+                throw new java.util.concurrent.RejectedExecutionException("timer stopped");
+            }
+            return () -> { };
+        };
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, timer, () -> { }, true,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> {
+                warnings.incrementAndGet();
+                throw new IllegalStateException("logger failed");
+            })) {
+            lifetime.boundedLease(Duration.ofHours(6), () -> { });
+            lifetime.boundedLease(Duration.ofHours(6), () -> { });
+            lifetime.requestShutdown(drained::countDown);
+            assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
+            await(drained);
+            assertEquals(2, warnings.get());
+            lifetime.quiesce();
+        }
+    }
+
     @Test public void confirmedExitBeforeGraceDrainsWithoutWarning() throws Exception {
         Clock clock = new Clock();
         var warnings = new CopyOnWriteArrayList<String>();
@@ -198,7 +252,8 @@ public class HeadlessLifetimeTest
     @Test public void guiLeaseDoesNotScheduleExpiryButQuiesces() throws Exception {
         Clock clock = new Clock();
         var warnings = new CopyOnWriteArrayList<String>();
-        try (var lifetime = controlled(clock, false, warnings)) {
+        try (var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> { }, false,
+            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, warnings::add)) {
             var lease = lifetime.boundedLease(Duration.ofHours(6), () -> fail("GUI expiry"));
             assertTrue(clock.tasks.isEmpty());
             var called = new CountDownLatch(1);
@@ -325,8 +380,9 @@ public class HeadlessLifetimeTest
             lifetime.requestShutdown(() -> { drained.incrementAndGet(); completed.countDown(); });
             lifetime.requestShutdown(() -> fail("Duplicate"));
             assertNull(lifetime.connect()); assertNull(lifetime.tool());
+            assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
             first.close(); clock.fire(); assertEquals(0, drained.get());
-            last.close(); await(completed); assertEquals(1, drained.get());
+            last.close(); assertEquals(1, drained.get()); await(completed);
         }
     }
 
@@ -340,10 +396,11 @@ public class HeadlessLifetimeTest
             lifetime.requestShutdown(() -> { drained.incrementAndGet(); completed.countDown(); });
             assertNull("New top-level work is refused", lifetime.tool());
             try (var nested = lifetime.nestedTool()) { assertNotNull("Follow-up work must be admitted", nested); }
+            assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
             assertEquals("The drain waits for the outer lease", 0, drained.get());
             tool.close();
-            await(completed);
             assertEquals("The drain completes once the operation ends", 1, drained.get());
+            await(completed);
             assertNull("Nothing is admitted after the drain", lifetime.nestedTool());
         }
     }
