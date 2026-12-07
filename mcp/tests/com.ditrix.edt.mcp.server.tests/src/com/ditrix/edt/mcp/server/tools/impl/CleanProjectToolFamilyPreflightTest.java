@@ -63,7 +63,9 @@ public class CleanProjectToolFamilyPreflightTest
     private static JsonObject run(CleanCollection collection, AtomicInteger cleans,
         Function<List<ProjectCleanInfo>, String> admission)
     {
-        return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 200, 300,
+        // Generous budgets: the lifecycle (mock creation, class loading inside the OSGi runtime) shares them with the
+        // admission, and a cold first test took over 300 ms there. Nothing here waits, so they are never spent.
+        return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, 5_000, 60_000,
             (info, monitor) -> cleans.incrementAndGet(), idle(), admission)).getAsJsonObject();
     }
 
