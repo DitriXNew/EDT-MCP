@@ -45,13 +45,15 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
                             ("Generate translation strings", "IGenerateTranslationStringsApi")):
             with self.subTest(action=action):
-                self.run_case(action, api, answer.format(action=action, api=api), probe, expected, project)
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected,
+                              project.format(action=action, api=api))
 
     def rejects(self, answer, probe, expected=False, project=PROJECT):
         for action, api in (("Translate configuration", "ISynchronizeProjectApi"),
                             ("Generate translation strings", "IGenerateTranslationStringsApi")):
             with self.subTest(action=action), self.assertRaises(self.harness.E2EAssertion):
-                self.run_case(action, api, answer.format(action=action, api=api), probe, expected, project)
+                self.run_case(action, api, answer.format(action=action, api=api), probe, expected,
+                              project.format(action=action, api=api))
 
     def test_the_sentinel_passes_without_languagetool(self):
         self.accepts("LanguageTool {api} is not available. Install LanguageTool in EDT.", "absent")
@@ -161,6 +163,7 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                          "installed", expected=expected, project="My (copy)")
             self.accepts('{action} failed: Project "My (copy)" is not translatable.', "installed",
                          expected=expected, project="My (copy)")
+        self.accepts("{action} failed: Failed for My (copy)", "installed", project="My (copy)")
         # The name as a whole word, in its case.
         self.rejects("{action} failed: Failed for MyConfiguration", "installed", project="Configuration")
         self.rejects("{action} failed: Failed for TestConfiguration2", "installed")
@@ -203,6 +206,16 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         # letter does not close it.
         self.accepts('{action} failed: Cannot read Project "a" from "b".', "installed", project="a")
         self.rejects('{action} failed: Cannot read Project "a"b".', "installed", project="a")
+        # The automated review of PR #1125 (seventh round): an exact refusal passes whatever the name looks like,
+        # an API's not-available text or a stack frame included; elsewhere they still fail.
+        for name in ("{api} is not available", "at a.B(C.java:1)"):
+            for expected in (False, True):
+                for text in ('{action} failed: Project "%s" is not translatable.',
+                             "{action} failed: None of specified languages found in the project: %s"):
+                    self.accepts(text % name, "installed", expected=expected, project=name)
+        self.rejects("{action} failed: Cannot read the project: {api} is not available", "installed",
+                     project="{api} is not available")
+        self.rejects("{action} failed: Failed for X\n\tat a.B(C.java:1)", "installed", project="X")
         # A refusal followed by more text is not one refusal: every quoted name in it counts.
         self.rejects('{action} failed: Project "TestConfiguration" is not translatable. See Project "Other".',
                      "installed")
