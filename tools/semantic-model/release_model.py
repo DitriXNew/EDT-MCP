@@ -117,6 +117,22 @@ The pooling asset is flat on GitHub; restore it to `1_Pooling/config.json`.
     return tag, notes, files
 
 
+def verify_published(tag):
+    """Read-only check after the authorized operator publishes the model."""
+    def gh_json(*args):
+        return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True,
+                                         encoding="utf-8").stdout)
+
+    model = gh_json("release", "view", tag, "--repo", "DitriXNew/EDT-MCP",
+                    "--json", "tagName,isDraft")
+    if model["tagName"] != tag or model["isDraft"]:
+        raise ValueError(f"Publish {tag} before shipping a product that pins it")
+    latest = gh_json("api", "repos/DitriXNew/EDT-MCP/releases/latest")
+    if latest["tag_name"] == tag:
+        raise ValueError(f"{tag} is marked latest; use gh release edit {tag} --latest=false")
+    print(f"Verified published model {tag}; latest release is {latest['tag_name']}.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model_dir", type=Path)
@@ -126,6 +142,7 @@ def main():
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--create-draft", action="store_true")
+    mode.add_argument("--verify-published", action="store_true", help="stage and check the published model is not latest")
     p.add_argument("--target", help="explicit EDT-MCP commit SHA for the draft tag")
     args = p.parse_args()
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", args.version):
@@ -135,13 +152,15 @@ def main():
     if args.target and not re.fullmatch(r"[0-9a-fA-F]{40}", args.target):
         p.error("--target must be an explicit commit SHA")
     tag, notes, files = stage(args.model_dir, args.stage_dir, args.version,
-                              args.create_draft or args.check_model_store, args.target)
+                              args.create_draft or args.verify_published or args.check_model_store, args.target)
     print(f"Staged {len(files)} assets for {tag}")
     if args.create_draft:
         subprocess.run(["gh", "release", "create", tag, "--repo", "DitriXNew/EDT-MCP",
-                        "--draft", "--target", args.target, "--title",
+                        "--draft", "--latest=false", "--target", args.target, "--title",
                         f"USER2-1C ONNX rowwise int8 {args.version}", "--notes-file", str(notes),
                         *(str(file) for file in files)], check=True)
+    elif args.verify_published:
+        verify_published(tag)
     else:
         print("Dry run: no GitHub changes.")
 

@@ -53,10 +53,27 @@ python tools/semantic-model/release_model.py <model-dir> <new-stage-dir> --versi
 Draft creation always verifies the release tag and all seven asset rows in
 ModelStore.java at --target (using git show, not the working tree), even
 without --check-model-store. A mismatch prevents staging and creation.
-This invokes gh release create with --draft in DitriXNew/EDT-MCP using the
+This invokes gh release create with --draft --latest=false in DitriXNew/EDT-MCP using the
 tag semantic-model-user2-1c-onnx-int8-1.0.0, the generated title/notes,
-and the staged assets. It does not publish the draft. Inspect and publish
-manually. Never overwrite an existing version or asset; rebuilds require
+and the staged assets. It does not publish the draft.
+
+Release checklist (authorized release operator only):
+
+1. Inspect the draft and staged assets. Publish explicitly without marking
+   the model as Latest:
+   ```sh
+   gh release edit semantic-model-user2-1c-onnx-int8-1.0.0 --draft=false --latest=false --repo DitriXNew/EDT-MCP
+   ```
+2. Verify the published tag and Latest status with a fresh staging directory:
+   ```sh
+   python tools/semantic-model/release_model.py <model-dir> <new-stage-dir> --version 1.0.0 --verify-published --target <full-EDT-MCP-commit-SHA>
+   ```
+   This is read-only on GitHub; it fails if the release is still a draft,
+   missing, or marked Latest.
+3. Only after this succeeds, ship any product release whose ModelStore pins
+   this tag. Otherwise its default model download cannot work.
+
+Never overwrite an existing version or asset; rebuilds require
 a new version and new Java SHA-256/size pins. ModelStore pins this versioned
 tag now. To validate the exact commit without creating a draft, pass
 `--dry-run --check-model-store --target <full-commit-SHA>`.

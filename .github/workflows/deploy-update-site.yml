@@ -23,6 +23,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Checkout deployment scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Extract version
         id: version
         env:
@@ -30,43 +35,49 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+            TAG="$GITHUB_REF_NAME"
           else
-            # API order is newest first; traverse all pages, excluding drafts and model releases.
-            TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '.[] | select(.draft == false and (.tag_name | startswith("v"))) | .tag_name')
-            VERSION=${TAGS%%$'\n'*}
-            VERSION="${VERSION#v}"
-            test -n "$VERSION" || { echo "No published EDT-MCP product release found" >&2; exit 1; }
+            TAG=$(bash .github/scripts/select-product-release.sh)
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Download release artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
+          set -euo pipefail
           mkdir -p _site
-          gh release download "v${{ steps.version.outputs.version }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "MCP-EDT.v*.zip" \
-            --output release.zip
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "MCP-EDT.v*.zip" --output release.zip
           unzip -q release.zip -d _site/
 
-      # Opt in together with the release workflow.
-      - name: Draft native metadata deployment
-        if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' }}
-        continue-on-error: true
+      # Deployment is driven by the immutable release assets, not today's opt-in
+      # variable. Any declared but missing/corrupt channel stops Pages publication.
+      - name: Verify and deploy native metadata
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          mkdir -p _site/native
-          gh release download "v${{ steps.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" \
-            --pattern native-p2-metadata.zip --output native-p2-metadata.zip
-          unzip -q native-p2-metadata.zip -d _site/native
+          set -euo pipefail
+          mkdir native-release
+          ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name')
+          if grep -Fxq native-p2-metadata.zip <<< "$ASSETS"; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern native-p2-metadata.zip \
+              --pattern 'com.ditrix.edt.mcp.server.semantic.native_*.jar' \
+              --pattern 'com.ditrix.edt.mcp.server.semantic.native.*.jar' \
+              --dir native-release
+            test -s native-release/native-p2-metadata.zip
+          fi
+          python3 source/semantic-native-site.py deploy "$TAG" native-release _site
 
       - name: Create index.html
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           cat > _site/index.html <<EOF
           <!DOCTYPE html>
           <html>

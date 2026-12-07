@@ -955,16 +955,38 @@ public class SidecarProviderTest {
         assertNotNull("Cannot locate repository", root);
         String release = Files.readString(root.resolve(".github/workflows/release.yml"));
         String deployment = Files.readString(root.resolve(".github/workflows/deploy-update-site.yml"));
-        String reference = nativeStep(release, "Draft native repository reference");
+        String version = nativeStep(release, "Prepare native module versions");
         String channel = nativeStep(release, "Draft native p2 channel");
-        nativeStep(deployment, "Draft native metadata deployment");
-        assertTrue(reference, reference.contains("tycho-versions-plugin") && reference.contains("-Dsemantic.native=x"));
-        assertTrue(reference, reference.contains("Fragment-Host:") && reference.contains("semantic.feature"));
+        assertTrue(version, version.contains("tycho-versions-plugin") && version.contains("-Dsemantic.native=x"));
+        assertTrue(version, version.contains("Fragment-Host:") && version.contains("semantic.feature"));
         assertTrue(channel, channel.contains("semantic-native-release.sh native-artifacts"));
+        assertTrue(channel, channel.contains("semantic-native-site.py verify"));
+        assertTrue(release.contains("steps.native.outcome == 'success' && steps.native.outputs.files"));
         assertTrue(release.contains("uses: ./.github/workflows/sidecar.yml"));
         assertTrue(release.contains("pattern: sidecar-*"));
+        assertFalse("Never bake this reference into the ordinary ZIP", release.contains("<repository-reference"));
         assertTrue("Version native modules before the default reactor changes parent versions",
-            release.indexOf("Draft native repository reference") < release.indexOf("Set version from tag"));
+            release.indexOf("Prepare native module versions") < release.indexOf("Set version from tag"));
+        assertTrue(release.indexOf("Verify ordinary p2 metadata") < release.indexOf("Package archive"));
+        assertTrue(release.indexOf("Package archive") < release.indexOf("Draft native p2 channel"));
+        assertTrue("Deploy must verify before publishing", deployment.contains("semantic-native-site.py deploy"));
+        assertFalse("Deploy failures must not be ignored", deployment.contains("continue-on-error: true"));
+    }
+
+    @Test public void productAndSidecarJobsHaveIndependentGates() throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve(".github/workflows/release.yml"))) { root = root.getParent(); }
+        assertNotNull("Cannot locate repository", root);
+        String release = Files.readString(root.resolve(".github/workflows/release.yml"));
+        String deploy = Files.readString(root.resolve(".github/workflows/deploy-update-site.yml"));
+        String sidecar = Files.readString(root.resolve(".github/workflows/sidecar.yml"));
+        var jobs = java.util.regex.Pattern.compile("(?ms)^  release:\\R(.*?)(?=^  [^ ]|\\z)").matcher(release);
+        assertTrue(jobs.find());
+        assertTrue(jobs.group(1), jobs.group(1).matches("(?s).*?\\R    if: [^\\r\\n]*(?:!cancelled\\(\\)|always\\(\\)).*"));
+        assertTrue(release, release.matches("(?s).*?\\R  sidecar:\\R    if: [^\\r\\n]*vars\\.SEMANTIC_NATIVE_RELEASE == 'true'.*"));
+        assertTrue(deploy, deploy.replace("\r\n", "\n").contains(
+            "  deploy:\n    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) }}\n"));
+        assertTrue(sidecar, sidecar.matches("(?s).*?\\R  push:\\R    branches: \\['\\*\\*'\\].*"));
     }
 
     private static String nativeStep(String workflow, String name) {

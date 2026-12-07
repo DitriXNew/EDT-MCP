@@ -126,7 +126,7 @@ for five minutes, after which requests can retry. Windows requires the VC++ x64 
 corporate AV or AppLocker/WDAC can block unsigned binaries. Linux requires
 glibc 2.28 or newer.
 
-## Native build (developer, not enabled in CI)
+## Native build and optional CI release
 
 The ordinary build and release ZIP contain no native payload. To build the
 native feature and its separate p2 repository, provide unpacked inputs:
@@ -162,8 +162,19 @@ and run `bash source/semantic-native-release.sh native-artifacts`. Both
 archives are SHA-256 verified before either is extracted.
 
 The native feature and repository are separate from the main site. The
-release and deployment gates are off unless the repository variable
+release gate is off unless the repository variable
 `SEMANTIC_NATIVE_RELEASE` is set to `true`. When enabled, the release calls
-the sidecar workflow at the same ref, publishes the native JARs as product
-release assets and deploys native p2 metadata under `_site/native/`.
+the sidecar workflow at the same ref and publishes the native metadata and
+JARs only after a successful native build. The ordinary release ZIP never
+contains a native repository reference. At Pages deployment, the presence
+of native metadata for the selected product release (not the current
+variable value) controls the channel. Deployment verifies the metadata and
+the size/SHA-256 of every referenced native JAR before writing
+`_site/native/` and adding the p2 references to the main site. Missing or
+corrupt declared native assets stop deployment; releases without native
+metadata or references deploy just the ordinary site.
 Model release tags never trigger product update-site deployment.
+
+Before releasing any product that pins a new model tag, publish and verify
+that model release without making it Latest. Follow the
+[model release checklist](../tools/semantic-model/README.md#create-a-draft-manual-authorized-release-operator-only).

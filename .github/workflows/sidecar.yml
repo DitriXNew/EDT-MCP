@@ -3,6 +3,7 @@ name: Embedding sidecar
 
 on:
   push:
+    branches: ['**']
     paths:
       - 'native/embed-sidecar/**'
       - 'tools/semantic-model/**'

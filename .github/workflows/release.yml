@@ -24,6 +24,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Release workflow contract tests
+        run: python3 .github/scripts/test_release_workflows.py -v
+
       # The MCP plugin is BUILT on 25: Tycho 5 needs Maven on JDK 21+, and tycho-surefire runs
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
@@ -63,8 +66,8 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Draft native repository reference
-        id: native-reference
+      - name: Prepare native module versions
+        id: native-version
         if: ${{ vars.SEMANTIC_NATIVE_RELEASE == 'true' && needs.sidecar.result == 'success' }}
         continue-on-error: true
         run: |
@@ -81,8 +84,6 @@ jobs:
           done
           sed -i -E "s|(import feature=\"com.ditrix.edt.mcp.server.semantic.feature\" version=\")[^\"]+|\1$VERSION|" \
             mcp/features/com.ditrix.edt.mcp.server.semantic.native/feature.xml
-          sed -i '/<\/site>/i\    <repository-reference location="https://ditrixnew.github.io/EDT-MCP/native/" name="EDT MCP Native Embeddings" enabled="true"/>' \
-            mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml
 
       - name: Set version from tag
         working-directory: mcp
@@ -109,13 +110,22 @@ jobs:
           mvn -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
           cp proxy/target/edt-mcp-proxy-*.jar "edt-mcp-proxy-v${{ steps.version.outputs.version }}.jar"
 
+      - name: Verify ordinary p2 metadata
+        run: |
+          set -euo pipefail
+          ORDINARY=mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
+          java source/VerifySemanticRepository.java "$ORDINARY" full
+          python3 source/semantic-native-site.py ordinary "$ORDINARY"
+
+      # The ordinary ZIP never includes a native reference. Pages adds it only after
+      # validating the published native assets for this exact product release.
       - name: Package archive
         run: |
           cd mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
           zip -r "$GITHUB_WORKSPACE/MCP-EDT.v${{ steps.version.outputs.version }}.zip" .
 
       - name: Download native sidecar artifacts
-        if: ${{ steps.native-reference.outcome == 'success' }}
+        if: ${{ steps.native-version.outcome == 'success' }}
         continue-on-error: true
         id: native-input
         uses: actions/download-artifact@v7
@@ -129,12 +139,14 @@ jobs:
         continue-on-error: true
         id: native
         run: |
+          set -euo pipefail
           bash source/semantic-native-release.sh native-artifacts
           NATIVE=mcp/repositories/com.ditrix.edt.mcp.server.semantic.native.repository/target/repository
           mkdir native-release
           cp "$NATIVE"/plugins/*.jar "$NATIVE"/features/*.jar native-release/
           python3 source/semantic-native-mapping.py "$NATIVE" "$GITHUB_REF_NAME"
           (cd "$NATIVE" && zip "$GITHUB_WORKSPACE/native-release/native-p2-metadata.zip" content.* artifacts.xml p2.index)
+          python3 source/semantic-native-site.py verify "$GITHUB_REF_NAME" native-release
           echo 'files=native-release/*' >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
@@ -144,5 +156,5 @@ jobs:
           files: |
             MCP-EDT.v*.zip
             edt-mcp-proxy-v*.jar
-            ${{ steps.native.outputs.files }}
+            ${{ steps.native.outcome == 'success' && steps.native.outputs.files || '' }}
           generate_release_notes: true
