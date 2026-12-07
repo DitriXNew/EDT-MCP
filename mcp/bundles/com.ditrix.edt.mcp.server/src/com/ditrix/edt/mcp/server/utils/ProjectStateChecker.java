@@ -117,6 +117,8 @@ public final class ProjectStateChecker
         CONTEXT_NOT_STARTED,
         CONTEXT_STARTING,
         CONTEXT_RESTARTING,
+        /** EDT holds and started the project, but its BM model is not registered (cause unknown). */
+        MODEL_NOT_REGISTERED,
         BUILDING,
         BUILD_STATE_UNKNOWN
     }
@@ -335,6 +337,55 @@ public final class ProjectStateChecker
         }
         return new ProjectStateResult(verdict.getState(), NotReadyReason.CONTEXT_STARTING,
             verdict.getMessage(), STARTING_CONTEXT);
+    }
+
+    /**
+     * The verdict {@code list_projects} shows: the derived-data/context verdict of
+     * {@link #checkProjectState(IProject)}, except that a READY verdict is not kept when the lifecycle
+     * snapshot DEFINITELY contradicts it (#1106): a pending restart or a not-started context reads
+     * {@code building}, a started context of an EDT project without a registered BM model reads
+     * {@code unknown}. Unknown lifecycle facts never downgrade a verdict, and a not-ready verdict keeps its
+     * own reason; the snapshot sentence is appended to its explanation either way.
+     */
+    public static ProjectStateResult listingState(ProjectStateResult verdict, ProjectLifecycle.Snapshot lifecycle)
+    {
+        String facts = lifecycle.describe();
+        if (!verdict.isReady())
+        {
+            if (facts == null)
+            {
+                return verdict;
+            }
+            String detail = verdict.getContextDetail() == null ? facts
+                : verdict.getContextDetail() + ". " + facts; //$NON-NLS-1$
+            return new ProjectStateResult(verdict.getState(), verdict.getReason(), verdict.getMessage(), detail);
+        }
+        switch (lifecycle.phase())
+        {
+            case RESTARTING:
+                return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_RESTARTING,
+                    "EDT is restarting this project: a restart request for it or its base is queued, or a " //$NON-NLS-1$
+                        + "project-restart job that reaches it has not ended; poll list_projects until it reads " //$NON-NLS-1$
+                        + "'ready'", //$NON-NLS-1$
+                    facts);
+            case STARTING:
+                return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_STARTING,
+                    "EDT holds this project, but its context has not reached the STARTED state yet", //$NON-NLS-1$
+                    STARTING_CONTEXT + ". " + facts); //$NON-NLS-1$
+            case STARTED:
+                if (Boolean.FALSE.equals(lifecycle.bmModelRegistered()))
+                {
+                    return new ProjectStateResult(ProjectState.UNKNOWN, NotReadyReason.MODEL_NOT_REGISTERED,
+                        "The context is started but EDT has no BM model registered for this project; the cause " //$NON-NLS-1$
+                            + "and how long it lasts are unknown (normal for a few seconds after a start). " //$NON-NLS-1$
+                            + "Model-based tools refuse until it is registered; if it stays, run clean_project " //$NON-NLS-1$
+                            + "on it or close and reopen the project in EDT", //$NON-NLS-1$
+                        facts);
+                }
+                return verdict;
+            default:
+                return verdict;
+        }
     }
 
     /** Why a registered DT project whose derived data is not ready may stay that way. */

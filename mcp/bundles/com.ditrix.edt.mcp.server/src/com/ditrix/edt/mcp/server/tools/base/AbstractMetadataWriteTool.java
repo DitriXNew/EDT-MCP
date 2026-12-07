@@ -35,6 +35,7 @@ import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -252,6 +253,14 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return validationError;
         }
+        String projectName = params.get("projectName"); //$NON-NLS-1$
+        // #1106: a project EDT is known to be restarting or starting is refused at once - before the tool's own
+        // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction.
+        String lifecycle = lifecycleRefusalOrNull(projectName);
+        if (lifecycle != null)
+        {
+            return preMutationRefusal(lifecycle);
+        }
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
@@ -264,7 +273,6 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // lookup. Only the transient BUILDING state is refused here; a missing/closed
         // project falls through to resolveProjectAndConfig's value-naming error. Checked
         // on the calling thread before marshalling onto the UI thread.
-        String projectName = params.get("projectName"); //$NON-NLS-1$
         String building = writeGateError(requiresFullDerivedData(),
             () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
             () -> ProjectStateChecker.buildingErrorOrNull(projectName),
@@ -296,8 +304,11 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 // whatever scope is bound.
                 try
                 {
-                    resultRef.set(recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-                        () -> invocation.execute(params, call)));
+                    // The lifecycle is asked again right before the work: a restart may have begun during the
+                    // pre-flight (#1106).
+                    resultRef.set(recheckedOnUiThread(() -> firstRefusal(
+                        ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
+                        () -> lifecycleRefusalOrNull(projectName)), () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
                 {
@@ -825,6 +836,27 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected String preMutationRefusal(String message)
     {
         return ToolResult.isErrorPayload(message) ? message : ToolResult.error(message).toJson();
+    }
+
+    /**
+     * The lifecycle pre-gate (#1106): a refusal when EDT is known to be restarting the project or has not started
+     * its registered context, else {@code null}. Reads only cheap snapshots (no wait, no transaction, no SWT);
+     * unknown facts, missing/closed/non-EDT projects and a started context whose model is momentarily missing
+     * return {@code null}, leaving their specific errors and the bounded settle in charge. Overridable as a
+     * test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return the refusal, or {@code null} to go on
+     */
+    protected String lifecycleRefusalOrNull(String projectName)
+    {
+        return ProjectLifecycle.writeRefusalOrNull(projectName, getName());
+    }
+
+    /** The first non-null refusal: {@code first}, else the lazily asked {@code second}. */
+    static String firstRefusal(String first, java.util.function.Supplier<String> second)
+    {
+        return first != null ? first : second.get();
     }
 
     /**

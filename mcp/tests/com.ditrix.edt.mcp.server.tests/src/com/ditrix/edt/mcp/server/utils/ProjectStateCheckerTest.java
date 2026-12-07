@@ -796,10 +796,13 @@ public class ProjectStateCheckerTest
         String result = ProjectStateChecker.settleBeforeCascadeOrError(base, 5L, env,
             "delete_metadata", "Nothing was deleted."); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals("BM model is not available for project 'DependentConfiguration'. Nothing was " //$NON-NLS-1$
-            + "deleted. This is a transient window while EDT reopens the project's storage; " //$NON-NLS-1$
-            + "list_projects does not expose BM-model registration and will still report the " //$NON-NLS-1$
-            + "project as ready. Wait a few seconds, then retry delete_metadata.", result); //$NON-NLS-1$
+        assertEquals("BM model is not available for project 'DependentConfiguration': EDT has no BM model " //$NON-NLS-1$
+            + "registered for it. Nothing was deleted. " //$NON-NLS-1$
+            + "The cause and how long it lasts are unknown: it is normal for a few seconds while EDT starts or " //$NON-NLS-1$
+            + "restarts the project, but it may also persist. Call list_projects: its lifecycle shows " //$NON-NLS-1$
+            + "contextStarted, restartPending and bmModelRegistered for the project. Retry delete_metadata once it " //$NON-NLS-1$
+            + "reads 'ready'; if the model stays unregistered, run clean_project on it or close and reopen " //$NON-NLS-1$
+            + "the project in EDT.", result); //$NON-NLS-1$
     }
 
     @Test

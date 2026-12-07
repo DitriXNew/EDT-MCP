@@ -57,6 +57,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.google.gson.JsonParser;
 
@@ -292,9 +293,27 @@ public class RenameMetadataObjectTool implements IMcpTool
      */
     static CascadeSettler productionSettler()
     {
-        return indexedThenSettled(BuildUtils::awaitWorkspaceBuild,
-            (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
-                timeoutMs, NAME, "Nothing was renamed.")); //$NON-NLS-1$
+        return lifecycleFirst(projectName -> ProjectLifecycle.writeRefusalOrNull(projectName, NAME),
+            indexedThenSettled(BuildUtils::awaitWorkspaceBuild,
+                (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
+                    timeoutMs, NAME, "Nothing was renamed."))); //$NON-NLS-1$
+    }
+
+    /**
+     * Puts the lifecycle pre-gate (#1106) in front of a settle: a project EDT is known to be restarting or
+     * starting is refused at once, without the build wait and the cascade settle that would otherwise spend
+     * the whole pre-flight budget on it.
+     *
+     * @param lifecycle the refusal for a project, or {@code null} to go on
+     * @param next the settle to run otherwise
+     * @return the composed settler
+     */
+    static CascadeSettler lifecycleFirst(java.util.function.Function<String, String> lifecycle, CascadeSettler next)
+    {
+        return (projectName, timeoutMs) -> {
+            String refusal = lifecycle.apply(projectName);
+            return refusal != null ? refusal : next.settle(projectName, timeoutMs);
+        };
     }
 
     /**

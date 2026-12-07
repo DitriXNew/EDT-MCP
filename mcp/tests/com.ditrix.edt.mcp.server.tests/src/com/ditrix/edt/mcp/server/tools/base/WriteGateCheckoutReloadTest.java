@@ -73,6 +73,27 @@ public class WriteGateCheckoutReloadTest
         }
         assertTrue("AbstractMetadataWriteTool.java not found", source != null); //$NON-NLS-1$
         String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(text.contains("recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName)")); //$NON-NLS-1$
+        String flat = text.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(flat.contains("recheckedOnUiThread(() -> firstRefusal( " //$NON-NLS-1$
+            + "ProjectStateChecker.checkoutReloadErrorOrNull(projectName), " //$NON-NLS-1$
+            + "() -> lifecycleRefusalOrNull(projectName))")); //$NON-NLS-1$
+    }
+
+    /**
+     * #1106: the lifecycle is asked again on the UI thread, after the reload: a restart that began during the
+     * pre-flight refuses the write instead of running into a restarting project.
+     */
+    @Test
+    public void aRestartThatBeganDuringThePreflightRefusesTheWriteOnTheUiThread() throws Exception
+    {
+        String refused = AbstractMetadataWriteTool.recheckedOnUiThread(
+            () -> AbstractMetadataWriteTool.firstRefusal(null, () -> "restarting"), () -> { //$NON-NLS-1$
+                throw new AssertionError("written into a restarting project"); //$NON-NLS-1$
+            });
+        assertTrue(refused, refused.contains("restarting") && refused.contains("\"success\":false")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(RELOAD, AbstractMetadataWriteTool.firstRefusal(RELOAD, () -> {
+            throw new AssertionError("asked after a reload refusal"); //$NON-NLS-1$
+        }));
+        assertEquals(null, AbstractMetadataWriteTool.firstRefusal(null, () -> null));
     }
 }
