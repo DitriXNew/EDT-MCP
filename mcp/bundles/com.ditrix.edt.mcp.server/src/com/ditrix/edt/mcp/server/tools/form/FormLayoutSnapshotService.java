@@ -961,11 +961,16 @@ public class FormLayoutSnapshotService
             Method method = ReflectionUtils.findMethod(target.getClass(), methodName, Object.class);
             if (method == null)
             {
+                method = ReflectionUtils.publicMethodOrNull(target.getClass(), methodName, Object.class);
+            }
+            if (method == null)
+            {
                 method = findOneArgMethod(target.getClass(), methodName, argument);
             }
             if (method == null)
             {
-                method = target.getClass().getMethod(methodName, Object.class);
+                throw new NoSuchMethodException(target.getClass().getName() + "." + methodName
+                    + "(<one argument accepting " + argument.getClass().getName() + ">)");
             }
             method.setAccessible(true); // NOSONAR reflective access is required (EDT internals, no Require-Bundle)
             return method.invoke(target, argument);
@@ -981,9 +986,13 @@ public class FormLayoutSnapshotService
         }
     }
 
-    /** A one-parameter method declared with a narrower type than Object (EDT's own signatures). */
+    /**
+     * The most specific one-parameter method accepting {@code argument}, for EDT members declared with a narrower
+     * type than Object; {@code null} when none applies or two applicable overloads are unrelated.
+     */
     private static Method findOneArgMethod(Class<?> type, String methodName, Object argument)
     {
+        Map<Class<?>, Method> byParameter = new LinkedHashMap<>();
         for (Class<?> c = type; c != null; c = c.getSuperclass())
         {
             for (Method method : c.getDeclaredMethods())
@@ -991,8 +1000,15 @@ public class FormLayoutSnapshotService
                 if (method.getName().equals(methodName) && method.getParameterCount() == 1 && !method.isSynthetic()
                     && method.getParameterTypes()[0].isInstance(argument))
                 {
-                    return method;
+                    byParameter.putIfAbsent(method.getParameterTypes()[0], method); // an override: the subclass's
                 }
+            }
+        }
+        for (Map.Entry<Class<?>, Method> candidate : byParameter.entrySet())
+        {
+            if (byParameter.keySet().stream().allMatch(other -> other.isAssignableFrom(candidate.getKey())))
+            {
+                return candidate.getValue();
             }
         }
         return null;

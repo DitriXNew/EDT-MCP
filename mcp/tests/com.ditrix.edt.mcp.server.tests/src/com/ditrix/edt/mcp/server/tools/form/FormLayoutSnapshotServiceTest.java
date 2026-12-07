@@ -53,6 +53,36 @@ public class FormLayoutSnapshotServiceTest
         assertEquals(1, ((java.util.Set<?>)failures.get(service)).size());
     }
 
+    public static class Overloads
+    {
+        public String get(Number value) { return "number"; }
+        public String get(Comparable<?> value) { return "comparable"; }
+        public String get(Integer value) { return "integer"; }
+        public String pick(Comparable<?> value) { return "comparable"; }
+        public String pick(java.io.Serializable value) { return "serializable"; }
+    }
+    public interface Projection
+    {
+        default String getModel(Object value) { return "object"; }
+    }
+    public static class NarrowProjection implements Projection
+    {
+        public String getModel(Integer value) { return "integer"; }
+    }
+    @Test public void objectOverloadWinsThenTheMostSpecificAndAmbiguityStaysUnknown() throws Exception
+    {
+        var service = new FormLayoutSnapshotService();
+        var oneArg = FormLayoutSnapshotService.class.getDeclaredMethod("invokeOneArg", Object.class, String.class, Object.class);
+        oneArg.setAccessible(true);
+        var failures = FormLayoutSnapshotService.class.getDeclaredField("reflectiveFailures");
+        failures.setAccessible(true);
+        assertEquals("object", oneArg.invoke(service, new NarrowProjection(), "getModel", 7));
+        assertEquals("integer", oneArg.invoke(service, new Overloads(), "get", 7));
+        assertTrue(((java.util.Set<?>)failures.get(service)).isEmpty());
+        assertNull(oneArg.invoke(service, new Overloads(), "pick", "both"));
+        assertEquals(1, ((java.util.Set<?>)failures.get(service)).size());
+    }
+
     @Test public void absentOptionalMembersStayAbsentAndRequiredMembersWarn() throws Exception
     {
         var service = new FormLayoutSnapshotService();
