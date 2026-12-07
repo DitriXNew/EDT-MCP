@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -54,6 +55,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -62,6 +64,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.ExternalObjectDumpSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
@@ -160,6 +164,12 @@ public class BuildExternalObjectsTool implements IMcpTool
 
     /** Per-result key: the Comment build stamp was committed to the model for this object. */
     private static final String RES_BUILD_TIME_RECORDED = "buildTimeRecorded"; //$NON-NLS-1$
+
+    /** Per-result key: EDT refused the save task for this object's stamped .mdo (the stamp stays in the model). */
+    private static final String RES_STAMP_EXPORT_REFUSED = "stampExportRefused"; //$NON-NLS-1$
+
+    /** Output key: how the bounded wait for the stamped .mdo export ended (DRAINED, PENDING, UNOBSERVABLE). */
+    private static final String KEY_STAMP_EXPORT_STATE = "stampExportState"; //$NON-NLS-1$
 
     /** Per-result key: a previous output file was deleted before this object's dump. */
     private static final String RES_STALE_OUTPUT_DELETED = "staleOutputDeleted"; //$NON-NLS-1$
@@ -677,6 +687,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         // Auth-dialog auto-cancel is activity-scoped (#230): the activity is held for the native build, not
         // by the HTTP call, so it covers the build even after the call returned a jobId.
         support.ensureAuthDialogSuppressorInstalled();
+        bc.remainingBudget = progress::remainingMillis;
         NativeHold hold = new NativeHold(support::disarmLaunchDialogs, support::markActivityEnd,
             progress.retainSlot());
         try
@@ -711,6 +722,11 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
     }
 
+    private static String budgetExpired(long budgetMs)
+    {
+        return "the build owner budget of " + (budgetMs / 1000) + " s expired"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     /**
      * Waits for the native build job to END. Neither budget expiry nor an interrupt ends this wait: each
      * only requests a stop between objects once, and the wait goes on. An observed interrupt is rethrown
@@ -732,10 +748,9 @@ public class BuildExternalObjectsTool implements IMcpTool
             {
                 interrupted = true;
             }
-            if (bc.stopReason == null && (interrupted || progress.remainingMillis() <= 0))
+            if ((interrupted || progress.remainingMillis() <= 0) && bc.markStop(interrupted
+                ? "the build owner was interrupted" : budgetExpired(budgetMs))) //$NON-NLS-1$
             {
-                bc.stopReason = interrupted ? "the build owner was interrupted" //$NON-NLS-1$
-                    : "the build owner budget of " + (budgetMs / 1000) + " s expired"; //$NON-NLS-1$ //$NON-NLS-2$
                 progress.add("Requested a stop between objects (" + bc.stopReason //$NON-NLS-1$
                     + "); waiting for the object in progress to end."); //$NON-NLS-1$
                 run.requestStop();
@@ -771,8 +786,10 @@ public class BuildExternalObjectsTool implements IMcpTool
                 for (Target target : bc.targets)
                 {
                     // A stop requested by the owner (budget expiry or interrupt) is honoured between
-                    // objects only; the object in progress always runs to its own end.
-                    if (monitor.isCanceled())
+                    // objects only; the object in progress always runs to its own end. The budget is read
+                    // here too: the owner observes it only once per slice, and a dump started in between
+                    // could not be stopped any more.
+                    if (monitor.isCanceled() || bc.budgetExpiredAtBoundary(budgetMs))
                     {
                         break;
                     }
@@ -783,6 +800,33 @@ public class BuildExternalObjectsTool implements IMcpTool
         catch (Throwable t) // NOSONAR a dump failure must be captured, never crash the Job
         {
             bc.fatal = t;
+        }
+        finally
+        {
+            awaitStampExport(bc);
+        }
+    }
+
+    /**
+     * After the loop, still inside the native job (so the project/outputDir admission is held): when any
+     * stamp was committed, a bounded wait for the project's .mdo export queue, so the job does not report
+     * done while its own save is still queued. The outcome is reported as a fact, never retried.
+     */
+    private void awaitStampExport(BuildContext bc)
+    {
+        if (!bc.mutationCommitted.get())
+        {
+            return;
+        }
+        try
+        {
+            bc.stampExportState = support.awaitStampExport(bc);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning(NAME + ": could not observe the stamped .mdo export of project " //$NON-NLS-1$
+                + bc.project.getName() + ": " + PlatformFailures.describe(e)); //$NON-NLS-1$
+            bc.stampExportState = DiskExportState.UNOBSERVABLE;
         }
     }
 
@@ -954,12 +998,22 @@ public class BuildExternalObjectsTool implements IMcpTool
             // when recordBuildTime=false, so the build leaves the object (and its .mdo) untouched.
             if (bc.recordBuildTime)
             {
-                support.stampBuildTime(bc, target);
-                // The BM transaction has returned successfully. Everything below (export,
+                if (!support.stampBuildTime(bc, target))
+                {
+                    // The object left the model between enumeration and this transaction: nothing was
+                    // stamped, so no stamp fact is recorded and the object is not dumped.
+                    throw new IllegalStateException("External object '" + target.name //$NON-NLS-1$
+                        + "' is no longer in the model (it may have been deleted); it was not stamped or built."); //$NON-NLS-1$
+                }
+                // The BM transaction found the object and returned successfully. Everything below (export,
                 // re-resolve and runtime dump) can fail after this committed model change.
                 bc.mutationCommitted.set(true);
                 result.put(RES_BUILD_TIME_RECORDED, true);
-                support.exportStamp(bc, target);
+                if (!support.exportStamp(bc, target))
+                {
+                    // The stamp stays in the model; only its .mdo save was not accepted. Reported, not fatal.
+                    result.put(RES_STAMP_EXPORT_REFUSED, true);
+                }
             }
             // Re-resolve the object handle inside a SHORT read transaction, then dump OUTSIDE it (see
             // Support#resolveObject). null = the object was deleted between enumeration and the dump.
@@ -1079,7 +1133,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             String message = results.isEmpty()
                 ? "The external-object project has no external data processors/reports to build; nothing to build." //$NON-NLS-1$
                 : "Built " + built + " external object(s) to " + bc.outputDir + " in " + elapsedMs //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " ms (built at " + Instant.now() + ")."; //$NON-NLS-1$ //$NON-NLS-2$
+                    + " ms (built at " + Instant.now() + ")." + stampExportNote(bc, results); //$NON-NLS-1$ //$NON-NLS-2$
             return putFacts(ToolResult.success(), bc, results, true).put(McpKeys.MESSAGE, message).toJson();
         }
         String message;
@@ -1102,9 +1156,47 @@ public class BuildExternalObjectsTool implements IMcpTool
                 + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
                 + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
+        message += stampExportNote(bc, results);
         ToolResult tr = bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)
             : ToolResult.error(message);
         return putFacts(tr, bc, results, true).toJson();
+    }
+
+    /**
+     * A warning when a committed stamp's .mdo is not known to be on disk: EDT refused a save task, or the
+     * export queue did not drain (or could not be observed) within the bounded wait. Empty otherwise.
+     */
+    private static String stampExportNote(BuildContext bc, List<Map<String, Object>> results)
+    {
+        List<Object> refused = new ArrayList<>();
+        for (Map<String, Object> r : results)
+        {
+            if (Boolean.TRUE.equals(r.get(RES_STAMP_EXPORT_REFUSED)))
+            {
+                refused.add(r.get(RES_NAME));
+            }
+        }
+        DiskExportState state = bc.stampExportState;
+        if (refused.isEmpty() && (state == null || state == DiskExportState.DRAINED))
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String why;
+        if (!refused.isEmpty())
+        {
+            why = "EDT refused the .mdo save of " + refused; //$NON-NLS-1$
+        }
+        else if (state == DiskExportState.PENDING)
+        {
+            why = "the .mdo export queue did not drain within " + (WriteExportBarrier.DEADLINE_MS / 1000) + " s"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else
+        {
+            why = "the .mdo export queue could not be observed"; //$NON-NLS-1$
+        }
+        return " Warning: the build-time Comment stamp is committed in the model, but its write to disk is not " //$NON-NLS-1$
+            + "confirmed (" + why + "). Check the project with list_projects and use resync_to_disk before " //$NON-NLS-1$ //$NON-NLS-2$
+            + "committing the working tree."; //$NON-NLS-1$
     }
 
     /** The per-object results recorded so far, copied under the list's own lock. */
@@ -1153,6 +1245,11 @@ public class BuildExternalObjectsTool implements IMcpTool
         if (bc.outsideWorkspace)
         {
             tr.put("outsideWorkspace", true); //$NON-NLS-1$
+        }
+        DiskExportState exportState = bc.stampExportState;
+        if (nativeEnded && exportState != null)
+        {
+            tr.put(KEY_STAMP_EXPORT_STATE, exportState.name());
         }
         return tr;
     }
@@ -1352,8 +1449,12 @@ public class BuildExternalObjectsTool implements IMcpTool
         final List<Map<String, Object>> results = Collections.synchronizedList(new ArrayList<>());
         /** A failure of the loop itself (application lock, server pre-flight), not of one object. */
         volatile Throwable fatal;
-        /** Why the owner requested a stop between objects, or {@code null}. */
+        /** Why a stop between objects was requested (by the owner or at an object boundary), or {@code null}. */
         volatile String stopReason;
+        /** The owner's remaining budget, read by the native loop at each object boundary. */
+        volatile LongSupplier remainingBudget = () -> Long.MAX_VALUE;
+        /** How the wait for the stamped .mdo export ended; {@code null} when nothing was stamped. */
+        volatile DiskExportState stampExportState;
         private boolean entered;
         private boolean revoked;
 
@@ -1367,6 +1468,28 @@ public class BuildExternalObjectsTool implements IMcpTool
             this.outputDir = outputDir;
             this.outsideWorkspace = outsideWorkspace;
             this.recordBuildTime = recordBuildTime;
+        }
+
+        /** Records the first stop reason; {@code true} only for the call that recorded it. */
+        synchronized boolean markStop(String reason)
+        {
+            if (stopReason != null)
+            {
+                return false;
+            }
+            stopReason = reason;
+            return true;
+        }
+
+        /** At an object boundary: whether the owner budget has run out (then the stop reason is recorded). */
+        boolean budgetExpiredAtBoundary(long budgetMs)
+        {
+            if (remainingBudget.getAsLong() > 0)
+            {
+                return false;
+            }
+            markStop(budgetExpired(budgetMs));
+            return true;
         }
 
         /** The native body's gate: false once the owner revoked, so a late body changes nothing. */
@@ -1526,24 +1649,39 @@ public class BuildExternalObjectsTool implements IMcpTool
                 "Nothing was built.", loop); //$NON-NLS-1$
         }
 
-        /** Overwrites the object's Comment with the run's build stamp inside a BM write boundary. */
-        void stampBuildTime(BuildContext bc, Target target)
+        /**
+         * Overwrites the object's Comment with the run's build stamp inside a BM write boundary.
+         *
+         * @return {@code true} only when the transaction found the object and set its Comment
+         */
+        boolean stampBuildTime(BuildContext bc, Target target)
         {
-            BmTransactions.write(bc.bmModel, "BuildExternalObjects.stampBuildTime", (tx, pm) -> //$NON-NLS-1$
-            {
-                Object mo = tx.getObjectById(target.bmId);
-                if (mo instanceof MdObject)
-                {
+            return Boolean.TRUE.equals(BmTransactions.write(bc.bmModel, "BuildExternalObjects.stampBuildTime", //$NON-NLS-1$
+                (tx, pm) -> {
+                    Object mo = tx.getObjectById(target.bmId);
+                    if (!(mo instanceof MdObject))
+                    {
+                        return Boolean.FALSE;
+                    }
                     ((MdObject)mo).setComment(bc.buildStamp);
-                }
-                return Boolean.TRUE;
-            });
+                    return Boolean.TRUE;
+                }));
         }
 
-        /** Persists the stamped .mdo to disk, outside the write boundary. */
-        void exportStamp(BuildContext bc, Target target)
+        /**
+         * Submits the stamped .mdo to EDT's asynchronous save, outside the write boundary.
+         *
+         * @return whether EDT accepted the save task
+         */
+        boolean exportStamp(BuildContext bc, Target target)
         {
-            BmTransactions.forceExportToDisk(bc.project, target.fqn);
+            return BmTransactions.forceExportToDisk(bc.project, target.fqn);
+        }
+
+        /** The bounded wait for the project's .mdo export queue after the stamps were submitted. */
+        DiskExportState awaitStampExport(BuildContext bc)
+        {
+            return BuildUtils.waitForDiskExport(bc.project, WriteExportBarrier.DEADLINE_MS);
         }
 
         /**

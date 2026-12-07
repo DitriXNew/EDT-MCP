@@ -45,6 +45,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 
 /**
@@ -363,11 +364,13 @@ public class BuildExternalObjectsToolTest
             assertFalse(result, result.contains("\"jobId\"")); //$NON-NLS-1$
             assertFalse(result, result.contains("notBuilt")); //$NON-NLS-1$
             assertEquals(2, count(result, "\"buildTimeRecorded\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"stampExportState\":\"DRAINED\"")); //$NON-NLS-1$
+            assertFalse(result, result.contains("Warning")); //$NON-NLS-1$
             assertTrue(Files.size(f.output.resolve("Proc.epf")) > 0); //$NON-NLS-1$
             assertTrue(Files.size(f.output.resolve("Report.erf")) > 0); //$NON-NLS-1$
             assertEquals(List.of("activityStart", "arm", "schedule", "stamp:Proc", "export:Proc", "dump:Proc", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-                "stamp:Report", "export:Report", "dump:Report", "nativeEnd", "disarm", "activityEnd"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-                f.events());
+                "stamp:Report", "export:Report", "dump:Report", "exportWait", "nativeEnd", "disarm", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                "activityEnd"), f.events()); //$NON-NLS-1$
         }
     }
 
@@ -382,7 +385,9 @@ public class BuildExternalObjectsToolTest
             assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
             assertFalse(result, result.contains("buildTimeRecorded")); //$NON-NLS-1$
             assertFalse(result, result.contains("mutationCommitted")); //$NON-NLS-1$
+            assertFalse(result, result.contains("stampExportState")); //$NON-NLS-1$
             assertTrue(f.events().stream().noneMatch(e -> e.startsWith("stamp:") || e.startsWith("export:"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(f.events().contains("exportWait")); //$NON-NLS-1$
             assertTrue(Files.isRegularFile(f.output.resolve("Proc.epf"))); //$NON-NLS-1$
         }
     }
@@ -611,6 +616,116 @@ public class BuildExternalObjectsToolTest
         }
     }
 
+    /**
+     * The object left the model before its stamp transaction: the transaction stamped nothing, so the object
+     * carries no stamp fact, is not dumped, and the build goes on with the next one.
+     */
+    @Test
+    public void testAnObjectGoneBeforeItsStampIsNeitherRecordedNorBuilt() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.gone = "Proc"; //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"failed\":1")); //$NON-NLS-1$
+            assertEquals(1, count(result, "\"buildTimeRecorded\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Proc: External object 'Proc' is no longer in the model")); //$NON-NLS-1$
+            assertFalse(Files.exists(f.output.resolve("Proc.epf"))); //$NON-NLS-1$
+            List<String> events = f.events();
+            assertFalse(events.toString(), events.contains("export:Proc")); //$NON-NLS-1$
+            assertFalse(events.toString(), events.contains("dump:Proc")); //$NON-NLS-1$
+            assertTrue(events.toString(), events.contains("dump:Report")); //$NON-NLS-1$
+        }
+    }
+
+    /** The only object is gone before its stamp: nothing was committed, so no mutation fact and no export wait. */
+    @Test
+    public void testAGoneOnlyObjectReportsNoMutation() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.targets.remove(1);
+            f.gone = "Proc"; //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertFalse(result, result.contains("buildTimeRecorded")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationCommitted")); //$NON-NLS-1$
+            assertFalse(result, result.contains("stampExportState")); //$NON-NLS-1$
+            assertFalse(f.events().contains("exportWait")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The stamped .mdo is not known to be on disk (a refused save task, an export queue that did not drain):
+     * the build still reports what it built, and says so with a fact and a warning. The wait runs inside the
+     * native job, before its end releases the project.
+     */
+    @Test
+    public void testAnUnconfirmedStampExportIsReported() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.refusedExport = "Report"; //$NON-NLS-1$
+            f.exportState = DiskExportState.PENDING;
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":2")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"stampExportState\":\"PENDING\"")); //$NON-NLS-1$
+            assertEquals(1, count(result, "\"stampExportRefused\":true")); //$NON-NLS-1$
+            assertTrue(result, result.contains("EDT refused the .mdo save of [Report]")); //$NON-NLS-1$
+            assertTrue(result, result.contains("resync_to_disk")); //$NON-NLS-1$
+            List<String> events = f.events();
+            assertTrue(events.toString(), events.indexOf("dump:Report") < events.indexOf("exportWait")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(events.toString(), events.indexOf("exportWait") < events.indexOf("nativeEnd")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** An export queue that did not drain is named on its own, with the bounded wait. */
+    @Test
+    public void testAStampExportThatDidNotDrainIsAWarning() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.exportState = DiskExportState.PENDING;
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
+            assertFalse(result, result.contains("stampExportRefused")); //$NON-NLS-1$
+            assertTrue(result, result.contains("did not drain within 60 s")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The owner budget runs out while an object is dumping, and the owner's stop has not reached the native
+     * monitor yet: the next object boundary reads the budget itself and starts nothing more.
+     */
+    @Test
+    public void testTheBudgetIsCheckedAtEveryObjectBoundary() throws Exception
+    {
+        try (JobFixture f = new JobFixture(300))
+        {
+            f.blocked = "Proc"; //$NON-NLS-1$
+            f.stopNeverArrives = true;
+            String id = jobId(f.call("0", f.output, null)); //$NON-NLS-1$
+            assertTrue(f.dumpEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(f.stopRequested.await(5, TimeUnit.SECONDS));
+            f.releaseDump.countDown();
+
+            String result = String.valueOf(f.done(id).getResult());
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"built\":1")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Report\"]")); //$NON-NLS-1$
+            assertTrue(result, result.contains("budget")); //$NON-NLS-1$
+            assertFalse(f.events().toString(), f.events().contains("stamp:Report")); //$NON-NLS-1$
+            assertFalse(f.events().toString(), f.events().contains("dump:Report")); //$NON-NLS-1$
+        }
+    }
+
     /** The owner budget expires before commit: a retry-safe no-run, no output directory, nothing scheduled. */
     @Test
     public void testBudgetExpiryBeforeCommitIsANoRun() throws Exception
@@ -746,6 +861,14 @@ public class BuildExternalObjectsToolTest
         volatile String honouringCancel;
         /** This object's dump returns without writing anything. */
         volatile String silent;
+        /** This object is gone from the model when its stamp transaction runs. */
+        volatile String gone;
+        /** EDT refuses the .mdo save task of this object. */
+        volatile String refusedExport;
+        /** How the wait for the stamped .mdo export ends. */
+        volatile DiskExportState exportState = DiskExportState.DRAINED;
+        /** The owner's stop request never reaches the native monitor (a delayed cancellation). */
+        volatile boolean stopNeverArrives;
         volatile Thread owner;
         final CountDownLatch awaiting = new CountDownLatch(1);
         final BuildExternalObjectsTool tool;
@@ -841,7 +964,10 @@ public class BuildExternalObjectsToolTest
                         @Override
                         public void requestStop()
                         {
-                            monitor.setCanceled(true);
+                            if (!stopNeverArrives)
+                            {
+                                monitor.setCanceled(true);
+                            }
                             stopRequested.countDown();
                         }
                     };
@@ -851,15 +977,24 @@ public class BuildExternalObjectsToolTest
                 void underApplicationLock(IProject p, IProgressMonitor monitor, Runnable loop) { loop.run(); }
 
                 @Override
-                void stampBuildTime(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
+                boolean stampBuildTime(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
                 {
                     events.add("stamp:" + t.name); //$NON-NLS-1$
+                    return !t.name.equals(gone);
                 }
 
                 @Override
-                void exportStamp(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
+                boolean exportStamp(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)
                 {
                     events.add("export:" + t.name); //$NON-NLS-1$
+                    return !t.name.equals(refusedExport);
+                }
+
+                @Override
+                DiskExportState awaitStampExport(BuildExternalObjectsTool.BuildContext bc)
+                {
+                    events.add("exportWait"); //$NON-NLS-1$
+                    return exportState;
                 }
 
                 @Override

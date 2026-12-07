@@ -235,9 +235,9 @@ public final class BmTransactions
      * the computation complete, so a failed write drains like a successful one.
      * <p>
      * {@code AbstractMetadataWriteTool} applies it to every tool that EXTENDS it, which is not
-     * the same as every metadata writer: {@code rename_metadata_object} and
-     * {@code build_external_objects} implement {@code IMcpTool} directly and are therefore still
-     * uncovered. A new caller of this method outside that base class has to wait for itself.
+     * the same as every metadata writer: {@code rename_metadata_object} implements {@code IMcpTool}
+     * directly and is therefore still uncovered, and {@code build_external_objects} waits for its
+     * own stamps. A new caller of this method outside that base class has to wait for itself.
      * <p>
      * MUST be called OUTSIDE the {@link #write} boundary (it starts its own task).
      * {@code topObjectFqn} must be a TOP object FQN: for a nested change (e.g. a new

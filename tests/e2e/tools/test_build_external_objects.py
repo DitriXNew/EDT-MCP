@@ -534,7 +534,8 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
     """waitSeconds=0 on the ExternalObjects fixture with recordBuildTime=false into an own outputDir:
     pending -> get_job_status -> done. With the dumper and an infobase present the terminal result
     must build every fixture object to a NEW, non-empty .epf/.erf; without them the documented
-    precondition sentinel. Either way the fixture source stays untouched (no stamp)."""
+    precondition sentinel, which the worker can return before the zero wait looks, so that branch
+    does not require a pending round trip. Either way the fixture source stays untouched (no stamp)."""
     pending_seen = False
     for attempt in range(1, 4):
         out_dir = tempfile.mkdtemp(prefix="edt_build_job_e2e_")
@@ -550,6 +551,9 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
                 err = payload.get("error") or ""
                 _assert_absent_sentinel_quality(err)
                 assert not [r for r in payload.get("results") or [] if r.get("success")], payload
+                assert_no_diff_rel(EXT_OBJECTS_REL, "recordBuildTime=false must not touch the fixture")
+                # The refusal can complete inline on every attempt by scheduling alone: no round trip to demand.
+                return
             else:
                 assert payload.get("success") is True, "fixture build must succeed: %r" % (payload,)
                 assert payload.get("built") == len(_FIXTURE_OBJECTS) and payload.get("failed") == 0, payload
@@ -591,6 +595,8 @@ def test_zero_wait_single_object_job_records_build_time():
             assert _precondition_absent(payload), "unexpected build failure: %r" % (payload,)
             assert bool(payload.get("mutationCommitted")) == stamped, payload
         if stamped:
+            # A committed stamp is followed by a bounded wait for its .mdo export, reported as a fact.
+            assert payload.get("stampExportState") in ("DRAINED", "PENDING", "UNOBSERVABLE"), payload
             poll_diff_contains_rel(EXT_OBJECTS_REL, _STAMP_LABEL, timeout=20,
                                    ctx="a committed build stamp must reach the .mdo")
         else:
