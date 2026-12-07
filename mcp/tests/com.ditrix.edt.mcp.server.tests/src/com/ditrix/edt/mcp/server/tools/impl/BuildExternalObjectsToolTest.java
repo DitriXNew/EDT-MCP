@@ -31,7 +31,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
@@ -1135,5 +1137,34 @@ public class BuildExternalObjectsToolTest
             }
         }
         return false;
+    }
+
+    private static CoreException coreExceptionAt(String className, String method)
+    {
+        CoreException e = new CoreException(new org.eclipse.core.runtime.Status(IStatus.ERROR, "test", "no developing infobase")); //$NON-NLS-1$ //$NON-NLS-2$
+        e.setStackTrace(new StackTraceElement[] {new StackTraceElement(className, method, "X.java", 139)}); //$NON-NLS-1$
+        return e;
+    }
+
+    @Test
+    public void noInfobasePreconditionIsRecognisedByTheTopFrame()
+    {
+        String operator = "com._1c.g5.v8.dt.internal.platform.services.core.dump.AbstractExternalObjectOperator"; //$NON-NLS-1$
+        assertTrue(BuildExternalObjectsTool.isNoInfobasePrecondition(coreExceptionAt(operator, "getInfobase"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void otherFailuresAreNotTheNoInfobasePrecondition()
+    {
+        String operator = "com._1c.g5.v8.dt.internal.platform.services.core.dump.AbstractExternalObjectOperator"; //$NON-NLS-1$
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(coreExceptionAt(operator, "dump"))); //$NON-NLS-1$
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(coreExceptionAt("some.Other", "getInfobase"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(new CoreException(new org.eclipse.core.runtime.Status(IStatus.ERROR, "test", "x")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(
+            new IllegalStateException("wrapped", coreExceptionAt(operator, "getInfobase")))); //$NON-NLS-1$ //$NON-NLS-2$
+        RuntimeException runtime = new RuntimeException("x"); //$NON-NLS-1$
+        runtime.setStackTrace(new StackTraceElement[] {new StackTraceElement(operator, "getInfobase", "X.java", 1)}); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(runtime));
+        assertFalse(BuildExternalObjectsTool.isNoInfobasePrecondition(null));
     }
 }

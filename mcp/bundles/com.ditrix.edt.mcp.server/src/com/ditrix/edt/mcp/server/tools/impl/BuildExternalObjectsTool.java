@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -981,7 +982,17 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         catch (Throwable t) // NOSONAR capture per-object failure honestly; never abort the whole build
         {
-            Activator.logError(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
+            if (isNoInfobasePrecondition(t))
+            {
+                // An environment precondition (no developing infobase application), not a server fault: the
+                // answer below already carries the platform's text, so the log gets a warning, not an error.
+                Activator.logWarning(NAME + ": cannot build external object '" + target.name //$NON-NLS-1$
+                    + "': " + t.getMessage()); //$NON-NLS-1$
+            }
+            else
+            {
+                Activator.logError(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             result.put(RES_SUCCESS, false);
             result.put(RES_ERROR,
                 (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()) + authHint(t));
@@ -993,6 +1004,27 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         result.put(RES_DURATION_MS, System.currentTimeMillis() - startMs);
         return result;
+    }
+
+    /**
+     * Whether the failure is EDT's refusal to dump because the project has no developing infobase application:
+     * a {@link CoreException} thrown directly by {@code AbstractExternalObjectOperator.getInfobase}. Checked by
+     * the top stack frame (class and method name), so it is language-independent and does not match wrappers
+     * or other failures.
+     *
+     * @param t the per-object failure (may be {@code null})
+     * @return {@code true} for the no-infobase precondition
+     */
+    static boolean isNoInfobasePrecondition(Throwable t)
+    {
+        if (!(t instanceof CoreException))
+        {
+            return false;
+        }
+        StackTraceElement[] frames = t.getStackTrace();
+        return frames.length > 0
+            && "getInfobase".equals(frames[0].getMethodName()) //$NON-NLS-1$
+            && frames[0].getClassName().endsWith(".AbstractExternalObjectOperator"); //$NON-NLS-1$
     }
 
     /** Whether the dump left a regular, non-empty file at the target (a link or an empty file is not output). */
