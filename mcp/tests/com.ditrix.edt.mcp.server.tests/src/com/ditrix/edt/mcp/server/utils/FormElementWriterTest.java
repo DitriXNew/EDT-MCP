@@ -962,6 +962,8 @@ public class FormElementWriterTest
         EObject form = newForm();
         CommonForm common = MdClassFactory.eINSTANCE.createCommonForm();
         common.setName("F"); //$NON-NLS-1$
+        // A real CommonForm is a top-level resource root: the EMF model has no containment of it
+        // (Configuration.commonForms is a plain reference), so eContainer() is null, as here.
         form.eSet(feature(form, "mdForm"), common); //$NON-NLS-1$
         EObject command = addCustomCommand(form, "X"); //$NON-NLS-1$
 
@@ -971,6 +973,61 @@ public class FormElementWriterTest
         String other = FormElementWriter.createMember(form, Kind.BUTTON, "Other", null, //$NON-NLS-1$ //$NON-NLS-2$
             "CommonForm.G.Command.X", null, null, false, null); //$NON-NLS-1$
         assertNotNull(other);
+    }
+
+    /** A form with an item named Form (a table) exposing standard command X, optionally also on the root. */
+    private static EObject[] newFormWithItemNamedForm(boolean rootHasX)
+    {
+        EObject form = newOwnedForm();
+        EObject root = rootHasX ? newStandardCommand("X", "XRu") : null; //$NON-NLS-1$ //$NON-NLS-2$
+        if (root != null)
+        {
+            addTo(form, "commands", root); //$NON-NLS-1$
+        }
+        EObject table = newObject(MODEL.table);
+        table.eSet(feature(table, "name"), "Form"); //$NON-NLS-1$ //$NON-NLS-2$
+        table.eSet(feature(table, "id"), Integer.valueOf(10));
+        EObject bar = newObject(MODEL.autoCommandBar);
+        bar.eSet(feature(bar, "name"), "FormCommandBar"); //$NON-NLS-1$ //$NON-NLS-2$
+        bar.eSet(feature(bar, "id"), Integer.valueOf(11));
+        table.eSet(feature(table, "autoCommandBar"), bar); //$NON-NLS-1$
+        addTo(form, "items", table); //$NON-NLS-1$
+        EObject itemCommand = newStandardCommand("X", "XRu"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(table, "commands", itemCommand); //$NON-NLS-1$
+        return new EObject[] {form, root, itemCommand};
+    }
+
+    @Test
+    public void testButtonCommandFormPrefixAmbiguousWithItemNamedFormIsRefused()
+    {
+        EObject[] fixture = newFormWithItemNamedForm(true);
+        EObject form = fixture[0];
+        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+            "Form.StandardCommand.X", null, null, false, null); //$NON-NLS-1$
+        assertNotNull(error);
+        assertTrue(error, error.contains("ambiguous")); //$NON-NLS-1$
+        assertTrue(error, error.contains("'StandardCommand.X'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("'Item.Form.StandardCommand.X'")); //$NON-NLS-1$
+        assertNull(FormElementWriter.findFormItem(form, "B")); //$NON-NLS-1$
+        // The unambiguous spellings bind each reading.
+        assertButtonBinds(form, "Root", "StandardCommand.X", fixture[1]); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "Item", "Item.Form.StandardCommand.X", fixture[2]); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testButtonCommandFormPrefixWithoutItemNamedFormBindsRootCommand()
+    {
+        EObject form = newOwnedForm();
+        EObject root = newStandardCommand("X", "XRu"); //$NON-NLS-1$ //$NON-NLS-2$
+        addTo(form, "commands", root); //$NON-NLS-1$
+        assertButtonBinds(form, "B", "Form.StandardCommand.X", root); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testButtonCommandFormPrefixFallsBackToItemNamedFormWhenRootLacksCommand()
+    {
+        EObject[] fixture = newFormWithItemNamedForm(false);
+        assertButtonBinds(fixture[0], "B", "Form.StandardCommand.X", fixture[2]); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

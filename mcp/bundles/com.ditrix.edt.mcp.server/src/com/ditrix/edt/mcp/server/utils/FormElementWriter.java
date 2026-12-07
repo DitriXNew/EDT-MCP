@@ -5450,6 +5450,11 @@ public final class FormElementWriter
         {
             return invalid;
         }
+        String ambiguous = formPrefixAmbiguity(formModel, container, cmdName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, container, cmdName);
         if (command == null)
         {
@@ -9028,6 +9033,11 @@ public final class FormElementWriter
             return "Provide the form command to point the button at in the 'command' property " //$NON-NLS-1$
                 + "(e.g. {name:'command', value:'Refresh'})."; //$NON-NLS-1$
         }
+        String ambiguous = formPrefixAmbiguity(formModel, button, commandName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, button, commandName);
         if (command == null)
         {
@@ -9065,15 +9075,50 @@ public final class FormElementWriter
             return null;
         }
 
-        EObject unprefixed = resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
-        if (unprefixed == null && parts.length > 2 && isFormToken(parts[0]))
+        if (parts.length > 2 && isFormToken(parts[0]))
         {
-            // Form.StandardCommand.<Name> / Form.Item.<Item>.StandardCommand.<Name>.
+            // Form.StandardCommand.<Name> / Form.Item.<Item>.StandardCommand.<Name>: the documented
+            // Form.-prefixed meaning wins; the legacy reading (an item literally named "Form") only
+            // when the prefixed one does not resolve. Both resolving differently is refused earlier by
+            // formPrefixAmbiguity.
             String stripped = commandName.substring(parts[0].length() + 1);
-            return resolveStandardCommand(formModel, buttonOrContainer, stripped,
+            EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
                 stripped.split("\\.", -1)); //$NON-NLS-1$
+            return prefixed != null ? prefixed
+                : resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
         }
-        return unprefixed;
+        return resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+    }
+
+    /**
+     * Refusal text when a {@code Form.}-prefixed standard-command address has two different
+     * resolutions (the form-root meaning and the legacy {@code <Item>.StandardCommand.<Name>} reading
+     * with an item named {@code Form}); {@code null} otherwise.
+     */
+    private static String formPrefixAmbiguity(EObject formModel, EObject buttonOrContainer,
+        String commandName)
+    {
+        if (commandName == null)
+        {
+            return null;
+        }
+        String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        if (parts.length <= 2 || !isFormToken(parts[0]))
+        {
+            return null;
+        }
+        String stripped = commandName.substring(parts[0].length() + 1);
+        EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
+            stripped.split("\\.", -1)); //$NON-NLS-1$
+        EObject legacy = resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+        if (prefixed == null || legacy == null || prefixed == legacy)
+        {
+            return null;
+        }
+        return "Button command '" + commandName + "' is ambiguous: it reads both as '" + stripped //$NON-NLS-1$ //$NON-NLS-2$
+            + "' (the form's own standard command) and as a standard command of the form item named '" //$NON-NLS-1$
+            + parts[0] + "'. Use '" + stripped + "' for the form command or 'Item." + commandName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "' for the item command."; //$NON-NLS-1$
     }
 
     private static EObject resolveStandardCommand(EObject formModel, EObject buttonOrContainer,
@@ -9186,15 +9231,16 @@ public final class FormElementWriter
         {
             return null;
         }
+        if ("CommonForm".equals(mdForm.eClass().getName())) //$NON-NLS-1$
+        {
+            // A top-level form: its container (the Configuration) is not an owner object.
+            return new String[] {"CommonForm", formName}; //$NON-NLS-1$
+        }
         EObject owner = mdForm.eContainer();
         String ownerName = owner != null ? stringFeature(owner, FEATURE_NAME) : null;
         if (owner != null && ownerName != null && !ownerName.isEmpty())
         {
             return new String[] {owner.eClass().getName(), ownerName, formName};
-        }
-        if ("CommonForm".equals(mdForm.eClass().getName())) //$NON-NLS-1$
-        {
-            return new String[] {"CommonForm", formName}; //$NON-NLS-1$
         }
         return null;
     }
