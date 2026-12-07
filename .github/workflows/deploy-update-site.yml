@@ -28,12 +28,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
             # API order is newest first; traverse all pages, excluding drafts and model releases.
-            VERSION=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq 'flatten | map(select(.draft == false and (.tag_name | startswith("v")))) | first | .tag_name // empty' )
+            TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and (.tag_name | startswith("v"))) | .tag_name')
+            VERSION=${TAGS%%$'\n'*}
             VERSION="${VERSION#v}"
             test -n "$VERSION" || { echo "No published EDT-MCP product release found" >&2; exit 1; }
           fi
