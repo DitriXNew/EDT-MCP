@@ -40,7 +40,9 @@ public class SemanticIndexToolTest
         when(service.clearIndex("P")).thenReturn("job-clear");
         when(service.status("P")).thenReturn(new IndexStatus(new Coverage(Readiness.indexing,
             List.of(new SourceCoverage(Source.documentation, "docs|team", 2, 1, 0, "partial")), "Indexing",
-            Map.of("ERP", "Russian", "My_Ext|A\nB", "English*")), "job-start"));
+            Map.of("ERP", "Russian", "My_Ext|A\nB", "English*"),
+            new PhaseProgress("Indexing", 12.5, 250L, 20L),
+            new PhaseProgress("Not supported", null, null, null)), "job-start"));
         var tool = new SemanticIndexTool(() -> service);
         for (String action : List.of("start", "reindex", "clearIndex")) {
             String result = tool.execute(Map.of("projectName", "P", "action", action));
@@ -51,6 +53,8 @@ public class SemanticIndexToolTest
         assertTrue(status, status.contains("Code language: Russian (ERP); English\\* (My\\_Ext\\|A B). Write queries in it."));
         assertTrue(status, status.contains("docs\\|team"));
         assertTrue(status, status.contains("job-start"));
+        assertTrue(status, status.contains("Keyword progress: Indexing; 12.5 documents/s; estimated remaining documents: 250; ETA: 20 s"));
+        assertTrue(status, status.contains("Vector progress: Not supported"));
         verify(service).start("P");
         verify(service).reindex("P");
         verify(service).clearIndex("P");

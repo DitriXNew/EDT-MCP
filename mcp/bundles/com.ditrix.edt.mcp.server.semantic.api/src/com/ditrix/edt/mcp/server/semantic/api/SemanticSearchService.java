@@ -28,9 +28,28 @@ public interface SemanticSearchService
     /** Per-source coverage, including missing/skipped folders or scope and the reason. */
     record SourceCoverage(Source source, String scope, long indexed, long pending, long skipped, String detail) { }
 
-    /** Code languages are each project's script variant ("Russian" or "English"), including extensions. */
-    record Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages)
+    /** A phase-local rate; null values mean that an estimate is not yet available. */
+    record PhaseProgress(String state, Double documentsPerSecond, Long estimatedRemainingDocuments, Long etaSeconds)
     {
+        public String describe()
+        {
+            String rate = documentsPerSecond == null ? "" : String.format(java.util.Locale.ROOT,
+                "; %.1f documents/s", documentsPerSecond);
+            String remaining = estimatedRemainingDocuments == null ? "" : "; estimated remaining documents: " + estimatedRemainingDocuments;
+            String eta = etaSeconds == null ? "; ETA unavailable" : "; ETA: " + etaSeconds + " s";
+            return state + rate + remaining + eta;
+        }
+    }
+
+    /** Code languages are each project's script variant ("Russian" or "English"), including extensions. */
+    record Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
+        PhaseProgress keywordProgress, PhaseProgress vectorProgress)
+    {
+        public Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages)
+        {
+            this(readiness, sources, message, codeLanguages, null, null);
+        }
+
         public Coverage
         {
             sources = List.copyOf(sources);

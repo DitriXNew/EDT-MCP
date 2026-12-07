@@ -21,4 +21,12 @@
     <module>com.ditrix.edt.mcp.server</module>
   </modules>
 
+  <profiles>
+    <profile>
+      <id>semantic-search</id>
+      <activation><property><name>!semantic.coreOnly</name></property></activation>
+      <modules><module>com.ditrix.edt.mcp.server.semantic</module></modules>
+    </profile>
+  </profiles>
+
 </project>

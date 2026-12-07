@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feature id="com.ditrix.edt.mcp.server.semantic.feature" label="EDT MCP Semantic Search (optional)"
+         version="1.0.0.qualifier" provider-name="DitriX">
+    <description>Optional keyword search for BSL methods. Requires EDT 2026.2 or newer.</description>
+    <copyright>Copyright (c) 2026 DitriX</copyright>
+    <license url="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License v3.0 or later</license>
+    <requires>
+        <import feature="com.ditrix.edt.mcp.server.feature" version="1.0.0" match="compatible"/>
+    </requires>
+    <plugin id="com.ditrix.edt.mcp.server.semantic" download-size="0" install-size="0" version="0.0.0" unpack="false"/>
+</feature>

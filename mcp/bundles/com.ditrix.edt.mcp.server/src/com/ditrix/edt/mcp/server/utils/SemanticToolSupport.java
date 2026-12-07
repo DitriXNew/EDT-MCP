@@ -78,6 +78,12 @@ public final class SemanticToolSupport
         if (coverage.readiness() == SemanticSearchService.Readiness.notIndexed) {
             result.append("Start indexing with `semantic_index action=start` or the indicator.\n\n");
         }
+        if (coverage.keywordProgress() != null) {
+            result.append("Keyword progress: ").append(coverage.keywordProgress().describe()).append("\n\n");
+        }
+        if (coverage.vectorProgress() != null) {
+            result.append("Vector progress: ").append(coverage.vectorProgress().describe()).append("\n\n");
+        }
         result.append(MarkdownUtils.tableHeader("Source", "Scope", "Indexed", "Pending", "Skipped", "Detail"));
         for (var source : coverage.sources()) {
             result.append(MarkdownUtils.tableRow(source.source().name(), source.scope(), Long.toString(source.indexed()),

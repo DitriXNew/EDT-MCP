@@ -6,6 +6,11 @@
 /mcp/bundles/com.ditrix.edt.mcp.server/target
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/target
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/bin
+/mcp/bundles/com.ditrix.edt.mcp.server.semantic/target
+/mcp/bundles/com.ditrix.edt.mcp.server.semantic/bin
+/mcp/features/com.ditrix.edt.mcp.server.semantic.feature/target
+/mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target
+/mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/bin
 /mcp/tests/com.ditrix.edt.mcp.server.tests/target
 /mcp/tests/com.ditrix.edt.mcp.server.tests/bin
 nulq
@@ -22,6 +27,7 @@ log.log
 !.claude/hooks/
 !.claude/settings.json
 /mcp/repositories/com.ditrix.edt.mcp.server.repository/target
+/mcp/repositories/com.ditrix.edt.mcp.server.core.repository/target
 __pycache__/
 /tests/e2e/__pycache__/
 # grade.py now imports a sibling module, so this directory grows one too.

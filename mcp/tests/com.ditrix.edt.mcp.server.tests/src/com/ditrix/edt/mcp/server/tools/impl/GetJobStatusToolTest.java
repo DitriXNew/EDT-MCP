@@ -69,11 +69,13 @@ public class GetJobStatusToolTest
         var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
             "semantic-1", "semantic_index",
             com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.RUNNING,
-            1, 0, 3, java.util.List.of(), null, null, null);
+            1, 0, 3, java.util.List.of(new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Progress(
+                2, "Keyword: Indexing; 12.5 documents/s; estimated remaining documents: 250; ETA: 20 s")),
+            null, null, null);
         org.mockito.Mockito.when(source.await("semantic-1", 0)).thenReturn(snapshot);
         try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
             assertContains(tool.execute(Map.of("jobId", "semantic-1", "projectName", "P", "waitSeconds", "0")),
-                "semantic-1", "semantic_index", "running");
+                "semantic-1", "semantic_index", "running", "12.5 documents/s", "ETA: 20 s");
         }
         assertContains(tool.execute(Map.of("jobId", "semantic-1", "waitSeconds", "0")), "Unknown or expired");
     }

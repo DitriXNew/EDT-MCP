@@ -6,7 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
@@ -14,13 +17,18 @@ import org.osgi.util.tracker.ServiceTracker;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 
 /** Owns the optional service connection and its registrations for one core lifetime. */
@@ -62,9 +70,65 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         var resolved = BmModelResolver.resolve(project(projectName));
         if (!resolved.isAvailable())
         {
-            throw new IllegalStateException("BM model unavailable for '" + projectName + "'; wait until EDT is ready and retry.");
+            throw new IllegalStateException("BM model unavailable for '" + projectName + "'. "
+                + McpConstants.RETRY_SAME_CALL_LATER);
         }
         return BmTransactions.read(resolved.getModel(), taskName, read::apply);
+    }
+
+    @Override public List<String> configurationProjects(String projectName)
+    {
+        IProject requested = project(projectName);
+        IProject base = ExtensionOriginUtils.isExtensionProject(requested)
+            ? ExtensionOriginUtils.resolveBaseProject(requested) : requested;
+        var dependencies = ProjectStateChecker.determineSearchDependencies(base);
+        if (!dependencies.isDetermined()) {
+            throw new IllegalStateException("Cannot determine configuration and extensions for " + projectName
+                + ". " + McpConstants.RETRY_SAME_CALL_LATER);
+        }
+        var names = new ArrayList<String>();
+        names.add(base.getName());
+        dependencies.getExtensionProjects().stream().map(IProject::getName).sorted().forEach(names::add);
+        return List.copyOf(names);
+    }
+
+    @Override public String codeLanguage(String projectName)
+    {
+        return readBatch(projectName, "Read semantic search script variant", (tx, monitor) -> {
+            var configs = tx.getTopObjectIterator(MdClassPackage.Literals.CONFIGURATION);
+            if (!configs.hasNext() || !(configs.next() instanceof Configuration config)
+                || config.getScriptVariant() == null) {
+                throw new IllegalStateException("Configuration script variant unavailable for " + projectName);
+            }
+            return config.getScriptVariant().getName();
+        });
+    }
+
+    @Override public ProjectModules enumerateModules(String projectName)
+    {
+        IProject project = project(projectName);
+        String language = codeLanguage(projectName);
+        // Path B enumerates saved workspace resources, outside the BM read.
+        var paths = new ArrayList<String>();
+        var src = project.findMember(BslModuleUtils.SOURCE_FOLDER);
+        if (src == null) {
+            throw new IllegalStateException("Source folder unavailable for " + projectName);
+        }
+        try {
+            src.accept(resource -> {
+                if (resource instanceof IFile file && "bsl".equalsIgnoreCase(file.getFileExtension())) {
+                    paths.add(file.getProjectRelativePath().removeFirstSegments(1).toPortableString());
+                }
+                return true;
+            });
+        } catch (CoreException e) {
+            throw new IllegalStateException("Cannot enumerate modules for " + projectName, e);
+        }
+        paths.sort(String::compareTo);
+        // EDT DocumentationCommentProperties.read uses this project preference and default.
+        boolean oldFormat = new ProjectScope(project).getNode("DocumentationCommentProperties")
+            .getBoolean("oldCommentFormat", true);
+        return new ProjectModules(language, oldFormat, paths);
     }
 
     @Override public Module loadModule(String projectName, String modulePath)

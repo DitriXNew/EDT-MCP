@@ -1,0 +1,21 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: EDT MCP Semantic Search
+Bundle-Vendor: DitriX
+Bundle-SymbolicName: com.ditrix.edt.mcp.server.semantic;singleton:=true
+Bundle-Version: 1.0.0.qualifier
+Bundle-RequiredExecutionEnvironment: JavaSE-17
+Service-Component: OSGI-INF/semantic.xml
+Require-Bundle: com.ditrix.edt.mcp.server.semantic.api;bundle-version="[1.0.0,2.0.0)",
+ org.apache.lucene.core;bundle-version="[10.3,11)",
+ org.apache.lucene.analysis-common;bundle-version="[10.3,11)"
+Import-Package: com._1c.g5.v8.dt.bsl.model,
+ com._1c.g5.v8.dt.bsl.documentation.comment,
+ com._1c.g5.v8.dt.mcore,
+ org.eclipse.core.runtime,
+ org.eclipse.emf.common.util,
+ org.eclipse.emf.ecore,
+ org.eclipse.xtext.nodemodel,
+ org.eclipse.xtext.nodemodel.util,
+ org.osgi.framework
+

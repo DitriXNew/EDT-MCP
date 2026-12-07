@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scr:component xmlns:scr="http://www.osgi.org/xmlns/scr/v1.3.0" name="edt.mcp.semantic" immediate="true">
+    <implementation class="com.ditrix.edt.mcp.server.semantic.SemanticComponent"/>
+    <reference name="host" interface="com.ditrix.edt.mcp.server.semantic.api.SemanticHost" bind="bindHost"/>
+</scr:component>

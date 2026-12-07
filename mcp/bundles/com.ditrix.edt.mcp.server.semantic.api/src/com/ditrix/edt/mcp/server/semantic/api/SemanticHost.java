@@ -2,6 +2,7 @@
 package com.ditrix.edt.mcp.server.semantic.api;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.function.BiFunction;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -24,6 +25,20 @@ public interface SemanticHost
     /** Read one short batch; return only detached data, never transaction-owned objects. */
     <T> T readBatch(String projectName, String taskName, BiFunction<IBmTransaction, IProgressMonitor, T> read);
 
+    /** Base configuration first, then its open extensions; names only. */
+    List<String> configurationProjects(String projectName);
+
+    /** Saved module paths and project-local dialect/comment settings. */
+    record ProjectModules(String codeLanguage, boolean oldCommentFormat, List<String> paths)
+    {
+        public ProjectModules { paths = List.copyOf(paths); }
+    }
+
+    ProjectModules enumerateModules(String projectName);
+
+    /** Read only the configuration script variant when no indexed manifest is available. */
+    String codeLanguage(String projectName);
+
     /** Load a fresh module AST for a project-relative module path, or null if unavailable. */
     Module loadModule(String projectName, String modulePath);
 
@@ -33,7 +48,8 @@ public interface SemanticHost
     /** Register an indexing job source until the returned registration closes. */
     Registration registerJobSource(SemanticJobSource source);
 
-    /** Hold idle shutdown until close or expiry; on expiry request checkpoint and stop. */
+    /** Hold idle shutdown until closed. Expiry signals stop; the worker closes after checkpointing.
+     * GUI leases do not expire. Unconfirmed stop requests are force-released by the host. */
     Registration acquireLease(Duration maximumDuration, Runnable onExpiry);
 
     /** Acquire a lease with the default six-hour maximum. */
@@ -42,6 +58,6 @@ public interface SemanticHost
         return acquireLease(DEFAULT_LEASE_DURATION, onExpiry);
     }
 
-    /** Register a bounded checkpoint/stop callback that runs before host shutdown drains. */
+    /** Register a signal-only stop callback before host shutdown drains; no I/O or waiting here. */
     Registration registerPreDrain(Runnable callback);
 }

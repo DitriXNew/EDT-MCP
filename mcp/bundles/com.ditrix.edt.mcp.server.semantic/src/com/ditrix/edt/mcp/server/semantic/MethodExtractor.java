@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.eclipse.xtext.nodemodel.INode;
+import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
+import com._1c.g5.v8.dt.bsl.model.Method;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
+import com._1c.g5.v8.dt.bsl.documentation.comment.BslCommentUtils;
+import com._1c.g5.v8.dt.bsl.documentation.comment.BslDocumentationComment.Section;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind;
+
+final class MethodExtractor
+{
+    private record Region(String name, int start, int end) { }
+    private record Declaration(int start, int end, String signature, String contentHash) { }
+
+    static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module)
+    {
+        INode root = NodeModelUtils.findActualNodeFor(module);
+        if (root == null) { throw new IllegalArgumentException("Module has no source node: " + path); }
+        String source = root.getRootNode().getText();
+        List<String> lines = Arrays.asList(source.split("\\r\\n|\\r|\\n", -1));
+        var kind = kind(path);
+        var regions = regions(module, lines);
+        var methods = new ArrayList<Method>(module.allMethods());
+        for (Method method : methods) {
+            if (method.getName() == null || method.getName().isBlank() || NodeModelUtils.findActualNodeFor(method) == null) {
+                throw new IllegalArgumentException("Module contains an incomplete method declaration: " + path);
+            }
+        }
+        methods.sort(Comparator.comparingInt(m -> NodeModelUtils.findActualNodeFor(m).getOffset()));
+        var counts = new HashMap<String, Integer>();
+        var ordinals = new HashMap<String, Integer>();
+        for (Method method : methods) { counts.merge(lower(method.getName()), 1, Integer::sum); }
+        var results = new ArrayList<MethodDocument>();
+        for (Method method : methods)
+        {
+            String name = method.getName();
+            int ordinal = ordinals.merge(lower(name), 1, Integer::sum) - 1;
+            Declaration declaration = declaration(method, source);
+            List<String> chain = regions.stream().filter(r -> r.start < declaration.start && r.end >= declaration.end)
+                .map(Region::name).toList();
+            int commentAnchor = declaration.start;
+            for (var pragma : method.getPragmas()) {
+                INode pragmaNode = NodeModelUtils.findActualNodeFor(pragma);
+                if (pragmaNode != null) { commentAnchor = Math.min(commentAnchor, pragmaNode.getStartLine()); }
+            }
+            var comments = comments(lines, commentAnchor);
+            var doc = BslCommentUtils.parseTemplateComment(comments, method, oldFormat);
+            // The parser supplies section boundaries; preserve the original comment text, including type declarations.
+            var sections = new ArrayList<Section>();
+            for (Section section : Arrays.asList(doc.getParametersSection(), doc.getReturnSection(),
+                doc.getExampleSection(), doc.getCallOptionsSection())) {
+                if (section != null) { sections.add(section); }
+            }
+            sections.sort(Comparator.comparingInt(Section::getLineNumber));
+            String description = slice(comments, 0, sections.isEmpty() ? comments.size() : sections.get(0).getLineNumber());
+            String parameters = sectionText(comments, sections, doc.getParametersSection());
+            String returns = sectionText(comments, sections, doc.getReturnSection());
+            boolean deprecated = doc.isDeprecated() || chain.stream().anyMatch(r ->
+                r.equalsIgnoreCase("Deprecated") || r.equalsIgnoreCase("УстаревшиеПроцедурыИФункции"));
+            results.add(new MethodDocument(project, path, name, ordinal, counts.get(lower(name)) > 1,
+                prefix(path, kind, language) + "." + name, IdentifierSplitter.words(name), declaration.signature,
+                description, parameters, returns, kind, method.isExport(), deprecated, chain,
+                declaration.start, declaration.end,
+                declaration.contentHash, language));
+        }
+        return results;
+    }
+
+    private static Declaration declaration(Method method, String source)
+    {
+        INode node = NodeModelUtils.findActualNodeFor(method);
+        int start = -1, signatureEnd = -1, depth = 0, line = -1, end = -1, endOffset = -1;
+        boolean started = false, closed = false, checkedExport = false;
+        for (var leaf : node.getLeafNodes())
+        {
+            if (leaf.isHidden()) { continue; }
+            String token = lower(leaf.getText());
+            if (!started)
+            {
+                if (token.equals("async") || token.equals("асинх")) {
+                    start = leaf.getOffset(); line = leaf.getStartLine();
+                }
+                if (!List.of("function", "procedure", "функция", "процедура").contains(token)) { continue; }
+                if (start < 0) { start = leaf.getOffset(); line = leaf.getStartLine(); }
+                started = true;
+            }
+            if (!closed)
+            {
+                if (token.equals("(")) { depth++; }
+                else if (token.equals(")") && --depth == 0) {
+                    signatureEnd = leaf.getEndOffset(); closed = true;
+                }
+            }
+            else if (!checkedExport) {
+                checkedExport = true;
+                if (token.equals("export") || token.equals("экспорт")) {
+                    signatureEnd = leaf.getEndOffset();
+                }
+            }
+            if (List.of("endfunction", "endprocedure", "конецфункции", "конецпроцедуры").contains(token)) {
+                end = leaf.getEndLine(); endOffset = leaf.getEndOffset();
+            }
+        }
+        if (line < 1 || signatureEnd < start || end < line) {
+            throw new IllegalArgumentException("Incomplete method declaration: " + method.getName());
+        }
+        int lineStart = start;
+        while (lineStart > 0 && source.charAt(lineStart - 1) != '\r' && source.charAt(lineStart - 1) != '\n') {
+            lineStart--;
+        }
+        while (endOffset < source.length() && source.charAt(endOffset) != '\r' && source.charAt(endOffset) != '\n') {
+            endOffset++;
+        }
+        return new Declaration(line, end, source.substring(start, signatureEnd).strip(),
+            hash(source.substring(lineStart, endOffset)));
+    }
+
+    private static List<String> comments(List<String> lines, int start)
+    {
+        var result = new ArrayList<String>();
+        int i = start - 2;
+        while (i >= 0 && lines.get(i).stripLeading().startsWith("&")) { i--; }
+        while (i >= 0 && lines.get(i).stripLeading().startsWith("//")) {
+            result.add(0, lines.get(i--).stripLeading());
+        }
+        return result;
+    }
+
+    private static String slice(List<String> lines, int from, int to)
+    {
+        return String.join("\n", lines.subList(Math.max(0, Math.min(from, lines.size())),
+            Math.max(0, Math.min(to, lines.size()))).stream()
+            .map(s -> s.startsWith("//") ? s.substring(2).strip() : s.strip())
+            .filter(s -> !s.chars().allMatch(c -> Character.isWhitespace(c) || "/-=*".indexOf(c) >= 0))
+            .toList()).strip();
+    }
+
+    private static String sectionText(List<String> comments, List<Section> sections, Section section)
+    {
+        if (section == null) { return ""; }
+        int index = sections.indexOf(section);
+        int end = index + 1 < sections.size() ? sections.get(index + 1).getLineNumber() : comments.size();
+        return slice(comments, Math.min(section.getLineNumber() + 1, end), end);
+    }
+
+    private static List<Region> regions(Module module, List<String> lines)
+    {
+        var result = new ArrayList<Region>();
+        for (var iter = module.eAllContents(); iter.hasNext();)
+        {
+            if (!(iter.next() instanceof RegionPreprocessor region)) { continue; }
+            INode node = NodeModelUtils.findActualNodeFor(region);
+            if (node == null || region.getName() == null) { continue; }
+            int start = node.getStartLine(), depth = 0;
+            for (int i = start - 1; i < lines.size(); i++)
+            {
+                String marker = lower(lines.get(i).stripLeading());
+                if (!marker.startsWith("#")) { continue; }
+                marker = marker.substring(1).stripLeading();
+                if (markerKeyword(marker).equals("region") || markerKeyword(marker).equals("область")) { depth++; }
+                else if (markerKeyword(marker).equals("endregion") || markerKeyword(marker).equals("конецобласти")) {
+                    if (--depth == 0) { result.add(new Region(region.getName(), start, i + 1)); break; }
+                }
+            }
+        }
+        result.sort(Comparator.comparingInt(Region::start));
+        return result;
+    }
+
+    private static String markerKeyword(String text)
+    {
+        int end = 0;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end))) { end++; }
+        return text.substring(0, end);
+    }
+
+    static ModuleKind kind(String path)
+    {
+        if (path.startsWith("CommonModules/")) { return ModuleKind.common; }
+        if (path.startsWith("CommonForms/") || path.contains("/Forms/")) { return ModuleKind.form; }
+        if (path.endsWith("/ManagerModule.bsl")) { return ModuleKind.manager; }
+        if (List.of("ObjectModule.bsl", "RecordSetModule.bsl", "ValueManagerModule.bsl")
+            .contains(path.substring(path.lastIndexOf('/') + 1))) { return ModuleKind.object; }
+        return ModuleKind.other;
+    }
+
+    private static final Map<String, String> MANAGER_RU = Map.ofEntries(
+        Map.entry("Catalogs", "Справочники"), Map.entry("Documents", "Документы"),
+        Map.entry("DocumentJournals", "ЖурналыДокументов"), Map.entry("Enums", "Перечисления"),
+        Map.entry("Reports", "Отчеты"), Map.entry("DataProcessors", "Обработки"),
+        Map.entry("ChartsOfCharacteristicTypes", "ПланыВидовХарактеристик"),
+        Map.entry("ChartsOfAccounts", "ПланыСчетов"), Map.entry("ChartsOfCalculationTypes", "ПланыВидовРасчета"),
+        Map.entry("InformationRegisters", "РегистрыСведений"), Map.entry("AccumulationRegisters", "РегистрыНакопления"),
+        Map.entry("AccountingRegisters", "РегистрыБухгалтерии"), Map.entry("CalculationRegisters", "РегистрыРасчета"),
+        Map.entry("BusinessProcesses", "БизнесПроцессы"), Map.entry("Tasks", "Задачи"),
+        Map.entry("ExchangePlans", "ПланыОбмена"), Map.entry("Constants", "Константы"),
+        Map.entry("FilterCriteria", "КритерииОтбора"), Map.entry("SettingsStorages", "ХранилищаНастроек"));
+
+    private static String prefix(String path, ModuleKind kind, String language)
+    {
+        String[] parts = path.split("/");
+        if (kind == ModuleKind.common) { return parts[1]; }
+        if (kind == ModuleKind.manager) {
+            return ("Russian".equals(language) ? MANAGER_RU.getOrDefault(parts[0], parts[0]) : parts[0]) + "." + parts[1];
+        }
+        return path.substring(0, path.length() - 4).replace('/', '.');
+    }
+
+    static String lower(String text) { return text.toLowerCase(Locale.ROOT); }
+    static String hash(String text)
+    {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+}
+

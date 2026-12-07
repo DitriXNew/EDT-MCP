@@ -20,4 +20,12 @@
     <module>com.ditrix.edt.mcp.server.tests</module>
   </modules>
 
+  <profiles>
+    <profile>
+      <id>semantic-search</id>
+      <activation><property><name>!semantic.coreOnly</name></property></activation>
+      <modules><module>com.ditrix.edt.mcp.server.semantic.tests</module></modules>
+    </profile>
+  </profiles>
+
 </project>
