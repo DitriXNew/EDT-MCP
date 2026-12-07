@@ -5965,6 +5965,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         final String buttonName = ref.name;
         final String commandNameFinal = commandName;
         final boolean persisted;
+        final String[] stored = new String[1];
         try
         {
             FormElementWriter.FormEditContext fctx = FormElementWriter.resolveForEdit(ctx.project,
@@ -5994,6 +5995,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     {
                         throw new FormValidationException(ToolResult.error(err).toJson());
                     }
+                    stored[0] = FormElementWriter.storedCustomCommandRef(formModel, button);
                 });
         }
         catch (Exception e)
@@ -6013,7 +6015,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .put(KEY_APPLIED, java.util.Collections.singletonList(PROP_COMMAND))
             .put(KEY_PERSISTED, persisted)
             .put(McpKeys.MESSAGE, "Re-pointed button '" + buttonName + "' at command '" //$NON-NLS-1$ //$NON-NLS-2$
-                + commandNameFinal + "'") //$NON-NLS-1$
+                + (stored[0] != null ? stored[0] : commandNameFinal) + "'") //$NON-NLS-1$
             .toJson();
     }
 

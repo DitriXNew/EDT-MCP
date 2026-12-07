@@ -782,6 +782,8 @@ public class FormElementWriterTest
 
     private static final String RU_CATALOG =
         fromCp(0x0421, 0x043f, 0x0440, 0x0430, 0x0432, 0x043e, 0x0447, 0x043d, 0x0438, 0x043a);
+    private static final String RU_COMMON_FORM =
+        fromCp(0x041e, 0x0431, 0x0449, 0x0430, 0x044f, 0x0424, 0x043e, 0x0440, 0x043c, 0x0430);
     private static final String RU_FORM_TOKEN = fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x0430);
 
     /** A form linked to a real Catalog.Products / ItemForm MD form. */
@@ -938,6 +940,37 @@ public class FormElementWriterTest
             "Catalog.Products.Form.OtherForm.Command.Refresh"); //$NON-NLS-1$
         assertNotNull(foreign);
         assertSame(other, buttonCommand(button));
+    }
+
+    @Test
+    public void testButtonCommandUnresolvedStandardAddressDoesNotSteerToSameNamedCustomCommand()
+    {
+        EObject form = newOwnedForm();
+        addCustomCommand(form, "Delete"); //$NON-NLS-1$
+
+        String typo = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$ //$NON-NLS-2$
+            "Item.ListTabl.StandardCommand.Delete", null, null, false, null); //$NON-NLS-1$
+        assertNotNull(typo);
+        assertTrue(typo, typo.contains("Form commands: Delete")); //$NON-NLS-1$
+        assertFalse(typo, typo.contains("A form command named")); //$NON-NLS-1$
+        assertTrue(typo, typo.contains("this form's full Command FQN")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testButtonCommandCommonFormAcceptsItsOwnFqn()
+    {
+        EObject form = newForm();
+        CommonForm common = MdClassFactory.eINSTANCE.createCommonForm();
+        common.setName("F"); //$NON-NLS-1$
+        form.eSet(feature(form, "mdForm"), common); //$NON-NLS-1$
+        EObject command = addCustomCommand(form, "X"); //$NON-NLS-1$
+
+        assertButtonBinds(form, "En", "CommonForm.F.Command.X", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "Ru", //$NON-NLS-1$
+            RU_COMMON_FORM + ".F." + RU_COMMAND + ".X", command); //$NON-NLS-1$ //$NON-NLS-2$
+        String other = FormElementWriter.createMember(form, Kind.BUTTON, "Other", null, //$NON-NLS-1$ //$NON-NLS-2$
+            "CommonForm.G.Command.X", null, null, false, null); //$NON-NLS-1$
+        assertNotNull(other);
     }
 
     @Test

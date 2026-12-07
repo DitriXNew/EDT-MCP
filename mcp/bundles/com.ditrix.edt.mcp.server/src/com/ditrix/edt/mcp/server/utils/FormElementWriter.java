@@ -9280,8 +9280,11 @@ public final class FormElementWriter
                 + ". Form commands: " + formCommandNames(formModel) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         String leaf = parts[parts.length - 1];
-        boolean leafIsFormCommand =
-            findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), leaf) != null;
+        // The "pass the bare name" hint is only right for bare-dotted / Form.Command.* shapes; a
+        // StandardCommand address that failed to resolve names a STANDARD command, and steering it to
+        // a same-named custom command would silently pick a different one.
+        boolean leafIsFormCommand = !hasStandardCommandSegment(parts)
+            && findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), leaf) != null;
         EObject itemSource = owningItemStandardCommandSource(formModel, buttonOrContainer);
         List<String> available = new ArrayList<>();
         appendAvailableStandardCommands(available, itemSource, false);
@@ -9289,7 +9292,7 @@ public final class FormElementWriter
         return "Button command '" + commandName + "' not found. Form commands: " //$NON-NLS-1$ //$NON-NLS-2$
             + formCommandNames(formModel) + ". Available standard commands: " //$NON-NLS-1$
             + (available.isEmpty() ? "(none)" : String.join(", ", available)) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Accepted formats: a form command as '<Name>' or 'Form.Command.<Name>'; a standard " //$NON-NLS-1$
+            + ". Accepted formats: a form command as '<Name>' or 'Form.Command.<Name>' or this form's full Command FQN; a standard " //$NON-NLS-1$
             + "command by its English or Russian name, qualified as 'StandardCommand.<Name>' or " //$NON-NLS-1$
             + "'Item.<ItemName>.StandardCommand.<Name>' (a leading 'Form.' is optional). " //$NON-NLS-1$
             + (leafIsFormCommand
@@ -9297,6 +9300,37 @@ public final class FormElementWriter
                     + "' or 'Form.Command." + leaf + "'." //$NON-NLS-1$ //$NON-NLS-2$
                 : "To use a new command, create it first with create_metadata on the form's " //$NON-NLS-1$
                     + "Command FQN."); //$NON-NLS-1$
+    }
+
+    private static boolean hasStandardCommandSegment(String[] parts)
+    {
+        for (String part : parts)
+        {
+            if ("StandardCommand".equalsIgnoreCase(part)) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The form-level spelling stored for the button's command ({@code Form.Command.<Name>}) when it
+     * points at a custom form command, else {@code null} (a standard command keeps the caller's spelling).
+     */
+    public static String storedCustomCommandRef(EObject formModel, EObject button)
+    {
+        EStructuralFeature cmdFeat = button.eClass().getEStructuralFeature("commandName"); //$NON-NLS-1$
+        if (!(cmdFeat instanceof EReference) || cmdFeat.isMany())
+        {
+            return null;
+        }
+        Object target = button.eGet(cmdFeat);
+        if (target instanceof EObject && referenceList(formModel, FEATURE_FORM_COMMANDS).contains(target))
+        {
+            return "Form.Command." + stringFeature((EObject)target, FEATURE_NAME); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /** The form's own command names (the format to pass), bounded; {@code (none)} when it has none. */

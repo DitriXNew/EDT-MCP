@@ -79,3 +79,26 @@ def test_button_command_unknown_name_lists_form_commands_and_formats():
                          suggests=["Accepted formats", "create it first"],
                          ctx="the refusal lists the form's commands and the accepted formats")
     assert_tree_unchanged(before, "a refused unknown command must not touch the tree")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_button_command_rebind_accepts_form_command_prefix():
+    first, second = "RefRebindA", "RefRebindB"
+    assert_ok(_create(_FORM_FQN + ".Command." + first), "create the first form command")
+    assert_ok(_create(_FORM_FQN + ".Command." + second), "create the second form command")
+    button = "RefRebindBtn"
+    assert_ok(_create("%s.Button.%s" % (_FORM_FQN, button), [{"name": "command", "value": first}]),
+              "create the button on the first command")
+    poll_disk_contains_all(_FORM_FILE, [button], ctx="the button must reach Form.form")
+
+    result = call("modify_metadata", {
+        "projectName": PROJECT, "fqn": "%s.Button.%s" % (_FORM_FQN, button),
+        "properties": [{"name": "command", "value": "Form.Command." + second}]})
+    assert_ok(result, "rebind the button with Form.Command.<Name>")
+    wait_for_project_ready()
+    assert_contains(str(result.structured), "Form.Command." + second,
+                    "the success message echoes the stored command")
+    xml = poll_disk_contains_all(
+        _FORM_FILE, ["<commandName>Form.Command.%s</commandName>" % second],
+        ctx="the rebound command must reach Form.form")
+    assert xml.count("<commandName>Form.Command.%s</commandName>" % second) == 1
