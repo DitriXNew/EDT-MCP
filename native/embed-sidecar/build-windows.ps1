@@ -5,7 +5,9 @@ param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $target = 'x86_64-pc-windows-msvc'
-$env:CARGO_TARGET_DIR = Join-Path $root 'target'
+$env:CARGO_TARGET_DIR = if ($env:CARGO_TARGET_DIR) {
+    [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $root)
+} else { Join-Path $root 'target' }
 # ort-sys rc.12's pinned Windows distribution (ORT 1.24.2).
 $dist = 'b685bfc8d336e0ba95c066a7a982c03aa6dedd528a492eb99ca4ccb7f3af9e7a'
 $cache = if ($env:ORT_CACHE_DIR) { $env:ORT_CACHE_DIR } else { Join-Path $env:LOCALAPPDATA 'ort.pyke.io' }
@@ -27,6 +29,7 @@ try {
     }
     $release = Join-Path $env:CARGO_TARGET_DIR "$target/release"
     foreach ($dir in @($release, (Join-Path $release 'deps'))) {
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
         $dest = Join-Path $dir 'DirectML.dll'
         # Do not depend on symlink privilege or follow an old ort-sys symlink.
         if (Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue) {

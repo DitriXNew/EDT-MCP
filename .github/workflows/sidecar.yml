@@ -72,35 +72,35 @@ jobs:
           targets: x86_64-unknown-linux-gnu
       - name: Build and test offline sidecar on glibc 2.28
         working-directory: native/embed-sidecar
-        run: |
-          cargo build --locked --release
-          cargo test --locked --release
+        run: bash build-linux.sh
       - name: Check runtime ABI
         run: |
           set -euo pipefail
-          bin=native/embed-sidecar/target/release/rcore-sidecar
-          symbols=$(objdump -T "$bin")
-          check_version() {
-            local prefix=$1 limit=$2 max
-            max=$(grep -oE "${prefix}_[0-9]+(\.[0-9]+)+" <<<"$symbols" | sort -Vu | tail -1 || true)
-            echo "Max $prefix symbol: ${max:-none} (limit $limit)"
-            test -z "$max" || test "$(printf '%s\n' "$max" "$limit" | sort -V | tail -1)" = "$limit"
-          }
-          check_version GLIBC GLIBC_2.28
-          check_version GLIBCXX GLIBCXX_3.4.25
-          check_version CXXABI CXXABI_1.3.11
-          check_version GCC GCC_7.0.0
-          deps=$(ldd "$bin")
+          dir=native/embed-sidecar/target/release
+          bash native/embed-sidecar/tools/check-linux-abi.sh "$dir/rcore-sidecar" "$dir/libonnxruntime.so.1.24.2"
+          dynamic=$(readelf -d "$dir/rcore-sidecar")
+          echo "$dynamic"
+          grep -F '(RUNPATH)' <<<"$dynamic" | grep -F '[$ORIGIN]'
+          grep -F '(NEEDED)' <<<"$dynamic" | grep -F '[libonnxruntime.so.1]'
+          deps=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$dir/rcore-sidecar")
           echo "$deps"
-          if grep -Ei 'libssl|libcrypto|libonnxruntime|not found' <<<"$deps"; then exit 1; fi
+          if grep -Ei 'libssl|libcrypto|not found' <<<"$deps"; then exit 1; fi
       - name: Package and smoke-test
         run: |
           set -euo pipefail
           archive=rcore-sidecar-linux-x86_64.tar.gz
-          tar -czf "$archive" -C native/embed-sidecar/target/release rcore-sidecar
+          tar -czf "$archive" -C native/embed-sidecar/target/release \
+            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses
           mkdir sidecar-smoke
           tar -xzf "$archive" -C sidecar-smoke
-          /opt/python/cp312-cp312/bin/python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar --fixture-dir sidecar-fixture
+          test "$(readlink sidecar-smoke/libonnxruntime.so.1)" = libonnxruntime.so.1.24.2
+          deps=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$PWD/sidecar-smoke/rcore-sidecar")
+          echo "$deps"
+          grep -F "libonnxruntime.so.1 => $PWD/sidecar-smoke/libonnxruntime.so.1" <<<"$deps"
+          if grep -Ei 'libssl|libcrypto|not found' <<<"$deps"; then exit 1; fi
+          env -u LD_LIBRARY_PATH -u LD_PRELOAD /opt/python/cp312-cp312/bin/python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar --fixture-dir sidecar-fixture
+          ls -l sidecar-smoke sidecar-smoke/onnxruntime-licenses
+          sha256sum sidecar-smoke/rcore-sidecar sidecar-smoke/libonnxruntime.so.1.24.2 sidecar-smoke/onnxruntime-licenses/*
           sha256sum "$archive" > "$archive.sha256"
       - uses: actions/upload-artifact@v4
         with:

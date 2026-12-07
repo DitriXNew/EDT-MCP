@@ -24,16 +24,24 @@ release and deps directories, before running cargo test. Do not enable
 ort's copy-dylibs feature: its implicit symlink/copy routine can fail when
 Cargo output directories are missing or symlinks are unavailable. The
 wrapper does not need Developer Mode or administrator privileges.
-The target directory is fixed so staging and Cargo agree.
+The wrapper uses `target/` by default; set `CARGO_TARGET_DIR` to a fresh
+directory to verify a clean build. It creates all staging directories.
 
 On Linux x86_64, build in a glibc 2.28 environment (the CI workflow uses
 manylinux_2_28), then test:
 
 ```sh
 cd native/embed-sidecar
-cargo build --locked --release
-cargo test --locked --release
+bash build-linux.sh
 ```
+
+This wrapper downloads Microsoft's official CPU ONNX Runtime 1.24.2
+Linux x64 archive, verifies its pinned SHA-256, checks its ABI, and sets
+`ORT_LIB_LOCATION` and `ORT_PREFER_DYNAMIC_LINK=1` for ort-sys rc.12
+(API 24). It stages the shared library before running the locked release
+tests. The Linux static archive from ort-sys requires a newer glibc and
+is not used. The workflow checks both ELF files against the ABI limits
+and checks the executable's `$ORIGIN` RUNPATH with `readelf`.
 
 The default build enables the offline `sidecar-model` feature (no
 Hugging Face download code). For transport-only tests without native
@@ -46,10 +54,15 @@ Runtime layout (all files adjacent in the native fragment's `bin/`):
 | Platform | Files | Host prerequisites |
 |---|---|---|
 | Windows x86_64 | rcore-sidecar.exe, DirectML.dll | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
-| Linux x86_64 | rcore-sidecar | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
+| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (relative symlink to libonnxruntime.so.1.24.2), onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
 
-ONNX Runtime 1.24.2 is statically linked on both platforms; no
-onnxruntime.dll or libonnxruntime.so is shipped. Linux is CPU-only.
+ONNX Runtime 1.24.2 is statically linked on Windows; no onnxruntime.dll
+is shipped. Linux dynamically links the official CPU-only shared library.
+The loader needs the SONAME `libonnxruntime.so.1` in the same directory as
+the binary. Preserve the alias on extraction (or materialize it as an
+identical physical copy if the native fragment format cannot store symlinks).
+No system ONNX Runtime installation or `LD_LIBRARY_PATH` is needed. Ship
+the corresponding upstream license and third-party notices alongside it.
 Windows CPU and DirectML are compiled in; the DLL must be present even
 for CPU mode. Never use the system DirectML.dll as a substitute.
 
