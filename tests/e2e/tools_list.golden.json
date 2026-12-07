@@ -460,6 +460,12 @@
     "name": "clean_project",
     "outputSchema": {
       "properties": {
+        "busyProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cleanBuildCompleted": {
           "type": "boolean"
         },

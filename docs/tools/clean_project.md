@@ -95,6 +95,23 @@ EDT can schedule a restart after admission; no global platform lock is held. Fin
 completion. `recovered` names projects whose recovery worker observed STARTED and returned from its start request. Unconfirmed
 recovery is an error. Do not repeat clean; wait or restart EDT. `list_projects` does not expose context phase.
 
+## Busy configuration (refused before anything changes)
+A clean restarts the services of the whole configuration: the base, its extensions and external-objects projects.
+Before the first refresh or CLEAN_BUILD, and again right before it, the call refuses while a project of the same
+configuration as any target is still building: the target itself, its base, or a sibling extension (for a
+clean-all, every target). The error says that EDT did not start the clean build and lists `busyProjects` with
+their state (for example `Project is building: stage ..., model sync active`). Nothing changed; wait until
+`list_projects` reads those projects `ready`, then call again.
+
+- A project's configuration is the parent EDT's project graph names, else the `Base-Project` of its
+  `DT-INF/PROJECT.PMF`, else the project itself. A building project of another configuration does not block.
+- A building project whose configuration cannot be read, or an unreadable workspace or project state, also
+  refuses: an unknown family is never treated as idle.
+- A project EDT does not hold, or whose context EDT reports stopped, never blocks: cleaning is how such a
+  stranded context is recovered.
+- This protects against the clean starting over a busy sibling. It is not a global lock: EDT can begin new work
+  after the check.
+
 ## Notes
 - A building project is refused; wait before retrying. Missing/closed project errors name the requested value.
 - A named plain Eclipse project is cleaned; EDT lifecycle/DD are inapplicable and the message says so.
