@@ -154,6 +154,8 @@ public class KeywordSearchServiceTest
             // Simulate a large obsolete tail without constructing 100k documents in unit CI.
             try (var file = new java.io.RandomAccessFile(pack.toFile(), "rw")) { file.setLength(oversized); }
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!java.nio.file.Files.exists(cacheRoot.resolve("last-prune")) && System.nanoTime() < deadline) { Thread.sleep(10); }
             assertEquals(original, java.nio.file.Files.size(pack));
             assertTrue(service.status("base").coverage().message().contains("1/1 methods have vectors"));
             try (var file = new java.io.RandomAccessFile(pack.toFile(), "rw")) { file.setLength(oversized); }
@@ -161,6 +163,152 @@ public class KeywordSearchServiceTest
             assertEquals("The shared daily maintenance slot is already used", oversized, java.nio.file.Files.size(pack));
         }
     }
+    @Test public void retryingIncompleteDownloadsNeverOpensSidecarBreaker() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new AtomicInteger();
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            exchange.sendResponseHeaders(200, 1);
+            try (var out = exchange.getResponseBody()) { out.write(42); }
+        });
+        server.start();
+        var store = new ModelStore(temp.newFolder().toPath(), false, "http://127.0.0.1:" + server.getAddress().getPort(),
+            java.net.http.HttpClient.newHttpClient(), ModelStore.ASSETS);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            for (int i = 0; i < 3; i++) {
+                assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+                assertEquals(1, service.search(request()).total());
+            }
+            assertEquals(3, requests.get());
+            assertFalse(provider.status(), provider.status().contains("breaker open"));
+            assertTrue(provider.status(), provider.status().contains("Incomplete model download"));
+            String message = service.status("base").coverage().message();
+            assertEquals(message, 1, message.split("EDT_MCP_SEMANTIC_PROVIDER=openai", -1).length - 1);
+        } finally { server.stop(0); }
+    }
+
+    @Test public void explicitIndexRepairsManagedModelAfterIdentityFailure() throws Exception {
+        var folder = temp.newFolder().toPath();
+        var modelFile = folder.resolve(ModelStore.MODEL);
+        var assets = new java.util.ArrayList<ModelStore.Asset>();
+        for (var a : ModelStore.ASSETS) {
+            var file = folder.resolve(a.name());
+            java.nio.file.Files.createDirectories(file.getParent());
+            String content = switch (a.name()) {
+                case "tokenizer_config.json" -> "{\"pad_token\":\"pad\",\"model_max_length\":512}";
+                case "1_Pooling/config.json" -> "{\"pooling_mode\":\"mean\",\"include_prompt\":true}";
+                default -> "{}";
+            };
+            java.nio.file.Files.writeString(file, content);
+            assets.add(new ModelStore.Asset(a.name(), java.nio.file.Files.size(file), ModelStore.sha256(file)));
+        }
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new AtomicInteger();
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            exchange.sendResponseHeaders(200, 2);
+            try (var out = exchange.getResponseBody()) { out.write(new byte[]{'{', '}'}); }
+        });
+        server.start();
+        var store = new ModelStore(folder, false, "http://127.0.0.1:" + server.getAddress().getPort(),
+            java.net.http.HttpClient.newHttpClient(), assets);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var provider = new SidecarEmbeddingProvider(List.of(folder.resolve("not-installed-sidecar").toString()), false,
+            store, 2, 1, 1, Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            java.nio.file.Files.writeString(modelFile, "corrupt");
+            assertThrows(java.io.IOException.class, provider::validateIdentity);
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, requests.get());
+            assertEquals(store.expectedHashes(), store.hashes());
+            provider.validateIdentity();
+            assertEquals(1, service.search(request()).total());
+        } finally { server.stop(0); }
+    }
+
+    @Test public void keywordGenerationIsReadyWhileDownloadBlocksAndCacheToolsDoNotWait() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            entered.countDown();
+            try { release.await(20, TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        var store = new ModelStore(temp.newFolder().toPath(), false, "http://127.0.0.1:" + server.getAddress().getPort(),
+            java.net.http.HttpClient.newHttpClient(), ModelStore.ASSETS);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var id = service.start("base");
+            try {
+                assertTrue("Model request did not arrive", entered.await(20, TimeUnit.SECONDS));
+                assertEquals("Keyword generation must already be published", 1, service.search(request()).total());
+                var export = executor.submit(() -> assertThrows(java.io.IOException.class,
+                    () -> service.exportCache(temp.getRoot().toPath().resolve("export"))));
+                export.get(3, TimeUnit.SECONDS);
+                var imp = executor.submit(() -> assertThrows(java.io.IOException.class,
+                    () -> service.importCache(temp.getRoot().toPath().resolve("import"))));
+                imp.get(3, TimeUnit.SECONDS);
+            } finally { release.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+            assertEquals(1, service.search(request()).total());
+        } finally { release.countDown(); server.stop(0); executor.shutdownNow(); }
+    }
+
+    @Test public void defaultBuiltinMissingFragmentUsesKeywordOnlyWithOneHint() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var result = service.search(request());
+            assertEquals(1, result.total());
+            String message = result.coverage().message();
+            assertTrue(message, message.contains("Keyword-only"));
+            assertTrue(message, message.contains("not installed"));
+            assertEquals(message, 1, message.split("EDT_MCP_SEMANTIC_PROVIDER=openai", -1).length - 1);
+        }
+    }
+
+    @Test public void carryOverMatchingEmbedHashNeverReembedsAfterCacheClear() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 3;
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            service.clearCache();
+            provider.observed.clear();
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertTrue(provider.observed.toString(), provider.observed.stream().noneMatch(t -> t.contains("FindProduct")));
+            assertTrue(service.status("base").coverage().message().contains("3/3 methods have vectors"));
+        }
+    }
+
     @Test public void generationCommitsWithoutHoldingSearchMonitor() throws Exception {
         var initial = new Host(false);
         initial.family = List.of("base");

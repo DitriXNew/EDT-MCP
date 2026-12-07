@@ -18,12 +18,21 @@ final class SidecarProcess implements AutoCloseable {
     private static final Object EOF = new Object();
 
     SidecarProcess(List<String> command, boolean windows, java.util.function.Consumer<String> log) throws IOException {
+        this(launch(command), windows, log);
+    }
+
+    private static Process launch(List<String> command) throws IOException {
         var args = new ArrayList<>(command);
         args.add("--parent-pid"); args.add(Long.toString(ProcessHandle.current().pid()));
-        process = new ProcessBuilder(args).directory(new java.io.File(command.get(0)).getAbsoluteFile().getParentFile()).start();
+        return new ProcessBuilder(args).directory(new java.io.File(command.get(0)).getAbsoluteFile().getParentFile()).start();
+    }
+
+    SidecarProcess(Process process, boolean windows, java.util.function.Consumer<String> log) throws IOException {
+        this.process = process;
         try { job = windows ? new WindowsSidecarJob(process) : () -> {}; }
         catch (IOException | RuntimeException | LinkageError e) {
             process.destroyForcibly();
+            closeStreams();
             throw new IOException("Cannot bind Windows sidecar lifetime", e);
         }
         requests = Executors.newSingleThreadExecutor(r -> daemon(r, "EDT sidecar request"));
@@ -40,9 +49,11 @@ final class SidecarProcess implements AutoCloseable {
             try (var in = process.getErrorStream()) {
                 byte[] buffer = new byte[2048];
                 long last = 0;
+                boolean first = true;
                 for (int n; (n = in.read(buffer)) != -1;) {
                     long now = System.nanoTime();
-                    if (now - last > TimeUnit.SECONDS.toNanos(5)) {
+                    if (first || now - last > TimeUnit.SECONDS.toNanos(5)) {
+                        first = false;
                         try { log.accept(new String(buffer, 0, n, StandardCharsets.UTF_8)); }
                         catch (RuntimeException e) { /* Continue draining during host teardown. */ }
                         last = now;
@@ -76,9 +87,13 @@ final class SidecarProcess implements AutoCloseable {
             byte[] bytes = SidecarProtocol.request(requestId, method, params);
             if (bytes.length > SidecarProtocol.MAX_LINE) { throw new IOException("Sidecar request too large"); }
             var out = process.getOutputStream();
-            out.write(bytes); out.write('\n'); out.flush();
+            try { out.write(bytes); out.write('\n'); out.flush(); }
+            catch (IOException e) {
+                if (!process.isAlive()) { throw new IOException(exitReason(), e); }
+                throw e;
+            }
             Object response = replies.take();
-            if (response == EOF) { throw new IOException("Sidecar exited without response; check model, VC++ runtime, AV, AppLocker/WDAC or glibc >= 2.28"); }
+            if (response == EOF) { throw new IOException(exitReason()); }
             return SidecarProtocol.response((String)response, requestId);
         });
         try {
@@ -99,11 +114,30 @@ final class SidecarProcess implements AutoCloseable {
         }
     }
 
+    private String exitReason() throws InterruptedException {
+        String reason = "Sidecar exited without response";
+        if (process.waitFor(100, TimeUnit.MILLISECONDS)) {
+            int code = process.exitValue();
+            reason += " (exit " + String.format("0x%08X", code) + ")";
+            if (code == 0xC0000135 || code == 0xC0000139) {
+                return reason + "; install the Microsoft Visual C++ x64 2015-2022 redistributable";
+            }
+        }
+        return reason + "; check model, VC++ runtime, AV, AppLocker/WDAC or glibc >= 2.28";
+    }
+
     @Override public synchronized void close() {
         requests.shutdownNow();
         // Kill before closing the pipe: a writer may be blocked inside a native write.
         process.destroyForcibly();
         try { job.close(); } catch (Exception e) { /* Process already terminated. */ }
+        closeStreams();
+    }
+
+    private void closeStreams() {
+        for (var stream : List.<java.io.Closeable>of(process.getOutputStream(), process.getInputStream(), process.getErrorStream())) {
+            try { stream.close(); } catch (IOException e) { /* Process already terminated. */ }
+        }
     }
 
     synchronized void idleClose() {

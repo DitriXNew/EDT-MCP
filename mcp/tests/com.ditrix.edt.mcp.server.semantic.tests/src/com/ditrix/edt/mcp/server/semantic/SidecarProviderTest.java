@@ -98,6 +98,7 @@ public class SidecarProviderTest {
                                 Thread.sleep(60000);
                             }
                             System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"AACAPwAAAAA=\\"]}}");
+                            if (line.contains("CRASH")) { System.exit(42); }
                         }
                     }
                 }
@@ -205,8 +206,12 @@ public class SidecarProviderTest {
             .getMessage().contains("not available"));
         assertTrue(assertThrows(IOException.class, () -> SidecarEmbeddingProvider.nativeExecutable("win32", "x86_64", id -> null))
             .getMessage().contains("not installed"));
-        Path path = temp.newFile("rcore-sidecar.exe").toPath();
-        var url = path.toUri().toURL();
+        var file = new java.io.File(temp.newFolder("Program Files"), "rcore-sidecar.exe");
+        assertTrue(file.createNewFile());
+        Path path = file.toPath();
+        // Equinox's dir-shaped fragment returns the legacy unescaped file URL.
+        var url = file.toURL();
+        assertTrue(url.getPath().contains("Program Files"));
         var fragment = (org.osgi.framework.Bundle) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{org.osgi.framework.Bundle.class}, (proxy, method, args) -> {
                 assertEquals("getEntry", method.getName());
@@ -227,6 +232,7 @@ public class SidecarProviderTest {
             Path original = fixture.directory.resolve(asset.name());
             assets.add(new ModelStore.Asset(asset.name(), Files.size(original), ModelStore.sha256(original)));
         }
+        var nonExact = new AtomicBoolean();
         var requestedRange = new AtomicReference<String>();
         var requests = new AtomicInteger();
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
@@ -239,7 +245,7 @@ public class SidecarProviderTest {
             if (range != null) {
                 requestedRange.set(range);
                 offset = Integer.parseInt(range.substring(6, range.length()-1));
-                exchange.getResponseHeaders().set("Content-Range", "bytes " + offset + "-" + (content.length-1) + "/" + content.length);
+                exchange.getResponseHeaders().set("Content-Range", "bytes " + offset + "-" + (content.length-1) + "/" + (nonExact.get() ? "*" : content.length));
             }
             exchange.sendResponseHeaders(offset == 0 ? 200 : 206, content.length-offset);
             try (var out = exchange.getResponseBody()) { out.write(content, offset, content.length-offset); }
@@ -272,6 +278,14 @@ public class SidecarProviderTest {
             assertFalse(Files.exists(partial));
             assertEquals(store.expectedHashes(), store.hashes());
             Files.delete(model);
+            Files.writeString(partial, "{");
+            nonExact.set(true);
+            var notices = new ArrayList<String>();
+            store.ensure(true, () -> false, notices::add);
+            assertTrue(notices.toString(), notices.stream().anyMatch(n -> n.contains("restarting model download from 0")));
+            assertTrue(Files.isRegularFile(model));
+            assertFalse(Files.exists(partial));
+            Files.delete(model);
             Files.writeString(partial, "xx");
             assertThrows(IOException.class, () -> store.ensure(true, () -> false, s -> {}));
             assertFalse(Files.exists(model));
@@ -279,10 +293,223 @@ public class SidecarProviderTest {
         } finally { server.stop(0); }
     }
 
+    @Test public void deadSidecarRespawnsInSameCall() throws Exception {
+        var store = fixture();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")),
+            false, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            provider.rawEmbed(List.of("CRASH"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!provider.status().contains("bulk exited") && System.nanoTime() < deadline) { Thread.sleep(10); }
+            assertTrue(provider.status(), provider.status().contains("bulk exited"));
+            assertArrayEquals(new float[]{1,0}, provider.rawEmbed(List.of("next")).get(0), 0);
+        }
+    }
+
+    @Test public void processExitIncludesCodeAndFirstStderr() throws Exception {
+        var source = temp.newFile("ExitSidecar.java").toPath();
+        Files.writeString(source, """
+            public class ExitSidecar {
+                public static void main(String[] args) throws Exception {
+                    System.in.read();
+                    System.err.println("first diagnostic");
+                    System.exit(42);
+                }
+            }
+            """);
+        String java = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        String exe = Path.of(System.getProperty("java.home"), "bin", java).toString();
+        var log = new LinkedBlockingQueue<String>();
+        try (var process = new SidecarProcess(List.of(exe, source.toString()), false, log::add)) {
+            String message = assertThrows(IOException.class, () -> process.call("configure", Map.of(),
+                Duration.ofSeconds(10), () -> false)).getMessage();
+            assertTrue(message, message.contains("0x0000002A"));
+            assertTrue(log.poll(5, TimeUnit.SECONDS).contains("first diagnostic"));
+        }
+    }
+
+    @Test public void windowsRuntimeExitCodesExplainRedistributable() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var source = temp.newFile("ExitSidecar.java").toPath();
+        Files.writeString(source, """
+            public class ExitSidecar {
+                public static void main(String[] args) throws Exception {
+                    System.in.read();
+                    System.exit(Integer.parseUnsignedInt(args[0], 16));
+                }
+            }
+            """);
+        String exe = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
+        for (String code : List.of("C0000135", "C0000139")) {
+            try (var process = new SidecarProcess(List.of(exe, source.toString(), code), false, s -> {})) {
+                String message = assertThrows(IOException.class, () -> process.call("configure", Map.of(),
+                    Duration.ofSeconds(10), () -> false)).getMessage();
+                assertTrue(message, message.contains("0x" + code));
+                assertTrue(message, message.contains("Microsoft Visual C++ x64 2015-2022 redistributable"));
+            }
+        }
+    }
+
+    @Test public void managedStoreFailuresDoNotTripBreaker() throws Exception {
+        var fixture = fixture();
+        var assets = new ArrayList<ModelStore.Asset>();
+        for (var asset : ModelStore.ASSETS) {
+            Path file = fixture.directory.resolve(asset.name());
+            assets.add(new ModelStore.Asset(asset.name(), Files.size(file), ModelStore.sha256(file)));
+        }
+        var store = new ModelStore(fixture.directory, false, "http://unused", HttpClient.newHttpClient(), assets);
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            Files.writeString(store.directory.resolve(ModelStore.MODEL), "bad");
+            for (int i = 0; i < 3; i++) {
+                assertThrows(IOException.class, () -> provider.rawEmbed(List.of("document")));
+            }
+            assertFalse(provider.status(), provider.status().contains("breaker open"));
+        }
+    }
+
+    @Test public void closeClosesAllProcessPipes() throws Exception {
+        var stdinClosed = new AtomicBoolean();
+        var stdoutClosed = new AtomicBoolean();
+        var stderrClosed = new AtomicBoolean();
+        var process = new Process() {
+            final java.io.OutputStream input = new java.io.ByteArrayOutputStream() {
+                @Override public void close() { stdinClosed.set(true); }
+            };
+            final java.io.InputStream output = new java.io.ByteArrayInputStream(new byte[0]) {
+                @Override public void close() { stdoutClosed.set(true); }
+            };
+            final java.io.InputStream error = new java.io.ByteArrayInputStream(new byte[0]) {
+                @Override public void close() { stderrClosed.set(true); }
+            };
+            @Override public java.io.OutputStream getOutputStream() { return input; }
+            @Override public java.io.InputStream getInputStream() { return output; }
+            @Override public java.io.InputStream getErrorStream() { return error; }
+            @Override public int waitFor() { return 0; }
+            @Override public int exitValue() { return 0; }
+            @Override public void destroy() {}
+        };
+        // Use the same process owner and shutdown path as a real launch.
+        var constructor = SidecarProcess.class.getDeclaredConstructor(Process.class, boolean.class, java.util.function.Consumer.class);
+        try (var sidecar = constructor.newInstance(process, false, (java.util.function.Consumer<String>) s -> {})) {
+            assertFalse(stdinClosed.get());
+        }
+        assertTrue(stdinClosed.get());
+        assertTrue(stdoutClosed.get());
+        assertTrue(stderrClosed.get());
+    }
+
+    @Test public void changedFileAttributesInvalidateCachedFingerprint() throws Exception {
+        var store = fixture();
+        Path file = store.directory.resolve(ModelStore.MODEL);
+        var original = Files.getLastModifiedTime(file);
+        String expected = store.hashes().get(ModelStore.MODEL);
+        // Observe the cache contract: unchanged metadata uses the last digest.
+        Files.writeString(file, "[]");
+        Files.setLastModifiedTime(file, original);
+        assertEquals(expected, store.hashes().get(ModelStore.MODEL));
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(original.toMillis() + 2000));
+        assertNotEquals(expected, store.hashes().get(ModelStore.MODEL));
+    }
+
+    @Test public void nativeReleaseVersioningIsOptInAndNonFatal() throws Exception {
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve(".github/workflows/release.yml"))) { root = root.getParent(); }
+        assertNotNull("Cannot locate repository", root);
+        String release = Files.readString(root.resolve(".github/workflows/release.yml"));
+        String deployment = Files.readString(root.resolve(".github/workflows/deploy-update-site.yml"));
+        String reference = nativeStep(release, "Draft native repository reference");
+        String channel = nativeStep(release, "Draft native p2 channel");
+        nativeStep(deployment, "Draft native metadata deployment");
+        assertTrue(reference, reference.contains("tycho-versions-plugin") && reference.contains("-Dsemantic.native=x"));
+        assertTrue(reference, reference.contains("Fragment-Host:") && reference.contains("semantic.feature"));
+        assertTrue(channel, channel.contains("semantic-native-release.sh"));
+        assertTrue("Version native modules before the default reactor changes parent versions",
+            release.indexOf("Draft native repository reference") < release.indexOf("Set version from tag"));
+    }
+
+    private static String nativeStep(String workflow, String name) {
+        var matcher = java.util.regex.Pattern.compile("(?ms)^      - name: " + java.util.regex.Pattern.quote(name)
+            + "\\R(.*?)(?=^      - name:|\\z)").matcher(workflow);
+        assertTrue(name, matcher.find());
+        String step = matcher.group(1);
+        assertTrue(step, step.contains("if: ${{ false }}"));
+        assertTrue(step, step.contains("continue-on-error: true"));
+        return step;
+    }
+
+    @Test public void pinnedAssetsMatchLocalModel() throws Exception {
+        String directory = System.getenv("EDT_MCP_TEST_MODEL_DIR");
+        Assume.assumeNotNull(directory);
+        for (var asset : ModelStore.ASSETS) {
+            Path file = Path.of(directory).resolve(asset.name());
+            assertEquals(asset.name(), asset.size(), Files.size(file));
+            assertEquals(asset.name(), asset.sha256(), ModelStore.sha256(file));
+        }
+    }
+
+    @Test public void protocolErrorPreservesSanitizedDetail() throws Exception {
+        String detail = "sessions must be <= 4\n\u2028\u202e" + "x".repeat(1000);
+        String response = new Gson().toJson(Map.of("id", 1, "ok", false,
+            "error", Map.of("code", "invalid_config", "message", detail)));
+        String message = assertThrows(IOException.class, () -> SidecarProtocol.response(response, 1)).getMessage();
+        assertTrue(message, message.contains("sessions must be <= 4"));
+        assertFalse(message.contains("\n"));
+        assertFalse(message.contains("\u2028"));
+        assertFalse(message.contains("\u202e"));
+        assertTrue(message.length() < 400);
+    }
+
+    @Test public void unpublishedModelReasonIsImmediate() throws Exception {
+        var store = new ModelStore(temp.newFolder().toPath(), false, ModelStore.MIRROR,
+            HttpClient.newHttpClient(), ModelStore.ASSETS);
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("Model not published yet"));
+        }
+    }
+
+    @Test public void invalidManagedFilesDoNotLatchIdentityOrBreaker() throws Exception {
+        var fixture = fixture();
+        var assets = new ArrayList<ModelStore.Asset>();
+        for (var asset : ModelStore.ASSETS) {
+            Path file = fixture.directory.resolve(asset.name());
+            assets.add(new ModelStore.Asset(asset.name(), Files.size(file), ModelStore.sha256(file)));
+        }
+        var store = new ModelStore(fixture.directory, false, "http://unused", HttpClient.newHttpClient(), assets);
+        Path marker = temp.getRoot().toPath().resolve("blocked");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            provider.validateIdentity();
+            Path file = store.directory.resolve(ModelStore.MODEL);
+            Files.writeString(file, "corrupt");
+            for (int i = 0; i < 3; i++) {
+                assertThrows(IOException.class, provider::validateIdentity);
+                assertThrows(IOException.class, () -> provider.rawEmbed(List.of("document")));
+            }
+            assertFalse(provider.status(), provider.status().contains("breaker open"));
+            Files.writeString(file, "{}");
+            provider.validateIdentity();
+            assertArrayEquals(new float[]{1,0}, provider.rawEmbed(List.of("document")).get(0), 0);
+        }
+    }
+
+    @Test public void truncationNoticeClearsOnNextBatch() throws Exception {
+        var store = fixture();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")),
+            false, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            provider.rawEmbed(List.of("x".repeat(65537)));
+            assertTrue(provider.status(), provider.status().contains("Input truncated"));
+            provider.rawEmbed(List.of("short"));
+            assertFalse(provider.status(), provider.status().contains("Input truncated"));
+        }
+    }
+
     @Test public void realModel() throws Exception {
         var executable = System.getenv("EDT_MCP_TEST_SIDECAR");
         var directory = System.getenv("EDT_MCP_TEST_MODEL_DIR");
-        Assume.assumeTrue("Set both real model test variables", executable != null || directory != null);
+        Assume.assumeTrue("Set both real model test variables", executable != null && directory != null);
         assertNotNull(executable); assertNotNull(directory);
         assertTrue(Files.isRegularFile(Path.of(executable)));
         var store = new ModelStore(Path.of(directory), true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);

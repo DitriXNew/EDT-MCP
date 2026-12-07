@@ -49,6 +49,7 @@ jobs:
       # Keep this gate off until the matching native release assets are pinned.
       - name: Draft native metadata deployment
         if: ${{ false }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

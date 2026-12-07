@@ -148,31 +148,50 @@ final class KeywordIndex
         float[] vector() { return HalfVector.decode(encoded); }
     }
 
-    Map<String, PriorVector> previousVectors() throws IOException
-    {
-        var prior = new HashMap<String, PriorVector>();
-        if (!Files.isDirectory(path)) { return prior; }
-        try (var directory = new NIOFSDirectory(path)) {
-            if (!DirectoryReader.indexExists(directory)) { return prior; }
-            try (var reader = DirectoryReader.open(directory)) {
+    final class PriorVectors implements AutoCloseable {
+        private final NIOFSDirectory directory;
+        private final DirectoryReader reader;
+        private final Map<String, Integer> docIds = new HashMap<>();
+        PriorVectors() throws IOException {
+            directory = new NIOFSDirectory(path);
+            try { reader = DirectoryReader.open(directory); }
+            catch (IOException | RuntimeException e) { directory.close(); throw e; }
+            try {
+                // Existing commits store the method key, but do not index it as a term.
                 for (var leaf : reader.leaves()) {
                     var live = leaf.reader().getLiveDocs();
                     var fields = leaf.reader().storedFields();
                     var values = DocValues.getBinary(leaf.reader(), "halfVector");
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if ((live == null || live.get(i)) && values.advanceExact(i)) {
-                            var doc = fields.document(i, Set.of("key", "embedHash", "vectorKey"));
-                            if (doc.get("vectorKey") != null) {
-                                var bytes = values.binaryValue();
-                                prior.put(doc.get("key"), new PriorVector(doc.get("embedHash"), doc.get("vectorKey"),
-                                    java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length)));
-                            }
+                            var key = fields.document(i, Set.of("key")).get("key");
+                            if (key != null) { docIds.put(key, leaf.docBase + i); }
                         }
                     }
                 }
+            } catch (IOException | RuntimeException e) {
+                try { close(); } catch (IOException closing) { e.addSuppressed(closing); }
+                throw e;
             }
         }
-        return prior;
+
+        PriorVector get(String key) throws IOException {
+            Integer docId = docIds.get(key);
+            if (docId == null) { return null; }
+            var fields = reader.storedFields().document(docId, Set.of("embedHash", "vectorKey"));
+            if (fields.get("vectorKey") == null) { return null; }
+            var leaves = reader.leaves();
+            var leaf = leaves.get(org.apache.lucene.index.ReaderUtil.subIndex(docId, leaves));
+            var values = DocValues.getBinary(leaf.reader(), "halfVector");
+            if (!values.advanceExact(docId - leaf.docBase)) { return null; }
+            var bytes = values.binaryValue();
+            return new PriorVector(fields.get("embedHash"), fields.get("vectorKey"),
+                java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length));
+        }
+
+        @Override public void close() throws IOException {
+            try { reader.close(); } finally { directory.close(); }
+        }
     }
 
     static Analyzer analyzer()
@@ -190,6 +209,7 @@ final class KeywordIndex
         private final NIOFSDirectory directory;
         private final Analyzer analyzer;
         private final IndexWriter writer;
+        private String previousDetails;
 
         Build() throws IOException { this(false); }
 
@@ -198,6 +218,11 @@ final class KeywordIndex
             directory = new NIOFSDirectory(path);
             analyzer = analyzer();
             try {
+                // CREATE resets the writer's live commit data, not the previous reader's snapshot.
+                if (DirectoryReader.indexExists(directory)) {
+                    var commits = DirectoryReader.listCommits(directory);
+                    previousDetails = commits.get(commits.size() - 1).getUserData().get("details");
+                }
                 writer = new IndexWriter(directory, new IndexWriterConfig(analyzer)
                     .setOpenMode(resume ? IndexWriterConfig.OpenMode.APPEND : IndexWriterConfig.OpenMode.CREATE)
                     .setCodec(new PinnedCodec()).setSimilarity(new BM25Similarity()).setRAMBufferSizeMB(32).setCommitOnClose(false));
@@ -288,11 +313,13 @@ final class KeywordIndex
                 .forEach(e -> summary.put(e.getKey(), e.getValue()));
             summary.put("details", file);
             summary.put("detailsBytes", Long.toString(Files.size(path.resolve(file))));
+            final String keep = previousDetails;
             writer.setLiveCommitData(summary.entrySet());
             writer.commit();
+            previousDetails = file;
             try (var files = Files.list(path)) {
                 for (Path old : files.filter(f -> f.getFileName().toString().matches("semantic-details-[a-f0-9-]{36}")
-                    && !f.getFileName().toString().equals(file)).toList()) {
+                    && !f.getFileName().toString().equals(file) && !f.getFileName().toString().equals(keep)).toList()) {
                     Files.deleteIfExists(old);
                 }
             }

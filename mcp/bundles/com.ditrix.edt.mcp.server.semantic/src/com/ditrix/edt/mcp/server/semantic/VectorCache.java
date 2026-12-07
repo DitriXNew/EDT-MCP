@@ -171,6 +171,7 @@ final class VectorCache {
                 atomic(identity(id).resolve("header"), out -> writeHeader(out, next));
             }
             cleanTemps(identity(id));
+            sweepStaleCompactions(identity(id));
             try (var paths = Files.list(identity(id))) {
                 for (Path epoch : paths.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
                     && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) { cleanTemps(epoch); }
@@ -425,17 +426,20 @@ final class VectorCache {
         var result = new ArrayList<Path>();
         if (!Files.isDirectory(registry, LinkOption.NOFOLLOW_LINKS)) { return result; }
         try (var paths = Files.list(registry)) {
-            for (Path entry : paths.filter(p -> hash(p.getFileName().toString())
-                && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
+            for (Path entry : paths.filter(p -> hash(p.getFileName().toString())).toList()) {
+                if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Unreadable cache workspace registry entry");
+                }
                 try (var in = new DataInputStream(Files.newInputStream(entry))) {
                     Path workspace = Path.of(in.readUTF());
                     long seen = in.readLong();
                     // A denied attribute lookup is not proof that the workspace was deleted.
-                    if (clock.getAsLong() - seen < EXPIRY && (Files.isDirectory(workspace)
-                        || !Files.exists(workspace) && !Files.notExists(workspace))) {
+                    if (clock.getAsLong() - seen < EXPIRY && !Files.notExists(workspace)) {
                         result.add(workspace); continue;
                     }
-                } catch (IOException | InvalidPathException e) { /* Broken registry entry. */ }
+                } catch (IOException | InvalidPathException e) {
+                    throw new IOException("Unreadable cache workspace registry entry", e);
+                }
                 Files.deleteIfExists(entry);
             }
         }
@@ -556,7 +560,10 @@ final class VectorCache {
     interface ReferenceScanner { Set<String> scan(List<Path> workspaces) throws IOException; }
 
     int prune(Duration grace) throws IOException {
-        lastPruneSkipped = 0;
+        return prune(grace, false);
+    }
+
+    private int prune(Duration grace, boolean automatic) throws IOException {
         return prune(grace, workspaces -> {
             Set<String> result = new HashSet<>();
             for (Path workspace : workspaces) {
@@ -564,10 +571,10 @@ final class VectorCache {
                 catch (IOException | RuntimeException e) { lastPruneSkipped++; }
             }
             return result;
-        });
+        }, automatic);
     }
 
-    // Claim a daily maintenance slot across processes, and leave small caches alone.
+    // Leave small caches alone; record the daily slot only after a successful swap.
     int automaticPrune() throws IOException {
         if (!marked()) { return 0; }
         boolean due = locked(() -> {
@@ -579,19 +586,77 @@ final class VectorCache {
             long bytes = 0;
             for (Path p : entries()) { bytes += Files.size(p); }
             if (bytes < 64L * 1024 * 1024) { return false; }
-            atomic(marker, out -> out.writeLong(now));
-            Files.setLastModifiedTime(marker, java.nio.file.attribute.FileTime.fromMillis(now));
             return true;
         });
-        return due ? prune(Duration.ofDays(7)) : 0;
+        return due ? prune(Duration.ofDays(7), true) : 0;
     }
 
     int prune(Duration grace, ReferenceScanner scanner) throws IOException {
+        return prune(grace, scanner, false);
+    }
+
+    private int prune(Duration grace, ReferenceScanner scanner, boolean automatic) throws IOException {
+        if (!marked()) { return 0; }
+        // Serialize the off-lock phase across cache instances and processes.
+        try (var channel = FileChannel.open(root.resolve("prune.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            java.nio.channels.FileLock lease;
+            try { lease = channel.tryLock(); }
+            catch (java.nio.channels.OverlappingFileLockException e) { return 0; }
+            if (lease == null) { return 0; }
+            try (lease) {
+                lastPruneSkipped = 0;
+                return compact(grace, scanner, automatic);
+            }
+        }
+    }
+
+    private static void sweepCompactionTemps(Path identity) throws IOException {
+        try (var epochs = Files.list(identity)) {
+            for (Path epoch : epochs.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
+                && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
+                try (var paths = Files.list(epoch)) {
+                    for (Path temp : paths.filter(p -> p.getFileName().toString().matches("compact-.+\\.tmp")).toList()) {
+                        Files.deleteIfExists(temp);
+                    }
+                }
+            }
+        }
+    }
+
+    // Observe already holds the cache lock. Never wait for the off-lock prune lease here.
+    private void sweepStaleCompactions(Path identity) throws IOException {
+        try (var channel = FileChannel.open(root.resolve("prune.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            java.nio.channels.FileLock lease;
+            try { lease = channel.tryLock(); }
+            catch (java.nio.channels.OverlappingFileLockException e) { return; }
+            if (lease != null) {
+                try (lease) { sweepCompactionTemps(identity); }
+            }
+        }
+    }
+
+    private int compact(Duration grace, ReferenceScanner scanner, boolean automatic) throws IOException {
         long cutoff = clock.getAsLong() - grace.toMillis();
         if (!marked()) { return 0; }
-        var snapshot = locked(() -> !marked() || activeRuns() ? null : new PruneSnapshot(workspaces(), entries(), stampValue()));
+        var snapshot = locked(() -> {
+            if (!marked() || activeRuns()) { return null; }
+            Path marker = root.resolve("last-prune");
+            if (automatic && Files.exists(marker) && clock.getAsLong() - Files.getLastModifiedTime(marker).toMillis() < Duration.ofDays(1).toMillis()) {
+                return null;
+            }
+            try (var ids = Files.list(root)) {
+                for (Path id : ids.filter(p -> hash(p.getFileName().toString()) && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
+                    sweepCompactionTemps(id);
+                }
+            }
+            List<Path> registered;
+            try { registered = workspaces(); }
+            catch (IOException e) { lastPruneSkipped++; return null; }
+            return new PruneSnapshot(registered, entries(), stampValue());
+        });
         if (snapshot == null) { return 0; }
         Set<String> referenced = scanner.scan(snapshot.workspaces());
+        if (lastPruneSkipped > 0) { return 0; }
         var compacted = new ArrayList<Compacted>();
         try {
             for (Path p : snapshot.packs()) {
@@ -626,22 +691,30 @@ final class VectorCache {
                         saved = true;
                     }
                 } catch (FileNotFoundException | NoSuchFileException e) {
-                    // Concurrent clear/compaction; the stamp check below will reject this scan.
+                    // The snapshot is incomplete; do not claim successful maintenance.
+                    return 0;
                 } finally { if (!saved) { Files.deleteIfExists(tmp); } }
             }
             return locked(() -> {
                 synchronized (this) {
                     if (!marked() || activeRuns() || !stampValue().equals(snapshot.stamp())) { return 0; }
                     int removed = 0;
+                    boolean complete = true;
                     if (!compacted.isEmpty()) { stamp(); }
                     for (var pack : compacted) {
-                        if (!Files.exists(pack.source()) || Files.size(pack.source()) != pack.originalLength()) { continue; }
+                        if (!Files.exists(pack.source()) || Files.size(pack.source()) != pack.originalLength()) { complete = false; continue; }
                         try {
                             Files.move(pack.temp(), pack.source(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                        } catch (AccessDeniedException e) { continue; } // Another process may hold a Windows read handle.
+                        } catch (AccessDeniedException e) { complete = false; continue; } // Another process may hold a Windows read handle.
                         syncDirectory(pack.source().getParent());
                         indexes.remove(pack.source());
                         removed += pack.removed();
+                    }
+                    if (automatic && complete) {
+                        Path marker = root.resolve("last-prune");
+                        long now = clock.getAsLong();
+                        atomic(marker, out -> out.writeLong(now));
+                        Files.setLastModifiedTime(marker, java.nio.file.attribute.FileTime.fromMillis(now));
                     }
                     return removed;
                 }
@@ -655,7 +728,9 @@ final class VectorCache {
         Set<String> referenced = new HashSet<>();
         for (Path workspace : workspaces) {
             try (var children = Files.list(workspace)) {
-                for (Path path : children.filter(Files::isDirectory).toList()) {
+                for (Path path : children.toList()) {
+                    // isDirectory alone silently hides an inaccessible child.
+                    if (!Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).isDirectory()) { continue; }
                     try (var directory = new NIOFSDirectory(path)) {
                         if (!DirectoryReader.indexExists(directory)) { continue; }
                         try (var reader = DirectoryReader.open(directory)) {

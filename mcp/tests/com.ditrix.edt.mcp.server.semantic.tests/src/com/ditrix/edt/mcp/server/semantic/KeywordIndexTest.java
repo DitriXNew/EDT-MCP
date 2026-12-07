@@ -2,6 +2,7 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import static org.junit.Assert.*;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,6 +72,45 @@ public class KeywordIndexTest
         }
         index.clear();
         assertEquals(1, cache.prune(java.time.Duration.ZERO));
+    }
+
+    @Test public void previousCommitDetailsSurviveNextCheckpoint() throws Exception {
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, "base");
+        var path = root.resolve(MethodExtractor.hash("base"));
+        try (var build = index.new Build()) {
+            build.add(doc("One", ModuleKind.common, false, true, "one"));
+            build.checkpoint(Map.of("generation", "one", "docs:base/module", "1"));
+            try (var dir = new org.apache.lucene.store.NIOFSDirectory(path);
+                var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+                var previous = path.resolve(reader.getIndexCommit().getUserData().get("details"));
+                build.checkpoint(Map.of("generation", "two", "docs:base/module", "1"));
+                assertTrue(Files.isRegularFile(previous));
+            }
+        }
+    }
+
+    @Test public void previousCommitDetailsSurvivePublish() throws Exception {
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, "base");
+        var path = root.resolve(MethodExtractor.hash("base"));
+        try (var build = index.new Build()) {
+            build.add(doc("One", ModuleKind.common, false, true, "one"));
+            build.checkpoint(Map.of("generation", "one", "docs:base/module", "1"));
+        }
+        var staging = index.staging();
+        var manifest = Map.of("generation", "two", "docs:base/module", "1");
+        try (var build = staging.new Build()) {
+            build.add(doc("Two", ModuleKind.common, false, true, "two"));
+            build.checkpoint(manifest);
+        }
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(path);
+            var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
+            var previous = path.resolve(reader.getIndexCommit().getUserData().get("details"));
+            index.publish(staging, manifest);
+            assertTrue("A reader on the old published commit can still read its details", Files.isRegularFile(previous));
+            assertEquals("two", index.manifest().data().get("generation"));
+        }
     }
 
     @Test public void checkpointsExactNamesFiltersAndPaging() throws Exception
@@ -178,6 +218,72 @@ public class KeywordIndexTest
             if (previous == null) { System.clearProperty(key); } else { System.setProperty(key, previous); }
         }
     }
+    @Test public void carryOverRetainedHeap100kBy256() throws Exception {
+        org.junit.Assume.assumeTrue(Boolean.getBoolean("edt.mcp.semantic.carryHeapBenchmark"));
+        var root = temp.newFolder().toPath();
+        var path = root.resolve(MethodExtractor.hash("base"));
+        try (var dir = new org.apache.lucene.store.NIOFSDirectory(path); var analyzer = KeywordIndex.analyzer();
+            var writer = new org.apache.lucene.index.IndexWriter(dir,
+                new org.apache.lucene.index.IndexWriterConfig(analyzer).setCodec(new PinnedCodec()))) {
+            float[] vector = new float[256];
+            java.util.Arrays.fill(vector, 1f / 16);
+            byte[] encoded = HalfVector.encode(vector);
+            for (int n = 0; n < 100_000; n++) {
+                var doc = new org.apache.lucene.document.Document();
+                // Published commits store (rather than index) this key.
+                doc.add(new org.apache.lucene.document.StoredField("key", heapKey(n)));
+                doc.add(new org.apache.lucene.document.StoredField("embedHash", MethodExtractor.hash("embedding text " + n)));
+                doc.add(new org.apache.lucene.document.StoredField("vectorKey", MethodExtractor.hash("vector cache key " + n)));
+                doc.add(new org.apache.lucene.document.BinaryDocValuesField("halfVector", new org.apache.lucene.util.BytesRef(encoded)));
+                writer.addDocument(doc);
+            }
+            writer.commit();
+        }
+        var index = new KeywordIndex(root, "base");
+        long before = retainedHeap();
+        long start = System.nanoTime();
+        Object carry;
+        long found = 0;
+        // Run the identical measurement against the old eager and current lazy implementations.
+        java.lang.reflect.Method eager = null;
+        try { eager = KeywordIndex.class.getDeclaredMethod("previousVectors"); }
+        catch (NoSuchMethodException expected) { /* Current implementation. */ }
+        if (eager != null) {
+            carry = eager.invoke(index);
+            found = ((Map<?, ?>)carry).size();
+        } else {
+            var type = Class.forName(KeywordIndex.class.getName() + "$PriorVectors");
+            carry = type.getDeclaredConstructor(KeywordIndex.class).newInstance(index);
+            var get = type.getDeclaredMethod("get", String.class);
+            for (int n = 0; n < 100_000; n++) {
+                if (get.invoke(carry, heapKey(n)) != null) { found++; }
+            }
+        }
+        try {
+            long elapsed = (System.nanoTime() - start) / 1_000_000;
+            long retained = retainedHeap() - before;
+            System.out.println("Carry-over: " + found + " vectors; retained heap delta " + retained + " bytes; " + elapsed + " ms");
+            assertEquals(100_000, found);
+            assertTrue("Carry-over retained " + retained + " bytes", retained < 40L * 1024 * 1024);
+        } finally {
+            java.lang.ref.Reference.reachabilityFence(carry);
+            if (carry instanceof AutoCloseable closeable) { closeable.close(); }
+        }
+    }
+
+    private static String heapKey(int n) { return "base/CommonModules/Module" + n + "/Module.bsl::FindProduct#0"; }
+
+    private static long retainedHeap() throws InterruptedException {
+        long[] samples = new long[5];
+        for (int i = 0; i < samples.length; i++) {
+            System.gc();
+            Thread.sleep(100);
+            samples[i] = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+        }
+        java.util.Arrays.sort(samples);
+        return samples[2];
+    }
+
     @Test public void exactFloat16Latency100kBy256() throws Exception {
         org.junit.Assume.assumeTrue(Boolean.getBoolean("edt.mcp.semantic.benchmark"));
         var root = temp.newFolder().toPath();

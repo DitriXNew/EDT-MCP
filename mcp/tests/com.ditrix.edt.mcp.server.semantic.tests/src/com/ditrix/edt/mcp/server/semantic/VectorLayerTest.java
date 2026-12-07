@@ -70,9 +70,26 @@ public class VectorLayerTest {
         var corrupted = Files.createDirectory(workspace.resolve("broken"));
         Files.write(corrupted.resolve("segments_1"), new byte[]{1,2,3});
         cache.register(workspace);
-        assertEquals(1, cache.prune(Duration.ZERO));
+        assertEquals(0, cache.prune(Duration.ZERO));
         assertEquals(1, cache.lastPruneSkipped());
-        assertNull(cache.get(session.identity, 0, batch.keys().get(0), 2));
+        assertNotNull(cache.get(session.identity, 0, batch.keys().get(0), 2));
+    }
+
+    @Test public void unreadableWorkspaceRegistryEntryPreventsPruning() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root, () -> 0L);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        var batch = session.documents(List.of("keep"));
+        cache.register(temp.newFolder().toPath());
+        try (var entries = Files.list(root.resolve("registry"))) {
+            var entry = entries.findFirst().orElseThrow();
+            Files.write(entry, new byte[]{1});
+            assertEquals(0, cache.prune(Duration.ZERO));
+            assertEquals(1, cache.lastPruneSkipped());
+            assertTrue(Files.exists(entry));
+        }
+        assertNotNull(cache.get(session.identity, 0, batch.keys().get(0), 2));
     }
 
     @Test public void failedRunCleanupStillReleasesRunFileLock() throws Exception {
@@ -126,6 +143,60 @@ public class VectorLayerTest {
         assertEquals(0, session.epoch());
     }
 
+    @Test public void queryTimeoutDoesNotDiscardSuccessfulCanaries() throws Exception {
+        var now = new AtomicLong();
+        var calls = new AtomicInteger();
+        var budgets = new ArrayList<Duration>();
+        var provider = new Provider() {
+            @Override public Runnable beginQuery(Duration budget) { budgets.add(budget); return () -> {}; }
+            @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
+                if (forQuery) { calls.incrementAndGet(); }
+                return super.canary(texts, role, forQuery);
+            }
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                if (texts.equals(List.of("q:timeout"))) { throw new IOException("Transport timeout"); }
+                return super.rawEmbed(texts);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), now::get, Duration.ofSeconds(3));
+        session.check();
+        String id = session.generationIdentity(), canaries = session.canaryHeader();
+        assertThrows(IOException.class, () -> session.query("timeout", id, canaries));
+        now.addAndGet(60_001);
+        session.query("success", id, canaries);
+        assertEquals(2, calls.get());
+        assertEquals(List.of(Duration.ofSeconds(6), Duration.ofSeconds(3), Duration.ofSeconds(3)), budgets);
+    }
+
+    @Test public void automaticPruneFailureDoesNotClaimDailyMarker() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root, () -> 0L);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("doc"));
+        var pack = root.resolve(session.identity).resolve("0/vectors.pack");
+        try (var file = new java.io.RandomAccessFile(pack.toFile(), "rw")) { file.setLength(64L * 1024 * 1024); }
+        var workspace = temp.newFolder().toPath();
+        var broken = Files.createDirectory(workspace.resolve("broken"));
+        Files.write(broken.resolve("segments_1"), new byte[]{1,2,3});
+        cache.register(workspace);
+        assertEquals(0, cache.automaticPrune());
+        assertEquals(1, cache.lastPruneSkipped());
+        assertFalse(Files.exists(root.resolve("last-prune")));
+    }
+
+    @Test public void pruneSweepsStaleCompactionFiles() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = new VectorCache(root, () -> 0L);
+        var session = new VectorSession(new Provider(), cache);
+        session.check();
+        session.documents(List.of("doc"));
+        var stale = root.resolve(session.identity).resolve("0/compact-123.tmp");
+        Files.writeString(stale, "interrupted compaction");
+        session.check();
+        assertFalse(Files.exists(stale));
+    }
+
     @Test public void repeatedQueryFailureUsesCooldown() throws Exception {
         var calls = new AtomicInteger();
         var provider = new Provider() {
@@ -156,17 +227,7 @@ public class VectorLayerTest {
         writer.check();
         writer.documents(List.of("d"));
         writer.documents(List.of("e", "f", "g"));
-        // Simulate a filesystem where the replacement's fileKey is indistinguishable.
-        var field = VectorCache.class.getDeclaredField("indexes");
-        field.setAccessible(true);
-        var states = (Map<?, ?>) field.get(cache);
-        var state = states.values().iterator().next();
-        try {
-            var fileKey = state.getClass().getDeclaredField("fileKey");
-            fileKey.setAccessible(true);
-            var pack = root.resolve(session.identity).resolve("0/vectors.pack");
-            fileKey.set(state, Files.readAttributes(pack, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
-        } catch (NoSuchFieldException expected) { /* Generation header replaces fileKey. */ }
+        // The pack generation, not the filesystem's optional fileKey, invalidates offsets.
         session.documents(List.of("h"));
         for (String key : List.of("d","e","f","g","h")) {
             assertNotNull(key, cache.get(session.identity, 0, session.key(key), 2));

@@ -180,16 +180,23 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             cleared = true;
                         } else {
                             var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping, !job.automatic);
-                            try { rebuild(job); } finally { release.run(); }
-                            if (!job.stopping() && vectors != null) {
-                                try {
-                                    int removed = cache.automaticPrune();
-                                    if (removed > 0 || cache.lastPruneSkipped() > 0) {
-                                        job.progress("Cache maintenance: " + removed + " entries removed; "
-                                            + cache.lastPruneSkipped() + " unreadable workspaces skipped");
+                            try {
+                                if (vectors != null && vectors.provider instanceof SidecarEmbeddingProvider sidecar
+                                    && !job.automatic && sidecar.needsModelPreparation()) {
+                                    // Publish the keyword generation before any potentially long download.
+                                    job.vectorError = "Model preparation pending";
+                                    rebuild(job);
+                                    if (!job.stopping()) {
+                                        try {
+                                            sidecar.prepareModel();
+                                            job.closePrior();
+                                            job.vectorError = null;
+                                            job.vectorCount = job.cacheHits = job.embedded = job.vectorModules = 0;
+                                            rebuild(job);
+                                        } catch (ModelStore.ModelUnavailable e) { job.vectorError = reason(e); }
                                     }
-                                } catch (IOException e) { job.progress("Cache maintenance deferred: " + reason(e)); }
-                            }
+                                } else { rebuild(job); }
+                            } finally { release.run(); }
                         }
                     }
                 }
@@ -208,10 +215,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (e instanceof Error error) { throw error; }
         } finally {
             synchronized (this) {
-                job.priorVectors = Map.of();
+                job.closePrior();
                 job.finish(result, message);
                 active.remove(job.base, job);
             }
+        }
+        if (!job.clear && !job.stopping() && vectors != null) {
+            try { cache.automaticPrune(); }
+            catch (IOException e) { job.progress("Cache maintenance deferred: " + reason(e)); }
         }
     }
 
@@ -245,12 +256,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             try {
                 cacheRun = cache.beginRun();
                 cache.register(root);
-                vectors.check();
-                manifest.put("vectorIdentity", vectors.generationIdentity());
-                manifest.put("vectorStorage", "half16");
-                manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
-                manifest.put("canaries", vectors.canaryHeader());
-                job.vectorRate = new IndexRate(clock, total);
+                if (job.vectorError == null) {
+                    vectors.check();
+                    manifest.put("vectorIdentity", vectors.generationIdentity());
+                    manifest.put("vectorStorage", "half16");
+                    manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
+                    manifest.put("canaries", vectors.canaryHeader());
+                    job.vectorRate = new IndexRate(clock, total);
+                }
             } catch (IOException e) { job.vectorError = reason(e); }
         } else { job.vectorError = providerReason; }
         try (var run = cacheRun) {
@@ -267,7 +280,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 manifest.putIfAbsent(field, previousManifest.data().get(field));
                             }
                         }
-                        job.priorVectors = published.previousVectors();
+                        job.priorVectors = published.new PriorVectors();
                     }
                 } catch (IOException e) {
                     job.progress("Cannot reuse published vectors: " + reason(e));
@@ -429,6 +442,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     checkpoint(build, manifest, job, processed, skipped, !job.stopping(), !existing);
                 }
             }
+            job.closePrior();
             if (existing && !job.stopping()) {
                 // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
                 published.publish(target, manifest);
@@ -798,10 +812,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
                 + data.getOrDefault("vectorCount", "0") + "/" + manifest.count() + " methods have vectors; snapshot, reindex to refresh. ")
             + reason : "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
-        String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind() + "; " + providerReason;
+        String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind();
         if (vectors == null && "builtin".equals(settings.providerKind())) {
             providerStatus = "builtin; model " + ProviderDescriptor.USER2.model() + "; revision " + ModelStore.REVISION
-                + "; fingerprint not loaded; " + providerReason;
+                + "; fingerprint not loaded";
+        }
+        if (message.contains(SidecarEmbeddingProvider.HINT)) {
+            providerStatus = providerStatus.replace(SidecarEmbeddingProvider.HINT, "");
         }
         message += " Provider: " + providerStatus + ".";
         if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
@@ -874,7 +891,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile IndexRate vectorRate;
         volatile String vectorError;
         volatile long vectorCount, embedded, cacheHits;
-        Map<String, KeywordIndex.PriorVector> priorVectors = Map.of();
+        KeywordIndex.PriorVectors priorVectors;
+
+        void closePrior() {
+            if (priorVectors != null) {
+                try { priorVectors.close(); }
+                catch (IOException e) { progress("Cannot close previous vector reader: " + reason(e)); }
+                finally { priorVectors = null; }
+            }
+        }
         int vectorModules;
         final PhaseProgress unavailable;
         volatile String stopReason;
@@ -922,7 +947,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
 
         KeywordIndex.PriorVector matchingPrior(MethodDocument method) {
-            var old = priorVectors.get(method.key());
+            if (priorVectors == null) { return null; }
+            KeywordIndex.PriorVector old;
+            try { old = priorVectors.get(method.key()); }
+            catch (IOException e) { progress("Cannot reuse prior vector: " + reason(e)); return null; }
             return old != null && old.embedHash().equals(MethodExtractor.hash(method.embedText())) ? old : null;
         }
 

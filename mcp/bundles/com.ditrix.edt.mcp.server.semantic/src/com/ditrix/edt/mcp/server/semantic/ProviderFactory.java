@@ -80,7 +80,7 @@ final class ProviderFactory {
                 message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
                     .warn("Embedding sidecar: " + message), System::currentTimeMillis), "");
         } catch (Exception | LinkageError e) {
-            return new Selection(null, "Built-in provider unavailable: " + e.getMessage() + SidecarEmbeddingProvider.HINT);
+            return new Selection(null, "Built-in provider unavailable: " + SidecarEmbeddingProvider.withHint(e.getMessage()));
         }
     }
     static void storeApiKey(String key) throws org.eclipse.equinox.security.storage.StorageException, java.io.IOException {

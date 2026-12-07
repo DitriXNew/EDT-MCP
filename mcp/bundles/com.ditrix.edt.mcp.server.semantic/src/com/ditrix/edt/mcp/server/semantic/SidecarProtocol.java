@@ -51,7 +51,13 @@ final class SidecarProtocol {
                 if (result == null) { throw new IOException("Missing sidecar result"); }
                 return result;
             }
-            throw new IOException(error(object.getAsJsonObject("error").get("code").getAsString()));
+            var failure = object.getAsJsonObject("error");
+            String message = failure.has("message") && failure.get("message").isJsonPrimitive()
+                ? failure.get("message").getAsString().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").strip() : "";
+            if (message.codePointCount(0, message.length()) > 300) {
+                message = message.substring(0, message.offsetByCodePoints(0, 300)) + "...";
+            }
+            throw new IOException(error(failure.get("code").getAsString()) + (message.isEmpty() ? "" : ": " + message));
         } catch (RuntimeException e) { throw new IOException("Invalid sidecar protocol response", e); }
     }
 

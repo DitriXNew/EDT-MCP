@@ -54,6 +54,26 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Draft native repository reference
+        if: ${{ false }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          TYCHO=$(sed -n 's|.*<tycho\.version>\(.*\)</tycho\.version>.*|\1|p' mcp/bom/pom.xml)
+          # Include the native reactor before its build. The placeholder is only for versioning.
+          (cd mcp && mvn "org.eclipse.tycho:tycho-versions-plugin:$TYCHO:set-version" \
+            -Dsemantic.native=x -DnewVersion="$VERSION" --batch-mode --no-transfer-progress)
+          # Tycho does not always advance a compatible import range across a major release.
+          NEXT_MAJOR=$((${VERSION%%.*} + 1))
+          for manifest in mcp/bundles/com.ditrix.edt.mcp.server.semantic.native.*/META-INF/MANIFEST.MF; do
+            sed -i "s|^Fragment-Host:.*|Fragment-Host: com.ditrix.edt.mcp.server.semantic;bundle-version=\"[$VERSION,$NEXT_MAJOR.0.0)\"|" "$manifest"
+          done
+          sed -i -E "s|(import feature=\"com.ditrix.edt.mcp.server.semantic.feature\" version=\")[^\"]+|\1$VERSION|" \
+            mcp/features/com.ditrix.edt.mcp.server.semantic.native/feature.xml
+          sed -i '/<\/site>/i\    <repository-reference location="https://ditrixnew.github.io/EDT-MCP/native/" name="EDT MCP Native Embeddings" enabled="true"/>' \
+            mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml
+
       - name: Set version from tag
         working-directory: mcp
         run: |
@@ -62,16 +82,9 @@ jobs:
           TYCHO=$(sed -n 's|.*<tycho\.version>\(.*\)</tycho\.version>.*|\1|p' bom/pom.xml)
           test -n "$TYCHO"
           echo "tycho-versions-plugin: $TYCHO"
-          # When enabling the native release, activate its modules for set-version as well.
           mvn "org.eclipse.tycho:tycho-versions-plugin:$TYCHO:set-version" \
             -DnewVersion=${{ steps.version.outputs.version }} \
             --batch-mode --no-transfer-progress
-
-      - name: Draft native repository reference
-        if: ${{ false }}
-        run: |
-          sed -i '/<\/site>/i\    <repository-reference location="https://ditrixnew.github.io/EDT-MCP/native/" name="EDT MCP Native Embeddings" enabled="true"/>' \
-            mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml
 
       - name: Maven build
         working-directory: mcp
@@ -94,6 +107,7 @@ jobs:
       # Enable only after both upstream binary assets and hashes are pinned.
       - name: Draft native p2 channel
         if: ${{ false }}
+        continue-on-error: true
         id: native
         run: |
           bash source/semantic-native-release.sh

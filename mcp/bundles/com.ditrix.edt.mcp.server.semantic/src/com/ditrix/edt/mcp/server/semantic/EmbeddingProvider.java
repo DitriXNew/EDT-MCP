@@ -18,7 +18,7 @@ interface EmbeddingProvider {
     default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) { return beginRun(cancelled); }
     default boolean remote() { return false; }
-    // Query-side budget covers canaries and the actual query together.
+    // Separate query-side budgets for validation and embedding.
     default Runnable beginQuery(java.time.Duration timeout) { return () -> {}; }
     // Scope cancellation to the ingestion thread, never an unrelated query.
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled) { return () -> {}; }

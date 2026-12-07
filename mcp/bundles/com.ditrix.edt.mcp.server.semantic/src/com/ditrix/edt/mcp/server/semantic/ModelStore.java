@@ -33,6 +33,31 @@ final class ModelStore {
     private final String mirror;
     private final HttpClient http;
     private final List<Asset> assets;
+    static final class ModelUnavailable extends IOException {
+        ModelUnavailable(String message) { super(message); }
+        ModelUnavailable(String message, Throwable cause) { super(message, cause); }
+    }
+    private record FileHash(long size, java.nio.file.attribute.FileTime modified, Object key, String hash) {}
+    private final Map<Path, FileHash> fingerprints = new HashMap<>();
+
+    String missingReason() {
+        if (supplied) { return "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR"; }
+        if (!supplied && MIRROR.equals(mirror)) { return "Model not published yet; set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR"; }
+        return "Model missing; start indexing to download or set EDT_MCP_SEMANTIC_MODEL_DIR";
+    }
+
+    private synchronized String fingerprint(Path file) throws IOException {
+        var attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+        var old = fingerprints.get(file);
+        if (old != null && old.size() == attrs.size() && old.modified().equals(attrs.lastModifiedTime())
+            && Objects.equals(old.key(), attrs.fileKey())) { return old.hash(); }
+        String hash = sha256(file);
+        var after = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+        if (attrs.size() != after.size() || !attrs.lastModifiedTime().equals(after.lastModifiedTime())
+            || !Objects.equals(attrs.fileKey(), after.fileKey())) { throw new IOException("Model changed while hashing: " + file.getFileName()); }
+        fingerprints.put(file, new FileHash(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), hash));
+        return hash;
+    }
 
     ModelStore(Path directory, boolean supplied, String mirror, HttpClient http, List<Asset> assets) {
         this.directory = directory.toAbsolutePath(); this.supplied = supplied;
@@ -50,12 +75,18 @@ final class ModelStore {
         return hashes;
     }
 
-    Map<String, String> hashes() throws IOException {
+    Map<String, String> hashes() throws ModelUnavailable {
+        try { return readHashes(); }
+        catch (IOException e) { throw unavailable(e); }
+        catch (RuntimeException e) { throw new ModelUnavailable("Cannot read model: " + e.getMessage(), e); }
+    }
+
+    private Map<String, String> readHashes() throws IOException {
         var hashes = new TreeMap<String, String>();
         for (Asset asset : assets) {
             Path file = directory.resolve(asset.name());
             if (!Files.isRegularFile(file)) { throw new IOException("Model missing: " + asset.name() + "; configure EDT_MCP_SEMANTIC_MODEL_DIR"); }
-            hashes.put(asset.name(), sha256(file));
+            hashes.put(asset.name(), fingerprint(file));
         }
         if (!supplied && !hashes.equals(expectedHashes())) { throw new IOException("Model SHA-256 mismatch; repair model folder"); }
         return hashes;
@@ -70,7 +101,13 @@ final class ModelStore {
         } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
 
-    void checkBundle() throws IOException {
+    void checkBundle() throws ModelUnavailable {
+        try { readBundle(); }
+        catch (IOException e) { throw unavailable(e); }
+        catch (RuntimeException e) { throw new ModelUnavailable("Invalid model bundle", e); }
+    }
+
+    private void readBundle() throws IOException {
         if (!present()) { throw new IOException("Model bundle missing; configure EDT_MCP_SEMANTIC_MODEL_DIR or start indexing to download"); }
         try {
             var config = JsonParser.parseString(Files.readString(directory.resolve("tokenizer_config.json"))).getAsJsonObject();
@@ -86,8 +123,21 @@ final class ModelStore {
         } catch (RuntimeException e) { throw new IOException("Invalid model tokenizer or pooling config", e); }
     }
 
-    void ensure(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
-        if (supplied || !download) { checkBundle(); return; }
+    private static ModelUnavailable unavailable(IOException e) {
+        return e instanceof ModelUnavailable m ? m : new ModelUnavailable(e.getMessage(), e);
+    }
+
+    void ensure(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws ModelUnavailable {
+        try { ensureFiles(download, cancelled, progress); }
+        catch (IOException e) { throw unavailable(e); }
+        catch (RuntimeException e) { throw new ModelUnavailable("Model download failed: " + e.getMessage(), e); }
+    }
+
+    private void ensureFiles(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        if (supplied || !download) {
+            if (!present()) { throw new ModelUnavailable(missingReason()); }
+            checkBundle(); hashes(); return;
+        }
         Files.createDirectories(directory);
         try (var channel = FileChannel.open(directory.resolve(".download.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
             java.nio.channels.FileLock lock = null;
@@ -105,7 +155,8 @@ final class ModelStore {
                 for (Asset asset : assets) {
                     checkCancelled(cancelled);
                     Path file = directory.resolve(asset.name());
-                    if (Files.isRegularFile(file) && Files.size(file) == asset.size() && sha256(file).equals(asset.sha256())) { continue; }
+                    if (Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256())) { continue; }
+                    if (MIRROR.equals(mirror)) { throw new ModelUnavailable(missingReason()); }
                     download(asset, file, cancelled, progress);
                 }
                 checkBundle();
@@ -145,7 +196,14 @@ final class ModelStore {
                     throw new IOException("Model not published yet; set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
                 }
                 if (response.statusCode() == 200) { offset = 0; }
-                else if (response.statusCode() != 206 || !response.headers().firstValue("Content-Range")
+                else if (response.statusCode() == 206 && !response.headers().firstValue("Content-Range")
+                    .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size()) && offset > 0) {
+                    Files.deleteIfExists(partial);
+                    progress.accept("Unexpected Content-Range; restarting model download from 0");
+                    in.close();
+                    download(asset, file, cancelled, progress);
+                    return;
+                } else if (response.statusCode() != 206 || !response.headers().firstValue("Content-Range")
                     .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size())) {
                     throw new IOException("Model download HTTP " + response.statusCode() + "; check mirror and range support");
                 }
@@ -158,6 +216,7 @@ final class ModelStore {
         }
         try (var channel = FileChannel.open(partial, StandardOpenOption.WRITE)) { channel.force(true); }
         Files.move(partial, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        synchronized (this) { fingerprints.remove(file); }
     }
 
     private static void transfer(InputStream in, Path partial, Asset asset, long offset, long start,
@@ -192,7 +251,7 @@ final class ModelStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); throw new IOException("Model download stopped");
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException failure) { throw failure; }
+            if (e.getCause() instanceof IOException failure) { throw new ModelUnavailable("Model download failed: " + failure.getMessage(), failure); }
             throw new IOException("Model download failed", e);
         } finally {
             if (!transfer.isDone()) {

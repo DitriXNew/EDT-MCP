@@ -12,6 +12,10 @@ import org.eclipse.core.runtime.FileLocator;
 
 final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable {
     static final String HINT = "; configure an embeddings server with EDT_MCP_SEMANTIC_PROVIDER=openai";
+    static String withHint(String message) {
+        String reason = String.valueOf(message);
+        return reason.endsWith(HINT) ? reason : reason + HINT;
+    }
     private static final String NATIVE = "com.ditrix.edt.mcp.server.semantic.native.";
     private final List<String> command;
     private final boolean windows;
@@ -29,8 +33,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private final LongSupplier clock;
     private final ArrayDeque<Long> failures = new ArrayDeque<>();
     private volatile String breaker, identityProblem, state = "model missing", notice = "";
-    private volatile boolean verified;
+    private volatile boolean verified, preparing;
     private volatile boolean closed;
+    private static final class BreakerOpen extends IOException {
+        BreakerOpen(String reason) { super("Sidecar breaker open: " + reason); }
+    }
 
     static Path nativeExecutable() throws IOException {
         return nativeExecutable(Platform.getOS(), Platform.getOSArch(), Platform::getBundle);
@@ -44,8 +51,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (fragment == null) { throw new IOException("Built-in sidecar not installed" + HINT); }
         var resource = fragment.getEntry("bin/rcore-sidecar" + ("win32".equals(os) ? ".exe" : ""));
         if (resource == null) { throw new IOException("Built-in sidecar binary missing" + HINT); }
-        try { return Path.of(FileLocator.toFileURL(resource).toURI()); }
-        catch (java.net.URISyntaxException e) { throw new IOException("Invalid native fragment path", e); }
+        return new java.io.File(FileLocator.toFileURL(resource).getPath()).toPath();
     }
 
     SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
@@ -62,11 +68,17 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     }
 
     @Override public ProviderDescriptor descriptor() { return descriptor; }
-    @Override public long queryGeneration() { return query.generation; }
+    @Override public long queryGeneration() {
+        var child = query.process;
+        long generation = query.generation;
+        return child != null && !child.alive() ? -generation : generation;
+    }
     @Override public String unavailableReason() {
         if (breaker != null) { return "Sidecar breaker open: " + breaker; }
         if (identityProblem != null) { return identityProblem; }
-        return store.present() ? null : "Model missing; start indexing to download or set EDT_MCP_SEMANTIC_MODEL_DIR" + HINT;
+        if (!store.present()) { return store.missingReason() + HINT; }
+        if (!store.supplied && needsModelPreparation()) { return "Managed model corrupt; start indexing to repair" + HINT; }
+        return null;
     }
 
     @Override public String status() {
@@ -97,15 +109,50 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return embedOn(texts, role, role == Role.QUERY);
     }
 
+    boolean needsModelPreparation() {
+        if (store.supplied) { return false; }
+        try { store.hashes(); return false; }
+        catch (ModelStore.ModelUnavailable e) { return true; }
+    }
+
+    void prepareModel() throws ModelStore.ModelUnavailable {
+        if (!Boolean.TRUE.equals(download.get())) { return; }
+        preparing = true;
+        BooleanSupplier stop = cancelled();
+        try {
+            // Do not keep residents configured against a bundle being repaired.
+            for (Slot slot : List.of(bulk, query)) {
+                ModelStore.checkCancelled(stop);
+                while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
+                try { slot.close(); } finally { slot.lock.unlock(); }
+            }
+            store.ensure(true, stop, s -> state = s);
+            state = "idle-unloaded";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ModelStore.ModelUnavailable("Model preparation stopped", e);
+        } catch (IOException e) {
+            state = withHint(e.getMessage());
+            throw e instanceof ModelStore.ModelUnavailable failure ? failure
+                : new ModelStore.ModelUnavailable(e.getMessage(), e);
+        } finally { preparing = false; }
+    }
+
     @Override public void validateIdentity() throws IOException {
+        if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
         if (identityProblem != null) { throw new IOException(identityProblem); }
         if (verified || store.present()) {
             try {
                 if (!hashes.equals(store.hashes())) { throw new IOException("Model hash changed"); }
             } catch (IOException e) {
+                if (!store.supplied) {
+                    verified = false;
+                    if (!preparing) { state = "Managed model missing or corrupt; start indexing to repair"; }
+                    throw new ModelStore.ModelUnavailable("Managed model missing or corrupt; start indexing to repair", e);
+                }
                 identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
                 state = identityProblem;
-                throw new IOException(identityProblem, e);
+                throw new ModelStore.ModelUnavailable(identityProblem, e);
             }
         }
     }
@@ -120,8 +167,9 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     }
 
     private List<float[]> prepared(List<String> texts, Role role, boolean forQuery) throws IOException {
-        if (breaker != null) { throw new IOException(breaker); }
+        if (breaker != null) { throw new BreakerOpen(breaker); }
         if (identityProblem != null) { throw new IOException(identityProblem); }
+        if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
         var slot = forQuery ? query : bulk;
         BooleanSupplier stop = cancelled();
         try {
@@ -132,9 +180,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         try {
             // The query slot never takes the bulk lock, including during canary checks.
             ModelStore.checkCancelled(stop);
-            if (breaker != null) { throw new IOException(breaker); }
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+            if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
             try {
                 var process = connect(slot, forQuery, stop);
+                notice = "";
                 var result = new ArrayList<float[]>();
                 for (var chunk : SidecarProtocol.chunks(texts, 32, s -> notice = s)) {
                     ModelStore.checkCancelled(stop);
@@ -147,9 +197,9 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             } catch (IOException e) {
                 slot.close();
                 if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
-                    state = e.getMessage() + HINT;
-                    if (!state.startsWith("Model missing") && !state.startsWith("Model bundle missing") && !state.startsWith("Model not published")
-                        && !state.startsWith("Model download")) { failure(state); }
+                    String reason = withHint(e.getMessage());
+                    if (!preparing) { state = reason; }
+                    if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) { failure(reason); }
                 }
                 throw e;
             } finally { slot.last = clock.getAsLong(); }
@@ -160,10 +210,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (slot.process != null && slot.process.alive()) { return slot.process; }
         if (slot.process != null) {
             slot.close();
-            throw new IOException("Sidecar crashed");
+            failure("Sidecar crashed" + HINT);
+            if (breaker != null) { throw new BreakerOpen(breaker); }
         }
-        store.ensure(Boolean.TRUE.equals(download.get()) && !forQuery, stop, s -> state = s);
-        if (!hashes.equals(store.hashes())) { throw new IOException("Local model files changed; restart EDT and rebuild"); }
+        store.ensure(false, stop, s -> state = s);
+        if (!hashes.equals(store.hashes())) { throw new ModelStore.ModelUnavailable("Local model files changed; restart EDT and rebuild"); }
         state = "starting " + (forQuery ? "query" : "bulk");
         slot.process = spawn(stop);
         int pool = forQuery ? 1 : sessions;

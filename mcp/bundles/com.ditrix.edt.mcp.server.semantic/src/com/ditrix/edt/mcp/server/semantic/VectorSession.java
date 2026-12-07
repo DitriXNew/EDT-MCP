@@ -91,27 +91,43 @@ final class VectorSession {
         if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
             throw new IOException(failed.reason() + "; query retry cooldown");
         }
-        var release = provider.beginQuery(queryTimeout);
         try {
-            var current = queryHeader(generationIdentity, generationCanaries);
+            var current = validatedQueryHeader(generationIdentity, generationCanaries);
             // A restarted query process is validated again; read-only with respect to the worker's header.
             String validated = generationIdentity + "#" + provider.queryGeneration();
             if (!validated.equals(queryValidated)) {
+                queryValidated = null;
                 provider.validateIdentity();
-                if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
-                    throw new IOException("Embedding model mismatch on query; restart indexing");
-                }
-                queryValidated = validated;
+                var release = provider.beginQuery(queryTimeout.multipliedBy(2));
+                try {
+                    if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
+                        throw new IOException("Embedding model mismatch on query; restart indexing");
+                    }
+                    validated = generationIdentity + "#" + provider.queryGeneration();
+                    queryValidated = validated;
+                } finally { release.run(); }
             }
-            float[] result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0);
-            queryHeader(generationIdentity, generationCanaries);
+            var release = provider.beginQuery(queryTimeout);
+            float[] result;
+            try { result = provider.embed(List.of(text), EmbeddingProvider.Role.QUERY).get(0); }
+            finally { release.run(); }
+            validatedQueryHeader(generationIdentity, generationCanaries);
+            if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
+                queryValidated = null;
+                throw new IOException("Query embedding process changed during the request; retry");
+            }
             queryFailure = null;
             return result;
         } catch (IOException e) {
-            queryValidated = null;
+            if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
             queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             throw e;
-        } finally { release.run(); }
+        }
+    }
+
+    private VectorCache.Header validatedQueryHeader(String generationIdentity, String generationCanaries) throws IOException {
+        try { return queryHeader(generationIdentity, generationCanaries); }
+        catch (IOException e) { queryValidated = null; throw e; }
     }
 
     private VectorCache.Header queryHeader(String generationIdentity, String generationCanaries) throws IOException {
