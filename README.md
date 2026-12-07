@@ -96,7 +96,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (not yet published) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
 | `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
-| `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds) |
+| `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds); one built-in query budget, separate validation and embedding budgets for OpenAI-compatible endpoints |
 | `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.timeoutSeconds` | 10 + texts per request (OpenAI-compatible provider) |
 | `EDT_MCP_SEMANTIC_MODEL` | `-Dedt.mcp.semantic.model` | `PruhaNLP/USER2-1C-code` |
 | `EDT_MCP_SEMANTIC_CACHE_DIR` | `-Dedt.mcp.semantic.cacheDir` | `~/.edt-mcp/semantic-cache` |
@@ -129,11 +129,14 @@ set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated v
 above 1024 dimensions are refused; truncate only if the model supports it.
 `EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
 (1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
-failures have bounded retries. Searches use a separate total query budget for slot acquisition, startup, canaries and embedding
-(`EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`, 1–30 seconds, default 3), with a 60-second
-keyword-only cooldown after a query failure. A cold built-in query sidecar that
-cannot start within this budget continues starting in the background; waiting for
-it or for a busy query slot does not trigger the cooldown. A failed vector refresh still publishes keywords and
+failures have bounded retries. Built-in searches use one query budget for slot acquisition, startup waiting,
+canaries and embedding. A cold start continues in the background; the next query
+uses a fresh budget. OpenAI-compatible searches use separate validation and
+embedding budgets (validation is once per generation).
+The budget is configured by `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` (1–30 seconds,
+default 3). Waiting for startup or a busy slot, cancellation and a short-budget
+expiry do not trigger the 60-second keyword-only cooldown. Actual sidecar stalls
+are bounded by a fixed three-second limit per leased inference request. A failed vector refresh still publishes keywords and
 keeps matching vectors from the preceding compatible generation. The coverage reports the reason
 for an incomplete vector refresh. Queries cannot confirm model drift; two worker observations
 at least five seconds apart are required to change the model epoch.

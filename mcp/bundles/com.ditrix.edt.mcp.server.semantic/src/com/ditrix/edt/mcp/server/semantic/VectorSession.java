@@ -108,24 +108,32 @@ final class VectorSession {
         }
         try {
             var current = validatedQueryHeader(generationIdentity, generationCanaries);
-            var release = provider.beginQuery(queryTimeout);
+            boolean leased = provider.queryLifecycleLease();
+            var release = leased ? provider.beginQuery(queryTimeout) : (Runnable) () -> {};
             try {
                 // A generation must remain stable across both canaries and the returned vector.
-                // Providers without a lifecycle lease get one retry under the same deadline.
+                // Providers without a lifecycle lease get a separate budget per phase.
                 for (int attempt = 0; attempt < 2; attempt++) {
                     String validated = generationIdentity + "#" + provider.queryGeneration();
                     if (!validated.equals(queryValidated)) {
                         queryValidated = null;
-                        provider.validateIdentity();
-                        if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
-                            throw new IOException("Embedding model mismatch on query; restart indexing");
-                        }
+                        var validation = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout);
+                        try {
+                            provider.validateIdentity();
+                            if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
+                                throw new IOException("Embedding model mismatch on query; restart indexing");
+                            }
+                        } finally { validation.run(); }
                         if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
                             continue;
                         }
                         queryValidated = validated;
                     }
-                    float[] result = (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);
+                    var embedding = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout);
+                    float[] result;
+                    try {
+                        result = (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);
+                    } finally { embedding.run(); }
                     validatedQueryHeader(generationIdentity, generationCanaries);
                     if ((generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
                         queryFailure = null;
@@ -137,7 +145,7 @@ final class VectorSession {
             } finally { release.run(); }
         } catch (IOException e) {
             if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
-            if (!(e instanceof EmbeddingProvider.QueryNotReady)) {
+            if (!(e instanceof EmbeddingProvider.QueryNotReady) && !Thread.currentThread().isInterrupted()) {
                 queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
             throw e;

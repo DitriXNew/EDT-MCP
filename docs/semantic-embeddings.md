@@ -90,10 +90,10 @@ that the model was modified by conversion to ONNX int8.
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
 interval. The query process has one session and at most two threads. A query
-that exhausts its budget waiting for a cold start falls back to BM25 while the
-sidecar continues starting for subsequent queries. Three
-sidecar failures within five minutes open the breaker for the remaining
-session. Windows requires the VC++ x64 redistributable and DirectML.dll;
+waiting for a cold start falls back to BM25 while the sidecar starts; a fresh
+query can lease it. Short caller budgets and interruptions are not sidecar
+failures. Three genuine sidecar failures within five minutes open the breaker
+for five minutes, after which requests can retry. Windows requires the VC++ x64 redistributable and DirectML.dll;
 corporate AV or AppLocker/WDAC can block unsigned binaries. Linux requires
 glibc 2.28 or newer.
 

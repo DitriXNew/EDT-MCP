@@ -1012,7 +1012,7 @@ public class KeywordSearchServiceTest
                     true, Set.of(Source.methods), 50, 0);
                 var result = assertBudgetFallback(service, stalled);
                 assertTrue(java.nio.file.Files.exists(marker));
-                assertTrue(result.coverage().message(), result.coverage().message().contains("timed out"));
+                assertTrue(result.coverage().message(), result.coverage().message().contains("query budget exhausted"));
             } finally { java.nio.file.Files.deleteIfExists(gate); }
         } finally { fake.temp.delete(); }
     }

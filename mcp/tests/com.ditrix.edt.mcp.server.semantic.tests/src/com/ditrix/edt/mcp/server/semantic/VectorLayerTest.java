@@ -199,7 +199,7 @@ public class VectorLayerTest {
         now.addAndGet(60_001);
         session.query("success", id, canaries);
         assertEquals(2, calls.get());
-        assertEquals(List.of(Duration.ofSeconds(3), Duration.ofSeconds(3)), budgets);
+        assertEquals(List.of(Duration.ofSeconds(3), Duration.ofSeconds(3), Duration.ofSeconds(3)), budgets);
     }
 
     @Test public void automaticPruneFailureDoesNotClaimDailyMarker() throws Exception {
@@ -488,6 +488,35 @@ public class VectorLayerTest {
         assertEquals("en", KeywordIndex.queryScript("АBC"));
         assertEquals("ru", KeywordIndex.queryScript("Поиск значения"));
         assertEquals("en", KeywordIndex.queryScript("Find value"));
+    }
+
+    @Test public void slowRemoteCanariesAndEmbeddingGetSeparateBudgets() throws Exception {
+        var calls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                if (calls.incrementAndGet() > 2) {
+                    try { Thread.sleep(1150); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                }
+                byte[] body = "{\"data\":[{\"index\":0,\"embedding\":[3,4,12]}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var provider = new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                "", 64, HttpClient.newHttpClient(), Duration.ofSeconds(10), ignored -> {});
+            var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+            session.check();
+            String identity = session.generationIdentity(), canaries = session.canaryHeader();
+            assertEquals(2, session.query("first", identity, canaries).length);
+            assertEquals(5, calls.get());
+            assertEquals(2, session.query("second", identity, canaries).length);
+            assertEquals(6, calls.get());
+        } finally { server.stop(0); }
     }
 
     @Test public void queryHttpFailureDoesNotRetryOrDelay() throws Exception {

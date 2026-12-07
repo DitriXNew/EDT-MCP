@@ -15,6 +15,7 @@ final class SidecarProcess implements AutoCloseable {
     private final ExecutorService requests;
     private final BlockingQueue<Object> replies = new ArrayBlockingQueue<>(2);
     private long id;
+    private volatile boolean closed;
     private static final Object EOF = new Object();
 
     SidecarProcess(List<String> command, boolean windows, java.util.function.Consumer<String> log) throws IOException {
@@ -30,37 +31,48 @@ final class SidecarProcess implements AutoCloseable {
     SidecarProcess(Process process, boolean windows, java.util.function.Consumer<String> log) throws IOException {
         this.process = process;
         try { job = windows ? new WindowsSidecarJob(process) : () -> {}; }
-        catch (IOException | RuntimeException | LinkageError e) {
+        catch (Throwable e) {
             process.destroyForcibly();
             closeStreams();
+            if (e instanceof Error fatal && !(e instanceof LinkageError)) { throw fatal; }
             throw new IOException("Cannot bind Windows sidecar lifetime", e);
         }
-        requests = Executors.newSingleThreadExecutor(r -> daemon(r, "EDT sidecar request"));
-        daemon(() -> {
-            try (var in = new BufferedInputStream(process.getInputStream())) {
-                while (true) {
-                    String line = line(in);
-                    if (line == null || !replies.offer(line)) { break; }
-                }
-            } catch (IOException e) { /* The waiting caller observes EOF. */ }
-            finally { replies.offer(EOF); }
-        }, "EDT sidecar stdout").start();
-        daemon(() -> {
-            try (var in = process.getErrorStream()) {
-                byte[] buffer = new byte[2048];
-                long last = 0;
-                boolean first = true;
-                for (int n; (n = in.read(buffer)) != -1;) {
-                    long now = System.nanoTime();
-                    if (first || now - last > TimeUnit.SECONDS.toNanos(5)) {
-                        first = false;
-                        try { log.accept(new String(buffer, 0, n, StandardCharsets.UTF_8)); }
-                        catch (RuntimeException e) { /* Continue draining during host teardown. */ }
-                        last = now;
+        ExecutorService requestExecutor = null;
+        try {
+            requestExecutor = Executors.newSingleThreadExecutor(r -> daemon(r, "EDT sidecar request"));
+            requests = requestExecutor;
+            daemon(() -> {
+                try (var in = new BufferedInputStream(process.getInputStream())) {
+                    while (true) {
+                        String line = line(in);
+                        if (line == null || !replies.offer(line)) { break; }
                     }
-                }
-            } catch (IOException e) { /* Process ended. */ }
-        }, "EDT sidecar stderr").start();
+                } catch (IOException e) { /* The waiting caller observes EOF. */ }
+                finally { replies.offer(EOF); }
+            }, "EDT sidecar stdout").start();
+            daemon(() -> {
+                try (var in = process.getErrorStream()) {
+                    byte[] buffer = new byte[2048];
+                    long last = 0;
+                    boolean first = true;
+                    for (int n; (n = in.read(buffer)) != -1;) {
+                        long now = System.nanoTime();
+                        if (first || now - last > TimeUnit.SECONDS.toNanos(5)) {
+                            first = false;
+                            try { log.accept(new String(buffer, 0, n, StandardCharsets.UTF_8)); }
+                            catch (RuntimeException e) { /* Continue draining during host teardown. */ }
+                            last = now;
+                        }
+                    }
+                } catch (IOException e) { /* Process ended. */ }
+            }, "EDT sidecar stderr").start();
+        } catch (Throwable e) {
+            if (requestExecutor != null) { requestExecutor.shutdownNow(); }
+            process.destroyForcibly();
+            try { job.close(); } catch (Exception cleanup) { e.addSuppressed(cleanup); }
+            closeStreams();
+            throw e;
+        }
     }
 
     static Thread daemon(Runnable run, String name) {
@@ -79,9 +91,22 @@ final class SidecarProcess implements AutoCloseable {
         return null;
     }
 
-    boolean alive() { return process.isAlive(); }
+    boolean alive() { return !closed && process.isAlive(); }
 
     JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled) throws IOException {
+        return call(method, params, timeout, cancelled, false);
+    }
+
+    static final class RequestTimeout extends IOException {
+        RequestTimeout() { super("Sidecar request timed out"); }
+    }
+
+    JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled,
+        boolean drainInterrupted) throws IOException {
+        if (drainInterrupted && Thread.currentThread().isInterrupted()) {
+            throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
+        }
+        long deadline = System.nanoTime() + timeout.toNanos();
         var future = requests.submit(() -> {
             long requestId = ++id;
             byte[] bytes = SidecarProtocol.request(requestId, method, params);
@@ -97,21 +122,49 @@ final class SidecarProcess implements AutoCloseable {
             return SidecarProtocol.response((String)response, requestId);
         });
         try {
-            long deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
                 ModelStore.checkCancelled(cancelled);
                 long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) { throw new IOException("Sidecar request timed out"); }
+                if (remaining <= 0) { throw new RequestTimeout(); }
                 try { return future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS); }
                 catch (TimeoutException e) { /* Check stop signal. */ }
             }
         } catch (InterruptedException e) {
+            if (drainInterrupted) {
+                try { drain(future, deadline, cancelled); }
+                finally { Thread.currentThread().interrupt(); }
+                throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
+            }
             Thread.currentThread().interrupt(); throw new IOException("Embedding stopped");
+        } catch (IOException e) {
+            // checkCancelled can see the interrupt before Future.get does.
+            if (drainInterrupted && Thread.currentThread().isInterrupted() && !(e instanceof RequestTimeout)) {
+                Thread.interrupted();
+                try { drain(future, deadline, cancelled); }
+                finally { Thread.currentThread().interrupt(); }
+                throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
+            }
+            throw e;
         } catch (ExecutionException e) {
             if (e.getCause() instanceof IOException io) { throw io; }
             throw new IOException("Sidecar request failed", e.getCause());
         } finally {
             if (!future.isDone()) { future.cancel(true); close(); }
+        }
+    }
+
+    // Keep the slot leased until the outstanding reply is validated by request id.
+    // If draining cannot complete within the original deadline, close in call's finally.
+    private void drain(Future<JsonObject> future, long deadline, BooleanSupplier cancelled) {
+        while (!cancelled.getAsBoolean()) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0 && !future.isDone()) { return; }
+            remaining = Math.max(0, remaining);
+            try {
+                future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
+                return;
+            } catch (InterruptedException | TimeoutException e) { /* Preserve the lease and remaining deadline. */ }
+            catch (ExecutionException e) { close(); return; }
         }
     }
 
@@ -128,6 +181,8 @@ final class SidecarProcess implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        if (closed) { return; }
+        closed = true;
         requests.shutdownNow();
         // Kill before closing the pipe: a writer may be blocked inside a native write.
         process.destroyForcibly();
