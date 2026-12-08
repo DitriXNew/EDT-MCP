@@ -3,6 +3,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.Test;
 import static org.mockito.Mockito.*;
 import org.eclipse.emf.common.util.URI;
@@ -97,7 +98,7 @@ public class QueryValidationServiceTest
         var result = QueryValidationService.inspect(resource, validator(),
             mock(IDynamicDbViewFieldComputer.class), false);
         assertEquals(QueryValidationService.State.VALID, result.state());
-        assertTrue(result.toJson().contains("Amount"));
+        assertTrue(result.toJson(true).contains("Amount"));
     }
 
     @Test
@@ -119,8 +120,9 @@ public class QueryValidationServiceTest
             var result = QueryValidationService.inspect(resource, validator(), computer, false);
             assertEquals(QueryValidationService.State.VALID, result.state());
             assertTrue(result.complete());
-            assertTrue(result.toJson().contains("QuantityBalance"));
-            assertTrue(result.toJson().contains("QuantityОстаток"));
+            assertTrue(result.toJson(true).contains("QuantityBalance"));
+            assertTrue(result.toJson(true).contains("QuantityОстаток"));
+            assertFalse(result.toJson().contains("availableFields"));
             verify(computer).computeFieldsBySemanticObject(source.getTable());
         }
     }
@@ -188,6 +190,42 @@ public class QueryValidationServiceTest
         assertFalse(QueryValidationService.dependsOnUnresolvedSource(field, "Syntax error", census));
         alias.setContent("Existing");
         assertFalse(QueryValidationService.dependsOnUnresolvedSource(field, "Field not found", census));
+    }
+
+    private static QueryValidationService.Result withFields(String severity)
+    {
+        var source = new QueryValidationService.Source(null, "Catalog.Items", null,
+            List.of(Map.of("name", "Ref", "nameRu", "Ссылка")), null);
+        List<QueryValidationService.Problem> issues = severity == null ? List.of()
+            : List.of(problem(severity, "Field not found", 1, 1, 0));
+        return new QueryValidationService.Result(false, issues, List.of(source), null);
+    }
+
+    @Test
+    public void validQueryOmitsAvailableFieldsByDefaultButKeepsResolution()
+    {
+        var result = withFields(null);
+        assertEquals(QueryValidationService.State.VALID, result.state());
+        String json = result.toJson();
+        assertFalse(json, json.contains("availableFields"));
+        assertTrue(json, json.contains("\"resolution\":\"RESOLVED\""));
+    }
+
+    @Test
+    public void invalidQueryKeepsAvailableFieldsByDefault()
+    {
+        var result = withFields("ERROR");
+        assertEquals(QueryValidationService.State.INVALID, result.state());
+        assertTrue(result.toJson().contains("availableFields"));
+    }
+
+    @Test
+    public void includeFieldsOverridesTheDefaultInBothDirections()
+    {
+        assertTrue(withFields(null).toJson(true).contains("availableFields"));
+        assertFalse(withFields("ERROR").toJson(false).contains("availableFields"));
+        assertTrue(withFields("ERROR").toJson(true).contains("availableFields"));
+        assertFalse(withFields(null).toJson(false).contains("availableFields"));
     }
 
     @Test

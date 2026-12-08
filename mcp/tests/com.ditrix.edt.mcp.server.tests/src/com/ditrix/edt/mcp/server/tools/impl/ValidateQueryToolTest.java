@@ -85,6 +85,8 @@ public class ValidateQueryToolTest
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"queryText\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"dcsMode\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"includeFields\""));
+        assertFalse(schema.contains("\"required\":[\"projectName\",\"includeFields\""));
         assertTrue(schema.contains("\"modulePath\""));
         assertTrue(schema.contains("\"method\""));
         assertTrue(schema.contains("\"required\":[\"projectName\"]")); //$NON-NLS-1$
@@ -100,6 +102,7 @@ public class ValidateQueryToolTest
         assertFalse(guide.isEmpty());
         // Detail migrated out of the slimmed description/schema must live in the guide.
         assertTrue(guide.contains("dcsMode")); //$NON-NLS-1$
+        assertTrue(guide.contains("includeFields"));
         assertTrue(guide.contains("Data Composition")); //$NON-NLS-1$
         // The slim description now points callers at the guide channel.
         assertTrue(tool.getDescription().contains("get_tool_guide('validate_query')")); //$NON-NLS-1$

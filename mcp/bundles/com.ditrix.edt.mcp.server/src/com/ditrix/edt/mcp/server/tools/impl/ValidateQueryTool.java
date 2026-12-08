@@ -47,6 +47,7 @@ public class ValidateQueryTool implements IMcpTool
     private static final String QUERY_TEXT = "queryText"; //$NON-NLS-1$
     private static final String DCS_MODE = "dcsMode"; //$NON-NLS-1$
     private static final String METHOD = "method";
+    private static final String INCLUDE_FIELDS = "includeFields"; //$NON-NLS-1$
     private final QueryValidationService validator;
 
     public ValidateQueryTool()
@@ -86,6 +87,8 @@ public class ValidateQueryTool implements IMcpTool
                 "Procedure/function name (case-insensitive); only with modulePath.")
             .booleanProperty(DCS_MODE,
                 "true for Data Composition System queries (allows DCS-specific syntax). Default: false.") //$NON-NLS-1$
+            .booleanProperty(INCLUDE_FIELDS,
+                "Include availableFields per source. Default: only when the query is not VALID.")
             .build();
     }
 
@@ -98,7 +101,7 @@ public class ValidateQueryTool implements IMcpTool
             .stringProperty("validationState", "VALID, INVALID, or PARTIAL")
             .booleanProperty("validationComplete", "Whether all sources and native checks resolved")
             .objectArrayProperty("unresolvedSources", "Unresolved source names and reasons")
-            .objectArrayProperty("sources", "Native source resolution and bilingual available fields")
+            .objectArrayProperty("sources", "Native source resolution; bilingual availableFields when requested or not VALID")
             .booleanProperty(DCS_MODE, "Whether DCS validation mode was used") //$NON-NLS-1$
             .stringProperty("validationScope", "Project and metadata scope used for validation") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("errorCount", "Number of ERROR-severity issues") //$NON-NLS-1$ //$NON-NLS-2$
@@ -129,6 +132,9 @@ public class ValidateQueryTool implements IMcpTool
         String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         String method = JsonUtils.extractStringArgument(params, METHOD);
         boolean dcsMode = JsonUtils.extractBooleanArgument(params, DCS_MODE, false);
+        String rawFields = params == null ? null : params.get(INCLUDE_FIELDS);
+        Boolean includeFields = rawFields == null || rawFields.isEmpty() ? null
+            : JsonUtils.extractBooleanArgument(params, INCLUDE_FIELDS, false);
 
         String err = JsonUtils.requireArguments(params, PROJECT_NAME);
         if (err != null)
@@ -164,8 +170,8 @@ public class ValidateQueryTool implements IMcpTool
         var progress = hasModule ? new ModuleProgress(modulePath, dcsMode) : null;
         return validateWithDeadline(QueryValidationJobs.shared(), TIMEOUT_MS, ctx.project().getName(),
             () -> call != null && call.isResponseDelivered(), cancel -> hasModule
-                ? doValidateModule(ctx.project(), modulePath, method, dcsMode, cancel, progress)
-                : doValidateQuery(ctx.project(), queryText, dcsMode, cancel), progress);
+                ? doValidateModule(ctx.project(), modulePath, method, dcsMode, cancel, progress, includeFields)
+                : doValidateQuery(ctx.project(), queryText, dcsMode, cancel, includeFields), progress);
     }
 
     /** Waits for the whole tool, not for each literal separately. Writer preflight stays synchronous. */
@@ -225,7 +231,13 @@ public class ValidateQueryTool implements IMcpTool
 
     String doValidateQuery(IProject project, String queryText, boolean dcsMode, CancelIndicator cancel)
     {
-        return validator.validate(project, queryText, dcsMode, cancel).toJson();
+        return doValidateQuery(project, queryText, dcsMode, cancel, null);
+    }
+
+    String doValidateQuery(IProject project, String queryText, boolean dcsMode, CancelIndicator cancel,
+        Boolean includeFields)
+    {
+        return validator.validate(project, queryText, dcsMode, cancel).toJson(includeFields);
     }
 
     String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
@@ -237,13 +249,20 @@ public class ValidateQueryTool implements IMcpTool
     String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
         CancelIndicator cancel, ModuleProgress progress)
     {
+        return doValidateModule(project, modulePath, method, dcsMode, cancel, progress, null);
+    }
+
+    String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
+        CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
+    {
         try
         {
             IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
             if (file == null || !file.exists())
                 return ToolResult.error("Module '" + modulePath
                     + "' not found. Use list_modules to choose a stored BSL modulePath.").toJson();
-            return validateModuleText(project, BslModuleUtils.readFileText(file), method, dcsMode, cancel, progress);
+            return validateModuleText(project, BslModuleUtils.readFileText(file), method, dcsMode, cancel, progress,
+                includeFields);
         }
         catch (Exception e)
         {
@@ -262,11 +281,12 @@ public class ValidateQueryTool implements IMcpTool
     String validateModuleText(IProject project, String modulePath, String source, String method,
         boolean dcsMode, CancelIndicator cancel)
     {
-        return validateModuleText(project, source, method, dcsMode, cancel, new ModuleProgress(modulePath, dcsMode));
+        return validateModuleText(project, source, method, dcsMode, cancel, new ModuleProgress(modulePath, dcsMode),
+            null);
     }
 
     private String validateModuleText(IProject project, String source, String method,
-        boolean dcsMode, CancelIndicator cancel, ModuleProgress progress)
+        boolean dcsMode, CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
     {
         boolean available = true;
         for (var literal : ModuleQueryExtractor.extract(source, method))
@@ -288,7 +308,7 @@ public class ValidateQueryTool implements IMcpTool
                 return incomplete(progress, "Module query validation was interrupted.");
             }
             available &= validation.available();
-            Map<String, Object> values = new LinkedHashMap<>(validation.values());
+            Map<String, Object> values = new LinkedHashMap<>(validation.values(includeFields));
             @SuppressWarnings("unchecked")
             var issues = (List<Map<String, Object>>)values.get("issues");
             values.put("issues", issues.stream().map(literal::mapIssue).toList());

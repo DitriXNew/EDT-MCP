@@ -396,14 +396,14 @@ public class QueryValidationService
             this.dbView = dbView;
         }
 
-        Map<String, Object> wire()
+        Map<String, Object> wire(boolean includeFields)
         {
             Map<String, Object> value = new LinkedHashMap<>();
             value.put("source", name);
             value.put("resolution", reason == null ? "RESOLVED" : "UNRESOLVED");
             if (reason != null) value.put("reason", reason);
             if (dbView != null) value.put("dbView", dbView);
-            value.put("availableFields", fields);
+            if (includeFields) value.put("availableFields", fields);
             var node = semantic == null ? null : NodeModelUtils.getNode(semantic);
             if (node != null) value.put("offset", node.getOffset());
             return value;
@@ -414,8 +414,7 @@ public class QueryValidationService
     {
         private final boolean dcsMode;
         private final List<Problem> issues;
-        private final List<Map<String, Object>> sources;
-        private final List<Map<String, Object>> unresolved;
+        private final List<Source> sources;
         private final String failure;
         private final String validationScope;
 
@@ -424,7 +423,6 @@ public class QueryValidationService
             this.dcsMode = result.dcsMode;
             this.issues = result.issues;
             this.sources = result.sources;
-            this.unresolved = result.unresolved;
             this.failure = result.failure;
             this.validationScope = validationScope;
         }
@@ -433,8 +431,7 @@ public class QueryValidationService
         {
             this.dcsMode = dcsMode;
             this.issues = List.copyOf(issues);
-            this.sources = sources.stream().map(Source::wire).toList();
-            this.unresolved = sources.stream().filter(s -> s.reason != null).map(Source::wire).toList();
+            this.sources = List.copyOf(sources);
             this.failure = failure;
             this.validationScope = null;
         }
@@ -450,11 +447,21 @@ public class QueryValidationService
             return complete() ? State.VALID : State.PARTIAL;
         }
 
-        public boolean complete() { return failure == null && unresolved.isEmpty(); }
+        public boolean complete() { return failure == null && sources.stream().noneMatch(s -> s.reason != null); }
         public boolean available() { return failure == null; }
 
         public Map<String, Object> values()
         {
+            return values(null);
+        }
+
+        /**
+         * @param includeFields {@code null} = default: {@code availableFields} only when the query is not VALID;
+         *     {@code true}/{@code false} force them on/off
+         */
+        public Map<String, Object> values(Boolean includeFields)
+        {
+            boolean fields = includeFields != null ? includeFields : state() != State.VALID;
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("valid", state() == State.VALID);
             result.put("validationState", state().name());
@@ -465,16 +472,22 @@ public class QueryValidationService
             result.put("warningCount", issues.stream().filter(i -> i.incomplete || "WARNING".equals(i.severity)).count());
             result.put("infoCount", issues.stream().filter(i -> !i.incomplete && "INFO".equals(i.severity)).count());
             result.put("issues", issues.stream().map(Problem::wire).toList());
-            result.put("sources", sources);
-            result.put("unresolvedSources", unresolved);
+            result.put("sources", sources.stream().map(s -> s.wire(fields)).toList());
+            result.put("unresolvedSources",
+                sources.stream().filter(s -> s.reason != null).map(s -> s.wire(fields)).toList());
             if (failure != null) result.put("incompleteReason", failure);
             return result;
         }
 
         public String toJson()
         {
+            return toJson(null);
+        }
+
+        public String toJson(Boolean includeFields)
+        {
             ToolResult result = failure == null ? ToolResult.success() : ToolResult.error(failure);
-            values().forEach(result::put);
+            values(includeFields).forEach(result::put);
             return result.toJson();
         }
     }
