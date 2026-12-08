@@ -113,8 +113,20 @@ variable value) controls the channel. Deployment verifies the metadata and
 the size/SHA-256 of every referenced native JAR before writing
 `_site/native/` and adding the p2 references to the main site. Missing or
 corrupt declared native assets stop deployment; releases without native
-metadata or references deploy just the ordinary site.
+metadata deploy an ordinary site without native references plus a valid,
+empty p2 repository at `native/`. This keeps the URL readable for EDT
+installations that discovered it in an earlier release. Already-installed
+native fragments stay installed: their Fragment-Host version range
+`[1.0.0,2.0.0)` still matches the updated semantic host. The empty repository
+does not offer new native installs or updates.
 Model release tags never trigger product update-site deployment.
+
+After publishing a product release, manually dispatch the
+[`deploy-update-site.yml` workflow](../.github/workflows/deploy-update-site.yml)
+to deploy the update site. The release workflow publishes using
+`GITHUB_TOKEN`, so its release event does not trigger the deployment workflow.
+Manual dispatch selects the highest stable product version, ignoring model
+releases, drafts and prereleases.
 
 Before releasing any product that pins a new model tag, publish and verify
 that model release without making it Latest. Follow the

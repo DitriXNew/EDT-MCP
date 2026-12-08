@@ -48,7 +48,8 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     public static final String RELEASES_PAGE_URL =
         "https://github.com/DitriXNew/EDT-MCP/releases"; //$NON-NLS-1$
 
-    private static final int PAGE_SIZE = 100;
+    private static final int PAGE_SIZE = 30;
+    private static final int MAX_PAGES = 3;
     // Accept the historical v.1.24.7 spelling as well as canonical product tags.
     private static final Pattern VERSION = Pattern.compile("(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"); //$NON-NLS-1$
     private static final Pattern PRODUCT_TAG = Pattern.compile("v\\.?(" + VERSION.pattern() + ")"); //$NON-NLS-1$
@@ -182,7 +183,7 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
         Activator.logInfo("EDT MCP Server update check started (current: " + McpConstants.PLUGIN_VERSION + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         try
         {
-            ProductRelease info = fetchReleaseInfo(UpdateChecker::fetchPage);
+            ProductRelease info = fetchReleaseInfo(UpdateChecker::fetchRelease);
             if (info == null)
             {
                 updateAvailable.set(false);
@@ -237,41 +238,53 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     }
 
     @FunctionalInterface
-    interface ReleasePageFetcher
+    interface ReleaseFetcher
     {
-        JsonArray fetch(int page) throws Exception;
+        JsonElement fetch(String suffix) throws Exception;
     }
 
-    /** Search all pages: GitHub's creation order is not semantic-version order. */
-    static ProductRelease fetchReleaseInfo(ReleasePageFetcher fetcher) throws Exception
+    /** Normally one request; search a bounded release list if Latest is not a product. */
+    static ProductRelease fetchReleaseInfo(ReleaseFetcher fetcher) throws Exception
     {
-        ProductRelease best = null;
-        for (int page = 1; ; page++)
+        ProductRelease latest = productRelease(fetcher.fetch("/latest")); //$NON-NLS-1$
+        if (latest != null)
         {
-            JsonArray releases = fetcher.fetch(page);
+            return latest;
+        }
+        ProductRelease best = null;
+        for (int page = 1; page <= MAX_PAGES; page++)
+        {
+            JsonArray releases = fetcher.fetch("?per_page=" + PAGE_SIZE + "&page=" + page).getAsJsonArray(); //$NON-NLS-1$ //$NON-NLS-2$
             for (JsonElement release : releases)
             {
-                if (!release.isJsonObject())
+                ProductRelease candidate = productRelease(release);
+                if (candidate != null && (best == null || isNewer(candidate.version(), best.version())))
                 {
-                    continue;
-                }
-                JsonObject obj = release.getAsJsonObject();
-                if (!isFalse(obj.get("draft")) || !isFalse(obj.get("prerelease"))) //$NON-NLS-1$ //$NON-NLS-2$
-                {
-                    continue;
-                }
-                String tag = stringValue(obj.get("tag_name")); //$NON-NLS-1$
-                var matcher = PRODUCT_TAG.matcher(tag);
-                if (matcher.matches() && (best == null || isNewer(matcher.group(1), best.version())))
-                {
-                    best = new ProductRelease(tag, matcher.group(1), stringValue(obj.get("body"))); //$NON-NLS-1$
+                    best = candidate;
                 }
             }
             if (releases.size() < PAGE_SIZE)
             {
-                return best;
+                break;
             }
         }
+        return best;
+    }
+
+    private static ProductRelease productRelease(JsonElement release)
+    {
+        if (release == null || !release.isJsonObject())
+        {
+            return null;
+        }
+        JsonObject obj = release.getAsJsonObject();
+        if (!isFalse(obj.get("draft")) || !isFalse(obj.get("prerelease"))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return null;
+        }
+        String tag = stringValue(obj.get("tag_name")); //$NON-NLS-1$
+        var matcher = PRODUCT_TAG.matcher(tag);
+        return matcher.matches() ? new ProductRelease(tag, matcher.group(1), stringValue(obj.get("body"))) : null; //$NON-NLS-1$
     }
 
     private static boolean isFalse(JsonElement value)
@@ -286,9 +299,9 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
             ? value.getAsString() : "";
     }
 
-    private static JsonArray fetchPage(int page) throws Exception
+    private static JsonElement fetchRelease(String suffix) throws Exception
     {
-        URL url = new URL(RELEASES_API_URL + "?per_page=" + PAGE_SIZE + "&page=" + page); //$NON-NLS-1$ //$NON-NLS-2$ // NOSONAR deprecated EDT API used intentionally
+        URL url = new URL(RELEASES_API_URL + suffix); // NOSONAR deprecated EDT API used intentionally
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         try
         {
@@ -298,6 +311,11 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
             connection.setRequestProperty("Accept", "application/vnd.github+json"); //$NON-NLS-1$ //$NON-NLS-2$
             connection.setRequestProperty("User-Agent", "EDT-MCP-Plugin/" + McpConstants.PLUGIN_VERSION); //$NON-NLS-1$ //$NON-NLS-2$
             int responseCode = connection.getResponseCode();
+            if (responseCode == HttpURLConnection.HTTP_NOT_FOUND && "/latest".equals(suffix)) //$NON-NLS-1$
+            {
+                // GitHub has no Latest release (e.g. a repository with only prereleases).
+                return null;
+            }
             if (responseCode != HttpURLConnection.HTTP_OK)
             {
                 throw new java.io.IOException("GitHub API returned HTTP " + responseCode); //$NON-NLS-1$
@@ -305,7 +323,7 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
             try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)))
             {
-                return JsonParser.parseReader(reader).getAsJsonArray();
+                return JsonParser.parseReader(reader);
             }
         }
         finally

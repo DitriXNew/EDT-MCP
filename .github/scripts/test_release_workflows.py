@@ -105,16 +105,50 @@ class NativeSiteTests(unittest.TestCase):
         self.assertEqual({p.name for p in (self.site / "native").iterdir()},
             {"content.jar", "content.xml.xz", "p2.index", "artifacts.xml"})
 
-    def test_native_failure_has_no_dangling_reference_or_native_directory(self):
-        # This is the archive published before optional native packaging.
+    def test_native_disappears_between_releases_but_repository_url_stays_loadable(self):
+        # Release N advertised native; EDT now remembers the native URL.
+        self.build_native()
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(read_content(self.site).findall("./references/repository"))
+        previous = self.site.rename(self.root / "previous")
+        self.assertTrue((previous / "native" / "content.jar").is_file())
+
+        # Pages replaces the whole site with release N+1's ordinary archive.
+        self.site.mkdir()
+        write_content(self.site, self.ordinary)
+        self.assets.rename(self.root / "previous-assets")
+        self.assets.mkdir()
         original = {p.name: p.read_bytes() for p in self.site.iterdir()}
         preflight = subprocess.run([sys.executable, "-I", str(SCRIPT), "ordinary", str(self.site)],
                                    capture_output=True, text=True)
         self.assertEqual(preflight.returncode, 0, preflight.stderr)
-        result = self.invoke()
+        result = self.invoke(tag="v1.2.4")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({p.name: p.read_bytes() for p in self.site.iterdir()}, original)
+        self.assertEqual({p.name: p.read_bytes() for p in self.site.iterdir() if p.is_file()}, original)
         self.assertIsNone(read_content(self.site).find("references"))
+        native = self.site / "native"
+        self.assertTrue(native.is_dir(), "Previously discovered native/ URL must still exist")
+        self.assertEqual({p.name for p in native.iterdir()}, {"content.xml", "artifacts.xml", "p2.index"})
+        for filename, pi, repository_type, entries in (
+            ("content.xml", "<?metadataRepository version='1.2.0'?>",
+             "org.eclipse.equinox.internal.p2.metadata.repository.LocalMetadataRepository", "units"),
+            ("artifacts.xml", "<?artifactRepository version='1.1.0'?>",
+             "org.eclipse.equinox.p2.artifact.repository.simpleRepository", "artifacts"),
+        ):
+            data = (native / filename).read_text(encoding="utf-8")
+            self.assertIn(pi, data)
+            root = ET.fromstring(data)
+            self.assertEqual(root.tag, "repository")
+            self.assertEqual(root.get("type"), repository_type)
+            self.assertEqual(root.get("version"), "1")
+            self.assertIsNone(root.find("references"))
+            self.assertIsNone(root.find("children"))
+            self.assertEqual(root.find(entries).get("size"), "0")
+            self.assertEqual(len(root.find(entries)), 0)
+        self.assertEqual((native / "p2.index").read_text(encoding="utf-8").splitlines(),
+                         ["version=1", r"artifact.repository.factory.order=artifacts.xml,\!",
+                          r"metadata.repository.factory.order=content.xml,\!"])
 
     def test_legacy_reference_without_metadata_fails(self):
         refs = ET.SubElement(self.ordinary, "references", size="1")
@@ -159,6 +193,10 @@ class NativeSiteTests(unittest.TestCase):
 
 
 class ReleaseSelectionTests(unittest.TestCase):
+    @staticmethod
+    def release(tag, draft=False, prerelease=False):
+        return {"tag_name": tag, "draft": draft, "prerelease": prerelease}
+
     def select(self, pages, gh_exit=0):
         # Real gh --paginate emits sequential JSON arrays, not one combined array.
         with tempfile.TemporaryDirectory() as tmp:
@@ -166,40 +204,63 @@ class ReleaseSelectionTests(unittest.TestCase):
             fixture = path / "pages"
             fixture.write_text("\n".join(json.dumps(page) for page in pages), encoding="utf-8")
             fake = path / "gh"
-            fake.write_text('#!/usr/bin/env bash\ncat "$FIXTURE"\nexit "$GH_EXIT"\n', encoding="utf-8", newline="\n")
+            fake.write_text('#!/usr/bin/env bash\n'
+                            'touch "$(dirname "$FIXTURE")/invoked"\n'
+                            'cat "$FIXTURE"\n'
+                            'if [[ "$GH_EXIT" != 0 ]]; then echo "simulated pagination failure" >&2; fi\n'
+                            'exit "$GH_EXIT"\n', encoding="utf-8", newline="\n")
             fake.chmod(0o755)
             # Git Bash does not normalize Windows paths supplied in environment
             # variables. Convert before dirname/PATH, and verify the fake gh is
             # selected so offline tests can never accidentally call live GitHub.
             env = dict(os.environ, FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
                        GITHUB_REPOSITORY="test/repo")
-            return subprocess.run(["bash", "-c",
+            result = subprocess.run(["bash", "-c",
                 'set -e; if command -v cygpath >/dev/null; then '
                 'export FIXTURE="$(cygpath -u "$FIXTURE")"; fi; '
                 'export PATH="$(dirname "$FIXTURE"):$PATH"; '
                 'test "$(command -v gh)" = "$(dirname "$FIXTURE")/gh"; bash "$1"', "_", str(SELECT)],
                 env=env, capture_output=True, text=True)
+            self.assertTrue((path / "invoked").is_file(), f"Fake gh was not invoked: {result.stderr}")
+            return result
 
     def test_pagination_ignores_newest_model_and_drafts(self):
-        result = self.select([[{"tag_name": "semantic-model-1.0.0", "draft": False},
-                               {"tag_name": "v9.9.9", "draft": True}],
-                              [{"tag_name": "v2.3.4", "draft": False},
-                               {"tag_name": "v1.0.0", "draft": False}]])
+        result = self.select([[self.release("semantic-model-1.0.0"), self.release("v9.9.9", draft=True)],
+                              [self.release("v1.0.0"), self.release("v2.3.4")]])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "v2.3.4")
 
+    def test_highest_stable_version_across_pages(self):
+        result = self.select([[self.release("v2.9.9"), self.release("v99.0.0", prerelease=True),
+                               self.release("v100.0.0-rc1"), self.release("vbroken"),
+                               self.release("v99.02.3"), self.release("v99.0"),
+                               self.release("v99.0.0\n")],
+                              [self.release("v.2.10.0"), self.release("v2.9.100")]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "v.2.10.0")
+
+    def test_version_components_are_compared_without_rounding(self):
+        result = self.select([[self.release("v9007199254740992.0.0"),
+                               self.release("v9007199254740993.0.0")]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "v9007199254740993.0.0")
+
     def test_empty_or_nonproduct_fails(self):
-        for pages in ([[]], [[{"tag_name": "semantic-model-1.0.0", "draft": False}]],
-                      [[{"tag_name": "v9.9.9", "draft": True}]]):
+        for pages in ([[]], [[self.release("semantic-model-1.0.0")]],
+                      [[self.release("v9.9.9", draft=True)]],
+                      [[self.release("v9.9.9", prerelease=True)]],
+                      [[self.release("v9.9"), {"tag_name": "v1.2.3", "draft": False}]]):
             with self.subTest(pages=pages):
                 result = self.select(pages)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("No published EDT-MCP product release found", result.stderr)
 
     def test_failed_pagination_cannot_select_from_partial_data(self):
-        result = self.select([[{"tag_name": "v1.2.3", "draft": False}]], gh_exit=1)
+        result = self.select([[self.release("v1.2.3")]], gh_exit=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+        self.assertIn("simulated pagination failure", result.stderr)
+        self.assertIn("Failed to fetch all GitHub release pages", result.stderr)
 
 
 if __name__ == "__main__":

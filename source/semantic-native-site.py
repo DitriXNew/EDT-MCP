@@ -122,6 +122,31 @@ def verify_ordinary(site):
     print("Verified ordinary p2 metadata has no native repository reference")
 
 
+def write_empty_native(directory):
+    """Keep the URL loadable for clients that discovered an earlier native site."""
+    directory.mkdir()
+    (directory / "content.xml").write_text(
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        "<?metadataRepository version='1.2.0'?>\n"
+        '<repository name="EDT MCP native (empty)" '
+        'type="org.eclipse.equinox.internal.p2.metadata.repository.LocalMetadataRepository" version="1">\n'
+        '  <properties size="0"/>\n'
+        '  <units size="0"/>\n'
+        '</repository>\n', encoding="utf-8")
+    (directory / "artifacts.xml").write_text(
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        "<?artifactRepository version='1.1.0'?>\n"
+        '<repository name="EDT MCP native (empty)" '
+        'type="org.eclipse.equinox.p2.artifact.repository.simpleRepository" version="1">\n'
+        '  <properties size="0"/>\n'
+        '  <mappings size="0"/>\n'
+        '  <artifacts size="0"/>\n'
+        '</repository>\n', encoding="utf-8")
+    (directory / "p2.index").write_text(
+        "version=1\nartifact.repository.factory.order=artifacts.xml,\\!\n"
+        "metadata.repository.factory.order=content.xml,\\!\n", encoding="utf-8")
+
+
 def attach_reference(site, assets, tag):
     documents, root = content_documents(site)
     references = root.find("references")
@@ -129,7 +154,8 @@ def attach_reference(site, assets, tag):
     require(not (site / "native").exists(), "Ordinary release must not contain an embedded native site")
     if not (assets / "native-p2-metadata.zip").is_file():
         require(not existing, "Ordinary repository references native/ but native release metadata is missing")
-        print(f"No native channel for {tag}; ordinary p2 metadata unchanged")
+        write_empty_native(site / "native")
+        print(f"No native assets for {tag}; published empty native p2 repository, ordinary p2 metadata unchanged")
         return
 
     # Validate into a temporary sibling, not a publishable native directory.
