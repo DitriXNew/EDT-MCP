@@ -166,7 +166,8 @@ def test_eds_nested_form_details_assignable():
     poll_disk_contains_all(TF_FILE, ["AsgAttr"], ctx="the attribute reaches Form.form")
     r = _details(TF + ".Attribute.AsgAttr", assignable=True)
     assert_ok(r, "assignable view of a nested form attribute")
-    assert_contains(r.text, "type", "the attribute lists its assignable properties")
+    # A form attribute's type is the `valueType` feature (modify_metadata also takes the alias `type`).
+    assert_contains(r.text, "valueType", "the attribute lists its assignable value type")
 
 
 # ------------------------------------------------------------
@@ -178,10 +179,16 @@ def test_eds_nested_form_attribute_lifecycle():
     _seed(TF, DF)
     for form, form_file in ((TF, TF_FILE), (DF, DF_FILE)):
         attr = form + ".Attribute.E2EAttr"
-        assert_ok(_create(attr, [{"name": "type", "value": "String"}]), "create the attribute on " + form)
+        # The tool's protocol: a form attribute is created without a type, and modify_metadata selects
+        # one (a typed create is refused by design, as on a top-level form).
+        assert_ok(_create(attr), "create the attribute on " + form)
         _pin_layout(form.rsplit(".", 1)[1], form_file)
         poll_disk_contains_all(form_file, ["<name>E2EAttr</name>"], ctx="the attribute is in Form.form")
         assert_contains(_details(form).text, "E2EAttr", "the attribute is read back from the form")
+
+        r = _modify(attr, [{"name": "type", "value": {"types": [{"kind": "String", "length": 10}]}}])
+        assert_ok(r, "set the attribute's value type")
+        poll_disk_contains_all(form_file, ["<types>String</types>"], ctx="the value type reaches Form.form")
 
         r = _modify(attr, [{"name": "title", "value": "E2E attribute title", "language": "en"}])
         assert_ok(r, "modify the attribute title")
@@ -223,12 +230,22 @@ def test_eds_nested_form_element_and_command():
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_eds_nested_form_handler_writes_module():
+    """As on a top-level form, a handler binds the procedure name in Form.form and writes no BSL; the
+    procedure is then written into the nested form's module, which the module tools read back."""
     _seed(TF, CF, DF)
-    for form, form_dir in ((TF, TABLE_DIR), (CF, CUBE_DIR), (DF, DIM_DIR)):
+    for form, form_dir, owner in ((TF, TABLE_DIR, TABLE), (CF, CUBE_DIR, CUBE), (DF, DIM_DIR, DIM)):
         name = form.rsplit(".", 1)[1]
         r = _create(form + ".Handler.OnOpen", [{"name": "procedure", "value": "E2EOnOpen"}])
         assert_ok(r, "bind OnOpen on " + form)
+        assert r.structured.get("action") == "created", "must report created: %r" % (r.structured,)
+        poll_disk_contains_all("%s/Forms/%s/Form.form" % (form_dir, name), ["E2EOnOpen"],
+                               ctx="the handler binding is in Form.form")
         module = "%s/Forms/%s/Module.bsl" % (form_dir, name)
+        w = call("write_module_source", {"projectName": PROJECT, "objectName": owner,
+                                         "moduleType": "FormModule", "formName": name, "mode": "replace",
+                                         "source": "&AtClient\nProcedure E2EOnOpen(Cancel)\nEndProcedure\n",
+                                         "awaitMarkers": False, "rejectOnNewMarkers": "none"})
+        assert_ok(w, "write the handler procedure into the form module of " + owner)
         poll_disk_contains_all(module, ["E2EOnOpen"], ctx="the handler procedure is in the form module")
         rel = module[len("src/"):]
         read = call("read_module_source", {"projectName": PROJECT, "modulePath": rel})
@@ -258,8 +275,10 @@ def test_eds_nested_form_module_write():
         poll_disk_contains_all(module, ["E2EWrite_" + name], ctx="the module is written at " + module)
         # the same module by its path
         source2 = "Procedure E2EPath_%s()\nEndProcedure\n" % name
+        # The module exists now, so a full replace follows the lost-update protocol: expectedSource is
+        # the content last written.
         r = call("write_module_source", {"projectName": PROJECT, "modulePath": module[len("src/"):],
-                                         "mode": "replace", "source": source2,
+                                         "mode": "replace", "source": source2, "expectedSource": source,
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(r, "write the form module by modulePath")
         poll_disk_contains_all(module, ["E2EPath_" + name], ctx="the path write reached the same file")
@@ -294,8 +313,10 @@ def test_eds_nested_form_delete_form():
         poll_disk_lacks(owner_mdo, "<name>%s</name>" % name, ctx="the owner no longer registers " + name)
         poll_disk_path_gone("%s/Forms/%s" % (form_dir, name), ctx="the form folder of " + name)
         gone = _details(form)
-        assert gone.is_error or "not found" in gone.text.lower(), \
-            "the deleted form must not resolve: %r" % (gone.text or "")[:300]
+        assert_ok(gone, "details of the deleted form answer in-band")
+        assert_contains(gone.text, "## Errors", "the deleted form is a failure row")
+        assert_contains(gone.text, "Form '%s' not found" % name, "the deleted form must not resolve")
+        assert_not_contains(gone.text, "Form Structure", "the deleted form renders no structure")
 
 
 # ------------------------------------------------------------
@@ -309,10 +330,22 @@ def test_eds_nested_form_refusals_leave_tree_unchanged():
     poll_disk_contains_all(TF_FILE, ["<name>Real</name>"], ctx="the attribute is on disk")
     before = _tree_hash()
 
+    # get_metadata_details is a batch read: an address that resolves to nothing is a row of its
+    # `## Errors` table in a successful result, for top-level and nested forms alike.
+    details_cases = (
+        (TABLE + ".Form.Nope", "Form 'Nope' not found"),
+        (EDS + ".Table.Missing.Form.F", "Missing"),
+        (EDS + ".Cube.Missing.DimensionTable.X.Form.F", "Missing"),
+    )
+    for fqn, reason in details_cases:
+        r = _details(fqn)
+        assert_ok(r, "details of the unknown %s answer in-band" % fqn)
+        assert_contains(r.text, "## Errors", "the unknown %s is a failure row" % fqn)
+        assert_contains(r.text, reason, "the failure row of %s names what is missing" % fqn)
+        assert_contains(r.text.lower(), "not found", "the failure row of %s says not found" % fqn)
+        assert_tree_unchanged(before, ctx="a read of %s must write nothing" % fqn)
+
     cases = (
-        ("get_metadata_details", {"objectFqns": [TABLE + ".Form.Nope"]}, ["Nope"]),
-        ("get_metadata_details", {"objectFqns": [EDS + ".Table.Missing.Form.F"]}, ["Missing"]),
-        ("get_metadata_details", {"objectFqns": [EDS + ".Cube.Missing.DimensionTable.X.Form.F"]}, ["Missing"]),
         ("modify_metadata", {"fqn": TF + ".Attribute.Nope",
                              "properties": [{"name": "title", "value": "x", "language": "en"}]}, ["Nope"]),
         ("modify_metadata", {"fqn": TABLE + ".Form.Nope.Attribute.A",
@@ -339,8 +372,15 @@ def test_eds_nested_form_unsupported_tools_are_refused_unchanged():
     assert_ok(_create(TF + ".Attribute.Real"), "an attribute for the template case")
     poll_disk_contains_all(TF_FILE, ["<name>Real</name>"], ctx="the attribute is on disk")
     before = _tree_hash()
+    # get_form_layout_snapshot cannot set isError: every refusal of it is a `success: false` YAML
+    # body (see test_get_form_layout_snapshot.py), and the nested-form refusal uses that same shape.
+    snap = call("get_form_layout_snapshot", {"projectName": PROJECT, "formPath": TF})
+    assert "success: false" in (snap.text or "") and "success: true" not in (snap.text or ""), \
+        "get_form_layout_snapshot on a nested form must fail: %r" % (snap.text or "")[:400]
+    assert "not supported" in " ".join((snap.text or "").split()), \
+        "the refusal names the unsupported nested form: %r" % (snap.text or "")[:400]
+    assert_tree_unchanged(before, ctx="get_form_layout_snapshot refusal must write nothing")
     cases = (
-        ("get_form_layout_snapshot", {"formPath": TF}),
         ("get_form_screenshot", {"formPath": TF}),
         ("template_content", {"method": "read", "fqn": TF + ".Attribute.Real"}),
     )
