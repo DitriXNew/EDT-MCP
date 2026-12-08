@@ -1558,7 +1558,12 @@ public final class MetadataPropertyApplier
             {
                 return vErr;
             }
-            ids.add(((IBmObject)t).bmGetId());
+            // A list reference holds a target once (EMF drops a repeat), so a name given twice is one entry.
+            Long id = Long.valueOf(((IBmObject)t).bmGetId());
+            if (!ids.contains(id))
+            {
+                ids.add(id);
+            }
         }
         out.add(PreparedChange.manyReference(info.feature, ids));
         return null;

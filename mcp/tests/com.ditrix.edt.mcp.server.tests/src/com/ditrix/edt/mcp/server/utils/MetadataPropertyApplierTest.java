@@ -12,6 +12,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -268,5 +269,86 @@ public class MetadataPropertyApplierTest
             .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT));
         assertNull("no namesake hint on a hierarchy link", MetadataPropertyApplier.namesakeRefusal(scope,
             MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM, "parentSubsystem", "Subsystem.Orders"));
+    }
+
+    // ===== issue #1169: the root's defaultRoles, a list of Role references =============================
+
+    private static Role role(Configuration config, String name)
+    {
+        Role role = MdClassFactory.eINSTANCE.createRole();
+        role.setName(name);
+        config.getRoles().add(role);
+        return role;
+    }
+
+    private static String defaultRolesPreparation(MetadataScope scope, String json, List<MetadataPropertyApplier.PreparedChange> out)
+    {
+        var info = MetadataPropertyIntrospector.find(MdClassFactory.eINSTANCE.createConfiguration(), "defaultRoles");
+        assertNotNull("precondition: defaultRoles must be an addressable property", info);
+        assertEquals(MetadataPropertyIntrospector.ValueKind.MANY_REFERENCE, info.valueKind);
+        JsonObject prop = new JsonObject();
+        prop.addProperty("name", "defaultRoles");
+        prop.add("value", JsonParser.parseString(json));
+        return MetadataPropertyApplier.prepareManyReference(scope, "defaultRoles", prop, info, out);
+    }
+
+    @Test
+    public void aRoleResolvesByItsEnglishAndRussianTypeToken()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        Role admin = role(config, "Admin");
+        String ruRole = new String(new int[] { 0x0420, 0x043e, 0x043b, 0x044c }, 0, 4);
+        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Role.Admin"));
+        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, ruRole + ".Admin"));
+        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, "role.admin"));
+        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Role.Missing"));
+    }
+
+    @Test
+    public void anUnknownOrForeignRoleRefusesTheWholeListAndQueuesNothing()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        role(config, "Admin");
+        Configuration other = MdClassFactory.eINSTANCE.createConfiguration();
+        role(other, "Foreign");
+        for (String json : new String[] { "[\"Role.Missing\"]", "[\"Role.Admin\", \"Role.Missing\"]",
+            "[\"Role.Foreign\"]" })
+        {
+            var out = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+            String error = defaultRolesPreparation(MetadataScope.ofConfiguration(config), json, out);
+            assertNotNull(json, error);
+            assertTrue(error, error.contains("was not found") && error.contains("defaultRoles"));
+            assertTrue("nothing is queued for a refused list", out.isEmpty());
+        }
+    }
+
+    @Test
+    public void aMemberOfAnotherTypeAndANonListAreRefused()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        var catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("Goods");
+        config.getCatalogs().add(catalog);
+        var out = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        String notRole = defaultRolesPreparation(MetadataScope.ofConfiguration(config), "[\"Catalog.Goods\"]", out);
+        assertNotNull(notRole);
+        assertTrue(out.isEmpty());
+        String scalar = defaultRolesPreparation(MetadataScope.ofConfiguration(config), "\"Role.Admin\"", out);
+        assertTrue(scalar, scalar.contains("array of FQNs"));
+        String blank = defaultRolesPreparation(MetadataScope.ofConfiguration(config), "[\"\"]", out);
+        assertTrue(blank, blank.contains("non-empty FQN"));
+        assertTrue(out.isEmpty());
+    }
+
+    @Test
+    public void anEmptyListClearsTheDefaultRoles()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        config.getDefaultRoles().add(role(config, "Admin"));
+        var out = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        assertNull(defaultRolesPreparation(MetadataScope.ofConfiguration(config), "[]", out));
+        assertEquals(1, out.size());
+        out.get(0).applyTo(config, null);
+        assertTrue(config.getDefaultRoles().isEmpty());
     }
 }

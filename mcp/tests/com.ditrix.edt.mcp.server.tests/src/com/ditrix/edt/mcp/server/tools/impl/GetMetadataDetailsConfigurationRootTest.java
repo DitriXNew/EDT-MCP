@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScopeTestFixtures;
@@ -48,12 +49,13 @@ public class GetMetadataDetailsConfigurationRootTest
         "vendor", "copyright", "briefInformation", "detailedInformation", "vendorInformationAddress", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         "configurationInformationAddress")); //$NON-NLS-1$
 
-    /** What a native root lists: the nine and the data lock control mode (issue #1152). */
+    /** What a native root lists: the nine, the data lock control mode (#1152) and the default roles (#1169). */
     private static final Set<String> TEN = new HashSet<>(NINE);
 
     static
     {
         TEN.add("dataLockControlMode"); //$NON-NLS-1$
+        TEN.add("defaultRoles"); //$NON-NLS-1$
     }
 
     /** A root with values in the nine AND in the properties that must stay out of the view. */
@@ -146,6 +148,36 @@ public class GetMetadataDetailsConfigurationRootTest
         for (String literal : new String[] { "Automatic", "Managed", "AutomaticAndManaged" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertTrue(row, row.contains(literal));
+        }
+    }
+
+    /** Issue #1169: the default roles are listed on a native and an extension root, with the current roles. */
+    @Test
+    public void testTheAssignableRootListsTheDefaultRolesWithTheCurrentOnes()
+    {
+        Configuration config = configuration();
+        Role admin = MdClassFactory.eINSTANCE.createRole();
+        admin.setName("Admin"); //$NON-NLS-1$
+        Role user = MdClassFactory.eINSTANCE.createRole();
+        user.setName("User"); //$NON-NLS-1$
+        config.getRoles().add(admin);
+        config.getRoles().add(user);
+        config.getDefaultRoles().add(admin);
+        config.getDefaultRoles().add(user);
+        for (boolean extension : new boolean[] { false, true })
+        {
+            String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, extension);
+            String row = null;
+            for (String line : md.split("\n")) //$NON-NLS-1$
+            {
+                if (line.startsWith("| defaultRoles |")) //$NON-NLS-1$
+                {
+                    row = line;
+                }
+            }
+            assertTrue(md, row != null && row.contains("MANY_REFERENCE")); //$NON-NLS-1$
+            assertTrue(row, row.contains("| Admin, User |")); //$NON-NLS-1$
+            assertFalse(md, md.contains("| standaloneConfigurationRestrictionRoles |")); //$NON-NLS-1$
         }
     }
 
