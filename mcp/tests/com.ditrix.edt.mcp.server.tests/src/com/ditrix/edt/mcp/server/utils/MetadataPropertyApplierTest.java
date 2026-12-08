@@ -12,6 +12,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.google.gson.JsonObject;
@@ -283,13 +284,19 @@ public class MetadataPropertyApplierTest
 
     private static String defaultRolesPreparation(MetadataScope scope, String json, List<MetadataPropertyApplier.PreparedChange> out)
     {
+        return defaultRolesPreparation(scope, null, json, out);
+    }
+
+    private static String defaultRolesPreparation(MetadataScope scope, Configuration owner, String json,
+        List<MetadataPropertyApplier.PreparedChange> out)
+    {
         var info = MetadataPropertyIntrospector.find(MdClassFactory.eINSTANCE.createConfiguration(), "defaultRoles");
         assertNotNull("precondition: defaultRoles must be an addressable property", info);
         assertEquals(MetadataPropertyIntrospector.ValueKind.MANY_REFERENCE, info.valueKind);
         JsonObject prop = new JsonObject();
         prop.addProperty("name", "defaultRoles");
         prop.add("value", JsonParser.parseString(json));
-        return MetadataPropertyApplier.prepareManyReference(scope, "defaultRoles", prop, info, out);
+        return MetadataPropertyApplier.prepareManyReference(scope, owner, "defaultRoles", prop, info, out);
     }
 
     @Test
@@ -350,5 +357,32 @@ public class MetadataPropertyApplierTest
         assertEquals(1, out.size());
         out.get(0).applyTo(config, null);
         assertTrue(config.getDefaultRoles().isEmpty());
+    }
+
+    @Test
+    public void anExtensionRootRefusesAnAdoptedRoleAndKeepsItsOwn()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        config.setObjectBelonging(ObjectBelonging.ADOPTED);
+        Role adopted = role(config, "BaseRole");
+        adopted.setObjectBelonging(ObjectBelonging.ADOPTED);
+        Role own = role(config, "ext_Own");
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        var out = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        String error = defaultRolesPreparation(scope, config, "[\"Role.ext_Own\", \"Role.BaseRole\"]", out);
+        assertNotNull(error);
+        assertTrue(error, error.contains("Role.BaseRole") && error.contains("adopted") && error.contains("own roles"));
+        assertTrue("nothing is queued for a refused list", out.isEmpty());
+
+        assertNull(defaultRolesPreparation(scope, config, "[\"Role.ext_Own\"]", out));
+        assertEquals(1, out.size());
+        assertNotNull(own);
+        // A native root has no such rule: the owner is a native Configuration, or none is given.
+        Configuration nativeRoot = MdClassFactory.eINSTANCE.createConfiguration();
+        Role r = role(nativeRoot, "R");
+        r.setObjectBelonging(ObjectBelonging.ADOPTED);
+        assertNull(defaultRolesPreparation(MetadataScope.ofConfiguration(nativeRoot), nativeRoot, "[\"Role.R\"]",
+            new ArrayList<>()));
     }
 }

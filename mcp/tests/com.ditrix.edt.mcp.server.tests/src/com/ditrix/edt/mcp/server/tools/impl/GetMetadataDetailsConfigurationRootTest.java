@@ -181,6 +181,23 @@ public class GetMetadataDetailsConfigurationRootTest
         }
     }
 
+    /** Issue #1169: an extension root whose defaultRoles state is None refuses the write, and the row says so. */
+    @Test
+    public void defaultRolesRowSaysTheStateMustBeSetWhileItIsNone()
+    {
+        Configuration config = configuration();
+        config.setObjectBelonging(com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging.ADOPTED);
+        var ext = com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory.eINSTANCE
+            .createConfigurationExtension();
+        config.setExtension(ext);
+        ext.setDefaultRoles(com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState.NONE);
+        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, true);
+        assertTrue(md, md.contains("state must be Extended/Checked/Notify")); //$NON-NLS-1$
+        ext.setDefaultRoles(com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState.EXTENDED);
+        md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, true);
+        assertFalse(md, md.contains("state must be Extended/Checked/Notify")); //$NON-NLS-1$
+    }
+
     /** EDT disables the data lock control mode for a mobile-device-only configuration: it is not listed. */
     @Test
     public void testAMobileOnlyRootDoesNotListTheDataLockMode()

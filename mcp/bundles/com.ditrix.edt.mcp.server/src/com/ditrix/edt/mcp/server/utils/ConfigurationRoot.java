@@ -360,6 +360,14 @@ public final class ConfigurationRoot
         return List.copyOf(all);
     }
 
+    /** What a native root used only on mobile devices still takes: the native list without the native-only setting. */
+    private static List<String> mobileOnlySettableProperties()
+    {
+        List<String> all = new java.util.ArrayList<>(nativeSettableProperties());
+        all.removeAll(NativeSettable.NAMES);
+        return all;
+    }
+
     /**
      * Whether {@code name} is the default roles, which a root of either kind takes, in any case.
      *
@@ -460,7 +468,7 @@ public final class ConfigurationRoot
         {
             return "'" + name + "' is not settable on this configuration root: EDT disables this property for a " //$NON-NLS-1$ //$NON-NLS-2$
                 + "configuration used only on mobile devices (usePurposes). Settable there: " //$NON-NLS-1$
-                + String.join(", ", settableProperties()) + ", " + String.join(", ", RolesSettable.NAMES) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + String.join(", ", mobileOnlySettableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return notSettableMessage(name, extension);
     }

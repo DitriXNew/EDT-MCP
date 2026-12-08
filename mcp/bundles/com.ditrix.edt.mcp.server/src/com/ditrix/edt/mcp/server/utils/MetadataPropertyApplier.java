@@ -35,6 +35,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
 import com._1c.g5.v8.dt.metadata.mdclass.Language;
@@ -783,7 +784,7 @@ public final class MetadataPropertyApplier
             case REFERENCE:
                 return prepareReference(ctx, target, name, value, info, out);
             case MANY_REFERENCE:
-                return prepareManyReference(ctx.scope, name, prop, info, out);
+                return prepareManyReference(ctx.scope, target, name, prop, info, out);
             case FORM_CHOICE_VALUES:
                 try
                 {
@@ -1532,6 +1533,27 @@ public final class MetadataPropertyApplier
     public static String prepareManyReference(MetadataScope scope, String name, JsonObject prop,
         PropertyInfo info, List<PreparedChange> out)
     {
+        return prepareManyReference(scope, null, name, prop, info, out);
+    }
+
+    /**
+     * {@link #prepareManyReference(MetadataScope, String, JsonObject, PropertyInfo, List)} with the object the
+     * list is set on. On an extension's root (an ADOPTED {@link Configuration}) the default roles may hold
+     * only the extension's own roles: EDT's editor offers just the NATIVE ones and its
+     * {@code configuration-extension-default-roles} check (CRITICAL) reports an adopted role there, so an
+     * adopted role is refused here and nothing is queued.
+     *
+     * @param scope the project scope
+     * @param owner the object the property is set on, may be {@code null}
+     * @param name the property name
+     * @param prop the property entry
+     * @param info the property
+     * @param out the queue of prepared changes
+     * @return a JSON error, or {@code null} on success
+     */
+    public static String prepareManyReference(MetadataScope scope, EObject owner, String name, JsonObject prop, // NOSONAR the owner joins the existing inputs
+        PropertyInfo info, List<PreparedChange> out)
+    {
         JsonElement raw = prop.get(KEY_VALUE);
         if (raw == null || !raw.isJsonArray())
         {
@@ -1558,7 +1580,15 @@ public final class MetadataPropertyApplier
             {
                 return vErr;
             }
-            // A list reference holds a target once (EMF drops a repeat), so a name given twice is one entry.
+            if (info.feature == MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES
+                && owner instanceof Configuration && ((Configuration)owner).getObjectBelonging() == ObjectBelonging.ADOPTED
+                && t.getObjectBelonging() == ObjectBelonging.ADOPTED)
+            {
+                return ToolResult.error("'" + fqn + "' is a role adopted from the base configuration; an " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "extension's '" + name + "' takes only the extension's own roles (EDT's editor offers " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "only those and its check configuration-extension-default-roles reports an adopted " //$NON-NLS-1$
+                    + "role there). Nothing was changed.").toJson(); //$NON-NLS-1$
+            }
             Long id = Long.valueOf(((IBmObject)t).bmGetId());
             if (!ids.contains(id))
             {

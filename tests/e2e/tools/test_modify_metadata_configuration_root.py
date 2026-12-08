@@ -467,6 +467,35 @@ def test_configuration_root_default_roles_of_an_extension_replace_its_own_list()
         restore_extension_fixture("a write to the extension root's default roles")
 
 
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_default_roles_of_an_extension_refuses_an_adopted_role():
+    """Issue #1169: an extension's defaultRoles takes only the extension's own roles - EDT's editor offers just
+    those and its check configuration-extension-default-roles reports an adopted role. A base role adopted into
+    the extension resolves there, but the write is refused, naming the role, and the extension's .mdo is as it was."""
+    before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
+    try:
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
+                  "seed a base role")
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
+                  "adopt the base role into the extension")
+        err = assert_error(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                                    "properties": [{"name": "defaultRoles",
+                                                                    "value": ["Role.tests_DefaultRole",
+                                                                              "Role.E2EAdopted1169"]}]}),
+                           "an adopted role as a default role of the extension")
+        assert_error_quality(err, names=["Role.E2EAdopted1169", "defaultRoles"], suggests=["adopted", "own roles"],
+                             ctx="the adopted role is named and the refusal says only own roles are taken")
+        if read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO) != before:
+            _fail("a refused call must leave the extension root's .mdo as it was")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("an adopted role refused as a default role")
+        raise
+    else:
+        restore_extension_fixture("an adopted role refused as a default role")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # modify_metadata: refusals (nothing may change)
 # ──────────────────────────────────────────────────────────────────────────────
