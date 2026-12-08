@@ -133,8 +133,9 @@ The mirror serves each file as a separate asset (the pooling config is named
 `1_Pooling-config.json`). Each managed asset has a pinned size and SHA-256.
 The first explicit indexing request downloads the sidecar archive and missing model files under a
 cross-process lock; partial files ending in `.part` are resumed via HTTP
-Range, verified and atomically renamed. Status reports download progress
-and the failure reason. No implicit download occurs on incremental indexing
+Range, verified and atomically renamed. The indexing job and status vector-progress
+line report bytes and, during transfer, rate and ETA for both downloads; status
+reports the failure reason. No implicit download occurs on incremental indexing
 or search. Eclipse proxy settings and the JVM truststore apply; an HTTPS proxy
 requiring Basic authentication needs
 `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
@@ -148,7 +149,10 @@ identifying the authors, source repository and pinned revision and stating
 that the model was modified by conversion to ONNX int8.
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
-interval. The query process has one session and at most two threads. A query
+interval. After a successful explicit vector indexing job, query-sidecar startup
+is requested in the background; automatic, cancelled or unsuccessful vector jobs
+do not pre-warm it. Pre-warm failures do not count toward the breaker.
+The query process has one session and at most two threads. A query
 waiting for a cold start polls startup for at most 200 ms and falls back to BM25
 while the sidecar starts; a fresh query can lease it. The `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`
 (or `-Dedt.mcp.semantic.queryTimeoutSeconds`) budget defaults to 3 seconds (1–30 seconds).
@@ -157,7 +161,7 @@ request continues in the same process, and its reply is discarded after matching
 its request ID before a new request is sent. A query request is considered stalled
 only after max(30 seconds, 3 × configured query budget) from send time. A stalled
 sidecar is terminated and counted as a failure. Status shows a slow-query hint
-until a query embedding succeeds. Fatal startup errors also count toward the breaker.
+until a query embedding succeeds. Fatal on-demand query startup errors also count toward the breaker.
 Three genuine sidecar failures within five minutes open the breaker
 for five minutes, after which requests can retry. Windows 10/11 GPU mode requires a DirectX 12 GPU and current drivers. The packaged
 sidecar includes app-local VC++ runtime DLLs and DirectML.dll; no separate VC++

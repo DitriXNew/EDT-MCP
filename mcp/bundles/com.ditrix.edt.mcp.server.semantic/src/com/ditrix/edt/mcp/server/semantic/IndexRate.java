@@ -2,10 +2,12 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.LongSupplier;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress;
 
-/** One-pass Path B cannot know the method count before extracting the remaining modules. */
+/** Use prior document counts for known work; only a first generation extrapolates density. */
 final class IndexRate
 {
     private static final long WARMUP_MS = 30_000;
@@ -15,14 +17,52 @@ final class IndexRate
     private final LongSupplier clock;
     private final long started;
     private final long totalModules;
+    private final Map<String, Long> prior;
+    private long priorRemaining;
     private final ArrayDeque<Sample> samples = new ArrayDeque<>();
     private long processedModules, documents, windowDocuments, windowModules;
 
     IndexRate(LongSupplier clock, long totalModules)
     {
+        this(clock, totalModules, null);
+    }
+
+    IndexRate(LongSupplier clock, long totalModules, Map<String, Long> prior)
+    {
         this.clock = clock;
         this.totalModules = totalModules;
         this.started = clock.getAsLong();
+        this.prior = prior == null ? null : new HashMap<>(prior);
+        this.priorRemaining = prior == null ? 0 : prior.values().stream().mapToLong(Long::longValue).sum();
+    }
+
+    private void consumePrior(String key) {
+        if (prior != null) {
+            Long count = prior.remove(key);
+            if (count != null) { priorRemaining -= count; }
+        }
+    }
+
+    synchronized void resume(String key, long added) {
+        consumePrior(key);
+        resume(1, added);
+    }
+
+    synchronized void moduleCompleted(String key, long added) {
+        consumePrior(key);
+        moduleCompleted(added);
+    }
+
+    private Long remainingDocuments() {
+        long remainingModules = Math.max(0, totalModules - processedModules);
+        if (remainingModules == 0) { return 0L; }
+        if (prior != null) { return priorRemaining; }
+        return processedModules == 0 ? null : Math.round((double) documents / processedModules * remainingModules);
+    }
+
+    synchronized Long estimatedTotalDocuments() {
+        Long remaining = remainingDocuments();
+        return remaining == null ? null : documents + remaining;
     }
 
     synchronized int percent() {
@@ -68,8 +108,7 @@ final class IndexRate
         expire(now);
         long elapsed = now - started;
         long remainingModules = Math.max(0, totalModules - processedModules);
-        Long remaining = remainingModules == 0 ? Long.valueOf(0)
-            : processedModules == 0 ? null : Long.valueOf(Math.round((double) documents / processedModules * remainingModules));
+        Long remaining = remainingDocuments();
         boolean warming = elapsed < WARMUP_MS || processedModules == 0;
         Double rate = warming ? null : Double.valueOf(windowDocuments * 1000.0 / Math.min(elapsed, WINDOW_MS));
         if (remainingModules == 0) {
@@ -87,7 +126,7 @@ final class IndexRate
         long now = clock.getAsLong();
         expire(now);
         long elapsed = now - started;
-        boolean warming = elapsed < WARMUP_MS || processedModules == 0;
+        boolean warming = elapsed < WARMUP_MS || (processedModules == 0 && documents == 0);
         Double rate = warming ? null : Double.valueOf(windowDocuments * 1000.0 / Math.min(elapsed, WINDOW_MS));
         Long eta = null;
         if (remaining != null) {

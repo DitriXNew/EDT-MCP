@@ -80,6 +80,8 @@ public class SidecarProviderTest {
             import java.nio.file.*;
             public class FakeSidecar {
                 public static void main(String[] args) throws Exception {
+                    Files.writeString(Path.of(args[1] + ".launches"), ProcessHandle.current().pid() + System.lineSeparator(),
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                     var in = new BufferedReader(new InputStreamReader(System.in));
                     for (String line; (line = in.readLine()) != null;) {
                         var m = java.util.regex.Pattern.compile("\\"id\\":([0-9]+)").matcher(line);
@@ -168,18 +170,22 @@ public class SidecarProviderTest {
     }
 
     private static void awaitQueued(SidecarEmbeddingProvider provider, Thread thread) throws Exception {
-        var query = SidecarEmbeddingProvider.class.getDeclaredField("query");
-        query.setAccessible(true);
-        var slot = query.get(provider);
-        var field = slot.getClass().getDeclaredField("lock");
-        field.setAccessible(true);
-        var lock = (java.util.concurrent.locks.ReentrantLock) field.get(slot);
+        var lock = queryLock(provider);
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (!lock.hasQueuedThread(thread) && System.nanoTime() < until) { Thread.sleep(10); }
         assertTrue("Query did not queue on the resident lock", lock.hasQueuedThread(thread));
     }
 
-    private static void awaitStartup(SidecarEmbeddingProvider provider) throws Exception {
+    private static java.util.concurrent.locks.ReentrantLock queryLock(SidecarEmbeddingProvider provider) throws Exception {
+        var query = SidecarEmbeddingProvider.class.getDeclaredField("query");
+        query.setAccessible(true);
+        var slot = query.get(provider);
+        var field = slot.getClass().getDeclaredField("lock");
+        field.setAccessible(true);
+        return (java.util.concurrent.locks.ReentrantLock) field.get(slot);
+    }
+
+    static void awaitStartup(SidecarEmbeddingProvider provider) throws Exception {
         var field = SidecarEmbeddingProvider.class.getDeclaredField("queryStartup");
         field.setAccessible(true);
         var future = (CompletableFuture<?>) field.get(provider);
@@ -1103,22 +1109,22 @@ public class SidecarProviderTest {
                 var release = provider.beginRun(() -> false);
                 try {
                     for (int i = 0; i < 3; i++) {
-                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, () -> provider.prepareModel(progress -> {}))
                             .getMessage().contains("Model download failed"));
                     }
                     truncated.set(false);
                     for (int i = 0; i < 3; i++) {
-                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, () -> provider.prepareModel(progress -> {}))
                             .getMessage().contains("Incomplete model download"));
                     }
                     body.set(new byte[]{4, 3, 2, 1});
                     for (int i = 0; i < 3; i++) {
-                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel)
+                        assertTrue(assertThrows(ModelStore.ModelUnavailable.class, () -> provider.prepareModel(progress -> {}))
                             .getMessage().contains("SHA-256"));
                     }
                     Files.createDirectory(folder.resolve(ModelStore.MODEL + ".part"));
                     for (int i = 0; i < 3; i++) {
-                        assertThrows(ModelStore.ModelUnavailable.class, provider::prepareModel);
+                        assertThrows(ModelStore.ModelUnavailable.class, () -> provider.prepareModel(progress -> {}));
                         assertThrows(ModelStore.ModelUnavailable.class, () -> provider.rawEmbed(List.of("document")));
                     }
                     assertFalse(provider.status(), provider.status().contains("breaker open"));
@@ -1185,4 +1191,70 @@ public class SidecarProviderTest {
             }
         }
     }
+
+    @Test public void launchesAreLoggedWithSlotAndTrigger() throws Exception {
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("launch");
+        var logs = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), logs::add, System::currentTimeMillis)) {
+            provider.canary(List.of("canary"), EmbeddingProvider.Role.DOCUMENT, false);
+            warmLease(provider).run();
+            for (int i = 0; i < 5; i++) {
+                provider.canary(List.of("canary"), EmbeddingProvider.Role.DOCUMENT, false);
+                provider.canary(List.of("canary"), EmbeddingProvider.Role.QUERY, true);
+                provider.status();
+            }
+            assertEquals(2, Files.readAllLines(Path.of(marker + ".launches")).size());
+            assertEquals(2, logs.stream().filter(s -> s.startsWith("Launching sidecar")).count());
+            assertTrue(logs.stream().anyMatch(s -> s.contains("slot=bulk") && s.contains("trigger=canary")));
+            assertTrue(logs.stream().anyMatch(s -> s.contains("slot=query") && s.contains("trigger=query")));
+        }
+    }
+
+
+    @Test public void failedSpeculativeStartupDoesNotCountAndIdleUnloadStillApplies() throws Exception {
+        var store = fixture();
+        var launches = new AtomicInteger();
+        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent").toString()),
+            false, store, 2, 1, 1, Duration.ofMinutes(10), s -> {
+                if (s.startsWith("Launching sidecar")) { launches.incrementAndGet(); }
+            }, System::currentTimeMillis)) {
+            for (int i = 0; i < 3; i++) {
+                provider.prewarmQuery();
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (launches.get() < i + 1 && System.nanoTime() < until) { Thread.sleep(10); }
+                assertEquals(i + 1, launches.get());
+                awaitStartup(provider);
+                var lock = queryLock(provider);
+                lock.lock(); lock.unlock();
+                assertEquals(i + 1, launches.get());
+                assertEquals(0, provider.recentFailureCount());
+            }
+            assertFalse(provider.status(), provider.status().contains("breaker open"));
+            assertThrows(IOException.class, () -> provider.beginQuery(Duration.ofSeconds(10)));
+            awaitStartup(provider);
+            assertEquals(1, provider.recentFailureCount());
+        }
+        var clock = new AtomicLong();
+        var marker = temp.getRoot().toPath().resolve("prewarm-idle");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20), s -> {}, clock::get)) {
+            var lock = queryLock(provider);
+            lock.lock();
+            try {
+                var worker = CompletableFuture.runAsync(provider::prewarmQuery);
+                worker.get(3, TimeUnit.SECONDS);
+            } finally { lock.unlock(); }
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (provider.status().contains("query not resident") && System.nanoTime() < until) { Thread.sleep(10); }
+            awaitStartup(provider);
+            provider.beginQuery(Duration.ofSeconds(10)).run();
+            assertTrue(provider.status(), provider.status().contains("query resident"));
+            clock.set(21000);
+            provider.unloadIdle();
+            assertTrue(provider.status(), provider.status().contains("query not resident"));
+        }
+    }
+
 }

@@ -98,6 +98,7 @@ final class PinnedDownload {
         var executor = Executors.newSingleThreadExecutor(r -> SidecarProcess.daemon(r, "EDT " + label + " download"));
         var transfer = executor.submit(() -> {
             long done = offset;
+            long lastUpdate = 0;
             try (var out = Files.newOutputStream(partial, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 offset == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND)) {
                 byte[] buffer = new byte[65536];
@@ -106,9 +107,14 @@ final class PinnedDownload {
                     done += n;
                     if (done > asset.size()) { throw new IOException(title + " download exceeds pinned size"); }
                     out.write(buffer, 0, n);
-                    long rate = (long)((done - offset) / Math.max(0.001, (System.nanoTime() - start) / 1e9));
-                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
-                        + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
+                    long now = System.nanoTime();
+                    // Publish first bytes, periodic updates and the final byte count.
+                    if (lastUpdate == 0 || now - lastUpdate >= TimeUnit.SECONDS.toNanos(1) || done == asset.size()) {
+                        lastUpdate = now;
+                        long rate = (long)((done - offset) / Math.max(0.001, (now - start) / 1e9));
+                        progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
+                            + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
+                    }
                 }
             }
             return null;

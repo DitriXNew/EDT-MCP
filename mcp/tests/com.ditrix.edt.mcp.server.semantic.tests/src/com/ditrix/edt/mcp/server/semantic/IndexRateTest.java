@@ -58,4 +58,23 @@ public class IndexRateTest
         assertEquals(Long.valueOf(10), phase.etaSeconds());
         assertEquals("Embedding", phase.state());
     }
+
+    @Test public void priorDensityAndResumedFilesKeepAConsistentTotal() {
+        var clock = new AtomicLong();
+        var rate = new IndexRate(clock::get, 6, java.util.Map.of(
+            "docs:a", 1L, "docs:b", 1L, "docs:c", 50L, "docs:d", 50L, "fileDocs:a", 1L, "fileDocs:b", 1L));
+        assertEquals(Long.valueOf(104), rate.estimatedTotalDocuments());
+        rate.resume("docs:a", 1);
+        long remaining = 103;
+        for (var key : java.util.List.of("docs:b", "docs:c", "docs:d", "fileDocs:a", "fileDocs:b")) {
+            long count = key.equals("docs:c") || key.equals("docs:d") ? 50 : 1;
+            clock.addAndGet(10_000);
+            rate.moduleCompleted(key, count);
+            remaining -= count;
+            assertEquals(Long.valueOf(remaining), rate.snapshot().estimatedRemainingDocuments());
+            assertEquals(Long.valueOf(104), rate.estimatedTotalDocuments());
+            assertEquals(104, rate.documents() + remaining);
+        }
+    }
+
 }

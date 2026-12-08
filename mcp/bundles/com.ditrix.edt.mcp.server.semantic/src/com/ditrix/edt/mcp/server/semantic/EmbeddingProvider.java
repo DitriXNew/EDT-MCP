@@ -12,6 +12,7 @@ interface EmbeddingProvider {
     default String status() { return "openai; model " + descriptor().model() + "; revision "
         + (descriptor().revision().isBlank() ? "not pinned" : descriptor().revision()) + "; identity validated by canaries"; }
     default void close() {}
+    default void prewarmQuery() {}
     default long queryGeneration() { return 0; }
     default String unavailableReason() { return null; }
     default void validateIdentity() throws IOException {}

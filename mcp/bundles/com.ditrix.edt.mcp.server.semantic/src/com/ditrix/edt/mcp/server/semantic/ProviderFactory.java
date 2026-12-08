@@ -86,7 +86,9 @@ final class ProviderFactory {
                 Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "256")), settings.bulkSessions(),
                 settings.intraThreads(), settings.idleTimeout(),
                 message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
-                    .warn("Embedding sidecar: " + message), System::currentTimeMillis, System::nanoTime, sidecar,
+                    .warn("Embedding sidecar: " + message),
+                message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
+                    .info(message), System::currentTimeMillis, System::nanoTime, sidecar,
                     device, settings.gpuBatch()), "");
         } catch (Exception | LinkageError e) {
             return new Selection(null, "Built-in provider unavailable: " + e.getMessage());

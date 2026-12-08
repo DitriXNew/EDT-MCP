@@ -1908,8 +1908,9 @@ public class KeywordSearchServiceTest
             host.methodModules = 1;
             var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
                 "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "3"));
+            var providerClock = new java.util.concurrent.atomic.AtomicLong();
             var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
-                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, providerClock::get);
             try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
                 System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
                 var job = service.await(service.start("base"), 30000);
@@ -1917,6 +1918,11 @@ public class KeywordSearchServiceTest
                 String status = service.status("base").coverage().message();
                 assertTrue(status, status.contains("1/1 methods have vectors"));
                 assertTrue(status, status.contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS (environment variable"));
+                SidecarProviderTest.awaitStartup(provider);
+                provider.beginQuery(Duration.ofSeconds(10)).run();
+                providerClock.set(Duration.ofMinutes(11).toMillis());
+                provider.unloadIdle();
+                assertTrue(provider.status(), provider.status().contains("query not resident"));
                 java.nio.file.Files.createFile(gate);
                 assertEquals(1, assertBudgetFallback(service, request()).total());
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
@@ -2429,4 +2435,255 @@ public class KeywordSearchServiceTest
             assertFalse(message.contains("dirty documents"));
         }
     }
+
+    @Test public void liveVectorCoverageSeparatesPublishedGeneration() throws Exception {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var initial = new Host(false);
+        initial.family = List.of("base");
+        initial.methodModules = 260;
+        try (var s = new KeywordSearchService(initial, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "Built-in sidecar not installed"))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+        }
+        var host = new Host(true);
+        host.family = initial.family;
+        host.methodModules = 260;
+        host.blockAt = 257;
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            String id = s.start("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var coverage = s.status("base").coverage();
+                String message = coverage.message();
+                assertEquals(Long.valueOf(4), coverage.vectorProgress().estimatedRemainingDocuments());
+                assertTrue(coverage.vectorProgress().embeddedDocuments() + coverage.vectorProgress().estimatedRemainingDocuments() <= 260);
+                assertTrue(message, message.contains("256/256 documents have vectors (in progress)"));
+                assertTrue(message, message.contains("0/260 methods have vectors"));
+                assertTrue(s.await(id, 0).progress().stream().anyMatch(p ->
+                    p.message().contains("256/256 documents have vectors (in progress)")));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, s.await(id, 30000).state());
+        }
+    }
+
+    @Test public void availableProviderReplacesPersistedUnavailableReason() throws Exception {
+        for (String oldReason : List.of("Built-in sidecar not installed", "Built-in engine not downloaded yet",
+            "Sidecar release not yet published")) {
+            var root = temp.newFolder().toPath();
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 1;
+            try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(null, oldReason))) {
+                assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            }
+            try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+                var c = s.status("base").coverage();
+                assertFalse(c.message(), c.message().contains(oldReason));
+                assertTrue(c.message(), c.message().contains("Not indexed with vectors; start indexing"));
+                assertEquals("Not indexed with vectors; start indexing", c.vectorProgress().state());
+            }
+        }
+    }
+
+    @Test public void previousModuleDensityBoundsRemaining() throws Exception {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 6;
+        for (int i : List.of(2, 3)) {
+            host.sourceOverrides.put("base/CommonModules/M" + i + "/Module.bsl",
+                IntStream.range(0, 50).mapToObj(n -> "Procedure M" + n + "() Export\nEndProcedure\n")
+                    .collect(java.util.stream.Collectors.joining()));
+        }
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+        }
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            var remaining = new java.util.concurrent.CopyOnWriteArrayList<Long>();
+            var vectorRemaining = new java.util.concurrent.CopyOnWriteArrayList<Long>();
+            host.modules.set(0);
+            host.onLoad = n -> {
+                if (n > 1) {
+                    try {
+                        var c = s.status("base").coverage();
+                        remaining.add(c.keywordProgress().estimatedRemainingDocuments());
+                        vectorRemaining.add(c.vectorProgress().estimatedRemainingDocuments());
+                    }
+                    catch (Exception e) { throw new AssertionError(e); }
+                }
+            };
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            assertEquals(List.of(103L, 102L, 52L, 2L, 1L), remaining);
+            assertEquals(List.of(104L, 104L, 104L, 104L, 104L), vectorRemaining);
+        }
+    }
+
+    @Test public void explicitJobPrewarmsQueryAndResidentRefreshDoesNotSpawn() throws Exception {
+        var fake = new SidecarProviderTest();
+        fake.temp.create();
+        try {
+            var store = fake.fixture();
+            var marker = fake.temp.getRoot().toPath().resolve("warm");
+            var logs = new java.util.concurrent.CopyOnWriteArrayList<String>();
+            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
+                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), logs::add, System::currentTimeMillis);
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 1;
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+            try (var s = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(provider, ""))) {
+                assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+                while (!provider.status().contains("query resident") && System.nanoTime() < until) { Thread.sleep(20); }
+                assertTrue(provider.status(), provider.status().contains("query resident"));
+                provider.beginQuery(Duration.ofSeconds(10)).run();
+                for (int i = 0; i < 3; i++) {
+                    assertEquals(State.DONE, s.await(s.autoRefresh("base"), 30000).state());
+                    provider.canary(List.of("canary"), EmbeddingProvider.Role.QUERY, true);
+                    provider.canary(List.of("canary"), EmbeddingProvider.Role.DOCUMENT, false);
+                }
+                assertEquals(2, java.nio.file.Files.readAllLines(java.nio.file.Path.of(marker + ".launches")).size());
+                assertEquals(2, logs.stream().filter(l -> l.startsWith("Launching sidecar")).count());
+            }
+        } finally { fake.temp.delete(); }
+    }
+
+    @Test public void downloadProgressReachesJobAndCoverageForBothAssets() throws Exception {
+        var archive = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(archive)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("rcore-sidecar.exe"));
+            zip.write(new byte[] {1, 2, 3}); zip.closeEntry();
+        }
+        byte[] bytes = archive.toByteArray();
+        var path = temp.newFile().toPath();
+        java.nio.file.Files.write(path, bytes);
+        var sidecarAsset = new ModelStore.Asset("sidecar.zip", bytes.length, ModelStore.sha256(path));
+        var sidecarEntered = new CountDownLatch(1);
+        var modelEntered = new CountDownLatch(1);
+        var releaseSidecar = new CountDownLatch(1);
+        var releaseModel = new CountDownLatch(1);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                if (exchange.getRequestURI().getPath().equals("/sidecar.zip")) {
+                    exchange.sendResponseHeaders(200, bytes.length);
+                    int half = bytes.length / 2;
+                    exchange.getResponseBody().write(bytes, 0, half);
+                    exchange.getResponseBody().flush();
+                    sidecarEntered.countDown();
+                    releaseSidecar.await(20, TimeUnit.SECONDS);
+                    exchange.getResponseBody().write(bytes, half, bytes.length - half);
+                } else {
+                    exchange.sendResponseHeaders(200, ModelStore.ASSETS.get(0).size());
+                    exchange.getResponseBody().write(new byte[32]);
+                    exchange.getResponseBody().flush();
+                    modelEntered.countDown();
+                    releaseModel.await(20, TimeUnit.SECONDS);
+                }
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            finally { exchange.close(); }
+        });
+        server.start();
+        String mirror = "http://127.0.0.1:" + server.getAddress().getPort();
+        var http = java.net.http.HttpClient.newHttpClient();
+        var sidecar = new SidecarStore(temp.newFolder().toPath().resolve("sidecar"), false, true, "test", sidecarAsset, mirror, http);
+        var store = new ModelStore(temp.newFolder().toPath(), false, mirror, http, ModelStore.ASSETS);
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), true, store, 2, 1, 1,
+            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis, System::nanoTime, sidecar, "cpu", 1);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var s = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(provider, ""))) {
+            String id = s.start("base");
+            try {
+                assertTrue(sidecarEntered.await(20, TimeUnit.SECONDS));
+                String sidePhase = awaitDownloadProgress(s, "sidecar.zip", bytes.length / 2, bytes.length);
+                String sideJob = s.await(id, 0).progress().toString();
+                releaseSidecar.countDown();
+                assertTrue(modelEntered.await(20, TimeUnit.SECONDS));
+                var modelAsset = ModelStore.ASSETS.get(0);
+                String modelPhase = awaitDownloadProgress(s, modelAsset.name(), 32, modelAsset.size());
+                String modelJob = s.await(id, 0).progress().toString();
+                assertTrue(sidePhase, sidePhase.contains("downloading sidecar.zip: " + bytes.length / 2 + "/" + bytes.length + " bytes"));
+                assertTrue(sideJob, sideJob.contains("downloading sidecar.zip:"));
+                assertTrue(modelPhase, modelPhase.contains("downloading " + modelAsset.name() + ": 32/" + modelAsset.size() + " bytes"));
+                assertTrue(modelJob, modelJob.contains(modelPhase));
+            } finally { releaseSidecar.countDown(); releaseModel.countDown(); }
+            assertEquals(State.DONE, s.await(id, 30000).state());
+        } finally { releaseSidecar.countDown(); releaseModel.countDown(); server.stop(0); }
+    }
+
+
+    private static String awaitDownloadProgress(KeywordSearchService service, String asset, long bytes, long size) throws Exception {
+        String expected = "downloading " + asset + ": " + bytes + "/" + size + " bytes";
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        String phase;
+        do {
+            phase = service.status("base").coverage().vectorProgress().state();
+            if (phase.contains(expected) && phase.contains("bytes/s") && phase.contains("ETA ")) { return phase; }
+            Thread.sleep(20);
+        } while (System.nanoTime() < until);
+        throw new AssertionError("No download progress for " + asset + ": " + phase);
+    }
+
+    @Test public void prewarmOnlyAfterSuccessfulExplicitVectorJob() throws Exception {
+        var count = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public void prewarmQuery() { count.incrementAndGet(); }
+        };
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+            assertEquals(State.DONE, s.await(s.autoRefresh("base"), 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+            assertEquals(State.DONE, s.await(s.clearIndex("base"), 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+            host.methodModules = 0;
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+            host.methodModules = 1;
+            provider.failure = true;
+            host.customSource = "Procedure UncachedFailure() Export\nEndProcedure\n";
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+        }
+        provider.failure = false;
+        var blocked = new Host(true);
+        blocked.family = List.of("base");
+        blocked.methodModules = 20;
+        try (var s = new KeywordSearchService(blocked, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            String id = s.start("base");
+            try {
+                assertTrue(blocked.blocked.await(30, TimeUnit.SECONDS));
+                s.cancel(id);
+            } finally { blocked.resume.countDown(); }
+            assertEquals(State.CANCELLED, s.await(id, 30000).state());
+            s.status("base");
+            assertEquals(1, count.get());
+        }
+    }
+
 }

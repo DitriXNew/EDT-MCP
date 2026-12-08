@@ -107,38 +107,45 @@ searched, read **Coverage** in the MCP response (or the IDE status):
   indexed versus modules pending/skipped; folder chunks indexed versus
   files pending/skipped.
 - Snapshot and vector coverage, including how many indexed documents have
-  vectors. Check warnings about incomplete coverage, changed configuration
+  vectors. During indexing, the live count is separate from the published
+  snapshot used by search. Check warnings about incomplete coverage, changed configuration
   membership or requests outside the indexed scope.
 
 ## Choose an embedding provider
 
 Open **Preferences > MCP Server > Semantic search**:
 
-- **Built-in** (default): local CPU engine using USER2-1C-code. Requires
-  the optional native feature for Windows or Linux x86_64. On the first
-  explicit indexing request, the managed model is downloaded from the
-  pinned model release if missing. Alternatively, choose a self-provided
-  model folder; the plugin does not download into or modify it.
+- **Built-in** (default): local USER2-1C-code engine on Windows or Linux
+  x86_64. The first explicit indexing request downloads the missing
+  sidecar (one archive per platform from a pinned release) and model files
+  from the pinned model release. Until the sidecar release is published and pinned,
+  status reports that fact. A self-provided `EDT_MCP_SEMANTIC_SIDECAR_DIR`
+  takes precedence over the managed sidecar. A self-provided model folder
+  is also supported; the plugin does not download into or modify it.
+  Use device `auto` (default), `cpu` or `gpu`. Windows 10/11 GPU inference
+  uses DirectML and requires a DirectX 12 GPU; auto falls back to CPU
+  with a reported reason, whereas explicit GPU mode fails if unavailable.
+  Linux supports CPU only.
 - **OpenAI-compatible**: use an embeddings server, either local or remote.
-  Configure its endpoint, model and any required API key. No native
-  feature is needed.
+  Configure its endpoint, model and any required API key. No sidecar
+  is needed.
 - **Keyword only**: disable embeddings and use the keyword index.
 
-If the built-in native fragment or binary is absent or unsupported on
-your platform, the service falls back to keyword-only and reports why.
-It does not attempt a model download. Install the native feature on a
-supported platform or choose an embeddings server if you want vectors.
+If the built-in engine or model is unavailable, search falls back to
+keyword-only and reports why. On unsupported platforms, use an embeddings
+server if you want vectors.
 
 Restart EDT after changing settings. See
-[built-in embeddings and settings](semantic-embeddings.md) for model
-layout, download details, credentials and configuration precedence.
+[built-in embeddings and settings](semantic-embeddings.md#model-and-settings)
+for the settings table, model layout, download details and configuration precedence.
 
 ## Indexing and maintenance
 
 Nothing needs to be downloaded merely to open the IDE or issue a search.
 Start indexing explicitly using the status indicator or
-`semantic_index action=start`. With a missing managed model, the keyword
-generation is published before the potentially long download.
+`semantic_index action=start`. With a missing managed sidecar or model,
+the keyword generation is published before the potentially long downloads.
+Both downloads report bytes and, during transfer, rate and ETA.
 
 Indexing runs as a background job. Inspect progress and the job ID
 with `semantic_index action=status`, poll with `get_job_status`, or
@@ -164,8 +171,9 @@ workspaces; it is distinct from clearing the project index.
 
 The built-in engine uses separate bulk and query sidecars. Bulk sessions
 control the number of loaded model instances; intra threads control inference
-parallelism. Reduce them if indexing competes with EDT for memory or CPU;
-see the [settings table](semantic-embeddings.md#model-and-settings).
+parallelism. Reduce them if indexing competes with EDT for memory or CPU.
+The DirectML document micro-batch is configurable (`EDT_MCP_SEMANTIC_GPU_BATCH`);
+query inference remains singleton. See the [settings table](semantic-embeddings.md#model-and-settings).
 
 The sidecars unload after the configured idle interval (ten minutes by
 default), freeing model memory while the index stays on disk. Repeated
@@ -235,7 +243,7 @@ enforced by the write tool.
 ## Privacy
 
 The keyword index, vector cache and built-in inference stay on the user's
-machine. Model downloads fetch model assets, not project source.
+machine. Sidecar and model downloads fetch release assets, not project source.
 A remote OpenAI-compatible provider receives its embedding inputs:
 method descriptions/signatures, folder text and search queries.
 Configure only trusted folders and endpoints.
@@ -245,8 +253,12 @@ Configure only trusted folders and endpoints.
 | Status or message | What to do |
 | --- | --- |
 | Semantic search is not installed | Install the optional semantic-search feature in EDT 2026.2+. |
-| Built-in provider unavailable / Built-in sidecar not installed | Install the native feature on a supported platform, or use OpenAI-compatible or Keyword only. |
-| Not indexed / Model missing; start indexing | Start indexing explicitly; monitor keyword and vector progress separately. |
+| Built-in engine not downloaded yet | Start indexing explicitly to download the sidecar and model if missing. |
+| Sidecar release not yet published | Set a self-provided `EDT_MCP_SEMANTIC_SIDECAR_DIR` or choose another provider. |
+| Sidecar download failed | Check the Eclipse proxy, JVM truststore and release availability; retry or supply a local sidecar directory. |
+| Built-in engine not available on ... | Use OpenAI-compatible or Keyword only. |
+| CPU, ... threads; fallback: (reason) | Auto mode could not use DirectML. Check Windows version, DirectX 12 GPU and drivers; CPU inference remains available. |
+| Not indexed with vectors; start indexing / Model missing | Start indexing explicitly; monitor keyword and vector progress separately. |
 | Model download failed / Model release or asset missing | Check the Eclipse proxy, JVM truststore and pinned mirror; retry to resume or configure a complete local model folder. |
 | Cannot configure embedding provider / Embedding endpoint unavailable | Check the endpoint, model, credentials, dimensions and connectivity. |
 | Keyword-only (BM25) | Read the accompanying reason. Keyword search works, but semantic similarity is not available for this query; repair the provider and start/reindex if needed. |
