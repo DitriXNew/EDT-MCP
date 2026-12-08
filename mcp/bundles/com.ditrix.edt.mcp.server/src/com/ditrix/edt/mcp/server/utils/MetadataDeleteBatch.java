@@ -14,6 +14,7 @@ import java.util.Set;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -292,6 +293,23 @@ public final class MetadataDeleteBatch
             instruction = "Nothing was applied. Correct the cause, preview the complete batch again, then confirm.";
         }
         result.add("retry", GsonProvider.get().toJsonTree(retry(!committed && !unknown, instruction)));
+        if (unknown && !committed)
+        {
+            // An admitted mutation that failed is of unknown outcome: the descriptive fields written for a
+            // clean rollback must not claim the project is unchanged next to retry.safe:false.
+            boolean claimedRollback = result.has("rollbackPerformed");
+            result.remove("rollbackPerformed");
+            result.addProperty("rollbackState", "unknown");
+            result.addProperty("persistenceState", "unknown");
+            result.addProperty("remainingState",
+                McpConstants.OUTCOME_IS_UNKNOWN + ": inspect every target with get_metadata_details and Form.form before any retry.");
+            result.addProperty("safeRetry", instruction);
+            String error = string(result.get("error"));
+            if (claimedRollback && error != null)
+            {
+                result.addProperty("error", error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
+            }
+        }
         return GsonProvider.toJson(result);
     }
 

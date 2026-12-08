@@ -514,6 +514,12 @@ public class DeleteMetadataBatchTest
         assertFalse(result.toString(), result.get("success").getAsBoolean());
         assertTrue(result.toString(), result.get("mutationOutcomeUnknown").getAsBoolean());
         assertFailureFacts(result, 2, PREFIX + "Command.C", "batchOperationFailed", false);
+        assertEquals("unknown", result.get("persistenceState").getAsString());
+        assertFalse(result.toString(), result.has("rollbackPerformed"));
+        assertTrue(result.toString(), result.get("remainingState").getAsString().contains("outcome is unknown"));
+        assertEquals(result.getAsJsonObject("retry").get("instruction").getAsString(),
+            result.get("safeRetry").getAsString());
+        assertTrue(result.toString(), result.get("error").getAsString().contains("outcome is unknown"));
         assertEquals(3, boundary.committed.get().getFormCommands().size());
     }
 
