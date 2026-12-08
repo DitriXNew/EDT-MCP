@@ -163,13 +163,55 @@ public final class MetadataDeleteBatch
         errors.add(entry);
     }
 
+    /**
+     * Uniform "which operation failed" fact carried by every batch failure answer. Index is zero-based;
+     * -1 means the failure is not attributable to one operation (request level, export, unknown outcome).
+     */
+    public static Map<String, Object> failedOperation(int index, String fqn, String reason, String message)
+    {
+        Map<String, Object> failed = new LinkedHashMap<>();
+        failed.put("index", index);
+        failed.put("action", "delete");
+        failed.put("fqn", fqn);
+        failed.put("reason", reason);
+        failed.put("message", message);
+        return failed;
+    }
+
+    /** Machine-readable retry advice that mirrors the free-text safeRetry. */
+    public static Map<String, Object> retry(boolean safe, String instruction)
+    {
+        Map<String, Object> retry = new LinkedHashMap<>();
+        retry.put("safe", safe);
+        retry.put("instruction", instruction);
+        return retry;
+    }
+
+    private Map<String, Object> firstFailure()
+    {
+        Map<String, Object> first = errors.get(0);
+        for (Map<String, Object> entry : errors)
+        {
+            if ((Integer)entry.get("operationIndex") >= 0)
+            {
+                first = entry;
+                break;
+            }
+        }
+        int index = (Integer)first.get("operationIndex");
+        String fqn = operations.stream().filter(op -> op.index == index).map(op -> op.fqn).findFirst().orElse(null);
+        return failedOperation(index, fqn, (String)first.get("reason"), (String)first.get("error"));
+    }
+
     public String refusal()
     {
+        String retry = "Correct the listed errors, then preview the complete batch again.";
         return ToolResult.error("Batch preflight failed. Correct all listed errors and preview again; nothing was changed.")
-            .put("reason", "invalidBatch").put("errors", errors).put("applied", Collections.emptyList())
+            .put("reason", "invalidBatch").put("errors", errors).put("failedOperation", firstFailure())
+            .put("retry", retry(true, retry)).put("applied", Collections.emptyList())
             .put("committed", false).put("rollbackPerformed", false).put("persistenceState", "unchanged")
             .put("remainingState", "Project unchanged by this request.")
-            .put("safeRetry", "Correct the listed errors, then preview the complete batch again.").toJson();
+            .put("safeRetry", retry).toJson();
     }
 
     public List<Integer> indexes()

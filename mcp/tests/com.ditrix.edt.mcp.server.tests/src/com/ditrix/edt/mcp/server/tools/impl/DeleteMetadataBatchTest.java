@@ -159,6 +159,95 @@ public class DeleteMetadataBatchTest
         assertSame(outer, inner.eContainer());
     }
 
+    private static final List<String> FAILURE_KEYS = List.of("success", "error", "applied", "committed",
+        "rollbackPerformed", "persistenceState", "remainingState", "safeRetry", "failedOperation", "retry");
+
+    /** Every batch failure answer carries the same retry facts and a failedOperation (#582, #693 contract). */
+    private static void assertFailureFacts(JsonObject result, int index, String fqn, String reason, boolean retrySafe)
+    {
+        for (String key : FAILURE_KEYS)
+        {
+            assertTrue(key + " in " + result, result.has(key));
+        }
+        JsonObject failed = result.getAsJsonObject("failedOperation");
+        assertEquals(index, failed.get("index").getAsInt());
+        assertEquals("delete", failed.get("action").getAsString());
+        assertEquals(reason, failed.get("reason").getAsString());
+        assertFalse(failed.get("message").getAsString().isBlank());
+        if (fqn == null)
+        {
+            assertTrue(!failed.has("fqn") || failed.get("fqn").isJsonNull());
+        }
+        else
+        {
+            assertEquals(fqn, failed.get("fqn").getAsString());
+        }
+        assertEquals(retrySafe, result.getAsJsonObject("retry").get("safe").getAsBoolean());
+        assertFalse(result.getAsJsonObject("retry").get("instruction").getAsString().isBlank());
+    }
+
+    @Test
+    public void preflightRefusalNamesTheFirstFailingOperationWithRetryFacts()
+    {
+        Form form = form();
+        MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B", "Command.Typo"));
+        DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        JsonObject result = json(batch.refusal());
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("invalidBatch", result.get("reason").getAsString());
+        assertFailureFacts(result, 2, PREFIX + "Command.Typo", "invalidNow", true);
+        assertEquals(0, result.getAsJsonArray("applied").size());
+        assertFalse(result.get("committed").getAsBoolean());
+        assertFalse(result.get("rollbackPerformed").getAsBoolean());
+        assertEquals("unchanged", result.get("persistenceState").getAsString());
+        assertEquals(3, form.getFormCommands().size());
+    }
+
+    @Test
+    public void requestLevelRefusalUsesIndexMinusOne()
+    {
+        JsonObject result = json(MetadataDeleteBatch.parse(Map.of("projectName", "P", "operations", "[]",
+            "typo", "1")).refusal());
+        assertFailureFacts(result, -1, null, "invalidNow", true);
+    }
+
+    @Test
+    public void everyUnchangedBatchRefusalCarriesFailedOperationAndRetry()
+    {
+        JsonObject result = json(DeleteMetadataTool.unchangedBatchError(ToolResult.error("Form changed since consent.")
+            .put("reason", "batchScopeChanged").toJson()));
+        assertFailureFacts(result, -1, null, "batchScopeChanged", true);
+        assertEquals("unchanged", result.get("persistenceState").getAsString());
+        JsonObject plain = json(DeleteMetadataTool.unchangedBatchError(ToolResult.error("No such project.").toJson()));
+        assertFailureFacts(plain, -1, null, "batchRefused", true);
+        // An already-attributed failure is kept as is.
+        JsonObject kept = json(DeleteMetadataTool.unchangedBatchError(ToolResult.error("x").put("failedOperation",
+            MetadataDeleteBatch.failedOperation(1, "F", "batchOperationFailed", "m")).toJson()));
+        assertEquals(1, kept.getAsJsonObject("failedOperation").get("index").getAsInt());
+    }
+
+    @Test
+    public void opaqueCommitFailureIsNeverSafeToRetryBlindly()
+    {
+        Boundary boundary = new Boundary(false);
+        MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B"));
+        List<Map<String, Object>> authorized = DeleteMetadataTool.formBatchPreflight(boundary.committed.get(), batch, null);
+        IBmModel broken = mock(IBmModel.class);
+        doThrow(new IllegalStateException("commit exploded")).when(broken).execute(any());
+        JsonObject result = json(new DeleteMetadataTool().performFormBatch(
+            FormEditContextTestAccess.of(boundary.project, broken, MdClassFactory.eINSTANCE.createCatalogForm(), 7L),
+            batch, null, authorized));
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals("batchOutcomeUnknown", result.get("reason").getAsString());
+        assertEquals("[0,1]", result.get("possibleApplied").toString());
+        assertEquals("unknown", result.get("rollbackState").getAsString());
+        assertEquals("unknown", result.get("persistenceState").getAsString());
+        assertFalse(result.getAsJsonObject("retry").get("safe").getAsBoolean());
+        assertEquals(-1, result.getAsJsonObject("failedOperation").get("index").getAsInt());
+        assertEquals("batchOutcomeUnknown", result.getAsJsonObject("failedOperation").get("reason").getAsString());
+        assertTrue(result.has("safeRetry"));
+    }
+
     private static final class Boundary
     {
         final AtomicReference<Form> committed = new AtomicReference<>(form());
@@ -223,6 +312,7 @@ public class DeleteMetadataBatchTest
         assertTrue(result.get("rollbackPerformed").getAsBoolean());
         assertTrue(result.get("error").getAsString().contains("controlled third-operation failure"));
         assertEquals(0, result.getAsJsonArray("applied").size());
+        assertFailureFacts(result, 2, PREFIX + "Command.C", "batchOperationFailed", true);
         assertEquals(0, boundary.working.get().getFormCommands().size());
         assertSame(before, boundary.committed.get());
         assertEquals(3, before.getFormCommands().size());
@@ -310,6 +400,8 @@ public class DeleteMetadataBatchTest
         assertEquals("[0,1]", refused.get("applied").toString());
         assertFalse(refused.get("rollbackPerformed").getAsBoolean());
         assertTrue(refused.get("safeRetry").getAsString().contains("Do not repeat"));
+        assertFalse(refused.getAsJsonObject("retry").get("safe").getAsBoolean());
+        assertEquals(-1, refused.getAsJsonObject("failedOperation").get("index").getAsInt());
         assertEquals("unconfirmed", refused.get("persistenceState").getAsString());
     }
 

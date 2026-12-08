@@ -2350,6 +2350,10 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                     + ". Do not blindly repeat operations; inspect the form and disk first.")
                 .put("possibleApplied", batch.indexes()).put("rollbackState", "unknown")
                 .put("persistenceState", "unknown").put("reason", "batchOutcomeUnknown")
+                .put("failedOperation", MetadataDeleteBatch.failedOperation(-1, null, "batchOutcomeUnknown",
+                    unwrapCauseMessage(e)))
+                .put("retry", MetadataDeleteBatch.retry(false,
+                    "Do not retry blindly: read back every target and Form.form first."))
                 .put("safeRetry", "Read back every target with get_metadata_details and inspect Form.form before retrying.")
                 .toJson());
             JsonObject result = JsonParser.parseString(error).getAsJsonObject();
@@ -2359,6 +2363,10 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 result.addProperty("rollbackPerformed", false);
                 result.addProperty("rollbackState", "notPerformed");
                 result.add("applied", GsonProvider.get().toJsonTree(batch.indexes()));
+                result.add("failedOperation", GsonProvider.get().toJsonTree(MetadataDeleteBatch.failedOperation(-1, null,
+                    "failedAfterCommit", unwrapCauseMessage(e))));
+                result.add("retry", GsonProvider.get().toJsonTree(MetadataDeleteBatch.retry(false,
+                    "Do not repeat applied operations: they are committed.")));
                 result.remove("possibleApplied");
             }
             return GsonProvider.toJson(result);
@@ -2380,6 +2388,10 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 throw new FormValidationException(ToolResult.error("Operation " + op.index + " ('" + op.fqn
                     + "') failed: " + unwrapCauseMessage(e) + ". The model transaction was rolled back; preview again.")
                     .put("reason", "batchOperationFailed").put("failedOperationIndex", op.index)
+                    .put("failedOperation", MetadataDeleteBatch.failedOperation(op.index, op.fqn,
+                        "batchOperationFailed", unwrapCauseMessage(e)))
+                    .put("retry", MetadataDeleteBatch.retry(true,
+                        "Nothing was applied (transaction rolled back). Correct the cause, preview again, then confirm."))
                     .put("applied", Collections.emptyList()).put("committed", false).put("rollbackPerformed", true)
                     .put("persistenceState", "unchanged").put("remainingState", "Project unchanged by this batch.")
                     .put("safeRetry", "Correct the cause, preview the complete batch again, then confirm.").toJson());
@@ -2396,6 +2408,15 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         result.addProperty("persistenceState", "unchanged");
         result.addProperty("remainingState", "Project unchanged by this request.");
         result.addProperty("safeRetry", "Resolve the refusal, then preview the complete batch again.");
+        if (!result.has("failedOperation"))
+        {
+            String reason = result.has("reason") ? result.get("reason").getAsString() : "batchRefused";
+            String message = result.has("error") ? result.get("error").getAsString() : "";
+            result.add("failedOperation", GsonProvider.get().toJsonTree(
+                MetadataDeleteBatch.failedOperation(-1, null, reason, message)));
+            result.add("retry", GsonProvider.get().toJsonTree(MetadataDeleteBatch.retry(true,
+                "Nothing was changed. Resolve the refusal, then preview the complete batch again.")));
+        }
         return GsonProvider.toJson(result);
     }
 
@@ -2415,6 +2436,12 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 }
             }
             error.addProperty("persistenceState", "unconfirmed");
+            String reason = error.has("reason") ? error.get("reason").getAsString() : "exportNotConfirmed";
+            String message = error.has("error") ? error.get("error").getAsString() : "";
+            error.add("failedOperation", GsonProvider.get().toJsonTree(
+                MetadataDeleteBatch.failedOperation(-1, null, reason, message)));
+            error.add("retry", GsonProvider.get().toJsonTree(MetadataDeleteBatch.retry(false,
+                "The batch is committed in the model; do not repeat applied operations. Verify the disk export.")));
             return GsonProvider.toJson(error);
         }
         return completed;
