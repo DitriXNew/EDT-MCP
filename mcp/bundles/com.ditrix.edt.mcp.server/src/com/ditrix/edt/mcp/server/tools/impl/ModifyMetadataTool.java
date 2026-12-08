@@ -1628,8 +1628,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /**
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
-     * the nine of {@link ConfigurationRoot#settableProperties()}, an extension root's own three, or a native
-     * root's data lock control mode (not for a mobile-device-only configuration); every refusal comes
+     * the nine of {@link ConfigurationRoot#settableProperties()}, the default roles of either root, an
+     * extension root's own three, or a native root's data lock control mode (not for a mobile-device-only
+     * configuration); every refusal comes
      * before anything is written. An
      * accepted call goes down the generic property path with the root as a top-level node, so its
      * validation, its one BM write transaction, the export of the root's own top object
