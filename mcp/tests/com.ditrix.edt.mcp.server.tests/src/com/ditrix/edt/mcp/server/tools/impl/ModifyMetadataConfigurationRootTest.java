@@ -73,6 +73,19 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(refusal, refusal.contains("'Configuration'")); //$NON-NLS-1$
     }
 
+    /** Issue #1152: dataLockControlMode passes the root allow-list of a native root, not of an extension's. */
+    @Test
+    public void testTheDataLockControlModeIsAcceptedOnANativeRootOnly()
+    {
+        List<JsonObject> mode = props("{name:'dataLockControlMode', value:'AutomaticAndManaged'}"); //$NON-NLS-1$
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(
+            props("{name:'DataLockControlMode', value:'Managed'}"), false)); //$NON-NLS-1$
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, true);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.startsWith("'dataLockControlMode' is a setting of a configuration")); //$NON-NLS-1$
+    }
+
     @Test
     public void testTheNameIsRefusedWithoutARenamePointer()
     {
@@ -204,6 +217,7 @@ public class ModifyMetadataConfigurationRootTest
         assertFalse("get_configuration_properties does not read every other property of the root: " + guide, //$NON-NLS-1$
             guide.contains("reads the rest")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`keepMappingToExtendedConfigurationObjectsByIDs`")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("A NATIVE configuration's root also takes `dataLockControlMode`")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("fqn:'Configuration', properties:[{name:'version'")); //$NON-NLS-1$
     }
 

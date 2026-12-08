@@ -122,6 +122,25 @@ public final class ConfigurationRoot
         }
     }
 
+    /**
+     * What a NATIVE configuration root takes in addition to the nine (issue #1152): the data lock control
+     * mode. It is a plain enum feature: EDT's editor binds it with no command, refactoring or side effect,
+     * {@code ConfigurationRule} hides it only for a mobile-device-only configuration, and a
+     * {@code ConfigurationExtension} holds no property state for it, so the write is always kept on disk.
+     * EDT's {@code AdoptedConfigurationRule} does not enable it on an extension root, so an extension root
+     * does not take it. A holder, like {@link Settable}.
+     */
+    private static final class NativeSettable
+    {
+        static final List<String> NAMES = List.of(
+            MdClassPackage.Literals.CONFIGURATION__DATA_LOCK_CONTROL_MODE.getName());
+
+        private NativeSettable()
+        {
+            // Holder
+        }
+    }
+
     /** What a root address resolved to: the root's node, or why it cannot be addressed here. */
     public static final class Resolution
     {
@@ -304,8 +323,44 @@ public final class ConfigurationRoot
     }
 
     /**
+     * The properties of a NATIVE configuration's root {@code modify_metadata} sets: the nine, then the
+     * data lock control mode (issue #1152).
+     *
+     * @return the ten property names (unmodifiable)
+     */
+    public static List<String> nativeSettableProperties()
+    {
+        List<String> all = new java.util.ArrayList<>(Settable.NAMES);
+        all.addAll(NativeSettable.NAMES);
+        return List.copyOf(all);
+    }
+
+    /**
+     * Whether {@code name} is a setting only a native configuration's root takes, in any case.
+     *
+     * @param name the property name, may be {@code null}
+     * @return {@code true} for the data lock control mode
+     */
+    public static boolean isNativeOnly(String name)
+    {
+        if (name == null)
+        {
+            return false;
+        }
+        for (String own : NativeSettable.NAMES)
+        {
+            if (own.equalsIgnoreCase(name))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether {@code name} is settable on the root of a project of the given kind: the nine on any root, the
-     * extension's own settings on an extension's root only.
+     * extension's own settings on an extension's root only, the data lock control mode on a native
+     * configuration's root only.
      *
      * @param name the property name, may be {@code null}
      * @param extension whether the project is an extension
@@ -313,7 +368,7 @@ public final class ConfigurationRoot
      */
     public static boolean isSettable(String name, boolean extension)
     {
-        return isSettable(name) || extension && isExtensionOnly(name);
+        return isSettable(name) || extension && isExtensionOnly(name) || !extension && isNativeOnly(name);
     }
 
     /**
@@ -326,6 +381,11 @@ public final class ConfigurationRoot
      */
     public static String notSettableMessage(String name, boolean extension)
     {
+        if (extension && isNativeOnly(name))
+        {
+            return "'" + name + "' is a setting of a configuration, and this project is an extension. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Settable on an extension's root: " + String.join(", ", extensionSettableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         if (extension)
         {
             return "'" + name + "' is not settable on the configuration root ('" + FQN + "') through " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -339,7 +399,7 @@ public final class ConfigurationRoot
         if (isExtensionOnly(name))
         {
             return "'" + name + "' is a setting of an extension, and this project is not an extension. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Settable on a configuration root: " + String.join(", ", Settable.NAMES) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "Settable on a configuration root: " + String.join(", ", nativeSettableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return notSettableMessage(name);
     }
@@ -353,9 +413,9 @@ public final class ConfigurationRoot
     public static String notSettableMessage(String name)
     {
         return "'" + name + "' is not settable on the configuration root ('" + FQN + "') through " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "modify_metadata. Settable there: " + String.join(", ", Settable.NAMES) + ". The root's " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "modify_metadata. Settable there: " + String.join(", ", nativeSettableProperties()) + ". The root's " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "name, the properties that change how the configuration behaves (compatibility mode, " //$NON-NLS-1$
-            + "script variant, default language, default roles, run, lock and interface modes, ...), its " //$NON-NLS-1$
+            + "script variant, default language, default roles, run and interface modes, ...), its " //$NON-NLS-1$
             + "object collections and an extension's own settings " //$NON-NLS-1$
             + "(keepMappingToExtendedConfigurationObjectsByIDs, namePrefix, configurationExtensionPurpose, " //$NON-NLS-1$
             + "configurationExtensionCompatibilityMode) are changed in EDT."; //$NON-NLS-1$
