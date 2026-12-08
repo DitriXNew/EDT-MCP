@@ -814,6 +814,19 @@ public final class BackgroundJobs implements AutoCloseable
         return start(owningTool, timeoutMs, Integer.MAX_VALUE, initialProgress, null, messages, work);
     }
 
+    /**
+     * {@link #startWithTimeoutMessages(String, long, String, TimeoutMessages, JobWork)} admitted only
+     * while fewer than {@code maxRunning} jobs run, so a caller that must not queue can fall back.
+     *
+     * @return the initial snapshot, or {@code null} when the running limit is reached
+     * @throws RejectedExecutionException when the registry is stopped or full
+     */
+    public JobSnapshot startWithTimeoutMessages(String owningTool, long timeoutMs, int maxRunning,
+        String initialProgress, TimeoutMessages messages, JobWork work)
+    {
+        return start(owningTool, timeoutMs, maxRunning, initialProgress, null, messages, work);
+    }
+
     private JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
         String initialProgress, CancellationCapability cancellation, TimeoutMessages messages, JobWork work)
     {

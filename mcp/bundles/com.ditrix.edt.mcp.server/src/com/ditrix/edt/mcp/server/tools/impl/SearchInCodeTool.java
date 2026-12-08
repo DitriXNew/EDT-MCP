@@ -8,8 +8,11 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -24,6 +27,11 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ResourceTextSearch;
@@ -33,6 +41,10 @@ import com.ditrix.edt.mcp.server.utils.TextTemplateSearch;
 /**
  * Full-text search across BSL modules, with optional bounded literal text-template search.
  * BSL supports plain text and regex search with context lines.
+ * <p>
+ * The scan is a pure read, so it runs as a background job on the shared registry: when it finishes
+ * within {@code waitSeconds} the caller gets the ordinary markdown, otherwise a {@code jobId} to poll
+ * with {@code get_job_status}. A cold first scan after EDT starts can exceed a client's own timeout.
  */
 public class SearchInCodeTool implements IMcpTool
 {
@@ -58,6 +70,39 @@ public class SearchInCodeTool implements IMcpTool
 
     /** Input param: lines of context before/after each match. */
     private static final String KEY_CONTEXT_LINES = "contextLines"; //$NON-NLS-1$
+
+    /** Input param: seconds to wait inline before returning a job id. */
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** Per-call wait used when the caller names none. */
+    static final int DEFAULT_WAIT_SECONDS = 20;
+
+    /** Largest per-call wait: any valid call stays inside a 30 s client timeout. */
+    static final int MAX_WAIT_SECONDS = 25;
+
+    /** Total budget of the background scan, measured from submission. */
+    static final long JOB_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(10);
+
+    private final Supplier<BackgroundJobs> jobsSupplier;
+
+    /** Production wiring: the shared job registry, resolved on first use. */
+    public SearchInCodeTool()
+    {
+        this(BackgroundJobs::shared);
+    }
+
+    /**
+     * @param jobs the background-job registry (an isolated one in tests)
+     */
+    SearchInCodeTool(BackgroundJobs jobs)
+    {
+        this(() -> jobs);
+    }
+
+    private SearchInCodeTool(Supplier<BackgroundJobs> jobsSupplier)
+    {
+        this.jobsSupplier = jobsSupplier;
+    }
 
     @Override
     public String getName()
@@ -104,6 +149,9 @@ public class SearchInCodeTool implements IMcpTool
             .stringProperty("metadataType", //$NON-NLS-1$
                 "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'); " + //$NON-NLS-1$
                 "more precise than fileMask. See guide for the full list.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Seconds to wait inline before returning a jobId (0-" + MAX_WAIT_SECONDS //$NON-NLS-1$
+                + ", default " + DEFAULT_WAIT_SECONDS + ")") //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("outputMode", //$NON-NLS-1$
                 "Output mode: 'full' (matches with context, default), 'lines' (one 'path:line: text' " //$NON-NLS-1$
                 + "row per match, no context), 'count', or 'files'", //$NON-NLS-1$
@@ -167,6 +215,13 @@ public class SearchInCodeTool implements IMcpTool
         if (err != null)
         {
             return err;
+        }
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS,
+                params.get(KEY_WAIT_SECONDS), DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
         if (includeTextTemplates && isRegex)
         {
@@ -250,25 +305,83 @@ public class SearchInCodeTool implements IMcpTool
             : new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
                 metadataFolderPrefix, maxResults, contextLines, collectDetails);
 
+        IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
+        if (srcFolder == null)
+        {
+            return ToolResult.error("src/ folder not found in project " + projectName).toJson(); //$NON-NLS-1$
+        }
+
+        String finalOutputMode = outputMode;
+        int finalMaxResults = maxResults;
+        return startOrInline(waitSeconds, () -> runSearch(srcFolder, search, finalOutputMode, query,
+            finalMaxResults, offset));
+    }
+
+    /** Scans and renders; the one body shared by the inline and the background path. */
+    private static String runSearch(IResource srcFolder, ResourceTextSearch search, String outputMode,
+        String query, int maxResults, int offset)
+    {
         try
         {
-            IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
-            if (srcFolder != null)
-            {
-                srcFolder.accept(search);
-            }
-            else
-            {
-                return ToolResult.error("src/ folder not found in project " + projectName).toJson(); //$NON-NLS-1$
-            }
+            srcFolder.accept(search);
         }
         catch (CoreException e)
         {
             return ToolResult.error("Failed to search project: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
-
-        // Format output
         return SearchResultFormatter.forCode().format(outputMode, query, search, maxResults, offset);
+    }
+
+    /**
+     * Runs the scan as a background job and waits up to {@code waitSeconds} for it. A scan that
+     * finishes in time answers exactly as an inline scan would; otherwise the caller gets the job id.
+     * With no free worker (or a stopping registry) the scan runs inline, as before jobs existed.
+     */
+    private String startOrInline(int waitSeconds, Supplier<String> scan)
+    {
+        BackgroundJobs jobs = jobsSupplier.get();
+        JobSnapshot started;
+        try
+        {
+            started = jobs.startWithTimeoutMessages(NAME, JOB_TIMEOUT_MS, jobs.getWorkerThreads(),
+                "Scanning src/**/*.bsl", timeoutMessages(), progress -> scan.get()); //$NON-NLS-1$
+        }
+        catch (RejectedExecutionException e)
+        {
+            started = null;
+        }
+        if (started == null)
+        {
+            return scan.get();
+        }
+        JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds);
+        if (latest == null)
+        {
+            return ToolResult.error("The search background job '" + started.getId() //$NON-NLS-1$
+                + "' expired before this call could poll it. Call " + NAME //$NON-NLS-1$
+                + " again to start a new search.").toJson(); //$NON-NLS-1$
+        }
+        switch (latest.getStatus())
+        {
+            case RUNNING:
+                return "**Pending:** the search continues in background job `" + latest.getId() //$NON-NLS-1$
+                    + "`. Poll it with `get_job_status` using `jobId=\"" + latest.getId() //$NON-NLS-1$
+                    + "\"`; do not call " + NAME + " again for this search.\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+                    + BackgroundJobRenderer.render(latest);
+            case DONE:
+                return String.valueOf(latest.getResult());
+            case FAILED:
+                return ToolResult.error("Search failed: " + latest.getErrorMessage()).toJson(); //$NON-NLS-1$
+            default:
+                return BackgroundJobRenderer.render(latest);
+        }
+    }
+
+    private static TimeoutMessages timeoutMessages()
+    {
+        String message = "The search ran past its " + TimeUnit.MILLISECONDS.toMinutes(JOB_TIMEOUT_MS) //$NON-NLS-1$
+            + " minute budget and was stopped. Narrow it with fileMask or metadataType."; //$NON-NLS-1$
+        return new TimeoutMessages(message, message);
     }
 
     /**
