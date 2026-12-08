@@ -2739,6 +2739,88 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
+    "description": "Tell whether EDT's BM platform is idle, busy, waiting, likely stuck or deadlocked: gate counters, the threads owning active transactions, and the service operation waiting for them. Workspace-wide. Call it when clean_project or a writer reports a BM service operation waiting. The verdict is a hint; observedForMs counts from this tool's first sight. Full parameters and examples: call get_tool_guide('get_bm_activity').",
+    "inputSchema": {
+      "properties": {
+        "maxFrames": {
+          "type": "integer"
+        },
+        "sampleMs": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "get_bm_activity",
+    "outputSchema": {
+      "properties": {
+        "advice": {
+          "type": "string"
+        },
+        "blockedOnGate": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "type": "object"
+        },
+        "sampleMs": {
+          "type": "integer"
+        },
+        "startingProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "transactions": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "uiThread": {
+          "type": "object"
+        },
+        "verdict": {
+          "enum": [
+            "idle",
+            "busy",
+            "waiting",
+            "likelyStuck",
+            "deadlocked",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "verdictReason": {
+          "type": "string"
+        },
+        "waitingServiceOperations": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Understand an EDT validation rule and how to fix its diagnostic. Parameters and examples: get_tool_guide('get_check_description').",
     "inputSchema": {
       "properties": {
