@@ -27,8 +27,7 @@ as warnings with `validationIncomplete:true` and their original `nativeSeverity`
 Warnings and informational diagnostics alone do not invalidate a complete query.
 
 The `sources` census records native DBView resolution (`resolution`) and, unless omitted
-(see `includeFields`), computed `availableFields` with both `name` and `nameRu`. A `VALID`
-query returns no `availableFields` by default; pass `includeFields=true` to list them. EDT supplies virtual-table fields, including fields
+(see `includeFields`), computed `availableFields` with both `name` and `nameRu`. EDT supplies virtual-table fields, including fields
 computed from table parameters. No query is executed and no field catalogue is
 maintained by this tool. Issue `origin` distinguishes resource diagnostics from the
 native validator. The result also includes `dcsMode`, `errorCount`, `warningCount`, `infoCount`, and an `issues` array. Each issue has `severity` (ERROR / WARNING / INFO), `message`, and, when located, `line`, `column` and `offset` (1-based line/column; non-positive locations are omitted).

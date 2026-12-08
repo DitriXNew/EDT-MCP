@@ -285,7 +285,7 @@ public class ValidateQueryTool implements IMcpTool
             null);
     }
 
-    private String validateModuleText(IProject project, String source, String method,
+    String validateModuleText(IProject project, String source, String method,
         boolean dcsMode, CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
     {
         boolean available = true;

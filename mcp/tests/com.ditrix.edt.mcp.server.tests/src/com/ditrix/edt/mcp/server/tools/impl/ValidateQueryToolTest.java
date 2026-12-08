@@ -86,7 +86,6 @@ public class ValidateQueryToolTest
         assertTrue(schema.contains("\"queryText\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"dcsMode\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"includeFields\""));
-        assertFalse(schema.contains("\"required\":[\"projectName\",\"includeFields\""));
         assertTrue(schema.contains("\"modulePath\""));
         assertTrue(schema.contains("\"method\""));
         assertTrue(schema.contains("\"required\":[\"projectName\"]")); //$NON-NLS-1$

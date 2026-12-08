@@ -212,6 +212,28 @@ public class QueryValidationServiceTest
     }
 
     @Test
+    public void sourceOffsetSurvivesDetachAndClearedAdapters()
+    {
+        var table = QlFactory.eINSTANCE.createQuerySchemaTable();
+        var builder = new org.eclipse.xtext.nodemodel.impl.NodeModelBuilder();
+        var root = builder.newRootNode("SELECT 1 FROM Catalog.Items");
+        var node = builder.newCompositeNode(null, 0, root);
+        builder.newLeafNode(14, 13, null, false, null, node);
+        builder.associateWithSemanticElement(node, table);
+        assertEquals(14, org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(table).getOffset());
+
+        var source = new QueryValidationService.Source(table, "Catalog.Items", null, List.of(), null);
+        var detached = source.detached();
+        // Simulates resource.unload(): EMF clears eAdapters, the node model is gone.
+        table.eAdapters().clear();
+        assertNull(org.eclipse.xtext.nodemodel.util.NodeModelUtils.getNode(table));
+        var result = new QueryValidationService.Result(false, List.of(), List.of(detached), null);
+        var wire = (Map<?, ?>)((List<?>)result.values().get("sources")).get(0);
+        assertEquals(14, wire.get("offset"));
+        assertNull(detached.semantic);
+    }
+
+    @Test
     public void invalidQueryKeepsAvailableFieldsByDefault()
     {
         var result = withFields("ERROR");

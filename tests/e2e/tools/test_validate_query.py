@@ -227,6 +227,9 @@ def test_validate_query_valid_query_omits_available_fields_by_default():
     sources = r.structured.get("sources")
     assert sources and sources[0].get("resolution") == "RESOLVED", r.structured
     assert all("availableFields" not in source for source in sources), r.structured
+    # offset is read from the live AST; it must survive resource unload.
+    assert all(isinstance(source.get("offset"), int) and source["offset"] >= 0
+               for source in sources), r.structured
     assert_no_diff("validate_query is read-only; nothing may change on disk")
 
 

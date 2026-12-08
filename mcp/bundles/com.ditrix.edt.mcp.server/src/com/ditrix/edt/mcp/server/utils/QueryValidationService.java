@@ -278,7 +278,8 @@ public class QueryValidationService
                 issue.getColumn() == null ? -1 : issue.getColumn(),
                 issue.getOffset() == null ? -1 : issue.getOffset(), "validator", issue.getCode(), incomplete));
         }
-        return indicator.isCanceled() ? canceled(dcsMode) : new Result(dcsMode, problems, sources, null);
+        return indicator.isCanceled() ? canceled(dcsMode) : new Result(dcsMode, problems,
+            sources.stream().map(Source::detached).toList(), null);
     }
 
     private static Source inspectSource(QuerySchemaTable source, IDynamicDbViewFieldComputer computer)
@@ -385,15 +386,36 @@ public class QueryValidationService
         final String reason;
         final List<Map<String, String>> fields;
         final String dbView;
+        /** Source offset, read while the AST is live (adapters are gone after unload); -1 if unknown. */
+        final int offset;
 
         Source(AbstractQuerySchemaSource semantic, String name, String reason, List<Map<String, String>> fields,
             String dbView)
+        {
+            this(semantic, name, reason, fields, dbView, offsetOf(semantic));
+        }
+
+        private Source(AbstractQuerySchemaSource semantic, String name, String reason,
+            List<Map<String, String>> fields, String dbView, int offset)
         {
             this.semantic = semantic;
             this.name = name;
             this.reason = reason;
             this.fields = fields;
             this.dbView = dbView;
+            this.offset = offset;
+        }
+
+        private static int offsetOf(AbstractQuerySchemaSource semantic)
+        {
+            var node = semantic == null ? null : NodeModelUtils.getNode(semantic);
+            return node == null ? -1 : node.getOffset();
+        }
+
+        /** Plain-value copy without the AST reference, safe to keep after the resource is unloaded. */
+        Source detached()
+        {
+            return new Source(null, name, reason, fields, dbView, offset);
         }
 
         Map<String, Object> wire(boolean includeFields)
@@ -404,8 +426,7 @@ public class QueryValidationService
             if (reason != null) value.put("reason", reason);
             if (dbView != null) value.put("dbView", dbView);
             if (includeFields) value.put("availableFields", fields);
-            var node = semantic == null ? null : NodeModelUtils.getNode(semantic);
-            if (node != null) value.put("offset", node.getOffset());
+            if (offset >= 0) value.put("offset", offset);
             return value;
         }
     }
