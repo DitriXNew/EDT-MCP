@@ -144,6 +144,19 @@ public class QueryWriteValidationTest
     }
 
     @Test
+    public void validQueryResultOmitsAvailableFieldsForWriteTools()
+    {
+        var source = new QueryValidationService.Source(null, "Catalog.Items", null,
+            List.of(java.util.Map.of("name", "Ref")), null);
+        var valid = new QueryValidationService.Result(false, List.of(), List.of(source), null);
+        var result = QueryWriteValidation.validate(
+            List.of(new QueryWriteValidation.Query("queryText", "SELECT Ref FROM Catalog.Items", false)), q -> valid);
+        assertNull(result.errorJson());
+        assertFalse(result.results().toString(), result.results().toString().contains("availableFields"));
+        assertTrue(result.results().toString().contains("RESOLVED"));
+    }
+
+    @Test
     public void validQueryProducesCompleteNotice()
     {
         var valid = new QueryValidationService.Result(false, List.of(), List.of(), null);

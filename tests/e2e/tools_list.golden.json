@@ -7685,6 +7685,9 @@
         "dcsMode": {
           "type": "boolean"
         },
+        "includeFields": {
+          "type": "boolean"
+        },
         "method": {
           "description": "Procedure/function name (case-insensitive); only with modulePath.",
           "type": "string"
