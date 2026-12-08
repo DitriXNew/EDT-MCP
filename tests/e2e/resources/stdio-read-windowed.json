@@ -91,8 +91,7 @@
       "tool": "get_module_structure",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Calc/Module.bsl",
-        "detailed": true
+        "modulePath": "CommonModules/Calc/Module.bsl"
       },
       "response": {
         "text": "## Module Structure: CommonModules/Calc/Module.bsl\n\n**Total:** 1 procedures, 1 functions | **Lines:** 7\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Add | Yes | - | 1-3 | - |\n| 2 | Procedure | Test | Yes | - | 5-7 | - |\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
@@ -228,8 +227,7 @@
       "tool": "get_module_structure",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Вычисление/Module.bsl",
-        "detailed": true
+        "modulePath": "CommonModules/Вычисление/Module.bsl"
       },
       "response": {
         "text": "## Module Structure: CommonModules/Вычисление/Module.bsl\n\n**Total:** 0 procedures, 1 functions | **Lines:** 3\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Маркер | Yes | - | 1-3 | - |\n",
