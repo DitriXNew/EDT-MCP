@@ -473,6 +473,90 @@ def test_batch_preview_then_confirm_deletes_group_and_commands_once():
     assert_contains(readback.text, "BatchKeep", "unselected command survives in model")
 
 
+def _assert_failure_facts(data, index, reason, retry_safe, ctx):
+    """#582: every batch failure answer names the failing operation and carries the #693 retry facts."""
+    for key in ("applied", "committed", "rollbackPerformed", "persistenceState", "remainingState", "safeRetry",
+                "failedOperation", "retry"):
+        assert key in data, "%s: missing %s in %r" % (ctx, key, data)
+    failed = data["failedOperation"]
+    assert failed["index"] == index and failed["action"] == "delete", (ctx, failed)
+    assert failed["reason"] == reason and failed["message"], (ctx, failed)
+    assert data["retry"]["safe"] is retry_safe and data["retry"]["instruction"], (ctx, data["retry"])
+    return failed
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_batch_third_operation_failure_names_op_and_changes_nothing():
+    """Operations 1-2 are valid, operation 3 is not: nothing is applied and the answer names operation 3.
+
+    A failure INSIDE the BM transaction (after a clean preflight) cannot be provoked deterministically
+    without a test hook, so the rollback of earlier removals is proven by the unit test
+    DeleteMetadataBatchTest.thirdOperationFailureEscapesOneWriteBoundaryAndCommitsNothing; this e2e
+    proves the live whole-request refusal and that the form is unchanged on disk and in the model."""
+    for member in ("Command.BatchFailOne", "Command.BatchFailTwo"):
+        assert_ok(call("create_metadata", {
+            "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm." + member}), "seed " + member)
+        wait_for_project_ready()
+    settle_or_fail("batch third-operation failure")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(read_disk(_FORM), "<name>%s</name>" % name, "positive disk control " + name)
+    before = tree_snapshot()
+    r = call("delete_metadata", {
+        "projectName": PROJECT,
+        "operations": _batch_operations("Command.BatchFailOne", "Command.BatchFailTwo", "Command.BatchFailThree"),
+        "confirm": True, "atomic": True,
+    })
+    assert_error(r, "third operation does not exist")
+    data = r.structured
+    assert data["reason"] == "invalidBatch", data
+    failed = _assert_failure_facts(data, 2, "invalidNow", True, "third operation")
+    assert failed["fqn"].endswith("Command.BatchFailThree"), failed
+    assert_error_quality(failed["message"], names=["BatchFailThree"], suggests=["get_metadata_details"])
+    assert data["applied"] == [] and data["committed"] is False, data
+    assert data["rollbackPerformed"] is False and data["persistenceState"] == "unchanged", data
+    assert "mutationCommitted" not in data and "mutationOutcomeUnknown" not in data, data
+    assert_tree_unchanged(before, "a refused batch must not touch the form")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(read_disk(_FORM), "<name>%s</name>" % name, "disk keeps " + name)
+    readback = call("get_metadata_details", {"projectName": PROJECT,
+                                             "objectFqns": ["Catalog.Catalog.Form.ItemForm"]})
+    assert_ok(readback, "refused batch model read-back")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(readback.text, name, "model keeps " + name)
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_batch_success_reports_the_written_object_marker_members_693():
+    """A batch success reports the shared written-object marker members (markersIncomplete, markerCount,
+    markers) that create_metadata reports too (#693), with consistent types and count; a single delete
+    reports none (test_delete_success_carries_no_marker_fields). Marker entries themselves are compared
+    only when both answers carry some - this test does not claim their shapes are equal otherwise."""
+    created = call("create_metadata", {
+        "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Command.BatchMarkOne"})
+    assert_ok(created, "seed marker command one")
+    wait_for_project_ready()
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Command.BatchMarkTwo"}), "seed two")
+    wait_for_project_ready()
+    settle_or_fail("batch markers")
+    result = call("delete_metadata", {
+        "projectName": PROJECT, "operations": _batch_operations("Command.BatchMarkOne", "Command.BatchMarkTwo"),
+        "confirm": True})
+    assert_ok(result, "confirmed batch")
+    data = result.structured
+    marker_keys = {key for key in ("markersIncomplete", "markerCount", "markers") if key in created.structured}
+    assert marker_keys == {"markersIncomplete", "markerCount", "markers"}, created.structured
+    for key in marker_keys:
+        assert key in data, "batch success lacks the #693 member %s: %r" % (key, data)
+    assert isinstance(data["markersIncomplete"], bool) and isinstance(created.structured["markersIncomplete"], bool)
+    assert isinstance(data["markerCount"], int) and data["markerCount"] == len(data["markers"]), data
+    if data["markers"] and created.structured["markers"]:
+        assert set(data["markers"][0]) == set(created.structured["markers"][0]), (data["markers"][0],
+                                                                                 created.structured["markers"][0])
+    assert data["committed"] is True and data["rollbackPerformed"] is False and data["applied"] == [0, 1], data
+    assert "failedOperation" not in data, data
+
+
 def _seed_form_attribute(attr):
     r = call("create_metadata", {
         "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Attribute." + attr})

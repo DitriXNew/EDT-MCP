@@ -2117,6 +2117,9 @@
         "exportSubmitted": {
           "type": "boolean"
         },
+        "failedOperation": {
+          "type": "object"
+        },
         "failedOperationIndex": {
           "type": "integer"
         },
@@ -2189,6 +2192,9 @@
         },
         "remainingState": {
           "type": "string"
+        },
+        "retry": {
+          "type": "object"
         },
         "rollbackPerformed": {
           "type": "boolean"
