@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.Set;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -23,6 +24,17 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  */
 public final class CliReflectionErrors
 {
+    /** The exception LanguageTool's CLI API raises, both for its own refusals and for failures. */
+    private static final String LANGUAGE_TOOL_EXCEPTION = "com.e1c.langtool.v8.dt.cli.api.TranslationCliApiException"; //$NON-NLS-1$
+
+    /**
+     * LanguageTool methods whose cause-free {@code TranslationCliApiException} is a pre-write refusal
+     * (verified against 1.11 bytecode); anything else stays ERROR.
+     */
+    private static final Set<String> LANGUAGE_TOOL_REFUSAL_SITES = Set.of(
+        "com.e1c.langtool.v8.dt.cli.api.impl.SynchronizeProjectApi#internalSynchronizeProject", //$NON-NLS-1$
+        "com.e1c.langtool.v8.dt.cli.api.impl.GenerateTranslationStringsApi#internalGenerateTranslationStrings"); //$NON-NLS-1$
+
     private CliReflectionErrors()
     {
     }
@@ -32,7 +44,9 @@ public final class CliReflectionErrors
      * routing the tools used to do inline:
      * <ul>
      *   <li>{@link InvocationTargetException} — the API itself threw; unwrap the real
-     *       cause and report {@code "<actionLabel> failed: <cause description>"}.</li>
+     *       cause and report {@code "<actionLabel> failed: <cause description>"}. A
+     *       LanguageTool refusal ({@link #isLanguageToolRefusal}) is logged at INFO without
+     *       a stack; any other cause at ERROR with its throwable.</li>
      *   <li>{@link NoSuchMethodException} / {@link IllegalAccessException} — the CLI API
      *       shape differs from what the reflection expects; report
      *       {@code "<apiLabel> API mismatch: <message>"}.</li>
@@ -52,9 +66,16 @@ public final class CliReflectionErrors
         if (e instanceof InvocationTargetException)
         {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
-            Activator.logError(actionLabel + " failed", cause); //$NON-NLS-1$
-            return ToolResult.error(actionLabel + " failed: " //$NON-NLS-1$
-                + PlatformFailures.describe(cause)).toJson();
+            String description = PlatformFailures.describe(cause);
+            if (isLanguageToolRefusal(cause))
+            {
+                Refusals.log(actionLabel + " failed", Refusals.state(description)); //$NON-NLS-1$
+            }
+            else
+            {
+                Activator.logError(actionLabel + " failed", cause); //$NON-NLS-1$
+            }
+            return ToolResult.error(actionLabel + " failed: " + description).toJson(); //$NON-NLS-1$
         }
         if (e instanceof NoSuchMethodException || e instanceof IllegalAccessException)
         {
@@ -63,5 +84,23 @@ public final class CliReflectionErrors
         }
         Activator.logError("Unexpected error: " + actionLabel, e); //$NON-NLS-1$
         return ToolResult.error(PlatformFailures.describe(e)).toJson();
+    }
+
+    /**
+     * Whether {@code t} is a LanguageTool refusal: a {@code TranslationCliApiException} (by name) with
+     * no cause, built in one of {@link #LANGUAGE_TOOL_REFUSAL_SITES}.
+     *
+     * @param t the unwrapped target of the reflective call, may be {@code null}
+     * @return whether it is a LanguageTool refusal
+     */
+    static boolean isLanguageToolRefusal(Throwable t)
+    {
+        if (t == null || t.getCause() != null || !LANGUAGE_TOOL_EXCEPTION.equals(t.getClass().getName()))
+        {
+            return false;
+        }
+        StackTraceElement[] trace = t.getStackTrace();
+        return trace != null && trace.length > 0
+            && LANGUAGE_TOOL_REFUSAL_SITES.contains(trace[0].getClassName() + '#' + trace[0].getMethodName());
     }
 }

@@ -145,8 +145,10 @@ per-object count of what changed, so verify the actual effect with
   - LanguageTool API throws (e.g. no dictionary/provider, provider error) → the
     `InvocationTargetException` cause is unwrapped (typically
     `com.e1c.langtool.v8.dt.cli.api.TranslationCliApiException`) and returned as
-    `Translate configuration failed: <cause message>`; the full stack is logged
-    via `Activator.logError`.
+    `Translate configuration failed: <cause message>` (e.g. `Project "<name>" is
+    not translatable.`). In the EDT log a refusal raised by one of the two
+    LanguageTool check methods the server pins is INFO without a stack; any other
+    failure is ERROR with its stack.
   - LanguageTool method-signature drift → `LanguageTool API mismatch: <message>`.
 - **Bilingual correctness.** Pass language **codes** in `targetLanguages`
   (`en`, `ru`, `kk`), never display names ("English"/"Английский"). `projectName`
@@ -156,7 +158,7 @@ per-object count of what changed, so verify the actual effect with
   `Error`/`Done` instead of the frontmatter, do NOT retry-spam (a retry could
   re-run a heavy mutation). Re-verify independently via the EDT log
   `D:\WS\EDT\.metadata\.log` (the full request/response and any LanguageTool
-  stack are logged there) and via `get_metadata_details` / `git diff` to see
+  failure are logged there) and via `get_metadata_details` / `git diff` to see
   whether the mutation actually applied. Trust the log + disk over the echoed
   text.
 - **Reflection, no build-time dependency.** The bundle calls LanguageTool purely
