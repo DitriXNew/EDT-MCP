@@ -1192,7 +1192,8 @@ def _seed_xdto_details_members(large=False, wide=False):
     pkg = "E2EXdtoRead1073"
     fqn = "XDTOPackage." + pkg
     created = call("create_metadata", {"projectName": PROJECT, "fqn": fqn,
-                   "synonym": "Display XDTO package", "targetNamespace": "urn:e2e:xdto1073"})
+                   "targetNamespace": "urn:e2e:xdto1073",
+                   "properties": [{"name": "synonym", "value": "Display XDTO package", "language": "en"}]})
     assert_ok(created, "seed XDTO package for member reads")
     assert_contains(read_disk("src/XDTOPackages/%s/%s.mdo" % (pkg, pkg)),
                     "<name>%s</name>" % pkg, "creation must export its own metadata before another call")
