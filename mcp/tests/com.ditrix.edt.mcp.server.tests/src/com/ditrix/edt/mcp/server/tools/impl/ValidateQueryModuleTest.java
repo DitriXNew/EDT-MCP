@@ -62,8 +62,8 @@ public class ValidateQueryModuleTest
         IProject project = mock(IProject.class);
         QueryValidationService service = mock(QueryValidationService.class);
         when(service.validate(project, "SELECT 1", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.withField(false));
-        when(service.validate(project, "SELECT bad", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.withField(true));
-        String source = "Procedure Q()\n A = \"SELECT 1\";\n B = \"SELECT bad\";\nEndProcedure\n";
+        when(service.validate(project, "SELECT 2", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.withField(true));
+        String source = "Procedure Q()\n A = \"SELECT 1\";\n B = \"SELECT 2\";\nEndProcedure\n";
         var tool = new ValidateQueryTool(service);
         for (Boolean flag : new Boolean[] {null, Boolean.FALSE, Boolean.TRUE})
         {
