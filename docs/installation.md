@@ -31,6 +31,12 @@ After that, EDT will automatically monitor the update site and install available
 
 As well, we can also manually check via **Help → About → Installation Details → Select MCP → Update**
 
+For release operators: after the product release is published, manually run
+the [Deploy Update Site workflow](../.github/workflows/deploy-update-site.yml)
+(`deploy-update-site.yml`, Actions → Run workflow). The product release is
+created with `GITHUB_TOKEN`, whose release event does not start another workflow.
+The dispatch deploys the highest stable product version.
+
 ## Required JVM flag for form screenshots
 
 **ATTENTION:** `get_form_screenshot` is **disabled by default**. Enable it in
