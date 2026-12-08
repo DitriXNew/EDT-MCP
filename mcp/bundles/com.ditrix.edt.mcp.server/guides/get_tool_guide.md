@@ -4,7 +4,7 @@ Use this when the lean tools/list entry is not enough — it returns the same gu
 
 Pass exactly one optional selector, or omit all selectors for the full guide:
 
-- `mode="summary"`: tool description, parameter table, and a table of the guide's `##` headings and anchors. `mode="full"` is the default full text.
+- `mode="summary"`: tool description, parameter table, and a table of the guide's `##` headings and anchors. `mode="full"` is the whole guide (the default call is the whole guide too, except for a large guide that declares topics, see the end).
 - `section="Setting the data type"`: one whole section, including nested subsections, up to the next heading of the same or higher level. Headings at every level are addressable, including `###` and `####`; the summary lists only `##`. Pass a title or an anchor such as `#setting-the-data-type`. Matching ignores case and treats Russian ё/е alike; pasted heading markers, backticks and extra whitespace in titles are accepted.
 - `query="predefined"`: up to 20 matching lines in document order, each with its enclosing heading, `#anchor` and a trimmed snippet of at most 200 characters plus an ellipsis. The header counts all matching lines and sections; `... (N more)` gives the exact number of matching lines beyond the cap. Search is literal, ignores case and treats Russian ё/е alike, and includes examples and text outside `##` sections. Leading/trailing query whitespace is ignored; use at least two characters. Fetch a complete matching section with its title or anchor.
 
@@ -21,4 +21,4 @@ Headings inside backtick or tilde code fences are searchable text, not sections.
 {"toolName":"modify_metadata","section":"### Adjustable flags (view / edit / userVisible / use)"}
 ```
 
-The default call returns the original full renderer output unchanged. The resource `guide://<toolName>` always serves the full guide; the summary includes this resource address.
+The default call returns the whole guide unchanged, except for a large guide that declares a `## Topics on request` heading (for example `modify_metadata`): then it returns the guide up to and including that section (the core) followed by a table of the topics below it, each with its `section=#anchor` selector. Fetch a topic with `section`, search all topics with `query`, or read everything. `mode="full"` always returns the whole guide; if it is longer than the output cap it is cut, with a notice that names these selectors. The resource `guide://<toolName>` always serves the whole guide, not capped; the summary includes this resource address.
