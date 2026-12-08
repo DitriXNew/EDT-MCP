@@ -1951,6 +1951,35 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void startAfterCancelledFollowUpQueuesAFreshExplicitJob() throws Exception {
+        var host = new Host(true);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.fingerprints = true;
+        host.blockAt = Integer.MAX_VALUE;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.blockAt = host.modules.get() + 2;
+            String automatic = service.autoRefresh("base");
+            String first;
+            String second;
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                first = service.start("base");
+                service.cancel(first);
+                second = service.reindex("base");
+                assertNotEquals("A cancelled follow-up must not absorb a new request", first, second);
+                var refused = assertThrows(IllegalStateException.class, () -> service.clearIndex("base"));
+                assertTrue(refused.getMessage(), refused.getMessage().contains(second));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(automatic, 30000).state());
+            assertEquals(State.CANCELLED, service.await(first, 30000).state());
+            assertEquals(State.DONE, service.await(second, 30000).state());
+        }
+    }
+
     @Test public void tokenizerRejectionSkipsOnlyBadDocument() throws Exception {
         var fake = new SidecarProviderTest();
         fake.temp = temp;

@@ -198,7 +198,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     // The running pass may already have made its no-download
                     // and resume decisions. Queue an explicit pass instead of
                     // mutating those decisions underneath the worker.
-                    if (previous.followUp == null) {
+                    // A cancelled follow-up still drains from the executor; a new request needs its own job.
+                    if (previous.followUp == null || previous.followUp.stopping()) {
                         previous.followUp = new Job(base, family, false, unavailable, false, force);
                         register(previous.followUp);
                         previous.progress("Explicit indexing queued: " + previous.followUp.id);
@@ -208,7 +209,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
                 return previous.id;
             }
-            throw new IllegalStateException("An index job is running (" + previous.id + "); cancel it and wait before retrying.");
+            String queued = previous.followUp == null || previous.followUp.stopping() ? "" : ", then " + previous.followUp.id;
+            throw new IllegalStateException("An index job is running (" + previous.id + queued
+                + "); cancel it and wait before retrying.");
         }
         Job job = new Job(base, family, clear, unavailable, automatic, force);
         active.put(base, job);
@@ -1454,9 +1457,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean runningVectorJob = running && !job.clear && vectors != null;
         // Missing assets and a previous failed download are expected while an
         // explicit job prepares the built-in engine; don't tell users to start it again.
-        boolean preparingBuiltin = runningVectorJob && !job.automatic
+        boolean explicitQueued = runningVectorJob && job.followUp != null && !job.followUp.stopping();
+        boolean preparingBuiltin = runningVectorJob
             && vectors.provider instanceof SidecarEmbeddingProvider sidecar
-            && (sidecar.preparingModel() || "Sidecar/model preparation pending".equals(jobVectorError));
+            && (explicitQueued || !job.automatic
+                && (sidecar.preparingModel() || "Sidecar/model preparation pending".equals(jobVectorError)));
         String providerUnavailable = vectors == null || route != null || preparingBuiltin
             ? null : vectors.provider.unavailableReason();
         String vectorReason = providerUnavailable != null ? providerUnavailable
