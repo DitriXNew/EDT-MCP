@@ -18,7 +18,6 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.md.ui.presentation.IPresentationService;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.SpreadsheetRect;
 import com._1c.g5.v8.dt.moxel.sheet.SheetAccessor;
@@ -77,19 +76,21 @@ public final class TemplateScreenshotHelper
     {
         try
         {
-            ProjectContext.ConfigurationResult cfg = ProjectContext.resolveConfiguration(projectName);
+            ProjectContext.ConfigurationResult cfg = ProjectContext.resolveMetadataRoot(projectName);
             if (!cfg.ok())
             {
                 return CaptureResult.error(cfg.errorJson());
             }
 
-            EObject templateObject = resolveTemplateObject(cfg.configuration(), templatePath);
+            EObject templateObject = resolveTemplateObject(cfg.scope(), templatePath);
             if (templateObject == null)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Cannot resolve template '" + templatePath + "'. Expected a template FQN: a common " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "template 'CommonTemplate.<Name>' or an object-owned template " //$NON-NLS-1$
-                    + "'<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'). " //$NON-NLS-1$
+                    "Cannot resolve template '" + templatePath + "'." + cfg.scope().addressingHint(templatePath) //$NON-NLS-1$ //$NON-NLS-2$
+                    + " Expected a template FQN: a common template 'CommonTemplate.<Name>', an object-owned " //$NON-NLS-1$
+                    + "template '<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'), " //$NON-NLS-1$
+                    + "or, in an external-objects project, 'ExternalDataProcessor.<Name>.Template.<Template>' / " //$NON-NLS-1$
+                    + "'ExternalReport.<Name>.Template.<Template>'. " //$NON-NLS-1$
                     + "Verify the name with get_metadata_objects / get_metadata_details.").toJson()); //$NON-NLS-1$
             }
             if (!(templateObject instanceof BasicTemplate) || !(templateObject instanceof IBmObject))
@@ -149,23 +150,24 @@ public final class TemplateScreenshotHelper
     }
 
     /**
-     * Resolves a template FQN to its {@code BasicTemplate} model object via
-     * {@link MetadataNodeResolver#resolveExisting} (handles a 2-part common template and a 4-part owned
+     * Resolves a template FQN to its {@code BasicTemplate} model object via the shared
+     * {@link MetadataNodeResolver#resolveExistingWithYoFallback(MetadataScope, String)} (the resolver
+     * template_content uses; configuration and
+     * external-objects scopes; handles a 2-part common template and a 4-part owned
      * object template, bilingually), retrying while the project's model is still loading. Returns the
      * resolved {@code EObject}, or {@code null} when it cannot be resolved. Runs on the UI thread.
      */
-    private static EObject resolveTemplateObject(Configuration configuration, String templatePath)
+    private static EObject resolveTemplateObject(MetadataScope scope, String templatePath)
     {
         Display display = Display.getCurrent();
         for (int i = 0; i < MODEL_RESOLVE_RETRIES; i++)
         {
             try
             {
-                MetadataNodeResolver.MetadataNode node =
-                    MetadataNodeResolver.resolveExisting(configuration, templatePath);
-                if (node != null && node.object != null)
+                EObject found = resolveOnce(scope, templatePath);
+                if (found != null)
                 {
-                    return node.object;
+                    return found;
                 }
             }
             catch (Exception e)
@@ -177,6 +179,18 @@ public final class TemplateScreenshotHelper
             EditorScreenshotHelper.processEvents(display);
         }
         return null;
+    }
+
+    /**
+     * One resolution attempt of a template FQN against the scope (no retry, no UI): the shared
+     * {@link MetadataNodeResolver#resolveExistingWithYoFallback(MetadataScope, String)} that
+     * template_content uses. Returns the resolved object or {@code null}.
+     */
+    static EObject resolveOnce(MetadataScope scope, String templatePath)
+    {
+        MetadataNodeResolver.ResolvedNode resolved = MetadataNodeResolver
+            .resolveExistingWithYoFallback(scope, MetadataTypeUtils.normalizeFqn(templatePath));
+        return resolved.node != null ? resolved.node.object : null;
     }
 
     /**

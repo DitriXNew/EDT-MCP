@@ -13,14 +13,16 @@ A `SpreadsheetDocument` is the "moxel" model in EDT. This tool resolves the temp
 - `templatePath` (required) - the template FQN. Omitting it returns "templatePath is required".
 
 ### templatePath format
-Either a **common template** or an **object-owned template**. Type / kind tokens are bilingual (English or Russian).
+A **common template**, an **object-owned template**, or - in an external-objects project - a template of an **external data processor / report**. Type / kind tokens are bilingual (English or Russian).
 - Common template: `CommonTemplate.<Name>` (Russian token `ОбщийМакет` accepted), e.g. `CommonTemplate.PrintForm`, `ОбщийМакет.ПечатнаяФорма`.
 - Object-owned template: `<Type>.<Owner>.Template.<Name>` (the `Template` token may be Russian `Макет`), e.g. `DataProcessor.Invoices.Template.Printout`, `Обработка.ПечатныеФормы.Макет.УПД`, `Catalog.Products.Template.Label`.
+- External-objects project: `ExternalDataProcessor.<Name>.Template.<Template>` / `ExternalReport.<Name>.Template.<Template>` (Russian `ВнешняяОбработка` / `ВнешнийОтчет`, `Макет`), e.g. `ExternalDataProcessor.ExtProc.Template.Printout`, `ВнешнийОтчет.Отчет.Макет.Форма`. The address resolves exactly as in `template_content`.
 
 ## Examples
 - `{projectName: "MyProj", templatePath: "CommonTemplate.PrintForm"}`
 - `{projectName: "MyProj", templatePath: "DataProcessor.Invoices.Template.Printout"}`
 - `{projectName: "MyProj", templatePath: "Обработка.ПечатныеФормы.Макет.УПД"}`
+- `{projectName: "ExtObjects", templatePath: "ExternalDataProcessor.ExtProc.Template.Printout"}`
 
 ## Result
 - SUCCESS - a PNG image (the rendered template) on the IMAGE resource channel. The saved file is named after the last FQN segment (e.g. `Printout.png`).
@@ -30,4 +32,4 @@ Either a **common template** or an **object-owned template**. Type / kind tokens
 - Only `SpreadsheetDocument` templates render to an image. A non-spreadsheet template returns: "Template '<fqn>' is not a SpreadsheetDocument template (its content is <EClass>). Only SpreadsheetDocument (print form) templates can be rendered to an image." Read TextDocument content with `get_metadata_details`.
 - An empty template (no content) returns "has no content to render".
 - Needs a live workbench Display and runs on the UI thread; not available headless.
-- A `templatePath` that does not resolve to an existing template returns "Cannot resolve template '<fqn>'. Expected a template FQN: ...". An FQN that resolves to a non-template object returns "'<fqn>' is not a template (it resolves to a <EClass>)". An unknown project returns "Project not found: <name>". Use `get_metadata_objects` / `get_metadata_details` to find the exact name.
+- A `templatePath` that does not resolve to an existing template returns "Cannot resolve template '<fqn>'. Expected a template FQN: ..." (listing the supported forms, including the external-objects ones). An FQN that resolves to a non-template object returns "'<fqn>' is not a template (it resolves to a <EClass>)". An unknown project returns "Project not found: <name>". Use `get_metadata_objects` / `get_metadata_details` to find the exact name.

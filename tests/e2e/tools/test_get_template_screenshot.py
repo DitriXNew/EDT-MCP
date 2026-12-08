@@ -71,10 +71,14 @@ from harness import (
     assert_no_diff,
     e2e_test,
     wait_for_project_ready,
+    reset_fixture_rel,
+    assert_no_diff_rel,
     E2ESkip,
     _fail,
     _workspace_dir,
     PROJECT,
+    EXT_OBJECTS_PROJECT,
+    EXT_OBJECTS_REL,
 )
 from tools.test_edt_log_ratchet import _ENTRY, _emit_log_probe, _entry_epoch
 
@@ -168,6 +172,49 @@ def test_capture_owned_template_returns_nonempty_png():
     r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": fqn})
     _assert_nonempty_png(r, fqn)
     assert_no_diff("discovering and rendering an owned template must not touch the project on disk")
+
+
+@e2e_test(tool="get_template_screenshot", kind="write-metadata")
+def test_capture_external_objects_template_returns_nonempty_png():
+    """Issue #1134: a template owned by an ExternalDataProcessor / ExternalReport of an
+    external-objects project renders like a configuration one (it was refused with "Cannot resolve
+    template"). The fixture has no template, so one is created per owner through create_metadata and
+    given a cell through template_content; the Russian type tokens must resolve to the same object."""
+    reset_fixture_rel(EXT_OBJECTS_REL)
+    cases = [
+        ("ExternalDataProcessor.ExtProc.Template.E2eShot1134", "ВнешняяОбработка.ExtProc.Макет.E2eShot1134"),
+        ("ExternalReport.ExtReport.Template.E2eShot1134", "ВнешнийОтчет.ExtReport.Макет.E2eShot1134"),
+    ]
+    created = []
+    try:
+        for fqn, ru_fqn in cases:
+            assert_ok(call("create_metadata", {"projectName": EXT_OBJECTS_PROJECT, "fqn": fqn,
+                                               "expectedNotExists": True}),
+                      "create an owned template " + fqn)
+            created.append(fqn)
+            wait_for_project_ready()
+            assert_ok(call("template_content", {
+                "method": "modify", "projectName": EXT_OBJECTS_PROJECT, "fqn": fqn,
+                "template": {"cells": [{"row": 0, "col": 0, "text": "E2E 1134 external template"}]},
+            }), "author a cell on " + fqn)
+            wait_for_project_ready()
+            for address in (fqn, ru_fqn):
+                r = call("get_template_screenshot",
+                         {"projectName": EXT_OBJECTS_PROJECT, "templatePath": address})
+                _assert_nonempty_png(r, address)
+
+        missing = "ExternalDataProcessor.ExtProc.Template.NoSuch_ZZZ_e2e"
+        r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": missing})
+        err = assert_error(r, "unknown external template")
+        assert_error_quality(err, names=[missing], suggests=["ExternalDataProcessor.<Name>.Template"],
+                             ctx="an unknown external template names the value and lists the external forms")
+    finally:
+        if not calls_aborted():
+            for fqn in reversed(created):
+                call("delete_metadata", {"projectName": EXT_OBJECTS_PROJECT, "fqn": fqn, "confirm": True})
+            wait_for_project_ready()
+    assert_no_diff_rel(EXT_OBJECTS_REL, "the external template round trip must leave no diff")
+    assert_no_diff("the base project must never be touched by this test")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
