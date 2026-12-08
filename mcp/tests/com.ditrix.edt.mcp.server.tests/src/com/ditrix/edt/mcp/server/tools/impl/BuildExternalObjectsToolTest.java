@@ -245,6 +245,9 @@ public class BuildExternalObjectsToolTest
         assertTrue("outputSchema must declare results", schema.contains("\"results\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare built", schema.contains("\"built\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare failed", schema.contains("\"failed\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("outputSchema must declare stampExportState", //$NON-NLS-1$
+            schema.contains("\"stampExportState\"") && schema.contains("\"UNOBSERVABLE\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("outputSchema must describe stampExportRefused", schema.contains("stampExportRefused")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -507,6 +510,26 @@ public class BuildExternalObjectsToolTest
             assertFalse(result, result.contains("notBuilt")); //$NON-NLS-1$
             assertEquals("partial", Files.readString(f.output.resolve("Proc.epf"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(Files.size(f.output.resolve("Report.erf")) > 0); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * A fatal failure before the object loop (application lock / server preflight) leaves every target
+     * unattempted: they are listed in notBuilt, but the message must not claim a stop was requested.
+     */
+    @Test
+    public void testFatalPreflightDoesNotClaimAStopRequest() throws Exception
+    {
+        try (JobFixture f = new JobFixture())
+        {
+            f.lockFailure = new IllegalStateException("preflight boom"); //$NON-NLS-1$
+            String result = f.call(null, f.output, null);
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("preflight boom")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"notBuilt\":[\"Proc\",\"Report\"]")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Not attempted after the failure")); //$NON-NLS-1$
+            assertFalse(result, result.contains("stop was requested")); //$NON-NLS-1$
         }
     }
 
@@ -853,6 +876,8 @@ public class BuildExternalObjectsToolTest
         volatile String failing;
         volatile String refusal;
         volatile RuntimeException scheduleFailure;
+        /** The application lock (or its server preflight) fails before the object loop starts. */
+        volatile RuntimeException lockFailure;
         /** Thrown by the owner's wait once the blocked dump entered (the owner loses track of the native job). */
         volatile Throwable awaitFailure;
         /** The native job's end does not release the hold itself: only the owner's release remains. */
@@ -974,7 +999,15 @@ public class BuildExternalObjectsToolTest
                 }
 
                 @Override
-                void underApplicationLock(IProject p, IProgressMonitor monitor, Runnable loop) { loop.run(); }
+                void underApplicationLock(IProject p, IProgressMonitor monitor, Runnable loop)
+                {
+                    RuntimeException failure = lockFailure;
+                    if (failure != null)
+                    {
+                        throw failure;
+                    }
+                    loop.run();
+                }
 
                 @Override
                 boolean stampBuildTime(BuildExternalObjectsTool.BuildContext bc, BuildExternalObjectsTool.Target t)

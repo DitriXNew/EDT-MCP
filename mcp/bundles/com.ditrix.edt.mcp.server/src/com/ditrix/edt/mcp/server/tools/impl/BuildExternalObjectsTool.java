@@ -284,10 +284,17 @@ public class BuildExternalObjectsTool implements IMcpTool
             .integerProperty(KEY_FAILED, "Count of objects that failed to build.") //$NON-NLS-1$
             .objectArrayProperty(KEY_RESULTS,
                 "Per-object results: {name, success, path (on success), error (on failure), durationMs, " //$NON-NLS-1$
-                    + "buildTimeRecorded (Comment stamp committed), staleOutputDeleted, unverifiedOutput " //$NON-NLS-1$
+                    + "buildTimeRecorded (Comment stamp committed), stampExportRefused (EDT refused the save " //$NON-NLS-1$
+                    + "task of the stamped .mdo), staleOutputDeleted, unverifiedOutput " //$NON-NLS-1$
                     + "(file a failed dump left behind)}.") //$NON-NLS-1$
             .stringArrayProperty(KEY_NOT_BUILT,
-                "Requested objects skipped after a stop was requested between objects (budget expiry).") //$NON-NLS-1$
+                "Requested objects not attempted: skipped after a stop was requested between objects " //$NON-NLS-1$
+                    + "(budget expiry), or left unattempted by a fatal failure (see message).") //$NON-NLS-1$
+            .enumProperty(KEY_STAMP_EXPORT_STATE,
+                "Present when any Comment stamp was committed: how the bounded wait for the stamped .mdo " //$NON-NLS-1$
+                    + "export ended. DRAINED - nothing is queued; PENDING or UNOBSERVABLE - the stamp is in the " //$NON-NLS-1$
+                    + "model but its write to disk is not confirmed (the message carries a warning).", //$NON-NLS-1$
+                "DRAINED", "PENDING", "UNOBSERVABLE") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .booleanProperty("outsideWorkspace", //$NON-NLS-1$
                 "Present and true when outputDir is outside the EDT workspace (a warning, not a failure).") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
@@ -1152,9 +1159,11 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         if (!notBuilt.isEmpty())
         {
-            message += " A stop was requested between objects (" //$NON-NLS-1$
-                + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
-                + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            message += bc.fatal != null
+                ? " Not attempted after the failure: " + notBuilt + "." //$NON-NLS-1$ //$NON-NLS-2$
+                : " A stop was requested between objects (" //$NON-NLS-1$
+                    + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
+                    + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         message += stampExportNote(bc, results);
         ToolResult tr = bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)
