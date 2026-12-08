@@ -374,9 +374,185 @@ public class WriteLifecycleGateTest
     public void theSharedWritersReadTheRegistrationBeforeTheLateReCheck() throws Exception
     {
         String flat = source("tools/base/AbstractMetadataWriteTool.java"); //$NON-NLS-1$
-        assertTrue(flat.contains("boolean registeredBefore = Boolean.TRUE.equals(" //$NON-NLS-1$
-            + "registeredBeforeHandOffOrNull(projectName)); " //$NON-NLS-1$
-            + "String lateLifecycle = lifecycleRefusalOrNull(projectName);")); //$NON-NLS-1$
+        assertTrue(flat.contains("Map<String, Boolean> registeredBefore = registeredBeforeHandOff(gated); " //$NON-NLS-1$
+            + "String lateLifecycle = lifecycleRefusalOrNull(gated);")); //$NON-NLS-1$
+        assertTrue(flat.contains("registered.put(name, Boolean.TRUE.equals(registeredBeforeHandOffOrNull(name)));")); //$NON-NLS-1$
+    }
+
+    private static final String DEST_REFUSAL = "EDT is restarting project 'Dest': ... Nothing ran. " //$NON-NLS-1$
+        + "clone_metadata_object was refused before any change. Please wait and retry."; //$NON-NLS-1$
+
+    /** A clone tool whose gates are seams: records the projects asked, refuses for {@code refused} from read n on. */
+    private class CloneGates extends CloneMetadataObjectTool
+    {
+        final java.util.List<String> asked = new java.util.ArrayList<>();
+        final java.util.List<String> registrationsRead = new java.util.ArrayList<>();
+        final String refused;
+        final int refuseFromRead;
+        int preflights;
+
+        CloneGates(String refused, int refuseFromRead)
+        {
+            this.refused = refused;
+            this.refuseFromRead = refuseFromRead;
+        }
+
+        @Override
+        protected String validateRequest(Map<String, String> params)
+        {
+            return null;
+        }
+
+        @Override
+        protected String lifecycleRefusalOrNull(String projectName)
+        {
+            asked.add(projectName);
+            long reads = asked.stream().filter(name -> java.util.Objects.equals(name, refused)).count();
+            return java.util.Objects.equals(projectName, refused) && reads >= refuseFromRead ? DEST_REFUSAL : null;
+        }
+
+        @Override
+        protected Boolean registeredBeforeHandOffOrNull(String projectName)
+        {
+            registrationsRead.add(projectName);
+            return Boolean.TRUE;
+        }
+
+        @Override
+        protected String beforeUiThreadOrError(Map<String, String> params)
+        {
+            preflights++;
+            return null;
+        }
+
+        @Override
+        protected String executeClone(Map<String, String> params,
+            com.ditrix.edt.mcp.server.utils.CloneCallEvidence evidence)
+        {
+            uiWork.incrementAndGet();
+            throw new AssertionError("clone work started"); //$NON-NLS-1$
+        }
+    }
+
+    private static Map<String, String> cloneParams(String source, String target)
+    {
+        Map<String, String> params = new LinkedHashMap<>();
+        if (source != null)
+        {
+            params.put("projectName", source); //$NON-NLS-1$
+        }
+        params.put("fqn", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("newName", "Products2"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (target != null)
+        {
+            params.put("targetProjectName", target); //$NON-NLS-1$
+        }
+        return params;
+    }
+
+    private void assertCloneRefused(String result)
+    {
+        JsonObject json = json(result);
+        assertFalse(json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(DEST_REFUSAL, json.get("error").getAsString()); //$NON-NLS-1$
+        assertFalse("a refusal before the clone is not a mutation", json.has("mutationCommitted")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(json.has("possibleApplied")); //$NON-NLS-1$
+        assertEquals("no clone work", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    /**
+     * #1154: a cross-project clone whose DESTINATION is restarting (or registered and not started) is refused by
+     * the pre-gate - after the source passed, before the clone's pre-flight (exports, model gate) and any UI work.
+     */
+    @Test
+    public void aCrossProjectCloneToARestartingDestinationIsRefusedBeforeItsPreflight()
+    {
+        CloneGates clone = new CloneGates("Dest", 1); //$NON-NLS-1$
+        assertCloneRefused(clone.execute(cloneParams("Src", "Dest"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src", "Dest"), clone.asked); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("no pre-flight", 0, clone.preflights); //$NON-NLS-1$
+    }
+
+    /**
+     * #1154: the destination is read again OFF the UI thread right before the hand-off - its registration first,
+     * like the source's - and a restart that began during the pre-flight is refused there, before any clone work.
+     */
+    @Test
+    public void aCrossProjectCloneWhoseDestinationStartsRestartingAfterThePreflightIsRefusedBeforeTheHandOff()
+    {
+        CloneGates clone = new CloneGates("Dest", 2); //$NON-NLS-1$
+        // No source name: the static model/build gates between the two reads admit a call that names no project,
+        // so the call reaches the late re-check in a plain JVM (see the create_metadata test above).
+        assertCloneRefused(clone.execute(cloneParams(null, "Dest"))); //$NON-NLS-1$
+        assertEquals(1, clone.preflights);
+        java.util.List<String> both = java.util.Arrays.asList(null, "Dest"); //$NON-NLS-1$
+        assertEquals(both, clone.registrationsRead);
+        assertEquals(java.util.Arrays.asList(null, "Dest", null, "Dest"), clone.asked); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** #1154: a clone inside one project (no or the same targetProjectName) keeps the single source gate. */
+    @Test
+    public void aSourceOnlyCloneGatesOnlyTheSource()
+    {
+        CloneGates same = new CloneGates("Src", 1); //$NON-NLS-1$
+        same.execute(cloneParams("Src", "Src")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src"), same.asked); //$NON-NLS-1$
+        CloneGates none = new CloneGates("Src", 1); //$NON-NLS-1$
+        none.execute(cloneParams("Src", null)); //$NON-NLS-1$
+        assertEquals(java.util.List.of("Src"), none.asked); //$NON-NLS-1$
+    }
+
+    /** #1154: a healthy destination passes the gate - the clone's own pre-flight runs. */
+    @Test
+    public void aCrossProjectCloneToAHealthyDestinationPassesTheGate()
+    {
+        CloneGates clone = new CloneGates(null, Integer.MAX_VALUE)
+        {
+            @Override
+            protected String beforeUiThreadOrError(Map<String, String> params)
+            {
+                preflights++;
+                return "preflight-reached"; //$NON-NLS-1$
+            }
+        };
+        String result = clone.execute(cloneParams("Src", "Dest")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("preflight-reached", json(result).get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, clone.preflights);
+        assertEquals(java.util.List.of("Src", "Dest"), clone.asked); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** #1154: clone_metadata_set always writes another project; its destination is gated with its source. */
+    @Test
+    public void aCloneSetGatesItsDestinationToo()
+    {
+        AtomicInteger setPreflights = new AtomicInteger();
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        CloneMetadataSetTool set = new CloneMetadataSetTool()
+        {
+            @Override
+            protected String validateRequest(Map<String, String> params)
+            {
+                return null;
+            }
+
+            @Override
+            protected String lifecycleRefusalOrNull(String projectName)
+            {
+                asked.add(projectName);
+                return "Dest".equals(projectName) ? DEST_REFUSAL : null; //$NON-NLS-1$
+            }
+
+            @Override
+            protected String beforeUiThreadOrError(Map<String, String> params)
+            {
+                setPreflights.incrementAndGet();
+                return null;
+            }
+        };
+        assertCloneRefused(set.execute(cloneParams("Src", "Dest"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src", "Dest"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, setPreflights.get());
     }
 
     private static String source(String relative) throws java.io.IOException

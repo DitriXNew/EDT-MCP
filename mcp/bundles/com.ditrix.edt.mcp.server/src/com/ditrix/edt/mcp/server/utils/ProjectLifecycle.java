@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.jobs.Job;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -81,6 +83,16 @@ public final class ProjectLifecycle
          * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}).
          */
         Boolean ownRestartQueued(IProject project);
+
+        /**
+         * Whether a restart is underway anywhere in the workspace (#1154): a request for any workspace project in
+         * EDT's restart queue, or a project-restart job that has not ended. Made of reads safe on the UI thread only
+         * (see {@link ProjectLifecycle#uiThreadCallerRefusalOrNull}); {@code null} when it cannot be told.
+         */
+        default Boolean anyRestartUnderway()
+        {
+            return null;
+        }
 
         Boolean bmModelRegistered(IProject project);
     }
@@ -333,19 +345,77 @@ public final class ProjectLifecycle
 
     /**
      * The writers' pre-gate on the named project (see {@link Snapshot#writeRefusalOrNull}). A caller ON the UI
-     * thread (the in-process bridge runs a tool on its caller's thread) gets only the cheap UI-thread re-check
-     * ({@link #uiThreadWriteRefusalOrNull(String, String)}): the full read must not run there (see
-     * {@link #readOnUiThread}).
+     * thread (the in-process bridge runs a tool on its caller's thread) gets {@link #uiThreadCallerRefusalOrNull}:
+     * the full read must not run there (see {@link #readOnUiThread}).
      *
      * @return the refusal text, or {@code null} to go on
      */
     public static String writeRefusalOrNull(String projectName, String operationName)
     {
-        if (onUiThread())
+        if (projectName == null || projectName.isBlank())
         {
-            return uiThreadWriteRefusalOrNull(projectName, operationName);
+            return null;
         }
-        return read(projectName).writeRefusalOrNull(projectName, operationName);
+        try
+        {
+            return writeRefusalOrNull(ProjectContext.of(projectName).project(), PLATFORM, onUiThread(), projectName,
+                operationName);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Cannot check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+    }
+
+    /**
+     * {@link #writeRefusalOrNull(String, String)} with the platform and the thread decision given: ON the UI thread
+     * {@link #uiThreadCallerRefusalOrNull}, elsewhere the full {@link #read}.
+     */
+    static String writeRefusalOrNull(IProject project, Platform platform, boolean onUiThread, String projectName,
+        String operationName)
+    {
+        if (onUiThread)
+        {
+            return uiThreadCallerRefusalOrNull(project, platform, projectName, operationName);
+        }
+        return read(project, platform).writeRefusalOrNull(projectName, operationName);
+    }
+
+    /**
+     * The writers' gate for a call made ON the UI thread (#1154). The full read cannot run there, and the cheap
+     * {@link #readOnUiThread} does not see a restart of the project's BASE nor a running restart job. So, after the
+     * cheap per-project refusal, an existing open project is refused while ANY restart is underway in the workspace
+     * ({@link Platform#anyRestartUnderway}) - a superset of the full read's pending restart (own queue entry, base
+     * queue entry, a restart job reaching the project): conservative, it may refuse a project the restart does not
+     * reach, never lets a reached one through, and waits for nothing. Reads made, all checked with javap on EDT
+     * 2026.2 (stand/work/1154/NOTES.md): the workspace project list (element tree read, no monitor), the restart
+     * queue as in {@link #readOnUiThread}, the job manager's list ({@code find(null)}: its internal lock only, no job
+     * code with a null family) and each job's state (a field read). An unknown answer does not refuse (as in the
+     * full read); a missing or closed project is left to its specific error.
+     *
+     * @return the refusal, or {@code null} to go on
+     */
+    static String uiThreadCallerRefusalOrNull(IProject project, Platform platform, String projectName,
+        String operationName)
+    {
+        String own = readOnUiThread(project, platform).writeRefusalOrNull(projectName, operationName);
+        if (own != null || project == null || !platform.existsAndOpen(project))
+        {
+            return own;
+        }
+        return Boolean.TRUE.equals(platform.anyRestartUnderway())
+            ? workspaceRestartRefusal(projectName, operationName) : null;
+    }
+
+    /** The refusal of a UI-thread call made while some restart is underway in the workspace (#1154). */
+    static String workspaceRestartRefusal(String projectName, String operationName)
+    {
+        return "EDT is restarting a project in this workspace (a restart request is queued, or a project-restart job " //$NON-NLS-1$
+            + "has not ended), and " + operationName + " was called on the UI thread, where it cannot tell whether " //$NON-NLS-1$ //$NON-NLS-2$
+            + "the restart reaches project '" + projectName + "' (through its base or the restart job). " //$NON-NLS-1$ //$NON-NLS-2$
+            + McpConstants.NOTHING_RAN + " " + operationName + " was refused before any change. " //$NON-NLS-1$ //$NON-NLS-2$
+            + "Poll list_projects until the project reads 'ready'. Please wait and retry."; //$NON-NLS-1$
     }
 
     /** Whether the calling thread is the SWT UI thread; never on a headless host or without a usable SWT. */
@@ -412,7 +482,9 @@ public final class ProjectLifecycle
      * for the UI thread. NOT made here: the base lookup (V8 project manager), the job scan with its reflective
      * reads and {@code getDependentProjects}, the nature read and the BM model manager - the full {@link #read}
      * made just before the hand-off covers them. A project EDT does not hold is not applicable here (the full
-     * read already judged it). Facts not re-read are {@code null}; a pending restart is only ever {@code TRUE}.
+     * read already judged it). Facts not re-read are {@code null}. A pending restart is {@code TRUE} when the
+     * project's own request is queued, {@code FALSE} only when no restart is underway anywhere in the workspace
+     * ({@link Platform#anyRestartUnderway}, a superset of every way a restart reaches the project), else unknown.
      */
     public static Snapshot readOnUiThread(IProject project, Platform platform)
     {
@@ -421,8 +493,16 @@ public final class ProjectLifecycle
         {
             return Snapshot.notApplicable();
         }
-        Boolean queued = Boolean.TRUE.equals(platform.ownRestartQueued(project)) ? Boolean.TRUE : null;
-        return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), queued, null);
+        Boolean pending;
+        if (Boolean.TRUE.equals(platform.ownRestartQueued(project)))
+        {
+            pending = Boolean.TRUE;
+        }
+        else
+        {
+            pending = Boolean.FALSE.equals(platform.anyRestartUnderway()) ? Boolean.FALSE : null;
+        }
+        return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), pending, null);
     }
 
     /**
@@ -545,6 +625,49 @@ public final class ProjectLifecycle
         }
     }
 
+    /**
+     * Whether a restart is underway anywhere in the workspace: a project of {@code projects} whose request is
+     * {@code queued}, else a {@link RestartJobFailureSignal#isRestartJob restart job} that has not ended. The queue
+     * is asked first, for the reason given in {@link #restartPending(IProject, RestartReads)}.
+     *
+     * @return {@code TRUE}/{@code FALSE}, or {@code null} when the projects or the jobs cannot be read
+     */
+    static Boolean anyRestartUnderway(IProject[] projects, Predicate<IProject> queued, Supplier<Job[]> jobs)
+    {
+        try
+        {
+            if (projects == null)
+            {
+                return null;
+            }
+            for (IProject project : projects)
+            {
+                if (project != null && queued.test(project))
+                {
+                    return Boolean.TRUE;
+                }
+            }
+            Job[] all = jobs.get();
+            if (all == null)
+            {
+                return null;
+            }
+            for (Job job : all)
+            {
+                if (RestartJobFailureSignal.isRestartJob(job) && job.getState() != Job.NONE)
+                {
+                    return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logInfo("Cannot read the restarts underway in the workspace: " + e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
     private static final class EdtPlatform implements Platform
     {
         @Override
@@ -654,6 +777,22 @@ public final class ProjectLifecycle
             {
                 return null;
             }
+        }
+
+        /** See {@link ProjectLifecycle#anyRestartUnderway(IProject[], Predicate, Supplier)}. */
+        @Override
+        public Boolean anyRestartUnderway()
+        {
+            Activator activator = Activator.getDefault();
+            IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
+            IDtProjectResourceLifecycleBootstrap bootstrap =
+                activator == null ? null : activator.getDtProjectLifecycleBootstrap();
+            if (manager == null || bootstrap == null)
+            {
+                return null;
+            }
+            return ProjectLifecycle.anyRestartUnderway(ProjectContext.allProjects(),
+                candidate -> queued(manager, bootstrap, candidate), () -> Job.getJobManager().find(null));
         }
 
         private static boolean queued(IDtProjectManager manager, IDtProjectResourceLifecycleBootstrap bootstrap,
