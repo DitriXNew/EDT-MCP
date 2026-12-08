@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
@@ -28,6 +29,8 @@ public final class MetadataDeleteBatch
 
     public final List<Operation> operations = new ArrayList<>();
     public final List<Map<String, Object>> errors = new ArrayList<>();
+    /** The fqn each operation index carried, as sent: kept for the failure fact when it could not be parsed. */
+    private final Map<Integer, String> rawFqns = new LinkedHashMap<>();
 
     public static final class Operation
     {
@@ -120,6 +123,10 @@ public final class MetadataDeleteBatch
                 + "'. This batch supports only action='delete'; use create_metadata or modify_metadata separately.");
         }
         String fqn = string(item.get("fqn"));
+        if (fqn != null)
+        {
+            rawFqns.put(index, fqn);
+        }
         if (fqn == null || fqn.isBlank())
         {
             error(index, "invalidNow", "Provide a non-empty string fqn for operations[" + index + "].");
@@ -178,6 +185,126 @@ public final class MetadataDeleteBatch
         return failed;
     }
 
+    /** The canonical English form of a parsed target, the same form {@code items[].fqn} uses. */
+    public static String canonicalFqn(String fqn)
+    {
+        try
+        {
+            return MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        }
+        catch (RuntimeException e)
+        {
+            return fqn;
+        }
+    }
+
+    /** The target of an operation index: canonical when parsed, the raw value when parsing failed, else null. */
+    private String fqnOf(int index)
+    {
+        return operations.stream().filter(op -> op.index == index).map(op -> canonicalFqn(op.fqn)).findFirst()
+            .orElse(rawFqns.get(index));
+    }
+
+    /** The failing operation with the smallest index; a request-level error only when no operation failed. */
+    private Map<String, Object> firstFailure()
+    {
+        Map<String, Object> first = null;
+        for (Map<String, Object> entry : errors)
+        {
+            int index = (Integer)entry.get("operationIndex");
+            if (index >= 0 && (first == null || index < (Integer)first.get("operationIndex")))
+            {
+                first = entry;
+            }
+        }
+        if (first == null)
+        {
+            first = errors.get(0);
+        }
+        int index = (Integer)first.get("operationIndex");
+        return failedOperation(index, index >= 0 ? fqnOf(index) : null, (String)first.get("reason"),
+            (String)first.get("error"));
+    }
+
+    public String refusal()
+    {
+        return ToolResult.error("Batch preflight failed. Correct all listed errors and preview again; nothing was changed.")
+            .put("reason", "invalidBatch").put("errors", errors).put("failedOperation", firstFailure())
+            .put("applied", Collections.emptyList())
+            .put("committed", false).put("rollbackPerformed", false).put("persistenceState", "unchanged")
+            .put("remainingState", "Project unchanged by this request.")
+            .put("safeRetry", "Correct the listed errors, then preview the complete batch again.").toJson();
+    }
+
+    /**
+     * The final-answer normaliser of a batch request (#582): every failure answer leaves the tool with
+     * {@code failedOperation} (index -1 when not attributable to one operation) and {@code retry}, whose
+     * {@code safe} is derived here, once, from the answer's own mutation evidence - so no branch, and no
+     * later marker added by the write base (admission, recorded write), can leave {@code safe:true} beside
+     * evidence that something may be applied. Successes and non-JSON pass unchanged.
+     *
+     * @param answer the answer about to leave the tool
+     * @return the answer, with the two failure facts on a failure
+     */
+    public static String finishFailure(String answer)
+    {
+        if (!ToolResult.isErrorPayload(answer))
+        {
+            return answer;
+        }
+        JsonObject result;
+        try
+        {
+            result = JsonParser.parseString(answer).getAsJsonObject();
+        }
+        catch (RuntimeException e)
+        {
+            return answer;
+        }
+        boolean committed = isTrue(result.get(ToolResult.KEY_MUTATION_COMMITTED)) || isTrue(result.get("committed"))
+            || nonEmptyArray(result.get("applied"));
+        boolean unknown = isTrue(result.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN))
+            || nonEmptyArray(result.get("possibleApplied"));
+        if (!result.has("failedOperation") || !result.get("failedOperation").isJsonObject())
+        {
+            String reason = string(result.get("reason"));
+            if (reason == null)
+            {
+                reason = committed ? "failedAfterCommit" : unknown ? "batchOutcomeUnknown" : "batchRefused";
+            }
+            String message = string(result.get("error"));
+            result.add("failedOperation", GsonProvider.get().toJsonTree(
+                failedOperation(-1, null, reason, message == null ? "" : message)));
+        }
+        String instruction;
+        if (committed)
+        {
+            instruction = "Do not repeat applied operations: they are committed. Read back the form with "
+                + "get_metadata_details, check Form.form on disk, and send only what remains.";
+        }
+        else if (unknown)
+        {
+            instruction = "Do not resend the batch blindly: operations may be applied. Read back every target "
+                + "with get_metadata_details and inspect Form.form first.";
+        }
+        else
+        {
+            instruction = "Nothing was applied. Correct the cause, preview the complete batch again, then confirm.";
+        }
+        result.add("retry", GsonProvider.get().toJsonTree(retry(!committed && !unknown, instruction)));
+        return GsonProvider.toJson(result);
+    }
+
+    private static boolean isTrue(JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() && value.getAsBoolean();
+    }
+
+    private static boolean nonEmptyArray(JsonElement value)
+    {
+        return value != null && value.isJsonArray() && !value.getAsJsonArray().isEmpty();
+    }
+
     /** Machine-readable retry advice that mirrors the free-text safeRetry. */
     public static Map<String, Object> retry(boolean safe, String instruction)
     {
@@ -185,33 +312,6 @@ public final class MetadataDeleteBatch
         retry.put("safe", safe);
         retry.put("instruction", instruction);
         return retry;
-    }
-
-    private Map<String, Object> firstFailure()
-    {
-        Map<String, Object> first = errors.get(0);
-        for (Map<String, Object> entry : errors)
-        {
-            if ((Integer)entry.get("operationIndex") >= 0)
-            {
-                first = entry;
-                break;
-            }
-        }
-        int index = (Integer)first.get("operationIndex");
-        String fqn = operations.stream().filter(op -> op.index == index).map(op -> op.fqn).findFirst().orElse(null);
-        return failedOperation(index, fqn, (String)first.get("reason"), (String)first.get("error"));
-    }
-
-    public String refusal()
-    {
-        String retry = "Correct the listed errors, then preview the complete batch again.";
-        return ToolResult.error("Batch preflight failed. Correct all listed errors and preview again; nothing was changed.")
-            .put("reason", "invalidBatch").put("errors", errors).put("failedOperation", firstFailure())
-            .put("retry", retry(true, retry)).put("applied", Collections.emptyList())
-            .put("committed", false).put("rollbackPerformed", false).put("persistenceState", "unchanged")
-            .put("remainingState", "Project unchanged by this request.")
-            .put("safeRetry", retry).toJson();
     }
 
     public List<Integer> indexes()

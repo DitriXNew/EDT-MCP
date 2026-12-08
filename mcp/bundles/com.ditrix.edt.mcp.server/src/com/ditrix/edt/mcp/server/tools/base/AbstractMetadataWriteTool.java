@@ -248,6 +248,25 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     @Override
     public final String execute(Map<String, String> params)
     {
+        return finishAnswer(params, executeGated(params));
+    }
+
+    /**
+     * The final answer boundary: EVERY answer of {@link #execute} passes here last - the request validation, the
+     * pre-mutation gates, the bounded hand-off outcomes, the export barrier and the admission markers included -
+     * so a fact derived from the answer's mutation evidence is derived from its final form. Identity by default.
+     *
+     * @param params the raw tool arguments
+     * @param answer the answer about to leave the tool
+     * @return the answer to return
+     */
+    protected String finishAnswer(Map<String, String> params, String answer)
+    {
+        return answer;
+    }
+
+    private String executeGated(Map<String, String> params)
+    {
         String validationError = validateRequest(params);
         if (validationError != null)
         {

@@ -526,9 +526,11 @@ def test_batch_third_operation_failure_names_op_and_changes_nothing():
 
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")
-def test_batch_success_markers_have_the_same_shape_as_create_markers_693():
-    """A batch success reports the written-object markers with the members create_metadata uses (#693);
-    a single delete reports none (test_delete_success_carries_no_marker_fields)."""
+def test_batch_success_reports_the_written_object_marker_members_693():
+    """A batch success reports the shared written-object marker members (markersIncomplete, markerCount,
+    markers) that create_metadata reports too (#693), with consistent types and count; a single delete
+    reports none (test_delete_success_carries_no_marker_fields). Marker entries themselves are compared
+    only when both answers carry some - this test does not claim their shapes are equal otherwise."""
     created = call("create_metadata", {
         "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Command.BatchMarkOne"})
     assert_ok(created, "seed marker command one")
