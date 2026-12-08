@@ -176,7 +176,8 @@ public class ToolGroupTest
         assertTrue(tools.contains("enable_toolset")); //$NON-NLS-1$
         assertTrue(tools.contains("get_event_log")); //$NON-NLS-1$
         assertTrue(tools.contains("get_mcp_history")); //$NON-NLS-1$
-        assertEquals(20, tools.size());
+        assertTrue(tools.contains("get_bm_activity")); //$NON-NLS-1$
+        assertEquals(21, tools.size());
     }
 
     @Test

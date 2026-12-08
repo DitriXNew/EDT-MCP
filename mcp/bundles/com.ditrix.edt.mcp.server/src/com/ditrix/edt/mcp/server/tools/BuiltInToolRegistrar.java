@@ -54,6 +54,7 @@ import com.ditrix.edt.mcp.server.tools.impl.GetTechLogTool;
 import com.ditrix.edt.mcp.server.tools.impl.ManageTechLogTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetFormLayoutSnapshotTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetFormScreenshotTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetBmActivityTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetJobStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMarkersTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
@@ -160,6 +161,7 @@ public final class BuiltInToolRegistrar
         // Built-in tools
         catalogue.add(new GetEdtVersionTool());
         catalogue.add(new GetServerStatusTool());
+        catalogue.add(new GetBmActivityTool());
         catalogue.add(new GetToolGuideTool());
         // Progressive tool disclosure meta-tools (core toolset)
         catalogue.add(new ListToolsetsTool());
