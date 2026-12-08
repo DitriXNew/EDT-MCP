@@ -357,7 +357,11 @@ def test_wait_for_ready_invalid_values_refused_before_any_change():
                                      "waitForReadySeconds": bad})
         message = assert_error(r, "waitForReadySeconds=%r" % (bad,))
         assert_contains(message, "waitForReadySeconds", "the refusal must name the parameter")
-        assert_contains(message, "0 to", "the refusal must state the accepted range")
+        if isinstance(bad, int):
+            assert_contains(message, "0 to", "an out-of-range value's refusal must state the accepted range")
+        else:
+            # A non-integer is refused by the shared schema validator before the tool runs.
+            assert_contains(message, "integer", "a non-integer value's refusal must say an integer is expected")
     assert_contains(_list_commonmodules(), "Calc", "refused values must not delete CommonModule.Calc")
     assert_no_diff("refused waitForReadySeconds values must not touch the project")
 
