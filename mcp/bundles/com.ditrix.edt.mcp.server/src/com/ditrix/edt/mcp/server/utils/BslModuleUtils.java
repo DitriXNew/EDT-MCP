@@ -599,9 +599,31 @@ public final class BslModuleUtils
     {
         if (resourceExists)
         {
+            String inactive = inactiveModel(e);
+            if (inactive != null)
+            {
+                // The project's model is closing or reloading; callers retry, nothing is broken.
+                return new Status(IStatus.WARNING, Log.pluginId(),
+                    "BSL module skipped while its project model reloads: " + uri + " (" + inactive + ")", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
             return new Status(IStatus.ERROR, Log.pluginId(), "Failed to load BSL module: " + uri, e); //$NON-NLS-1$
         }
         return new Status(IStatus.WARNING, Log.pluginId(), "BSL module does not exist: " + uri, null); //$NON-NLS-1$
+    }
+
+    /** The platform's "model ... is not active" refusal anywhere in the cause chain, else null. */
+    private static String inactiveModel(Throwable e)
+    {
+        for (Throwable t = e; t != null && t.getCause() != t; t = t.getCause())
+        {
+            String message = t.getMessage();
+            if (t instanceof IllegalStateException && message != null && message.contains("associated with model") //$NON-NLS-1$
+                && message.endsWith("is not active")) //$NON-NLS-1$
+            {
+                return message;
+            }
+        }
+        return null;
     }
 
     /**

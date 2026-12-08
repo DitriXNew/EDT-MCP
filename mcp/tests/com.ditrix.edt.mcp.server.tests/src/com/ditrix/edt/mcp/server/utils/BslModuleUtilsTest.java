@@ -1266,6 +1266,26 @@ public class BslModuleUtilsTest
     }
 
     @Test
+    public void testModelBeingDisposedIsAWarningNotAnError()
+    {
+        // The project's model is closing or reloading: the platform refuses the derived state.
+        // That is a lifecycle state the caller retries, not a defect.
+        IllegalStateException inactive = new IllegalStateException(
+            "External property manager associated with model 'P.tests' is not active"); //$NON-NLS-1$
+        IStatus status = BslModuleUtils.moduleLoadStatus(true, MODULE_URI, new RuntimeException("wrapped", inactive)); //$NON-NLS-1$
+
+        assertEquals(IStatus.WARNING, status.getSeverity());
+        assertNull(status.getException());
+        assertTrue(status.getMessage(), status.getMessage().contains(MODULE_URI.toString()));
+        assertTrue(status.getMessage(), status.getMessage().contains("not active")); //$NON-NLS-1$
+
+        // Any other IllegalStateException keeps its ERROR.
+        IStatus other = BslModuleUtils.moduleLoadStatus(true, MODULE_URI,
+            new IllegalStateException("Model 'P' is active but broken")); //$NON-NLS-1$
+        assertEquals(IStatus.ERROR, other.getSeverity());
+    }
+
+    @Test
     public void testUriExistsAsksTheResourceSetsOwnConverter()
     {
         URIConverter converter = mock(URIConverter.class);
