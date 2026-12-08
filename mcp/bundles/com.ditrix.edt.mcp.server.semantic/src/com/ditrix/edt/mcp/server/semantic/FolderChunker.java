@@ -6,40 +6,34 @@ import java.util.List;
 import java.util.regex.Pattern;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
-/** Provider-independent lexical tokenization. Counts tokens, not characters/4. */
+/** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "1";
-    static final int BUDGET = 256;
+    static final String VERSION = "2";
+    static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
     private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,}).*");
-    private static final String FEATURE = "Feature|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b|\\u0421\\u0432\\u043e\\u0439\\u0441\\u0442\\u0432\\u043e";
+    private static final String FEATURE = "Feature|Business Need|Ability|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u044f|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b\\u044c\\u043d\\u043e\\u0441\\u0442\\u044c|\\u0424\\u0438\\u0447\\u0430|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b|\\u0421\\u0432\\u043e\\u0439\\u0441\\u0442\\u0432\\u043e";
     private static final String RULE = "Rule|\\u041f\\u0440\\u0430\\u0432\\u0438\\u043b\\u043e";
     private static final String SCENARIO = "Scenario Outline|Scenario Template|Scenario|Example|\\u0421\\u0442\\u0440\\u0443\\u043a\\u0442\\u0443\\u0440\\u0430 \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0428\\u0430\\u0431\\u043b\\u043e\\u043d \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0421\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u0439|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440";
     private static final Pattern STEP = Pattern.compile("^\\s*(?:(?:Given|When|Then|And|But|\\*|"
         + "\\u0414\\u0430\\u043d\\u043e|\\u041a\\u043e\\u0433\\u0434\\u0430|\\u0422\\u043e\\u0433\\u0434\\u0430|"
         + "\\u0418|\\u041d\\u043e|\\u0414\\u043e\\u043f\\u0443\\u0441\\u0442\\u0438\\u043c|"
-        + "\\u041f\\u0443\\u0441\\u0442\\u044c|\\u0415\\u0441\\u043b\\u0438)\\s+|"
-        + "(?:Examples|Scenarios|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440\\u044b)\\s*:).*");
+        + "\\u041f\\u0443\\u0441\\u0442\\u044c|\\u0415\\u0441\\u043b\\u0438|\\u0422\\u043e|\\u0417\\u0430\\u0442\\u0435\\u043c|\\u0422\\u0430\\u043a\\u0436\\u0435|\\u041a \\u0442\\u043e\\u043c\\u0443 \\u0436\\u0435|\\u0410|\\u0418\\u043d\\u0430\\u0447\\u0435)\\s+|"
+        + "(?:Examples|Scenarios|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440\\u044b|\\u0417\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f)\\s*:).*");
     private static Pattern title(String keywords, String dialect) {
         var choices = java.util.Arrays.stream(keywords.split("\\|"))
             .filter(k -> dialect.isEmpty() || (dialect.equals("ru") == k.startsWith("\\u"))).toList();
         return Pattern.compile("^\\s*(?:" + String.join("|", choices) + ")\\s*:\\s*(.*)$");
     }
     private record Block(String text, int start, int end) {}
-    private static int count(String text) {
-        int n = 0;
-        var matcher = TOKEN.matcher(text);
-        while (matcher.find()) { n++; }
-        return n;
-    }
     private static String cap(String text, int limit) {
         var matcher = TOKEN.matcher(text);
         int end = 0;
         for (int i = 0; i < limit && matcher.find(); i++) { end = matcher.end(); }
         return text.substring(0, end);
     }
-    private static String language(String text) {
+    static String language(String text) {
         long ru = text.codePoints().filter(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.CYRILLIC).count();
         long en = text.codePoints().filter(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN).count();
         long other = text.codePoints().filter(Character::isLetter).count() - ru - en;
@@ -82,46 +76,50 @@ final class FolderChunker {
         if (from >= to) { return; }
         String text = String.join("\n", java.util.Arrays.copyOfRange(lines, from, to));
         if (text.isBlank()) { return; }
-        // Oversize individual paragraphs/steps need a token-boundary fallback.
-        var matcher = TOKEN.matcher(text);
-        int start = 0, line = from + 1, end = 0, n = 0;
-        while (matcher.find()) {
-            if (n == BUDGET) {
-                String piece = text.substring(start, end);
-                int last = line + (int) piece.chars().filter(c -> c == '\n').count();
-                out.add(new Block(piece, line, last));
-                line = last + (int) text.substring(end, matcher.start()).chars().filter(c -> c == '\n').count();
-                start = matcher.start();
-                n = 0;
-            }
-            end = matcher.end(); n++;
-        }
-        out.add(new Block(text.substring(start), line, to));
+        out.add(new Block(text, from + 1, to));
     }
-    private static List<Block> chunks(List<Block> blocks, boolean overlap) {
+    private static int newlines(String text) {
+        return (int) text.chars().filter(c -> c == '\n').count();
+    }
+    private static List<Block> chunks(List<Block> paragraphs, boolean overlap, int budget) {
+        var blocks = new ArrayList<Block>();
+        for (Block paragraph : paragraphs) {
+            String text = paragraph.text();
+            int line = paragraph.start();
+            int offset = 0;
+            while (text.length() - offset > budget) {
+                int newline = text.lastIndexOf('\n', offset + budget - 1);
+                int end = newline >= offset ? newline : offset + budget;
+                if (end == offset) { offset++; line++; continue; }
+                if (Character.isHighSurrogate(text.charAt(end - 1))) { end--; }
+                String piece = text.substring(offset, end);
+                int last = line + newlines(piece);
+                blocks.add(new Block(piece, line, last));
+                line = last + (newline == end ? 1 : 0);
+                offset = end + (newline == end ? 1 : 0);
+            }
+            if (offset < text.length()) { blocks.add(new Block(text.substring(offset), line, paragraph.end())); }
+        }
         var result = new ArrayList<Block>();
-        int i = 0;
-        while (i < blocks.size()) {
-            int start = i, used = 0;
+        for (int i = 0; i < blocks.size();) {
+            int start = i;
             var text = new StringBuilder();
             while (i < blocks.size()) {
                 Block b = blocks.get(i);
-                int size = count(b.text());
-                if (i > start && used + size > BUDGET) { break; }
-                if (!text.isEmpty()) { text.append('\n'); }
+                if (i > start && text.length() + 1 + b.text().length() > budget) { break; }
+                if (i > start) { text.append('\n'); }
                 text.append(b.text());
-                used += size; i++;
+                i++;
             }
             String raw = text.toString();
-            String stripped = raw.strip();
-            int leading = raw.length() - raw.stripLeading().length();
-            int trailing = raw.stripTrailing().length();
-            int firstLine = blocks.get(start).start() + (int) raw.substring(0, leading).chars().filter(c -> c == '\n').count();
-            int lastLine = blocks.get(i - 1).end() - (int) raw.substring(trailing).chars().filter(c -> c == '\n').count();
-            result.add(new Block(stripped, firstLine, lastLine));
-            // Only overlap when it leaves room for a new paragraph.
+            if (!raw.isBlank()) {
+                int leading = raw.length() - raw.stripLeading().length();
+                int trailing = raw.stripTrailing().length();
+                result.add(new Block(raw.strip(), blocks.get(start).start() + newlines(raw.substring(0, leading)),
+                    blocks.get(i - 1).end() - newlines(raw.substring(trailing))));
+            }
             if (overlap && i < blocks.size() && i - start > 1 &&
-                count(blocks.get(i - 1).text()) + count(blocks.get(i).text()) <= BUDGET) { i--; }
+                blocks.get(i - 1).text().length() + 1 + blocks.get(i).text().length() <= budget) { i--; }
         }
         return result;
     }
@@ -131,8 +129,12 @@ final class FolderChunker {
         String[] lines = content.split("\\R", -1);
         int start = 0;
         if (lines.length > 0 && lines[0].equals("---")) {
-            for (int i = 1; i < lines.length; i++) {
-                if (lines[i].equals("---") || lines[i].equals("...")) { start = i + 1; break; }
+            boolean key = false;
+            for (int i = 1; i < lines.length && i < 100; i++) {
+                if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
+                if (lines[i].isBlank() || lines[i].stripLeading().startsWith("#")) { continue; }
+                if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
+                key = true;
             }
         }
         var chain = new ArrayList<String>();
@@ -151,13 +153,18 @@ final class FolderChunker {
                 continue;
             }
             var heading = HEADING.matcher(lines[i]);
-            if (fence == null && heading.matches()) {
+            boolean atx = heading.matches();
+            boolean setext = !atx && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
+                && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
+                && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
+            if (fence == null && (atx || setext)) {
                 markdownSection(result, ordinals, project, folder, relative, chain, lines, section, i);
-                int depth = heading.group(1).length();
+                int depth = atx ? heading.group(1).length() : lines[i + 1].strip().startsWith("=") ? 1 : 2;
                 while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
                 depths.add(depth);
-                chain.add(heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip());
+                chain.add(atx ? heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip() : lines[i].strip());
                 section = i;
+                if (setext) { i++; }
             }
         }
         markdownSection(result, ordinals, project, folder, relative, chain, lines, section, lines.length);
@@ -167,7 +174,7 @@ final class FolderChunker {
         List<String> chain, String[] lines, int start, int end) {
         var key = List.copyOf(chain);
         int part = ordinals.getOrDefault(key, 0);
-        for (var b : chunks(paragraphs(lines, start, end, false), true)) {
+        for (var b : chunks(paragraphs(lines, start, end, false), true, TextDocument.bodyBudget(relative + "\n" + String.join(" > ", chain) + "\n", ""))) {
             result.add(new TextDocument(Source.documentation, project, folder, relative, chain, "", "", List.of(),
                 0, part++, b.start(), b.end(), b.text(), "", language(b.text())));
         }
@@ -210,7 +217,7 @@ final class FolderChunker {
             if (f.matches() || r.matches() || s.matches()) {
                 int boundary = i;
                 while (boundary > 0 && (lines[boundary-1].stripLeading().startsWith("@")
-                    || lines[boundary-1].stripLeading().startsWith("#"))) { boundary--; }
+                    || lines[boundary-1].stripLeading().startsWith("#") || lines[boundary-1].isBlank())) { boundary--; }
                 if (start < 0) {
                     // Tags and comments immediately above the new boundary are not header text.
                     var currentHeader = rule ? ruleHeader : header;
@@ -274,7 +281,7 @@ final class FolderChunker {
     private static void scenarioParts(List<TextDocument> result, String project, String folder, String relative,
         String feature, String scenario, List<String> tags, String header, int ordinal, String[] lines, int start, int end) {
         int part = 0;
-        for (var b : chunks(paragraphs(lines, start, end, true), false)) {
+        for (var b : chunks(paragraphs(lines, start, end, true), false, TextDocument.bodyBudget(relative + "\n" + feature + "\n" + scenario + "\n" + String.join(" ", tags) + "\n", "\n" + header))) {
             result.add(new TextDocument(Source.tests, project, folder, relative, List.of(), feature, scenario, tags,
                 ordinal, part++, b.start(), b.end(), b.text(), header, language(b.text())));
         }

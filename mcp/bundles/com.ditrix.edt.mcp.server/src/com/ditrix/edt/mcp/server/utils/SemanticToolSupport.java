@@ -67,6 +67,9 @@ public final class SemanticToolSupport
                 .map(entry -> escapeValue(entry.getValue()) + " (" + escapeValue(entry.getKey()) + ")")
                 .collect(Collectors.joining("; "))).append(". Write queries in it.\n\n");
         }
+        if (coverage.sources().stream().anyMatch(source -> source.source() != SemanticSearchService.Source.methods)) {
+            result.append("For documentation and tests, write queries in the document's own language.\n\n");
+        }
         if (coverage.message() != null) {
             result.append(MarkdownUtils.escapeMarkdown(coverage.message())).append("\n\n");
         }

@@ -51,7 +51,9 @@ final class KeywordIndex
     // Lucene commit data is the checkpoint manifest: the locator/hash fields and generation
     // progress are committed atomically with the indexed documents.
     record Manifest(Map<String, String> data, int count) { }
-    record Page(int total, List<Hit> hits) { }
+    record Page(int total, List<Hit> hits, String vectorRoute) {
+        Page(int total, List<Hit> hits) { this(total, hits, null); }
+    }
 
     private KeywordIndex(Path path) { this.path = path; }
     KeywordIndex staging() { return new KeywordIndex(path.resolveSibling(path.getFileName() + ".pending")); }
@@ -308,7 +310,19 @@ final class KeywordIndex
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if (live != null && !live.get(i)) { continue; }
                         var locator = fields.document(i, Set.of("project", "path", "source"));
-                        if (locator.get("source") != null && !Source.methods.name().equals(locator.get("source"))) { continue; }
+                        if (locator.get("source") != null && !Source.methods.name().equals(locator.get("source"))) {
+                            String address = locator.get("source") + ":" + locator.get("path");
+                            if (!modules.contains(address)) { continue; }
+                            var old = fields.document(i);
+                            var chunk = GSON.fromJson(old.get("folderDocument"), TextDocument.class);
+                            var doc = document(chunk);
+                            if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
+                                doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
+                                stored(doc, "vectorKey", old.get("vectorKey"));
+                            }
+                            writer.addDocument(doc);
+                            continue;
+                        }
                         String address = locator.get("project") + "/" + locator.get("path");
                         if (!modules.contains(address)) { continue; }
                         var old = fields.document(i);
@@ -427,13 +441,14 @@ final class KeywordIndex
         stored(d, "end", Integer.toString(m.end()));
         stored(d, "description", m.text());
         stored(d, "folderDocument", GSON.toJson(m));
+        indexed(d, "folderLanguage", m.language(), false);
         stored(d, "language", m.language());
         m.headings().forEach(v -> stored(d, "heading", v));
         stored(d, "feature", m.feature());
         stored(d, "scenario", m.scenario());
         m.tags().forEach(v -> indexed(d, "tag", v, true));
         for (String lang : LANGUAGES) {
-            d.add(new TextField(lang, m.embedText(), Field.Store.NO));
+            d.add(new TextField(lang, m.keywordText(), Field.Store.NO));
         }
         return d;
     }
@@ -555,9 +570,19 @@ final class KeywordIndex
             var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
             var nearest = nearest(searcher, nonPinned, vector, excludedDoc < 0 ? 100 : 101);
             var ranked = new ArrayList<ScoreDoc>();
-            if (hybrid) {
+            Query hybridCandidates = new BooleanQuery.Builder()
+                .add(new TermQuery(new Term("folderLanguage", FolderChunker.language(request.query()))), Occur.SHOULD)
+                .add(hybrid ? new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.MUST)
+                    .add(terms("source", List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
+                    : new MatchNoDocsQuery(), Occur.SHOULD)
+                .build();
+            boolean useHybrid = excluded == null && searcher.count(new BooleanQuery.Builder()
+                .add(filters, Occur.FILTER).add(hybridCandidates, Occur.FILTER).build()) > 0;
+            if (useHybrid) {
                 Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
-                fuse(scores, searcher.search(rest, 100).scoreDocs);
+                var keywordCandidates = new BooleanQuery.Builder().add(rest, Occur.MUST)
+                    .add(hybridCandidates, Occur.FILTER).build();
+                fuse(scores, searcher.search(keywordCandidates, 100).scoreDocs);
                 fuse(scores, nearest);
                 scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
                     .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
@@ -571,9 +596,9 @@ final class KeywordIndex
             }
             int offset = Math.max(0, request.offset() - pins);
             for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
-                appendHit(searcher, ranked.get(i), false, hybrid ? "RRF" : "KNN", results);
+                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results);
             }
-            return new Page(pins + ranked.size(), results);
+            return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)");
         }
         if (excludedDoc >= 0) {
             int other = searcher.count(rest);

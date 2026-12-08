@@ -135,6 +135,7 @@ public class SemanticSearchToolTest
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projectName", "P",
             "query", "inventory", "sources", "[\"tests\"]"));
         assertTrue(result, result.contains("no documentation folders configured"));
+        assertTrue(result, result.contains("For documentation and tests, write queries in the document's own language."));
         assertTrue(result, result.contains("| tests | P | fixtures/acceptance.feature | 2-6 |"));
         assertTrue(result, result.contains("scenario: Inventory > Reconcile"));
         assertTrue(result, result.contains("@smoke"));

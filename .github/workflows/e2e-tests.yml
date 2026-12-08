@@ -383,7 +383,7 @@ jobs:
             if "$ECLIPSE/eclipse" -nosplash -consoleLog \
                 -application org.eclipse.equinox.p2.director \
                 -repository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2" \
-                -installIU "com.ditrix.edt.mcp.server.feature.feature.group" \
+                -installIU "com.ditrix.edt.mcp.server.feature.feature.group,com.ditrix.edt.mcp.server.semantic.feature.feature.group" \
                 -destination "$ECLIPSE" \
                 -profileProperties org.eclipse.update.install.features=true \
                 -p2.os linux -p2.ws gtk -p2.arch x86_64 -tag mcp-plugin \
@@ -415,6 +415,9 @@ jobs:
           echo "edt_log=$LOG" >> "$GITHUB_ENV"
           export EDT_MCP_GUIDED_WORKFLOWS=true
           export EDT_MCP_AUTO_START=true
+          export EDT_MCP_SEMANTIC_PROVIDER=none
+          export EDT_MCP_SEMANTIC_DOC_DIRS="$GITHUB_WORKSPACE/tests/fixtures/semantic-search/documentation"
+          export EDT_MCP_SEMANTIC_TEST_DIRS="$GITHUB_WORKSPACE/tests/fixtures/semantic-search/tests"
           export EDT_MCP_PORT="$MCP_PORT"
           # This WINDOWED workbench under Xvfb retains its explicit consent override for CI.
           # The separate HostKind.HEADLESS acceptance below removes the variable.
@@ -475,6 +478,7 @@ jobs:
 
       - name: Run E2E tests
         env:
+          EDT_MCP_SEMANTIC_FIXTURE_E2E: "1"
           # Cold cloud runner indexes the whole config from scratch (the EDT INSTALL is
           # cached, the workspace index is not), so give readiness a generous ceiling
           # before run_all aborts with a single clear error.

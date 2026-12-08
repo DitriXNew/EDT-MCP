@@ -2,11 +2,13 @@
 
 For the configured fixture run, launch EDT headless with provider=none and
 DOC_DIRS / TEST_DIRS pointing to tests/fixtures/semantic-search/{documentation,tests},
-index TestConfiguration, then set EDT_MCP_SEMANTIC_FIXTURE_E2E=1 on the runner.
+then set EDT_MCP_SEMANTIC_FIXTURE_E2E=1 on the runner. The configured case starts and awaits its own index.
 Run only this tool file with --filter semantic_search in those optional-feature modes.
 No folder path is sent through MCP.
 """
 import os
+import re
+import time
 
 from harness import call, assert_error_quality, assert_no_diff, assert_ok, e2e_test, PROJECT, E2ESkip
 
@@ -61,6 +63,17 @@ def test_no_documentation_folders():
 def test_configured_folders_and_method_only_filters():
     if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") != "1":
         raise E2ESkip("requires indexed tests/fixtures/semantic-search folders and EDT_MCP_SEMANTIC_FIXTURE_E2E=1")
+    start = call("semantic_index", {"projectName": PROJECT, "action": "start"})
+    assert_ok(start, "start semantic fixture index")
+    match = re.search(r"\*\*jobId:\*\* `([^`]+)`", start.text)
+    assert match, start.text
+    deadline = time.monotonic() + 500
+    while True:
+        status = call("get_job_status", {"jobId": match.group(1), "waitSeconds": 30})
+        assert_ok(status, "poll semantic fixture index")
+        if status.text.startswith("# Background job: done"):
+            break
+        assert status.text.startswith("# Background job: running") and time.monotonic() < deadline, status.text
     base = {"projectName": PROJECT, "query": "quartzfication", "moduleKinds": ["form"],
             "visibility": "internalApi", "includeDeprecated": False}
     for source, filename, title, excerpt in (

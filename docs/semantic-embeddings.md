@@ -40,11 +40,21 @@ enter one folder per line. Absolute paths are shared; relative paths resolve aga
 Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
 methods. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
-are excluded; status reports missing folders, oversized files and decode failures.
+are excluded; status counts excluded entries and names the paths and reasons, including oversized and invalid UTF-8 files.
+Windows reparse points are excluded only if they redirect to another real path (junctions and mount points);
+non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliases are expanded for the comparison.
+A changed, vanished or unreadable file is skipped for this run and retried on the next walk.
+An incompletely walked subtree retains its previous chunks; folder churn does not invalidate a method checkpoint.
+Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
+at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
+Document and test chunks use their own stored script for hybrid versus dense routing.
 Use `sources=["documentation"]` or `sources=["tests"]` for separate searches, or omit `sources` for all three.
 Method filters do not affect folder hits, which include a path, line range, titles and excerpt; scenario
 hits also include tags. Run `semantic_index action=start` to reconcile file changes, or wait for the
 ten-minute automatic walk. Changing folder preferences takes effect on service restart.
+Known cost: even a doc-only change re-extracts every module's AST; unchanged vectors are reused from cache.
+Tags remain searchable in chunk text; there is no tag filter parameter.
+The Gherkin step catalogue is out of scope.
 In headless mode use the `EDT_MCP_SEMANTIC_DOC_DIRS` and
 `EDT_MCP_SEMANTIC_TEST_DIRS` environment variables (OS path separator).
 

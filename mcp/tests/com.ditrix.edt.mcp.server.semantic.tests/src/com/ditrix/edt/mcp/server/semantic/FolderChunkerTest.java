@@ -36,13 +36,13 @@ public class FolderChunkerTest {
 
     @Test public void markdownOversizeSplitsWithOverlapAndKeepsText() {
         var chunks = FolderChunker.markdown("P", "folder", "a.md",
-            "# A\n" + "first ".repeat(115) + "\n\n" + "overlap ".repeat(100) + "\n\n" + "last ".repeat(110));
+            "# A\n" + "first ".repeat(65) + "\n\n" + "overlap ".repeat(40) + "\n\n" + "last ".repeat(75));
         assertEquals(2, chunks.size());
         assertTrue(chunks.get(0).text().contains("first"));
         assertTrue(chunks.get(0).text().contains("overlap"));
         assertTrue(chunks.get(1).text().contains("overlap"));
         assertTrue(chunks.get(1).text().contains("last"));
-        assertEquals(2, FolderChunker.markdown("P", "folder", "a.md", "word ".repeat(400)).size());
+        assertEquals(3, FolderChunker.markdown("P", "folder", "a.md", "word ".repeat(400)).size());
     }
 
     @Test public void gherkinEnglishRuleExampleOutlineTagsAndBackground() {
@@ -108,5 +108,87 @@ public class FolderChunkerTest {
             "Feature: mixed\n" + "header ".repeat(100) + "\nСценарий: split\n" + "Given data\n".repeat(300));
         assertTrue(mixed.size() >= 3);
         assertTrue(mixed.stream().allMatch(c -> c.scenario().equals("split") && !c.header().contains("header ".repeat(65))));
+    }
+    @Test public void characterBudgetIncludesAllMetadata() {
+        for (String body : List.of("длинноеслово ".repeat(256), "LongIdentifier".repeat(300))) {
+            var chunks = FolderChunker.markdown("P", "folder", "long/" + "path".repeat(40) + ".md",
+                "# " + "title".repeat(30) + "\n" + body);
+            assertTrue(chunks.size() > 1);
+            assertTrue(chunks.stream().allMatch(c -> c.embedText().length() <= 768));
+            var scenarios = FolderChunker.gherkin("P", "folder", "long.feature",
+                "Feature: " + "header ".repeat(70) + "\n@tag\nScenario: Long\nGiven " + body);
+            assertTrue(scenarios.size() > 1);
+            assertTrue(scenarios.stream().allMatch(c -> c.embedText().length() <= 768));
+        }
+    }
+
+    @Test public void setextThematicBreakAndDuplicateHeadings() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md",
+            "---\nordinary text\n---\n\nTitle\n===\nbody\n\nSub\n---\nfirst\n\n## Sub\nsecond");
+        assertTrue(chunks.stream().anyMatch(c -> c.text().contains("ordinary text")));
+        assertTrue(chunks.stream().anyMatch(c -> c.headings().equals(List.of("a.md", "Title", "Sub"))));
+        assertEquals(chunks.size(), chunks.stream().map(TextDocument::key).distinct().count());
+        assertEquals(2, chunks.stream().filter(c -> c.headings().equals(List.of("a.md", "Title", "Sub"))).count());
+    }
+
+    @Test public void russianFeatureAliasesAndTagsAcrossBlankLinesAndDocStrings() {
+        for (String keyword : List.of("Функция", "Функциональность", "Фича")) {
+            var chunks = FolderChunker.gherkin("P", "folder", "a.feature",
+                "@feature\n\n" + keyword + ": Orders\n@scenario\n\n# comment\nСценарий: One\n"
+                + "Дано a\n  \"\"\"\nScenario: fake\n  \"\"\"\nТо b\nСценарий: Two\nЗатем c");
+            assertEquals(2, chunks.size());
+            assertEquals("Orders", chunks.get(0).feature());
+            assertEquals(List.of("@feature", "@scenario"), chunks.get(0).tags());
+            assertTrue(chunks.get(0).text().contains("Scenario: fake"));
+        }
+    }
+    @Test public void setextHeadingsOutsideFencesOnly() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md",
+            "Title\n===\nbody\n\nSub\n---\nbody\n\n```\nNot heading\n===\n```");
+        assertEquals(2, chunks.size());
+        assertEquals(List.of("a.md", "Title"), chunks.get(0).headings());
+        assertEquals(List.of("a.md", "Title", "Sub"), chunks.get(1).headings());
+        assertTrue(chunks.get(1).text().contains("Not heading"));
+    }
+
+    @Test public void repeatedHeadingChainGetsDistinctPartOrdinals() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md", "# Same\nfirst\n# Same\nsecond");
+        assertEquals(2, chunks.size());
+        assertEquals(chunks.get(0).headings(), chunks.get(1).headings());
+        assertNotEquals(chunks.get(0).key(), chunks.get(1).key());
+        assertEquals(0, chunks.get(0).part());
+        assertEquals(1, chunks.get(1).part());
+    }
+
+    @Test public void frontMatterMustBeShortAndYamlLike() {
+        for (String prefix : List.of("---\nhttps://example.test\n---\n", "---\n" + "key: value\n".repeat(101) + "---\n")) {
+            var chunks = FolderChunker.markdown("P", "folder", "a.md", prefix + "# Heading\ncontent");
+            assertTrue(chunks.stream().anyMatch(c -> c.text().contains(prefix.split("\n")[1])));
+        }
+        assertFalse(FolderChunker.markdown("P", "folder", "a.md", "---\nkey: value\n---\n# Heading\ncontent")
+            .stream().anyMatch(c -> c.text().contains("key: value")));
+    }
+
+    @Test public void gherkinTagsAcrossBlankLinesWithoutChangingDialect() {
+        var chunks = FolderChunker.gherkin("P", "folder", "a.feature",
+            "@feature\n\nFeature: Orders\n@scenario\n\n# comment\nScenario: One\nGiven item");
+        assertEquals(List.of("@feature", "@scenario"), chunks.get(0).tags());
+    }
+
+    @Test public void docStringScenarioIsNotASeparateScenario() {
+        var chunks = FolderChunker.gherkin("P", "folder", "a.feature",
+            "Feature: Orders\nScenario: Real\nGiven text\n  \"\"\"\nScenario: Fake\n  \"\"\"\nThen done");
+        assertEquals(1, chunks.size());
+        assertEquals("Real", chunks.get(0).scenario());
+        assertTrue(chunks.get(0).text().contains("Scenario: Fake"));
+    }
+
+    @Test public void russianStepAliasesAreBoundaries() {
+        for (String step : List.of("То", "Затем", "Также", "К тому же", "А", "Иначе", "Значения:")) {
+            var chunks = FolderChunker.gherkin("P", "folder", "a.feature",
+                "Функционал: Заказ\nСценарий: Split\nДано " + "a".repeat(350)
+                + "\nКогда " + "b".repeat(270) + "\n" + step + " " + "c".repeat(250));
+            assertTrue(step, chunks.stream().anyMatch(c -> c.text().startsWith(step + " ")));
+        }
     }
 }
