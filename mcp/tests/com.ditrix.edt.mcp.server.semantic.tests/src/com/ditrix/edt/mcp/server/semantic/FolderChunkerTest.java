@@ -53,13 +53,14 @@ public class FolderChunkerTest {
         }
     }
 
-    @Test public void frontMatterWithLeadingCommentsAndValuedKeyIsStripped() {
-        var chunks = FolderChunker.markdown("P", "folder", "a.md",
-            "---\n# comment\n# another comment\n\ntitle: x\n---\n# Body\ntext");
-        assertEquals(1, chunks.size());
-        assertEquals(List.of("a.md", "Body"), chunks.get(0).headings());
-        assertEquals(7, chunks.get(0).start());
-        assertEquals("# Body\ntext", chunks.get(0).text());
+    @Test public void headingLedBlockIsNeverTakenForFrontMatter() {
+        // Dropping real content is worse than indexing a commented YAML block as text.
+        for (String body : List.of("runtime: Java 17", "Requirements: # Supported runtimes\n- Java 17")) {
+            var chunks = FolderChunker.markdown("P", "folder", "a.md", "---\n# Setup\n" + body + "\n---\nNext");
+            String all = chunks.stream().map(c -> c.text()).reduce("", (a, b) -> a + "\n" + b);
+            assertTrue(all, chunks.stream().anyMatch(c -> c.headings().contains("Setup")));
+            assertTrue(all, all.contains("Java 17"));
+        }
     }
 
     @Test public void listContinuationFollowedByThematicBreakIsNotSetext() {

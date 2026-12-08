@@ -70,8 +70,8 @@ reading/hashing an unchanged size/mtime with verified prior chunks; same-size ed
 file, including those with unchanged stamps, and reuses chunks by content hash where possible.
 Folder churn does not invalidate a method checkpoint.
 Markdown front matter is omitted when a bounded initial delimited block matches the YAML key heuristic.
-Leading comment lines are allowed if the first key has a nonempty value; a heading followed by a bare
-key-like line and a list is kept as Markdown instead.
+A block whose first nonblank line starts with `#` is kept as Markdown (that line reads as a heading),
+so front matter that opens with a YAML comment is indexed as text rather than dropped.
 Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
 at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
 Document and test chunks use their own stored script for hybrid versus dense routing.

@@ -8,7 +8,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "5";
+    static final String VERSION = "6";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
@@ -131,21 +131,13 @@ final class FolderChunker {
         int start = 0;
         if (lines.length > 0 && lines[0].equals("---")) {
             boolean key = false;
-            boolean leadingComment = false;
             for (int i = 1; i < lines.length && i < 100; i++) {
                 if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
-                if (lines[i].isBlank()) { continue; }
-                if (lines[i].stripLeading().startsWith("#")) {
-                    if (!key) { leadingComment = true; }
-                    continue;
-                }
+                // Before the first key a "#" line reads as a heading: keep the block as Markdown.
+                if (lines[i].isBlank() || key && lines[i].stripLeading().startsWith("#")) { continue; }
                 if (key && (lines[i].startsWith(" ") || lines[i].startsWith("\t")
                     || lines[i].matches("-[ \t]+.*"))) { continue; }
                 if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
-                // A leading YAML comment is indistinguishable from an ATX heading.
-                // Require a nonempty first key value in that case rather than
-                // treating a heading followed by "Requirements:" and a list as YAML.
-                if (!key && leadingComment && lines[i].substring(lines[i].indexOf(':') + 1).isBlank()) { break; }
                 key = true;
             }
         }
