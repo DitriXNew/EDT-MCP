@@ -185,6 +185,24 @@ public class GuideOutputSizeTest
     }
 
     @Test
+    public void testTheDefaultAnswerOfAGuideWithoutTopicsIsTheWholeGuide()
+    {
+        int checked = 0;
+        for (IMcpTool tool : registry.getAllTools())
+        {
+            String full = GuideRenderer.render(tool);
+            if (GuideSections.parse(full).topics() != null)
+            {
+                continue;
+            }
+            checked++;
+            assertEquals(tool.getName() + " default answer must equal the whole guide", full, //$NON-NLS-1$
+                GuideRenderer.renderDefault(tool));
+        }
+        assertTrue("most tools declare no topics", checked > 0); //$NON-NLS-1$
+    }
+
+    @Test
     public void testNoGuideLinksToAnAnchorThatDoesNotResolve()
     {
         List<String> broken = new ArrayList<>();

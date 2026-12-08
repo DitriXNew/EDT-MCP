@@ -1,8 +1,8 @@
-Use this when the lean tools/list entry is not enough — it returns the same guide a client gets from the resource guide://<toolName>. Pass the exact tool name (run it on itself: toolName=get_tool_guide) to see a worked example. An unknown name returns an error pointing back to tools/list.
+Use this when the lean tools/list entry is not enough — its default answer is the whole guide, or for a guide that declares topics its core plus a table of the topics; `mode="full"` and the resource guide://<toolName> give the whole guide. Pass the exact tool name (run it on itself: toolName=get_tool_guide) to see a worked example. An unknown name returns an error pointing back to tools/list.
 
 ## Reading a large guide
 
-Pass exactly one optional selector, or omit all selectors for the full guide:
+Pass exactly one optional selector, or omit all selectors for the default answer (the whole guide, or for a guide with topics its core plus a topic table):
 
 - `mode="summary"`: tool description, parameter table, and a table of the guide's `##` headings and anchors. `mode="full"` is the whole guide (the default call is the whole guide too, except for a large guide that declares topics, see the end).
 - `section="Setting the data type"`: one whole section, including nested subsections, up to the next heading of the same or higher level. Headings at every level are addressable, including `###` and `####`; the summary lists only `##`. Pass a title or an anchor such as `#setting-the-data-type`. Matching ignores case and treats Russian ё/е alike; pasted heading markers, backticks and extra whitespace in titles are accepted.
