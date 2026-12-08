@@ -816,6 +816,8 @@ public final class MetadataPropertyApplier
                 return preparePicture(ctx, name, prop, info, out);
             case QNAME:
                 return prepareQName(name, prop, info, out);
+            case SCHEDULE:
+                return prepareSchedule(target, prop, info, out);
             case ADJUSTABLE_BOOLEAN:
                 return prepareAdjustableBoolean(ctx.config, name, value, prop, info, out);
             case COLOR:
@@ -1762,6 +1764,29 @@ public final class MetadataPropertyApplier
     }
 
     /**
+     * Validates a ScheduledJob's {@code schedule} (issue #1145) into a detached plan; the external top
+     * object is attached and filled in the write transaction. An adopted job is refused in v1: EDT's
+     * adopted-property state of an external property is unmeasured.
+     */
+    static String prepareSchedule(EObject target, JsonObject prop, PropertyInfo info, List<PreparedChange> out)
+    {
+        if (ExtensionServices.isAdopted(target))
+        {
+            return ToolResult.error("Setting 'schedule' on an adopted ScheduledJob is not supported yet; " //$NON-NLS-1$
+                + "set it in the base configuration.").toJson(); //$NON-NLS-1$
+        }
+        try
+        {
+            out.add(PreparedChange.schedule(info.feature, ScheduledJobScheduleSupport.parse(prop.get(KEY_VALUE))));
+            return null;
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+    }
+
+    /**
      * Parses a QName without touching the model. Package-visible for exact refusal-path unit tests.
      */
     public static ContainedValuePreparation buildQNameValue(String propertyName, JsonElement raw)
@@ -2302,7 +2327,9 @@ public final class MetadataPropertyApplier
             /** A Field/Table dataPath validated by the same planner as creation (#728). */
             FORM_DATA_PATH,
             /** A field list (issue #740); the value is the list of field ids. */
-            FIELD_LIST, EXCLUDED_COMMANDS, MEMBER_VALUES, FORM_CHOICE_VALUES
+            FIELD_LIST, EXCLUDED_COMMANDS, MEMBER_VALUES, FORM_CHOICE_VALUES,
+            /** A ScheduledJob's schedule external top object (issue #1145); the value is the plan. */
+            SCHEDULE
         }
 
         /**
@@ -2333,6 +2360,8 @@ public final class MetadataPropertyApplier
          * retyping data can drop stored values on a database update. Every benign change is {@code false}.
          */
         public final boolean typeChange;
+        /** The BM FQN of an external top object this change wrote (a schedule), once applied; else {@code null}. */
+        private String exportFqn;
 
         private PreparedChange(EStructuralFeature feature, Kind kind, Object scalarValue, // NOSONAR cohesive discriminated-union payload, one field per Kind (already reduced by StyleBinding); a further param-object would fragment it
             String language, String localizedValue, List<Long> referenceBmIds,
@@ -2356,6 +2385,12 @@ public final class MetadataPropertyApplier
         public static PreparedChange formChoiceValues(EStructuralFeature feature, FormChoiceParameters.Plan value)
         {
             return new PreparedChange(feature, Kind.FORM_CHOICE_VALUES, value, null, null, null, null, false);
+        }
+
+        /** A ScheduledJob's schedule, written in the write transaction (issue #1145). */
+        public static PreparedChange schedule(EStructuralFeature feature, ScheduledJobScheduleSupport.Plan plan)
+        {
+            return new PreparedChange(feature, Kind.SCHEDULE, plan, null, null, null, null, false);
         }
 
         public static PreparedChange scalar(EStructuralFeature feature, Object value)
@@ -2601,6 +2636,15 @@ public final class MetadataPropertyApplier
             return feature;
         }
 
+        /**
+         * The FQN of the external top object this change wrote, which must be force-exported together
+         * with the owner; {@code null} before the write and for every other kind.
+         */
+        public String exportFqn()
+        {
+            return exportFqn;
+        }
+
         /** The locale a {@code LOCALIZED} change was written under; {@code null} for other kinds. */
         public String language()
         {
@@ -2779,6 +2823,14 @@ public final class MetadataPropertyApplier
                 case FORM_CHOICE_VALUES:
                     ((FormChoiceParameters.Plan)scalarValue).apply(target, tx);
                     return TypeChangeDefaults.Reset.NONE;
+                case SCHEDULE:
+                {
+                    Activator activator = Activator.getDefault();
+                    exportFqn = ScheduledJobScheduleSupport.commit(tx, (ScheduledJob)target,
+                        (ScheduledJobScheduleSupport.Plan)scalarValue,
+                        activator == null ? null : activator.getTopObjectFqnGenerator());
+                    return TypeChangeDefaults.Reset.NONE;
+                }
                 case FIELD_LIST:
                 {
                     // Proxies by field id on the re-fetched top object, through change notifications

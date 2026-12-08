@@ -243,8 +243,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             .property("properties", //$NON-NLS-1$
                 "Properties to apply at creation, as [{name, value, language?}]. Most kinds: only " //$NON-NLS-1$
                 + "'synonym' (with a 'language' code) and 'comment'; other names are rejected (use " //$NON-NLS-1$
-                + "modify_metadata). A Subsystem also takes what modify_metadata sets on it, e.g. " //$NON-NLS-1$
-                + "includeInCommandInterface. A Template: 'templateType' = TextDocument / " //$NON-NLS-1$
+                + "modify_metadata). A Subsystem or a ScheduledJob also takes what modify_metadata sets on it, e.g. " //$NON-NLS-1$
+                + "includeInCommandInterface, or a job's schedule. A Template: 'templateType' = TextDocument / " //$NON-NLS-1$
                 + "SpreadsheetDocument / DataCompositionSchema (English or Russian). A form content member " //$NON-NLS-1$
                 + "('...Form.<F>.<Kind>.<Name>'): 'title' (+ 'language'), 'parent' (the group to nest " //$NON-NLS-1$
                 + "under), 'dataPath' / 'attribute' (a Field's / Table's bound attribute), 'command' (a " //$NON-NLS-1$
@@ -590,8 +590,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         props.templateTarget = isTemplateFqn(normFqn);
         // A subsystem - top-level or nested, either language - takes modify_metadata's properties at
         // creation (issue #930); every other kind refuses them by name.
-        String propErr = parseProperties(properties, props, normReport,
-            SubsystemUtils.parseSubsystemPath(normFqn) != null);
+        // A top-level ScheduledJob takes them too (issue #1145).
+        String propErr = parseProperties(properties, props, normReport, takesWriterProperties(normFqn));
         if (propErr != null)
         {
             return propErr;
@@ -612,7 +612,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // A subsystem's properties beyond synonym / comment are validated by modify_metadata's rules
             // before anything is created, and written in the creating transaction (issue #930).
             String writerErr = prepareWriterChanges(project, ctx.scope, config, projectVersion(project),
-                MdClassPackage.Literals.SUBSYSTEM, props, normReport, ExtensionOriginUtils.isExtensionProject(project));
+                isScheduledJobFqn(normFqn) ? MdClassPackage.Literals.SCHEDULED_JOB : MdClassPackage.Literals.SUBSYSTEM,
+                props, normReport, ExtensionOriginUtils.isExtensionProject(project));
             if (writerErr != null)
             {
                 return () -> writerErr;
@@ -1550,6 +1551,14 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             if (templateContentFqnHolder[0] != null)
             {
                 exportFqns.add(templateContentFqnHolder[0]);
+            }
+            for (MetadataPropertyApplier.PreparedChange change : req.props.writerChanges)
+            {
+                String written = change.exportFqn();
+                if (written != null && !exportFqns.contains(written))
+                {
+                    exportFqns.add(written);
+                }
             }
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return success(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
@@ -3911,6 +3920,24 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn), project, version);
     }
 
+    /** Whether a create of {@code fqn} takes modify_metadata's properties: a subsystem or a ScheduledJob. */
+    static boolean takesWriterProperties(String fqn)
+    {
+        return SubsystemUtils.parseSubsystemPath(fqn) != null || isScheduledJobFqn(fqn);
+    }
+
+    /** Whether {@code fqn} addresses a top-level ScheduledJob, in either language. */
+    static boolean isScheduledJobFqn(String fqn)
+    {
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        if (canonical == null)
+        {
+            return false;
+        }
+        String[] parts = canonical.split("\\."); //$NON-NLS-1$
+        return parts.length == 2 && "ScheduledJob".equals(parts[0]); //$NON-NLS-1$
+    }
+
     /** The project's platform version best-effort, or {@code null} when EDT cannot tell yet. */
     private static Version projectVersion(IProject project)
     {
@@ -3933,7 +3960,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      * kept for modify_metadata's rules ({@link Props#writerProperties}, {@link #prepareWriterChanges});
      * otherwise it is refused by name (issue #930).
      */
-    private String parseProperties(List<JsonObject> properties, Props out,
+    String parseProperties(List<JsonObject> properties, Props out,
         MdNameNormalizer.Report normReport, boolean writerAccepted)
     {
         for (JsonObject prop : properties)

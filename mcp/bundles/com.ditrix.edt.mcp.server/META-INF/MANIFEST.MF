@@ -210,4 +210,6 @@ Import-Package: com.sun.jna,
  com._1c.g5.v8.dt.dcs.util,
  com._1c.g5.v8.dt.form.model,
  com._1c.g5.v8.dt.form.generator,
- com._1c.g5.v8.dt.xdto.model
+ com._1c.g5.v8.dt.xdto.model,
+ com._1c.g5.v8.dt.schedule.model;version="2.0.0",
+ com._1c.g5.v8.dt.schedule.model.util;version="2.1.0"
