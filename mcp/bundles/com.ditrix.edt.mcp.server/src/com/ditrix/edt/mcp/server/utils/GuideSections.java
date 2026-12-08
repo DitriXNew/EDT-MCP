@@ -20,6 +20,9 @@ import java.util.regex.Pattern;
  */
 public final class GuideSections
 {
+    /** Title of the level-two heading that splits a guide into its core (above) and its topics (below). */
+    public static final String TOPICS_HEADING = "Topics on request"; //$NON-NLS-1$
+
     private static final int MAX_QUERY_HITS = 20;
     private static final int MAX_SNIPPET_CHARS = 200;
     private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}+|~{3,}+)(.*)$"); //$NON-NLS-1$
@@ -37,6 +40,16 @@ public final class GuideSections
     }
 
     private record Heading(int level, String title, String anchor, int start)
+    {
+    }
+
+    /**
+     * The split of a guide at its {@link #TOPICS_HEADING} section.
+     *
+     * @param coreEnd offset just after the boundary section, the end of the core
+     * @param topics the level-two sections after the boundary section, in document order
+     */
+    public record Topics(int coreEnd, List<Section> topics)
     {
     }
 
@@ -244,6 +257,34 @@ public final class GuideSections
             return byAnchor;
         }
         return byTitle != null ? byTitle : byAnchor;
+    }
+
+    /**
+     * Finds the level-two {@link #TOPICS_HEADING} section (outside code fences).
+     *
+     * @return the end of the core and the level-two sections after it, or {@code null} when the guide has no such
+     *         heading
+     */
+    public Topics topics()
+    {
+        for (int i = 0; i < headings.size(); i++)
+        {
+            Heading heading = headings.get(i);
+            if (heading.level() != 2 || !TOPICS_HEADING.equals(heading.title()))
+            {
+                continue;
+            }
+            List<Section> topics = new ArrayList<>();
+            for (int j = i + 1; j < headings.size(); j++)
+            {
+                if (headings.get(j).level() == 2)
+                {
+                    topics.add(sections.get(j));
+                }
+            }
+            return new Topics(heading.start() + sections.get(i).text().length(), topics);
+        }
+        return null;
     }
 
     /** Level-two heading/anchor pairs for discovery and actionable selection errors. */

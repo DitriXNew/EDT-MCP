@@ -27,7 +27,7 @@ Run this when a piece of work is finished — it is the gate that proves the who
      | Ratchet | Trips when | Fix |
      |---|---|---|
      | `ToolDocsRatchetTest` | a tool's description, schema or guide changed | regenerate `docs/tools/<tool>.md` (step 6) |
-     | `GuideOutputSizeTest`, `ModifyMetadataGuideHeadroomTest` | a guide renders over the `get_tool_guide` cap or eats the merge headroom | condense existing prose so the PR is NET-NEUTRAL on that guide — parallel PRs add to the same guide (`edt-mcp-tool-descriptions`) |
+     | `GuideOutputSizeTest`, `ModifyMetadataGuideHeadroomTest` | a default `get_tool_guide` answer is over 80k or a section of a guide with topics is over 12k | move the new section below `## Topics on request` or split it (`edt-mcp-tool-descriptions`) |
      | `SchemaExecuteParamParityTest` | a declared parameter is not read in `execute()` by its literal name | read it by its declared name |
      | `ToolPreset*Test` | a registered tool belongs to no `ToolGroup` | add it to its group (`edt-mcp-new-tool`) |
      | `ToolSettingsServiceTest` (read-only preset growth) | a writer joins a group the read-only presets disable | register the preset migration the test names |

@@ -21,10 +21,10 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
+import com.ditrix.edt.mcp.server.utils.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
-import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 
-/** Keeps merge headroom without losing the instructions reached through a shorter introduction. */
+/** Keeps the default answer within budget without losing the instructions reached through a shorter introduction. */
 public class ModifyMetadataGuideHeadroomTest
 {
     @Before
@@ -43,15 +43,14 @@ public class ModifyMetadataGuideHeadroomTest
     }
 
     @Test
-    public void fullGuideLeavesRoomForConcurrentGuideChanges()
+    public void defaultGuideLeavesRoomForConcurrentGuideChanges()
     {
-        String guide = fullGuide();
+        String guide = defaultGuide();
         System.out.println("MODIFY_METADATA_HEADROOM_GUIDE_CHARS=" + guide.length());
-        assertNotNull("must measure the actual full guide through its trailing section",
-            GuideSections.parse(guide).find("Additional columns"));
-        int budget = OutputSizeGuard.MAX_CONTENT_CHARS - 300;
-        assertTrue("full modify_metadata guide must leave 300 characters of merge headroom: "
-            + guide.length() + " > " + budget, guide.length() <= budget);
+        assertTrue("the default answer must offer the trailing topic",
+            guide.contains("| Additional columns | section=#additional-columns |"));
+        assertTrue("default modify_metadata answer must stay within 80000 characters: " + guide.length(),
+            guide.length() <= 80_000);
     }
 
     @Test
@@ -65,6 +64,8 @@ public class ModifyMetadataGuideHeadroomTest
         GuideSections.Section section = GuideSections.parse(guide).find(pointer.group(1));
         assertNotNull("the membership link must resolve: " + pointer.group(1), section);
         assertEquals("Editing a membership list (content)", section.heading());
+        assertTrue("the membership topic must be a row of the default answer's table",
+            defaultGuide().contains("| Editing a membership list (content) | section=" + pointer.group(1) + " |"));
         String membership = section.text();
         for (String kind : List.of("CommonAttribute", "ExchangePlan", "Catalog", "Document", "Subsystem"))
         {
@@ -77,9 +78,13 @@ public class ModifyMetadataGuideHeadroomTest
             membership.contains("`content` payload instead of `properties`"));
     }
 
+    private static String defaultGuide()
+    {
+        return new GetToolGuideTool().execute(Map.of("toolName", "modify_metadata"));
+    }
+
     private static String fullGuide()
     {
-        // Match StyleColorGuideTest: no section, query or mode on the actual execute path.
-        return new GetToolGuideTool().execute(Map.of("toolName", "modify_metadata"));
+        return GuideRenderer.render(McpToolRegistry.getInstance().getTool("modify_metadata"));
     }
 }

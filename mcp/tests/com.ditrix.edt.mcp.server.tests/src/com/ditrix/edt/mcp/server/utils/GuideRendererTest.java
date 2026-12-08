@@ -185,4 +185,46 @@ public class GuideRendererTest
         }
         return count;
     }
+
+    private static final String SCHEMA = "{\"type\":\"object\",\"properties\":{}}"; //$NON-NLS-1$
+
+    @Test
+    public void testRenderDefaultOfAGuideWithoutTopicsHeadingIsTheFullRender()
+    {
+        IMcpTool plain = tool("plain", "d", SCHEMA, "Intro.\n\n## One\nbody\n\n## Two\nbody\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(GuideRenderer.render(plain), GuideRenderer.renderDefault(plain));
+        IMcpTool fenced = tool("fenced", "d", SCHEMA, //$NON-NLS-1$ //$NON-NLS-2$
+            "Intro.\n\n```\n## Topics on request\n```\n\n### Topics on request\ntext\n"); //$NON-NLS-1$
+        assertEquals("a heading in a fence or at level three is not the boundary", //$NON-NLS-1$
+            GuideRenderer.render(fenced), GuideRenderer.renderDefault(fenced));
+        IMcpTool empty = tool("empty", "d", SCHEMA, ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(GuideRenderer.render(empty), GuideRenderer.renderDefault(empty));
+    }
+
+    @Test
+    public void testRenderDefaultCutsAfterTheBoundaryAndListsEveryTopic()
+    {
+        IMcpTool split = tool("split", "d", SCHEMA, "Intro.\n\n## Core\ncore body\n\n## Topics on request\n" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "Fetch with section=.\n\n## Role | rights\nrole body\n### Nested\nnested body\n\n" //$NON-NLS-1$
+            + "```\n## Not a heading\n```\n## Last topic\nlast body\n"); //$NON-NLS-1$
+        String view = GuideRenderer.renderDefault(split);
+        assertTrue(view, view.contains("## Core\ncore body")); //$NON-NLS-1$
+        assertTrue(view, view.contains("## Topics on request\nFetch with section=.")); //$NON-NLS-1$
+        assertFalse(view, view.contains("role body")); //$NON-NLS-1$
+        assertFalse(view, view.contains("last body")); //$NON-NLS-1$
+        assertTrue(view, view.contains("| Topic | Fetch with |")); //$NON-NLS-1$
+        assertTrue(view, view.contains("| Role \\| rights | section=#role--rights |")); //$NON-NLS-1$
+        assertTrue(view, view.contains("| Last topic | section=#last-topic |")); //$NON-NLS-1$
+        assertFalse("level-three headings are not topics", view.contains("| Nested |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the full render stays whole", GuideRenderer.render(split).contains("last body")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testRenderDefaultWithTheBoundaryLastHasNoTable()
+    {
+        IMcpTool split = tool("split", "d", SCHEMA, "Intro.\n\n## Topics on request\nNothing below.\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String view = GuideRenderer.renderDefault(split);
+        assertTrue(view, view.endsWith("Nothing below.\n\n")); //$NON-NLS-1$
+        assertFalse(view, view.contains("| Topic |")); //$NON-NLS-1$
+    }
 }

@@ -18,6 +18,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -148,6 +149,23 @@ public class GuidedWorkflowsTest
         assertEquals("# Project Problems\nNo problems found.", read("edt://projects/TestConfiguration/problems"));
         verify(problems, times(2)).execute(Map.of("projectName", "TestConfiguration", "limit", "100"));
         assertEquals(GuideRenderer.render(problems), read("edt://projects/TestConfiguration/guides/get_project_errors"));
+    }
+
+    @Test
+    public void testGuideResourceServesTheDefaultAnswerOfAGuideWithTopics()
+    {
+        IMcpTool large = mock(IMcpTool.class);
+        when(large.getName()).thenReturn("large_guide_tool");
+        when(large.getDescription()).thenReturn("A tool with a large guide");
+        when(large.getInputSchema()).thenReturn("{\"type\":\"object\",\"properties\":{}}");
+        when(large.getGuide()).thenReturn("## Core\nCore text.\n\n## " + GuideSections.TOPICS_HEADING
+            + "\nFetch a topic with section=.\n\n## Rare topic\nRare topic body text.\n");
+        registry.register(large);
+        String served = read("edt://projects/TestConfiguration/guides/large_guide_tool");
+        assertEquals(GuideRenderer.renderDefault(large), served);
+        assertNotEquals(GuideRenderer.render(large), served);
+        assertTrue(served.contains("section=#rare-topic"));
+        assertFalse(served.contains("Rare topic body text."));
     }
 
     @Test
