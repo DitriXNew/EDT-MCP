@@ -7,6 +7,7 @@ import java.util.List;
 
 interface EmbeddingProvider {
     enum Role { QUERY, DOCUMENT }
+    double CANARY_COSINE = 0.999;
     ProviderDescriptor descriptor();
     List<float[]> rawEmbed(List<String> preparedTexts) throws IOException;
     default String status() { return "openai; model " + descriptor().model() + "; revision "
@@ -27,6 +28,11 @@ interface EmbeddingProvider {
     // A superseded caller gives up while waiting for the lease and before sending a request.
     default Runnable beginQuery(java.time.Duration timeout, java.util.function.BooleanSupplier superseded) throws IOException {
         return beginQuery(timeout);
+    }
+
+    // The failed bulk operation has armed a device-independent CPU retry.
+    final class FallbackArmed extends IOException {
+        FallbackArmed(String message, IOException cause) { super(message, cause); }
     }
 
     // Waiting for a resident query process is not a failed embedding request.
@@ -68,14 +74,18 @@ interface EmbeddingProvider {
         return Math.sqrt(squared);
     }
 
+    static double cosine(float[] x, float[] y) throws IOException {
+        double nx = validate(x, x.length), ny = validate(y, x.length), dot = 0;
+        for (int j = 0; j < x.length; j++) { dot += (double)x[j] * y[j]; }
+        return dot / (nx * ny);
+    }
+
     static boolean matches(List<float[]> a, List<float[]> b) {
         if (a.size() != b.size()) { return false; }
         for (int i = 0; i < a.size(); i++) {
             var x = a.get(i); var y = b.get(i);
             try {
-                double nx = validate(x, x.length), ny = validate(y, x.length), dot = 0;
-                for (int j = 0; j < x.length; j++) { dot += (double)x[j] * y[j]; }
-                if (dot / (nx * ny) < 0.999) { return false; }
+                if (cosine(x, y) < CANARY_COSINE) { return false; }
             } catch (IOException e) { return false; }
         }
         return true;

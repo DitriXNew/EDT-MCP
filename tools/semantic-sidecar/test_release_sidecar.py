@@ -80,7 +80,9 @@ class ReleaseSidecarTests(unittest.TestCase):
         rows, paths = release.stage(self.root)
         self.assertEqual(len(paths), 4)
         text = 'static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";\nstatic final String VERSION = "0.1.0";\nstatic final String SIDECAR_BUILD_COMMIT = "' + "a" * 40 + '";\nASSETS = List.of(\n' + release.java_rows(rows) + ");"
-        with patch.object(release.subprocess, "run", return_value=Mock(stdout=text)) as run:
+        def git(args, **kwargs):
+            return Mock(returncode=0, stdout=text if args[1] == "show" else "refs/heads/release")
+        with patch.object(release.subprocess, "run", side_effect=git) as run:
             release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
             self.assertEqual(run.call_args.args[0], ["git", "show", "b" * 40 + ":" + release.STORE])
             with self.assertRaises(ValueError):
@@ -100,6 +102,37 @@ class ReleaseSidecarTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 release.main()
             run.assert_not_called()
+
+    def ancestry_fixture(self, ancestor, branches):
+        rows, _ = release.stage(self.root)
+        text = ('static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";\n'
+                'static final String VERSION = "0.1.0";\n'
+                'static final String SIDECAR_BUILD_COMMIT = "' + "a" * 40 + '";\nASSETS = List.of(\n'
+                + release.java_rows(rows) + ");")
+        def git(args, **kwargs):
+            if args[1] == "merge-base":
+                return Mock(returncode=0 if ancestor else 1)
+            if args[1] == "for-each-ref":
+                return Mock(returncode=0, stdout=branches)
+            if args[1] == "show":
+                return Mock(returncode=0, stdout=text)
+            raise AssertionError(args)
+        return rows, git
+
+    def test_target_must_be_ancestor_of_pins(self):
+        rows, git = self.ancestry_fixture(False, "refs/heads/example")
+        with patch.object(release.subprocess, "run", side_effect=git) as run:
+            with self.assertRaisesRegex(ValueError, "ancestor"):
+                release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["git", "merge-base", "--is-ancestor", "a" * 40, "b" * 40])
+
+    def test_synthetic_pull_request_commit_is_rejected(self):
+        rows, git = self.ancestry_fixture(True, "")
+        with patch.object(release.subprocess, "run", side_effect=git) as run:
+            with self.assertRaisesRegex(ValueError, "push.*workflow_dispatch"):
+                release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
+            self.assertEqual(run.call_count, 2)
 
     def test_draft_only_after_check(self):
         with patch.object(sys, "argv", ["release_sidecar.py", str(self.root), "--create-draft", "--target", "a" * 40]), patch.object(release, "check_java") as check, patch.object(release.subprocess, "run") as run:

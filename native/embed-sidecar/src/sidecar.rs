@@ -492,7 +492,7 @@ impl Backend {
                     lengths.push(
                         tokenizer
                             .encode(t.as_str(), true)
-                            .map_err(|e| e.to_string())?
+                            .map_err(|e| format!("Tokenizer could not encode input: {e}"))?
                             .len(),
                     );
                 }
@@ -640,7 +640,9 @@ fn dispatch(state: &mut Option<Backend>, request: Request) -> (Value, bool) {
             if req.truncate_dim.is_some_and(|d| d == 0 || d > backend.dim) {
                 return Err((codes::BAD_PAYLOAD, "invalid truncate_dim".into()));
             }
-            backend.embed(req).map_err(|e| (codes::EMBED_FAILED, e))
+            backend
+                .embed(req)
+                .map_err(|e| (embedding_error_code(&e), e))
         }
         "info" => Ok(json!({"protocol": 1, "version": env!("CARGO_PKG_VERSION"),
                 "fastembed": cfg!(feature = "sidecar-model"), "directml": cfg!(all(windows, feature = "sidecar-model")),
@@ -652,6 +654,20 @@ fn dispatch(state: &mut Option<Backend>, request: Request) -> (Value, bool) {
         _ => Err((codes::UNKNOWN_METHOD, format!("unknown method {method}"))),
     })();
     (response(id, result), stop)
+}
+
+// Keep protocol classification at the embed dispatch boundary.
+fn embedding_error_code(message: &str) -> &'static str {
+    // fastembed 5.16.0 adds these contexts at encode_batch, before ONNX
+    // execution. The micro-batch length sort has its own explicit context.
+    if message == "Failed to encode the batch."
+        || message == "Tokenizer returned empty encodings"
+        || message.starts_with("Tokenizer could not encode input:")
+    {
+        codes::TOKENIZE_FAILED
+    } else {
+        codes::EMBED_FAILED
+    }
 }
 
 // Drain oversized lines without ever retaining more than MAX_LINE bytes.
@@ -849,6 +865,26 @@ fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tokenizer_failures_have_distinct_protocol_code() {
+        assert_eq!(
+            embedding_error_code("Failed to encode the batch."),
+            "tokenize_failed"
+        );
+        assert_eq!(
+            embedding_error_code("Tokenizer returned empty encodings"),
+            "tokenize_failed"
+        );
+        assert_eq!(
+            embedding_error_code("Tokenizer could not encode input: invalid input"),
+            "tokenize_failed"
+        );
+        assert_eq!(
+            embedding_error_code("DirectML device removed"),
+            "embed_failed"
+        );
+    }
+
     #[test]
     fn omitted_device_defaults_to_cpu() {
         let config: Configure = serde_json::from_str(r#"{"model_path":"model"}"#).unwrap();

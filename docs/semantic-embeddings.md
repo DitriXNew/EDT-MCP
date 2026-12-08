@@ -226,7 +226,10 @@ process to ensure loaded CRT/DirectML DLLs come from the extraction directory.
 Linux materializes the SONAME alias as a regular file. Each archive has a
 companion .sha256 file and a BUILD-INFO file (commit SHA, workflow run ID, ORT version).
 
-Download both CI artifacts into a directory and run
+Use artifacts from **push or dispatch runs only** (GitHub Actions `push` or
+`workflow_dispatch`), never a `pull_request` synthetic merge commit. Fetch the
+relevant branch history and refs before checking the release. Download both CI
+artifacts into a directory and run
 `python tools/semantic-sidecar/release_sidecar.py <artifacts> --dry-run`
 to verify checksums and print build provenance and Java pin rows. Update
 SidecarStore with the release tag, build SHA (`SIDECAR_BUILD_COMMIT`), and asset
@@ -234,6 +237,8 @@ pins, then commit the pins. The pins commit necessarily follows the artifact
 build commit since archive hashes include BUILD-INFO. With
 `--dry-run --target <build-sha> --pins-commit <pins-sha>`, the guard checks both
 archive provenance and the pinned values (the pins commit defaults to HEAD).
+The build commit must be reachable from a local or remote-tracking branch and
+be an ancestor of the pins commit.
 An authorized release operator can use
 `--create-draft --target <build-sha> --pins-commit <pins-sha>` to create a draft
 (not Latest), and `--verify-published --target <build-sha> --pins-commit <pins-sha>`

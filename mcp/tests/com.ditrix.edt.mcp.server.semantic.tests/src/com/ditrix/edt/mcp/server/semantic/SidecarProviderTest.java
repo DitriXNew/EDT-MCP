@@ -124,11 +124,23 @@ public class SidecarProviderTest {
                                 Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
                                 Thread.sleep(60000);
                             }
+                            if (gpu && line.contains("DML_TIMEOUT")) { Thread.sleep(60000); }
+                            if (gpu && line.contains("DML_CRASH")) { System.exit(42); }
+                            if (gpu && Files.exists(Path.of(args[1] + ".fail-canary")) && line.contains("Find the value")) {
+                                System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"embed_failed\\",\\"message\\":\\"device removed\\"}}");
+                                continue;
+                            }
+                            if (gpu && line.contains("BAD_TOKEN")) {
+                                System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"tokenize_failed\\",\\"message\\":\\"bad token\\"}}");
+                                continue;
+                            }
                             if (gpu && line.contains("DML_FAIL")) {
                                 System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"embed_failed\\",\\"message\\":\\"device removed\\"}}");
                                 continue;
                             }
                             String vector = line.contains("DISCARD") ? "AAAAAAAAgD8=" : "AACAPwAAAAA=";
+                            if (gpu && Files.exists(Path.of(args[1] + ".strong"))) { vector = "AAAAAAAAgD8="; }
+                            if (gpu && Files.exists(Path.of(args[1] + ".slight"))) { vector = "AACAPwrXIzw="; }
                             System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"" + vector + "\\"]}}");
                             if (line.contains("CRASH")) { System.exit(42); }
                         }
@@ -194,6 +206,136 @@ public class SidecarProviderTest {
             assertEquals(0, provider.recentFailureCount());
             assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
         }
+    }
+
+
+    @Test public void dmlCanariesUseCpuAndAcceptSmallDeviation() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("gpu");
+        Files.createFile(Path.of(marker + ".slight"));
+        var info = new ArrayList<String>();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), true, store, 2, 1,
+                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
+                s -> {}, info::add, System::currentTimeMillis, System::nanoTime, null, "auto", 4)) {
+            var cache = new VectorCache(temp.newFolder().toPath());
+            var session = new VectorSession(provider, cache);
+            session.check();
+            session.check();
+            assertArrayEquals(new float[]{1, 0}, cache.header(session.identity).canaries().get(0), 0);
+            assertTrue(provider.status(), provider.status().contains("bulk device GPU"));
+            assertEquals(1, info.stream().filter(line -> line.contains("DirectML/CPU canary min cosine")).count());
+            assertArrayEquals(new float[]{1, 0}, session.query("query", session.generationIdentity(), session.canaryHeader()), 0);
+        }
+    }
+
+    @Test public void dmlCanaryMismatchFallsBackAutomatically() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("gpu");
+        Files.createFile(Path.of(marker + ".strong"));
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
+            var cache = new VectorCache(temp.newFolder().toPath());
+            var session = new VectorSession(provider, cache);
+            session.check();
+            assertArrayEquals(new float[]{1, 0}, cache.header(session.identity).canaries().get(0), 0);
+            assertTrue(provider.status(), provider.status().contains("DirectML vectors deviate from CPU (cosine"));
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+            assertEquals(0, provider.recentFailureCount());
+        }
+    }
+
+    @Test public void explicitGpuCanaryMismatchFails() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("gpu");
+        Files.createFile(Path.of(marker + ".strong"));
+        try (var provider = deviceProvider(store, fake(store, marker), "dml", 4)) {
+            assertTrue(assertThrows(IOException.class, () -> provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT))
+                .getMessage().contains("DirectML vectors deviate from CPU (cosine"));
+        }
+    }
+
+    @Test public void autoCrashFallsBackWithoutBreaker() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertThrows(IOException.class, () -> provider.embed(List.of("DML_CRASH"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void autoObservedCrashFallsBackWithoutBreaker() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("gpu");
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
+            provider.embed(List.of("CRASH"), EmbeddingProvider.Role.DOCUMENT);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!provider.status().contains("bulk exited") && System.nanoTime() < deadline) { Thread.sleep(10); }
+            assertTrue(provider.status(), provider.status().contains("bulk exited"));
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("Sidecar crashed"));
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void autoTimeoutFallsBackWithoutBreaker() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("gpu")),
+                true, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
+                Duration.ofMinutes(5), s -> {}, s -> {}, System::currentTimeMillis, System::nanoTime,
+                null, "auto", 4, Duration.ofSeconds(2))) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertThrows(IOException.class, () -> provider.embed(List.of("DML_TIMEOUT"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void tokenizerErrorDoesNotFallback() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            var failed = assertThrows(IOException.class, () -> provider.embed(List.of("BAD_TOKEN"), EmbeddingProvider.Role.DOCUMENT));
+            assertTrue(failed.getMessage(), failed.getMessage().contains("could not tokenize input"));
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk device GPU"));
+        }
+    }
+
+    @Test public void managedVersionLeaseFollowsActualProcessLifetime() throws Exception {
+        var model = fixture();
+        Path root = temp.newFolder().toPath();
+        Path version = Files.createDirectory(root.resolve("0.0.8"));
+        var store = new SidecarStore(version.resolve("win32-x86_64"), false, true, "test", null,
+            "", HttpClient.newHttpClient());
+        Path lockPath = root.resolve("0.0.8.in-use");
+        Runnable release = store.acquireUse();
+        try (var child = new SidecarProcess(fake(model, temp.getRoot().toPath().resolve("leased")), false, s -> {}, release)) {
+            try (var channel = java.nio.channels.FileChannel.open(lockPath, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                assertThrows(java.nio.channels.OverlappingFileLockException.class, channel::tryLock);
+            }
+            child.idleClose();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            boolean unlocked = false;
+            while (!unlocked && System.nanoTime() < deadline) {
+                try (var channel = java.nio.channels.FileChannel.open(lockPath, StandardOpenOption.READ, StandardOpenOption.WRITE);
+                     var exclusive = channel.tryLock()) {
+                    unlocked = exclusive != null;
+                } catch (java.nio.channels.OverlappingFileLockException e) { Thread.sleep(20); }
+            }
+            assertTrue("Process exit releases managed-version lock", unlocked);
+        } finally { release.run(); }
     }
 
     @Test public void explicitGpuRuntimeFailureRemainsVisible() throws Exception {

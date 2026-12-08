@@ -4,6 +4,8 @@ package com.ditrix.edt.mcp.server.semantic;
 import java.io.*;
 import java.net.http.HttpClient;
 import java.nio.file.*;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.util.*;
 import java.util.function.*;
 import java.util.zip.GZIPInputStream;
@@ -142,6 +144,63 @@ final class SidecarStore {
         downloader = new PinnedDownload(mirror, http, "Sidecar", "EDT_MCP_SEMANTIC_SIDECAR_DIR");
     }
 
+    // Keep lock files beside (not inside) version directories. Their inode
+    // must survive retirement; Windows need not rename an open lock file.
+    // A single version-wide lease protects both OS installations.
+    private static final Map<Path, UseLock> IN_USE = new HashMap<>();
+
+    private static Path useLock(Path version) throws IOException {
+        return version.getParent().toRealPath().resolve(version.getFileName() + ".in-use");
+    }
+
+    private static FileChannel openUseLock(Path path) throws IOException {
+        return FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
+            StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static final class UseLock {
+        final FileChannel channel;
+        final FileLock lock;
+        int references = 1;
+        UseLock(FileChannel channel, FileLock lock) { this.channel = channel; this.lock = lock; }
+    }
+
+    // JVM file locks cannot overlap even in shared mode. Ref-count one
+    // shared OS lock across the bulk/query slots and all local providers.
+    Runnable acquireUse() throws IOException {
+        if (supplied) { return () -> {}; }
+        Path path = useLock(directory.getParent());
+        synchronized (IN_USE) {
+            UseLock current = IN_USE.get(path);
+            if (current != null) { current.references++; }
+            else {
+                var channel = openUseLock(path);
+                try {
+                    var lock = channel.tryLock(0, Long.MAX_VALUE, true);
+                    if (lock == null) { throw new IOException("Sidecar version is being retired; retry indexing"); }
+                    IN_USE.put(path, new UseLock(channel, lock));
+                } catch (IOException | RuntimeException e) {
+                    channel.close();
+                    throw new IOException("Cannot acquire sidecar version lease: " + path, e);
+                }
+            }
+        }
+        var released = new java.util.concurrent.atomic.AtomicBoolean();
+        return () -> {
+            if (!released.compareAndSet(false, true)) { return; }
+            synchronized (IN_USE) {
+                UseLock current = IN_USE.get(path);
+                if (--current.references == 0) {
+                    IN_USE.remove(path);
+                    try { current.lock.release(); }
+                    catch (IOException e) { /* Closing the channel also releases the lock. */ }
+                    try { current.channel.close(); }
+                    catch (IOException e) { /* Best effort during process teardown. */ }
+                }
+            }
+        };
+    }
+
     Path executable() { return directory.resolve(windows ? "rcore-sidecar.exe" : "rcore-sidecar"); }
     Path archives() { return directory.resolveSibling(directory.getFileName() + ".download"); }
     boolean published() {
@@ -221,10 +280,12 @@ final class SidecarStore {
         }
     }
 
+    private static final String SEMVER = "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+
     private void cleanup(Consumer<String> progress) {
         Path version = directory.getParent(), root = version.getParent();
         cleanChildren(version, false, progress);
-        cleanChildren(root, version.getFileName().toString().matches("[0-9]+\\.[0-9]+\\.[0-9]+"), progress);
+        cleanChildren(root, version.getFileName().toString().matches(SEMVER), progress);
     }
 
     private void cleanChildren(Path parent, boolean oldVersions, Consumer<String> progress) {
@@ -235,18 +296,40 @@ final class SidecarStore {
                 if (name.startsWith(".sidecar-") || name.startsWith(".invalid-")
                     || name.matches("(win32|linux)-x86_64\\.invalid-.+")) {
                     bestEffortDelete(child, progress);
-                } else if (oldVersions && !child.equals(directory.getParent())
-                    && name.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) {
-                    // Retire the whole directory first. On Windows a live exe
-                    // can prevent the rename: do not partially delete its DLLs.
-                    Path retired = child.resolveSibling(".invalid-" + UUID.randomUUID());
-                    try {
-                        Files.move(child, retired, StandardCopyOption.ATOMIC_MOVE);
-                        bestEffortDelete(retired, progress);
-                    } catch (IOException | RuntimeException e) { progress.accept("Old sidecar directory retained: " + child); }
+                } else if (oldVersions && name.matches(SEMVER)
+                    && strictlyOlder(name, directory.getParent().getFileName().toString())) {
+                    retireUnused(child, progress);
                 }
             }
         } catch (IOException | RuntimeException e) { progress.accept("Sidecar cleanup skipped: " + parent); }
+    }
+
+    private static boolean strictlyOlder(String candidate, String pinned) {
+        String[] old = candidate.split("\\."), current = pinned.split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int cmp = new java.math.BigInteger(old[i]).compareTo(new java.math.BigInteger(current[i]));
+            if (cmp != 0) { return cmp < 0; }
+        }
+        return false;
+    }
+
+    private static void retireUnused(Path version, Consumer<String> progress) {
+        try {
+            Path path = useLock(version);
+            synchronized (IN_USE) {
+                if (IN_USE.containsKey(path)) { throw new IOException("Version is in use"); }
+                try (var channel = openUseLock(path); var exclusive = channel.tryLock()) {
+                    if (exclusive == null) { throw new IOException("Version is in use"); }
+                    // Retire atomically, then delete; never unlink individual
+                    // DLLs from a still-published version directory.
+                    Path retired = version.resolveSibling(".invalid-" + UUID.randomUUID());
+                    Files.move(version, retired, StandardCopyOption.ATOMIC_MOVE);
+                    bestEffortDelete(retired, progress);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            progress.accept("Old sidecar directory retained: " + version);
+        }
     }
 
     private static void bestEffortDelete(Path path, Consumer<String> progress) {

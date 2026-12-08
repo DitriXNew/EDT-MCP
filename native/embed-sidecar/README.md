@@ -125,8 +125,9 @@ The line limit is 8 MiB excluding LF (oversized lines are drained, with
 An embed request can contain at most 1024 texts (`request_too_large`).
 Errors do not stop the protocol. Error codes: `bad_payload`,
 `unknown_method`, `model_load_failed`, `not_configured`, `embed_failed`,
-`internal`, `request_too_large`, `text_too_large`, `invalid_config`.
-An error never carries partial vectors.
+`tokenize_failed`, `internal`, `request_too_large`, `text_too_large`, `invalid_config`.
+Tokenization failures are reported as `tokenize_failed` rather than
+`embed_failed` (an inference failure). An error never carries partial vectors.
 
 ### configure
 

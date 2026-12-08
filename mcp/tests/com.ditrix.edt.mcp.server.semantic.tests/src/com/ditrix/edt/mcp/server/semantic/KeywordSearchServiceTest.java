@@ -1855,6 +1855,50 @@ public class KeywordSearchServiceTest
         }
     }
 
+
+    @Test public void automaticRefreshKeepsCompleteGenerationReady() throws Exception {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(false);
+        host.blockEnumeration = true;
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            String job = service.autoRefresh("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var running = service.status("base").coverage();
+                assertEquals(Readiness.ready, running.readiness());
+                assertTrue(running.message(), running.message().contains("Automatic refresh"));
+                assertTrue(running.keywordProgress().state(), running.keywordProgress().state().contains("Automatic refresh"));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(job, 30000).state());
+        }
+    }
+
+    @Test public void jobStartCanaryRetriesAfterDmlFallback() throws Exception {
+        org.junit.Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var fake = new SidecarProviderTest();
+        fake.temp = temp;
+        var store = fake.fixture();
+        var marker = temp.getRoot().toPath().resolve("gpu");
+        java.nio.file.Files.createFile(java.nio.file.Path.of(marker + ".fail-canary"));
+        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), true, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), java.time.Duration.ofMinutes(5),
+            s -> {}, System::currentTimeMillis, System::nanoTime, null, "auto", 4);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var coverage = service.status("base").coverage();
+            assertTrue(coverage.message(), coverage.message().contains("1/1 methods have vectors"));
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU"));
+        }
+    }
+
     @Test public void scopeChangeReadinessDuringReindex() throws Exception {
         var root = temp.getRoot().toPath();
         try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {

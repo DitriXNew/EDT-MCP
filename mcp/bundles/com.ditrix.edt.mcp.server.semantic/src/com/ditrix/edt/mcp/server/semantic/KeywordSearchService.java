@@ -353,7 +353,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 cache.register(root);
                 if (job.vectorError == null) {
                     String unavailableBeforeCheck = vectors.provider.unavailableReason();
-                    try { vectors.check(); }
+                    try {
+                        try { vectors.check(); }
+                        catch (EmbeddingProvider.FallbackArmed first) {
+                            if (job.stopping()) { throw first; }
+                            vectors.check();
+                        }
+                    }
                     catch (IOException e) {
                         // Do not classify a failure that occurred during the
                         // check (e.g. HTTP 401 or a crashing sidecar) as a
@@ -1336,9 +1342,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long total = Long.parseLong(data.getOrDefault("total", "0"));
         long processed = Long.parseLong(data.getOrDefault("processed", "0"));
         long skipped = Long.parseLong(data.getOrDefault("skipped", "0"));
-        var readiness = job != null && job.state == State.RUNNING ? Readiness.indexing
+        boolean complete = Boolean.parseBoolean(data.get("complete"));
+        boolean running = job != null && job.state == State.RUNNING;
+        boolean refreshing = running && job.automatic && complete && !job.clear;
+        var readiness = running && !refreshing ? Readiness.indexing
             : !settings.enabled() ? Readiness.stopped
-            : Boolean.parseBoolean(data.get("complete")) ? Readiness.ready
+            : complete ? Readiness.ready
             : manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
         String scope = data.getOrDefault("scope", settings.scope().name());
         String detail = "Snapshot of configuration and open extensions; method coverage counts methods indexed and modules pending/skipped; folder coverage counts chunks and files.";
@@ -1423,6 +1432,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
         }
         String message = settings.enabled() ? mode + ". "
+            + (refreshing ? "Automatic refresh in progress; published generation remains available. " : "")
             + (job != null && job.state == State.RUNNING && request == null ? job.liveVectorCoverage() : "")
             + (manifest == null ? "" : "Generation " + data.get("generation") + "; "
                 + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
@@ -1436,9 +1446,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         message += " Provider: " + providerStatus + ".";
         if (request == null) { message += " " + settings.status() + "."; }
         if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
-        PhaseProgress keyword = job != null && job.state == State.RUNNING
+        PhaseProgress keyword = running
             ? job.phase() : new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null,
                 readiness == Readiness.ready ? 0L : null);
+        if (refreshing && !job.stopping()) {
+            keyword = new PhaseProgress("Automatic refresh: " + keyword.state(), keyword.documentsPerSecond(),
+                keyword.estimatedRemainingDocuments(), keyword.etaSeconds(), null, null, keyword.percent());
+        }
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, "indexed") - sourceCount(data, Source.tests, "indexed")),
                 Math.max(0, total - processed), skipped, detail),

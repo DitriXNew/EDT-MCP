@@ -68,6 +68,17 @@ def java_rows(rows):
 
 
 def check_java(rows, tag, pins, target):
+    ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", target.lower(), pins],
+                              cwd=ROOT, capture_output=True, encoding="utf-8")
+    if ancestry.returncode != 0:
+        raise ValueError(f"Build commit {target} must be an ancestor of pins commit {pins}; "
+                         "use artifacts from a push or workflow_dispatch run")
+    branches = subprocess.run(["git", "for-each-ref", "--contains", target.lower(), "--format=%(refname)",
+                               "refs/heads", "refs/remotes"], cwd=ROOT, capture_output=True,
+                              encoding="utf-8", check=True)
+    if not branches.stdout.strip():
+        raise ValueError(f"Build commit {target} is not reachable from any branch; "
+                         "use artifacts from a push or workflow_dispatch run, not a pull_request merge commit")
     text = subprocess.run(["git", "show", f"{pins}:{STORE}"], cwd=ROOT,
                           check=True, capture_output=True, encoding="utf-8").stdout
     tags = re.findall(r'(?m)^\s*static final String SIDECAR_RELEASE_TAG\s*=\s*"([^"]+)";', text)

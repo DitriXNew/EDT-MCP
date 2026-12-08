@@ -75,6 +75,7 @@ final class SidecarProtocol {
             case "model_load_failed" -> "Sidecar model load failed; check model files, runtime and memory";
             case "invalid_config" -> "Sidecar configuration rejected; check sessions, threads and model settings";
             case "not_configured" -> "Sidecar model is not configured";
+            case "tokenize_failed" -> "Sidecar could not tokenize input; check text and tokenizer";
             case "embed_failed" -> "Sidecar inference failed; check model and memory";
             case "text_too_large", "request_too_large" -> "Sidecar request exceeds protocol limits";
             case "bad_payload", "unknown_method" -> "Sidecar rejected the protocol request; check sidecar version";

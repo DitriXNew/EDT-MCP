@@ -41,6 +41,8 @@ public class SidecarStoreTest {
         Path retained = Files.createDirectory(dest.getParent().resolve("linux-x86_64"));
         Path old = Files.createDirectory(root.resolve("0.0.9"));
         Files.writeString(old.resolve("old"), "old");
+        Path newer = Files.createDirectory(root.resolve("0.10.0"));
+        Path locked = Files.createDirectory(root.resolve("0.0.8"));
         var content = zip(name);
         Path fixture = temp.newFile().toPath();
         Files.write(fixture, content);
@@ -62,7 +64,9 @@ public class SidecarStoreTest {
             } finally { exchange.close(); }
         });
         server.start();
-        try {
+        try (var channel = java.nio.channels.FileChannel.open(root.resolve("0.0.8.in-use"),
+                StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             var lock = channel.lock(0, Long.MAX_VALUE, true)) {
             var store = new SidecarStore(dest, false, true, "test", asset,
                 "http://127.0.0.1:" + server.getAddress().getPort(), HttpClient.newHttpClient());
             assertFalse(store.present());
@@ -86,6 +90,8 @@ public class SidecarStoreTest {
                     assertFalse(Files.exists(stale));
                     assertFalse(Files.exists(invalid));
                     assertFalse(Files.exists(old));
+                    assertTrue("Locked older installation retained", Files.exists(locked));
+                    assertTrue("Newer installation retained", Files.exists(newer));
                     assertFalse(Files.exists(rootStale));
                     assertTrue(Files.isDirectory(retained));
                 }
@@ -119,6 +125,26 @@ public class SidecarStoreTest {
             }
             if (resume) { assertEquals("bytes=5-", requestedRange.get()); }
         } finally { server.stop(0); }
+    }
+
+    @Test public void versionLeaseReferenceCountsLocalUsers() throws Exception {
+        Path root = temp.newFolder().toPath();
+        Path version = Files.createDirectory(root.resolve("0.0.8"));
+        var store = new SidecarStore(version.resolve("win32-x86_64"), false, true, "test", null,
+            "", HttpClient.newHttpClient());
+        Path lockPath = root.resolve("0.0.8.in-use");
+        Runnable first = store.acquireUse();
+        Runnable second = store.acquireUse();
+        try {
+            first.run();
+            try (var channel = java.nio.channels.FileChannel.open(lockPath, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                assertThrows(java.nio.channels.OverlappingFileLockException.class, channel::tryLock);
+            }
+        } finally { first.run(); second.run(); }
+        try (var channel = java.nio.channels.FileChannel.open(lockPath, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             var exclusive = channel.tryLock()) {
+            assertNotNull(exclusive);
+        }
     }
 
     @Test public void downloadsAndExtracts() throws Exception { download("rcore-sidecar.exe", false, false); }

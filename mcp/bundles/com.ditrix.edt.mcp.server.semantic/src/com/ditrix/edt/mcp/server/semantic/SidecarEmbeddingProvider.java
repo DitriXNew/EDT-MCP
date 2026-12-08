@@ -25,7 +25,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private final Map<String, String> hashes;
     private final ProviderDescriptor descriptor;
     private final int sessions, intraThreads;
-    private final Duration idle;
+    private final Duration idle, bulkRequestTimeout;
     private final ScheduledExecutorService spawner = Executors.newSingleThreadScheduledExecutor(
         r -> SidecarProcess.daemon(r, "EDT sidecar parent"));
     private final ExecutorService queryStarter = Executors.newSingleThreadExecutor(
@@ -45,6 +45,9 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private volatile String breaker, identityProblem, state = "model missing", notice = "";
     private volatile boolean verified, preparing;
     private volatile boolean closed;
+    private static final class CpuCanaryFailure extends IOException {
+        CpuCanaryFailure(IOException cause) { super("Cannot validate DirectML against CPU: " + cause.getMessage(), cause); }
+    }
     private static final class BreakerOpen extends IOException {
         BreakerOpen(String reason) { super("Sidecar breaker open: " + reason); }
     }
@@ -69,6 +72,14 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
         int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
         LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch) throws IOException {
+        this(command, windows, store, dim, sessions, intraThreads, idle, log, launchLog, clock, nanoClock,
+            sidecarStore, device, gpuBatch, Duration.ofSeconds(120));
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
+        LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch, Duration bulkRequestTimeout) throws IOException {
+        this.bulkRequestTimeout = bulkRequestTimeout;
         this.sidecarStore = sidecarStore; this.device = device; this.gpuBatch = gpuBatch;
         this.nanoClock = nanoClock;
         this.command = List.copyOf(command); this.windows = windows; this.store = store;
@@ -341,15 +352,32 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     }
 
     @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
-        return embedOn(texts, role, forQuery, false);
+        var input = prefixed(texts, role);
+        var actual = preparedBatch(input, role, forQuery, false);
+        // The generation is queried on CPU. Keep its reference vectors on
+        // that same path, even when documents are generated on DirectML.
+        if (!forQuery && actual.directML()) {
+            return prepared(input, role, true, false);
+        }
+        return actual.vectors();
+    }
+
+    private List<String> prefixed(List<String> texts, Role role) {
+        String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+        return texts.stream().map(t -> prefix + t).toList();
     }
 
     private List<float[]> embedOn(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
-        String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
-        return prepared(texts.stream().map(t -> prefix + t).toList(), role, forQuery, finalEmbedding);
+        return prepared(prefixed(texts, role), role, forQuery, finalEmbedding);
     }
 
+    private record PreparedBatch(List<float[]> vectors, boolean directML) {}
+
     private List<float[]> prepared(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
+        return preparedBatch(texts, role, forQuery, finalEmbedding).vectors();
+    }
+
+    private PreparedBatch preparedBatch(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
         QueryLease lease = forQuery ? queryLease.get() : null;
         Long deadline = lease == null ? null : lease.deadline();
         refreshBreaker();
@@ -389,7 +417,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     }
                     com.google.gson.JsonObject reply;
                     if (lease == null) {
-                        reply = process.call("embed", params, Duration.ofSeconds(120), stop);
+                        reply = process.call("embed", params, bulkRequestTimeout, stop);
                     } else {
                         requireQueryBudget(deadline);
                         // A leftover was drained above; a superseded caller sends nothing new.
@@ -403,7 +431,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 }
                 if (forQuery && finalEmbedding) { querySlow = ""; }
                 state = "ready";
-                return result;
+                return new PreparedBatch(result, slot.directML);
             } catch (IOException e) {
                 if (deadline != null && (e instanceof QueryNotReady || Thread.currentThread().isInterrupted())) {
                     if (!Thread.currentThread().isInterrupted() && !stop.getAsBoolean()) {
@@ -412,7 +440,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     }
                     throw e instanceof QueryNotReady ? e : new QueryNotReady("Embedding stopped");
                 }
-                if (!(e instanceof QueryNotReady)) { processFailure(slot, stop, e); }
+                if (!(e instanceof QueryNotReady)) { throw processFailure(slot, stop, e); }
                 throw e;
             } finally { slot.last = clock.getAsLong(); }
         } finally { slot.lock.unlock(); }
@@ -424,13 +452,14 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return reply;
     }
 
-    private void processFailure(Slot slot, BooleanSupplier stop, IOException e) {
-        processFailure(slot, stop, e, true);
+    private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e) {
+        return processFailure(slot, stop, e, true);
     }
 
-    private void processFailure(Slot slot, BooleanSupplier stop, IOException e, boolean countFailures) {
+    private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e, boolean countFailures) {
         boolean fallback = slot == bulk && slot.directML && "auto".equals(device)
-            && e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code());
+            && (e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
+                || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code()));
         slot.close();
         if (slot == query) { querySlow = ""; }
         if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
@@ -439,21 +468,30 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (fallback) {
                 // Do not publish partial vectors. The caller may retry the whole
                 // batch; the next bulk launch must use CPU even after idle unload.
-                runtimeFallback = reason;
-                bulkDevice = "CPU (next launch)";
-            } else if (countFailures && !(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
+                armFallback(reason);
+                return new EmbeddingProvider.FallbackArmed(reason, e);
+            } else if (countFailures && !(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)
+                && !(e instanceof CpuCanaryFailure)) {
                 failure(reason);
             }
         }
+        return e;
+    }
+
+    private void armFallback(String reason) {
+        runtimeFallback = reason;
+        bulkDevice = "CPU (next launch)";
     }
 
     private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop, String trigger) throws IOException {
         if (slot.process != null && slot.process.alive()) { return slot.process; }
         if (slot.process != null) {
+            boolean fallback = slot == bulk && slot.directML && "auto".equals(device);
             slot.close();
             // Speculation exempts its own launch failure, not the crash of
             // an already resident process discovered by that launch.
-            failure("Sidecar crashed");
+            if (fallback) { armFallback("Sidecar crashed"); }
+            else { failure("Sidecar crashed"); }
             if (breaker != null) { throw new BreakerOpen(breaker); }
         }
         if (sidecarStore != null) {
@@ -496,9 +534,39 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             slot.directML = "dml".equals(info.get("device").getAsString());
             if (forQuery) { queryDevice = effective; } else { bulkDevice = effective; }
         } catch (RuntimeException e) { throw new IOException("Invalid sidecar configure response", e); }
+        if (slot.directML) {
+            double min = crossDeviceCanaries(slot, stop);
+            launchLog.accept(String.format(Locale.ROOT, "DirectML/CPU canary min cosine %.9f", min));
+            if (min < EmbeddingProvider.CANARY_COSINE) {
+                String reason = String.format(Locale.ROOT, "DirectML vectors deviate from CPU (cosine %.9f)", min);
+                if (!"auto".equals(device)) { throw new IOException(reason); }
+                slot.close();
+                armFallback(reason);
+                return connect(slot, false, stop, trigger);
+            }
+        }
         verified = true;
         slot.generation++;
         return slot.process;
+    }
+
+    // The bulk lock owns this unpublished process. The query slot never
+    // takes the bulk lock; CPU calibration uses its normal serialized path.
+    private double crossDeviceCanaries(Slot slot, BooleanSupplier stop) throws IOException {
+        double min = 1;
+        for (int i = 0; i < VectorSession.CANARIES.size(); i++) {
+            Role role = i == 0 ? Role.QUERY : Role.DOCUMENT;
+            String text = VectorSession.CANARIES.get(i);
+            String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+            float[] gpu = SidecarProtocol.decode(slot.process.call("embed",
+                Map.of("texts", List.of(prefix + text), "role", role.name().toLowerCase(Locale.ROOT)),
+                Duration.ofSeconds(120), stop), descriptor.outputDim(), 1).get(0);
+            float[] cpu;
+            try { cpu = embedOn(List.of(text), role, true, false).get(0); }
+            catch (IOException e) { throw new CpuCanaryFailure(e); }
+            min = Math.min(min, EmbeddingProvider.cosine(gpu, cpu));
+        }
+        return min;
     }
 
     static String validateDevice(com.google.gson.JsonObject info, String requested, int pool, int threads, int batch) throws IOException {
@@ -538,8 +606,23 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 try {
                     ModelStore.checkCancelled(stop);
                     launchLog.accept("Launching sidecar slot=" + slot + " trigger=" + trigger);
-                    var child = new SidecarProcess(sidecarStore == null ? command : List.of(sidecarStore.executable().toString()), windows, log);
-                    if (!future.complete(child)) { child.close(); }
+                    // Acquire before checking the installed executable and
+                    // keep the lease until the actual process exits (also on
+                    // cancelled/late spawn, close or idle eviction).
+                    Runnable release;
+                    try { release = sidecarStore == null ? () -> {} : sidecarStore.acquireUse(); }
+                    catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+                    try {
+                        if (sidecarStore != null) {
+                            try { sidecarStore.ensure(false, stop, s -> state = s); }
+                            catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+                        }
+                        var executable = sidecarStore == null ? command : List.of(sidecarStore.executable().toString());
+                        Runnable processLease = release;
+                        release = null; // The constructor owns this lease, including launch failure.
+                        var child = new SidecarProcess(executable, windows, log, processLease);
+                        if (!future.complete(child)) { child.close(); }
+                    } finally { if (release != null) { release.run(); } }
                 } catch (Throwable e) {
                     future.completeExceptionally(e);
                     if (e instanceof Error fatal) { throw fatal; }
@@ -560,6 +643,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
         } catch (ExecutionException | RejectedExecutionException | TimeoutException e) {
             if (e.getCause() instanceof Error fatal) { throw fatal; }
+            if (e.getCause() instanceof ModelStore.ModelUnavailable unavailable) { throw unavailable; }
             throw new IOException("Cannot launch sidecar; check app-local runtime DLLs, antivirus quarantine, AppLocker/WDAC, or glibc >= 2.28", e);
         } finally {
             if (!handedOff) {

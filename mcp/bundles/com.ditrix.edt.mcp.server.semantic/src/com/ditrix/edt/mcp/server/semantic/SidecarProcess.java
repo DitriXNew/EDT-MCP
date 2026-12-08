@@ -23,10 +23,24 @@ final class SidecarProcess implements AutoCloseable {
         this(launch(command), windows, log);
     }
 
+    SidecarProcess(List<String> command, boolean windows, java.util.function.Consumer<String> log, Runnable release) throws IOException {
+        this(launchLeased(command, release), windows, log);
+    }
+
     private static Process launch(List<String> command) throws IOException {
         var args = new ArrayList<>(command);
         args.add("--parent-pid"); args.add(Long.toString(ProcessHandle.current().pid()));
         return new ProcessBuilder(args).directory(new java.io.File(command.get(0)).getAbsoluteFile().getParentFile()).start();
+    }
+
+    private static Process launchLeased(List<String> command, Runnable release) throws IOException {
+        Process child;
+        try { child = launch(command); }
+        catch (IOException | RuntimeException | Error e) { release.run(); throw e; }
+        // Bind the lease before Windows job/pipe setup: even a constructor
+        // failure must not release it until the just-launched child exits.
+        child.onExit().thenRun(release);
+        return child;
     }
 
     SidecarProcess(Process process, boolean windows, java.util.function.Consumer<String> log) throws IOException {
@@ -94,6 +108,10 @@ final class SidecarProcess implements AutoCloseable {
 
     boolean alive() { return !closed && process.isAlive(); }
 
+    static final class ProcessExited extends IOException {
+        ProcessExited(String reason, Throwable cause) { super(reason, cause); }
+    }
+
     static final class RequestTimeout extends IOException {
         RequestTimeout() { super("Sidecar request timed out"); }
     }
@@ -151,11 +169,10 @@ final class SidecarProcess implements AutoCloseable {
                 request.sentAt = nanoClock.getAsLong();
                 try { out.write(bytes); out.write('\n'); out.flush(); }
                 catch (IOException e) {
-                    if (!process.isAlive()) { throw new IOException(exitReason(), e); }
-                    throw e;
+                    throw new ProcessExited(exitReason(), e);
                 }
                 Object response = replies.take();
-                if (response == EOF) { throw new IOException(exitReason()); }
+                if (response == EOF) { throw new ProcessExited(exitReason(), null); }
                 var result = SidecarProtocol.response((String)response, request.id);
                 request.completedAt = nanoClock.getAsLong();
                 request.reply.complete(result);
