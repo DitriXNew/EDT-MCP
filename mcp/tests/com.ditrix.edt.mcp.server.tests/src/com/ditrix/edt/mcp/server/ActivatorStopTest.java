@@ -316,7 +316,7 @@ public class ActivatorStopTest
                     var production = super.defaultShutdownActions();
                     RestartEvidenceSource.Step<Exception> noop = () -> { };
                     return new ShutdownActions(noop, noop, production.closeHeadless(), production.unregisterBridge(),
-                        noop, noop, noop, noop, noop, () -> {
+                        noop, noop, noop, noop, noop, noop, () -> {
                             assertEquals(List.of("checkpoint"), visited);
                             visited.add("dispose");
                         }, noop, noop);
