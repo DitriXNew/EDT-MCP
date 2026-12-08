@@ -1218,6 +1218,14 @@ public class GetMetadataDetailsTool implements IMcpTool
         List<String> atDefault = new ArrayList<>();
         for (MetadataPropertyIntrospector.PropertyInfo p : props)
         {
+            if (isAutoCommandBarVisibleProperty(obj, p))
+            {
+                // The bar's own flag is not used by the platform: its owner decides (issue #1136).
+                String shown = String.valueOf(FormStructureReader.isAutoCommandBarShown(obj));
+                sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), shown,
+                    p.allowedValues.isEmpty() ? null : String.join(", ", p.allowedValues))); //$NON-NLS-1$
+                continue;
+            }
             if (p.currentValue != null && !p.currentValue.isBlank()
                 && !isSet(p.onExtInfo ? (liveMatches ? liveExtInfo : null) : obj, p.feature))
             {
@@ -1237,11 +1245,32 @@ public class GetMetadataDetailsTool implements IMcpTool
         }
         if (!atDefault.isEmpty())
         {
-            // Kept out of the Current cell: Current is sent back to modify_metadata as it is.
+            // Kept out of the Current cell: Current is a value the caller may send back to modify_metadata, so a
+            // hint would corrupt it (the derived bar visible is a value, not a stored default).
             sb.append("\nAt the model default (not written to the source file): ") //$NON-NLS-1$
                 .append(String.join(", ", atDefault)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (FormStructureReader.isAutoCommandBar(obj))
+        {
+            sb.append("\nThe platform does not use the command bar's own visible/enabled; the owner (the form or " //$NON-NLS-1$
+                + "the table) decides whether the bar is shown. Current for visible is derived from the owner, " //$NON-NLS-1$
+                + "as the EDT form editor does: false when the owner hides the bar (commandBarLocation is None " //$NON-NLS-1$
+                + "on the Taxi interface or in an older project, showCommandBar is false on the 8.5 interface) " //$NON-NLS-1$
+                + "and the bar is the designer default (horizontalAlign Left, autoFill on); enabled is shown as " //$NON-NLS-1$
+                + "stored, or the model default. Setting visible or enabled on the bar changes nothing; set " //$NON-NLS-1$
+                + "commandBarLocation (Taxi) or showCommandBar (8.5 interface) on the owner instead.\n"); //$NON-NLS-1$
+        }
         return sb.toString();
+    }
+
+    /**
+     * Whether {@code p} is the {@code visible} flag of an {@code AutoCommandBar}. The platform never uses it:
+     * the owner's {@code commandBarLocation}/{@code showCommandBar} decide (issue #1136).
+     */
+    static boolean isAutoCommandBarVisibleProperty(EObject holder, MetadataPropertyIntrospector.PropertyInfo p)
+    {
+        return !p.onExtInfo && p.feature != null && FormStructureReader.isAutoCommandBar(holder)
+            && "visible".equals(p.feature.getName()); //$NON-NLS-1$
     }
 
     /**

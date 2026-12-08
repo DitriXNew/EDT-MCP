@@ -320,6 +320,141 @@ public class FormStructureReaderTest
         assertTrue(md.contains("  - PrintButton (type: FormField, id: 3)")); //$NON-NLS-1$
     }
 
+    private static final String BAR_LINE = "- FormCommandBar (type: AutoCommandBar, id: -1)"; //$NON-NLS-1$
+    private static final String BAR_HIDDEN_LINE = "- FormCommandBar (type: AutoCommandBar, id: -1, visible: false)"; //$NON-NLS-1$
+
+    private static EObject formWithBar(EObject[] barOut)
+    {
+        EObject form = newForm();
+        EObject bar = newItem(MODEL.autoCommandBar, "FormCommandBar", -1); //$NON-NLS-1$
+        form.eSet(form.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
+        barOut[0] = bar;
+        return form;
+    }
+
+    private static String renderOf(EObject form)
+    {
+        return FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static void setBarSetting(EObject owner, String feature, Object value)
+    {
+        owner.eSet(owner.eClass().getEStructuralFeature(feature), value);
+    }
+
+    /** The bar's own visible flag is not used by the platform; the owner decides (issue #1136). */
+    @Test
+    public void testAutoCommandBarVisibilityComesFromItsOwner()
+    {
+        EObject[] holder = new EObject[1];
+        EObject form = formWithBar(holder);
+        EObject bar = holder[0];
+        setBoolean(bar, "visible", false); //$NON-NLS-1$
+        EObject button = newItem(MODEL.formField, "HiddenButton", 3); //$NON-NLS-1$
+        setBoolean(button, "visible", false); //$NON-NLS-1$
+        addItem(bar, button);
+
+        String md = renderOf(form);
+        assertTrue("a bar with no owner setting is shown, whatever its own flag: " + md, md.contains(BAR_LINE)); //$NON-NLS-1$
+        assertTrue("an explicitly hidden item still says so: " + md, //$NON-NLS-1$
+            md.contains("  - HiddenButton (type: FormField, id: 3, visible: false)")); //$NON-NLS-1$
+
+        setEnum(form, "commandBarLocation", "Top"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(renderOf(form).contains(BAR_LINE));
+
+        // The interface cannot be determined: commandBarLocation None decides (the Taxi default).
+        setEnum(form, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("None hides the bar: " + renderOf(form), renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAutoCommandBarTaxiInterfaceIgnoresShowCommandBar()
+    {
+        EObject[] holder = new EObject[1];
+        EObject form = formWithBar(holder);
+        setEnum(form, "interfaceType", "Taxi"); //$NON-NLS-1$ //$NON-NLS-2$
+        setBarSetting(form, "showCommandBar", Boolean.FALSE); //$NON-NLS-1$
+        assertTrue("Taxi + showCommandBar=false: shown", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+        setEnum(form, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("Taxi + None: hidden", renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAutoCommandBar85InterfaceFollowsShowCommandBar()
+    {
+        EObject[] holder = new EObject[1];
+        EObject form = formWithBar(holder);
+        setEnum(form, "interfaceType", "Version8_5"); //$NON-NLS-1$ //$NON-NLS-2$
+        setEnum(form, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("8.5 + None + showCommandBar unset: shown", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+        setBarSetting(form, "showCommandBar", Boolean.FALSE); //$NON-NLS-1$
+        assertTrue("8.5 + showCommandBar=false: hidden", renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+        setBarSetting(form, "showCommandBar", Boolean.TRUE); //$NON-NLS-1$
+        assertTrue(renderOf(form).contains(BAR_LINE));
+    }
+
+    /** With the form's interfaceType Any the interface comes from the configuration and the md form. */
+    @Test
+    public void testAutoCommandBarInterfaceDerivedFromConfiguration()
+    {
+        EObject[] holder = new EObject[1];
+        EObject form = formWithBar(holder);
+        EObject config = new DynamicEObjectImpl(MODEL.configuration);
+        EObject md = new DynamicEObjectImpl(MODEL.mdForm);
+        addTo(config, "forms", md); //$NON-NLS-1$
+        setBarSetting(form, "mdForm", md); //$NON-NLS-1$
+        setBarSetting(form, "showCommandBar", Boolean.FALSE); //$NON-NLS-1$
+
+        setEnum(config, "interfaceCompatibilityMode", "Version8_5"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("mode 8.5: hidden by showCommandBar", renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+        setEnum(config, "interfaceCompatibilityMode", "Taxi"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("mode Taxi: showCommandBar ignored", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+
+        setEnum(config, "interfaceCompatibilityMode", "Version8_5EnableTaxi"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("8.5 + enable Taxi, form prefers 8.5", renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+        setEnum(md, "useInInterfaceCompatibilityMode", "Taxi"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("8.5 + enable Taxi, form prefers Taxi", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+
+        setEnum(config, "interfaceCompatibilityMode", "TaxiEnableVersion8_5"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("Taxi + enable 8.5, form prefers Taxi", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+        setEnum(md, "useInInterfaceCompatibilityMode", "Version85"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("Taxi + enable 8.5, form prefers 8.5", renderOf(form).contains(BAR_HIDDEN_LINE)); //$NON-NLS-1$
+    }
+
+    /** EDT hides only the designer-default bar: Left aligned and auto-filled (issue #1136). */
+    @Test
+    public void testAutoCommandBarHiddenOnlyWhenItIsTheDesignerDefault()
+    {
+        EObject[] holder = new EObject[1];
+        EObject form = formWithBar(holder);
+        EObject bar = holder[0];
+        setEnum(form, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(renderOf(form).contains(BAR_HIDDEN_LINE));
+
+        setBoolean(bar, "autoFill", false); //$NON-NLS-1$
+        assertTrue("autoFill off: shown", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+        setBoolean(bar, "autoFill", true); //$NON-NLS-1$
+        setEnum(bar, "horizontalAlign", "Right"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("not Left aligned: shown", renderOf(form).contains(BAR_LINE)); //$NON-NLS-1$
+        setEnum(bar, "horizontalAlign", "Left"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(renderOf(form).contains(BAR_HIDDEN_LINE));
+    }
+
+    @Test
+    public void testTableAutoCommandBarHiddenByTableLocation()
+    {
+        EObject form = newForm();
+        EObject table = newItem(MODEL.table, "List", 5); //$NON-NLS-1$
+        EObject bar = newItem(MODEL.autoCommandBar, "ListCommandBar", 6); //$NON-NLS-1$
+        addItem(bar, newItem(MODEL.formField, "ListButton", 7)); //$NON-NLS-1$
+        table.eSet(table.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
+        addItem(form, table);
+
+        assertTrue(renderOf(form).contains("  - ListCommandBar (type: AutoCommandBar, id: 6)")); //$NON-NLS-1$
+        setEnum(table, "commandBarLocation", "None"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(renderOf(form).contains("  - ListCommandBar (type: AutoCommandBar, id: 6, visible: false)")); //$NON-NLS-1$
+    }
+
     @Test
     public void testRenderTableBarNestedAndEmptyBarSkipped()
     {
@@ -2256,6 +2391,8 @@ public class FormStructureReaderTest
         final EClass dataPath;
         final EClass eventHandler;
         final EClass event;
+        final EClass mdForm;
+        final EClass configuration;
 
         final EAttribute itemName;
         final EAttribute itemId;
@@ -2274,6 +2411,7 @@ public class FormStructureReaderTest
             // ---- enums the detailed render reads as their literal (via Enumerator) -------------------
             EEnum groupTypeEnum = enumOf(factory, "FormGroupExtInfoType", "Vertical", "Horizontal"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             EEnum behaviorEnum = enumOf(factory, "UsualGroupBehavior", "Usual", "Collapsible"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            EEnum locationEnum = enumOf(factory, "FormElementCommandBarLocation", "Auto", "None", "Top", "Bottom"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             EEnum fieldTypeEnum = enumOf(factory, "FormFieldType", "InputField", "LabelField"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             EEnum editModeEnum = enumOf(factory, "FormFieldEditMode", "Enter", "Directly"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -2471,6 +2609,16 @@ public class FormStructureReaderTest
             autoCommandBar.setName("AutoCommandBar"); //$NON-NLS-1$
             autoCommandBar.getESuperTypes().add(formItem);
             autoCommandBar.getEStructuralFeatures().add(itemsReference(factory, formItem));
+            // The editor hides the bar only when it is the designer default: Left aligned and auto-filled.
+            EAttribute align = factory.createEAttribute();
+            align.setName("horizontalAlign"); //$NON-NLS-1$
+            align.setEType(enumOf(factory, "ItemHorizontalAlignment", "Left", "Center", "Right")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            autoCommandBar.getEStructuralFeatures().add(align);
+            EAttribute autoFill = factory.createEAttribute();
+            autoFill.setName("autoFill"); //$NON-NLS-1$
+            autoFill.setEType(EcorePackage.Literals.EBOOLEAN);
+            autoFill.setDefaultValueLiteral("true"); //$NON-NLS-1$
+            autoCommandBar.getEStructuralFeatures().add(autoFill);
 
             // Table-like: a FormItem container with its OWN auto command bar containment.
             table = factory.createEClass();
@@ -2482,6 +2630,7 @@ public class FormStructureReaderTest
             tableBar.setEType(autoCommandBar);
             tableBar.setContainment(true);
             table.getEStructuralFeatures().add(tableBar);
+            table.getEStructuralFeatures().add(commandBarLocation(factory, locationEnum));
             // A SECOND singular item containment on the same element, so that the order the walk
             // takes them in is observable at all: with one of them present every push order looks
             // alike. Left unset by every other fixture here, so nothing else changes.
@@ -2504,12 +2653,38 @@ public class FormStructureReaderTest
             barRef.setEType(autoCommandBar);
             barRef.setContainment(true);
             form.getEStructuralFeatures().add(barRef);
+            form.getEStructuralFeatures().add(commandBarLocation(factory, locationEnum));
+            form.getEStructuralFeatures().add(showCommandBar(factory));
+            // The interface EDT's FormUtil.getInterfaceType resolves: own interfaceType, else via the md form.
+            EAttribute interfaceType = factory.createEAttribute();
+            interfaceType.setName("interfaceType"); //$NON-NLS-1$
+            interfaceType.setEType(enumOf(factory, "InterfaceType", "Any", "Taxi", "Version8_5")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            form.getEStructuralFeatures().add(interfaceType);
+            mdForm = factory.createEClass();
+            mdForm.setName("MdForm"); //$NON-NLS-1$
+            EAttribute preferred = factory.createEAttribute();
+            preferred.setName("useInInterfaceCompatibilityMode"); //$NON-NLS-1$
+            preferred.setEType(enumOf(factory, "FormPreferableInterface", "Auto", "Taxi", "Version85")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            mdForm.getEStructuralFeatures().add(preferred);
+            configuration = factory.createEClass();
+            configuration.setName("Configuration"); //$NON-NLS-1$
+            EAttribute mode = factory.createEAttribute();
+            mode.setName("interfaceCompatibilityMode"); //$NON-NLS-1$
+            mode.setEType(enumOf(factory, "InterfaceCompatibilityMode", "Other", "Taxi", "Version8_5", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "Version8_5EnableTaxi", "TaxiEnableVersion8_5")); //$NON-NLS-1$ //$NON-NLS-2$
+            configuration.getEStructuralFeatures().add(mode);
+            configuration.getEStructuralFeatures().add(containment(factory, "forms", mdForm)); //$NON-NLS-1$
+            EReference mdFormRef = factory.createEReference();
+            mdFormRef.setName("mdForm"); //$NON-NLS-1$
+            mdFormRef.setEType(mdForm);
+            form.getEStructuralFeatures().add(mdFormRef);
             // The form ROOT carries its own event handlers (e.g. OnOpen / BeforeClose).
             form.getEStructuralFeatures().add(handlersReference(factory, eventHandler));
 
             pkg.getEClassifiers().add(groupTypeEnum);
             pkg.getEClassifiers().add(behaviorEnum);
             pkg.getEClassifiers().add(fieldTypeEnum);
+            pkg.getEClassifiers().add(locationEnum);
             pkg.getEClassifiers().add(editModeEnum);
             pkg.getEClassifiers().add(dataPath);
             pkg.getEClassifiers().add(usualGroupExtInfo);
@@ -2528,6 +2703,8 @@ public class FormStructureReaderTest
             pkg.getEClassifiers().add(handlerContainer);
             pkg.getEClassifiers().add(autoCommandBar);
             pkg.getEClassifiers().add(table);
+            pkg.getEClassifiers().add(mdForm);
+            pkg.getEClassifiers().add(configuration);
         }
 
         private static EReference itemsReference(EcoreFactory factory, EClass itemType)
@@ -2538,6 +2715,22 @@ public class FormStructureReaderTest
         private static EReference handlersReference(EcoreFactory factory, EClass handlerType)
         {
             return containment(factory, "handlers", handlerType); //$NON-NLS-1$
+        }
+
+        private static EAttribute commandBarLocation(EcoreFactory factory, EEnum locationEnum)
+        {
+            EAttribute location = factory.createEAttribute();
+            location.setName("commandBarLocation"); //$NON-NLS-1$
+            location.setEType(locationEnum);
+            return location;
+        }
+
+        private static EAttribute showCommandBar(EcoreFactory factory)
+        {
+            EAttribute show = factory.createEAttribute();
+            show.setName("showCommandBar"); //$NON-NLS-1$
+            show.setEType(EcorePackage.Literals.EBOOLEAN_OBJECT);
+            return show;
         }
 
         private static EEnum enumOf(EcoreFactory factory, String name, String... literals)
