@@ -1,0 +1,179 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.utils.repository;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+
+/**
+ * Classifies a Designer batch launch by its exit code and its English messages. Every launch runs with {@code /L en},
+ * so there are no Russian message patterns here: a line in another language is an unknown line, and an unknown line
+ * never reads as success. Object names inside messages are data in the configuration language and are matched
+ * through the bilingual type tokens of {@link MetadataTypeUtils}.
+ */
+final class DesignerOutputParser
+{
+    /** At most this many unknown lines are kept in an outcome. */
+    static final int MAX_LINES = 50;
+
+    /** {@code Object is locked for editing by another user: Справочник.Справочник1 (admin)}. */
+    private static final Pattern LOCKED_BY_OTHER = Pattern.compile(
+        "Object is locked for editing by another user:\\s*(.+?)\\s*\\((.*)\\)\\s*$"); //$NON-NLS-1$
+
+    private static final String NOT_CHANGED = "Object is not changed"; //$NON-NLS-1$
+
+    private static final String INFOBASE_BUSY = "Error locking infobase for configuration"; //$NON-NLS-1$
+
+    private DesignerOutputParser()
+    {
+    }
+
+    /**
+     * @param exitCode the process exit code
+     * @param timedOut whether the launch was stopped on time-out
+     * @param log the {@code /Out} log text, {@code null} when Designer left none
+     * @param logCut whether the log was larger than the reader takes
+     * @param processOutput stdout and stderr together, may be empty
+     * @param scrubber removes credentials from every text kept in the outcome
+     * @return the outcome
+     */
+    static DesignerOutcome parse(int exitCode, boolean timedOut, String log, boolean logCut, String processOutput,
+        SecretScrubber scrubber)
+    {
+        List<DesignerOutcome.LockedObject> locked = new ArrayList<>();
+        List<String> unknown = new ArrayList<>();
+        boolean notChanged = false;
+        boolean infobaseBusy = false;
+        int unknownCount = 0;
+        for (String line : lines(log, processOutput))
+        {
+            Matcher matcher = LOCKED_BY_OTHER.matcher(line);
+            if (matcher.find())
+            {
+                String name = scrubber.scrub(matcher.group(1));
+                locked.add(new DesignerOutcome.LockedObject(name, MetadataTypeUtils.normalizeFqn(name),
+                    scrubber.scrub(matcher.group(2))));
+            }
+            else if (line.contains(NOT_CHANGED))
+            {
+                notChanged = true;
+            }
+            else if (line.contains(INFOBASE_BUSY))
+            {
+                infobaseBusy = true;
+            }
+            else
+            {
+                unknownCount++;
+                if (unknown.size() < MAX_LINES)
+                {
+                    unknown.add(scrubber.scrub(line));
+                }
+            }
+        }
+
+        DesignerOutcome.Status status;
+        String reason;
+        if (timedOut)
+        {
+            status = DesignerOutcome.Status.UNKNOWN;
+            reason = "Designer ran past its time limit and was stopped; the repository may have been changed in " //$NON-NLS-1$
+                + "part."; //$NON-NLS-1$
+        }
+        else if (log == null)
+        {
+            status = DesignerOutcome.Status.UNKNOWN;
+            reason = "Designer exited with code " + exitCode + " and left no output log, so its result cannot " //$NON-NLS-1$ //$NON-NLS-2$
+                + "be confirmed."; //$NON-NLS-1$
+        }
+        else if (logCut)
+        {
+            status = DesignerOutcome.Status.UNKNOWN;
+            reason = "The Designer output log is larger than the reader takes, so its result cannot be confirmed."; //$NON-NLS-1$
+        }
+        else if (unknownCount > 0)
+        {
+            status = DesignerOutcome.Status.UNKNOWN;
+            reason = "Designer exited with code " + exitCode + " and printed " + unknownCount //$NON-NLS-1$ //$NON-NLS-2$
+                + " line(s) that match no known English message, so its result cannot be confirmed."; //$NON-NLS-1$
+        }
+        else if (exitCode == 0)
+        {
+            if (!locked.isEmpty() || infobaseBusy)
+            {
+                status = DesignerOutcome.Status.UNKNOWN;
+                reason = "Designer exited with code 0 but reported a failure, so its result cannot be confirmed."; //$NON-NLS-1$
+            }
+            else
+            {
+                status = DesignerOutcome.Status.SUCCEEDED;
+                reason = notChanged ? "Designer reported that the object is not changed." //$NON-NLS-1$
+                    : "Designer exited with code 0."; //$NON-NLS-1$
+            }
+        }
+        else if (!locked.isEmpty() || infobaseBusy || notChanged)
+        {
+            status = DesignerOutcome.Status.FAILED;
+            reason = failureReason(exitCode, locked.size(), infobaseBusy, notChanged);
+        }
+        else
+        {
+            status = DesignerOutcome.Status.UNKNOWN;
+            reason = "Designer exited with code " + exitCode + " without a message, so its result cannot be " //$NON-NLS-1$ //$NON-NLS-2$
+                + "confirmed."; //$NON-NLS-1$
+        }
+        return new DesignerOutcome(status, exitCode, timedOut, locked, notChanged, infobaseBusy, unknown, reason);
+    }
+
+    private static String failureReason(int exitCode, int lockedCount, boolean infobaseBusy, boolean notChanged)
+    {
+        StringBuilder reason = new StringBuilder("Designer exited with code ").append(exitCode).append(':'); //$NON-NLS-1$
+        if (infobaseBusy)
+        {
+            reason.append(" the repository infobase is open in another Designer session;"); //$NON-NLS-1$
+        }
+        if (lockedCount > 0)
+        {
+            reason.append(' ').append(lockedCount).append(" object(s) are locked by another user;"); //$NON-NLS-1$
+        }
+        if (notChanged)
+        {
+            reason.append(" the object is not changed;"); //$NON-NLS-1$
+        }
+        reason.setLength(reason.length() - 1);
+        return reason.append('.').toString();
+    }
+
+    private static List<String> lines(String log, String processOutput)
+    {
+        List<String> lines = new ArrayList<>();
+        for (String text : new String[] {log, processOutput})
+        {
+            if (text == null)
+            {
+                continue;
+            }
+            for (String line : text.split("\\R")) //$NON-NLS-1$
+            {
+                String stripped = line.strip();
+                if (!stripped.isEmpty() && stripped.charAt(0) == '﻿')
+                {
+                    stripped = stripped.substring(1).strip();
+                }
+                if (!stripped.isEmpty())
+                {
+                    lines.add(stripped);
+                }
+            }
+        }
+        return lines;
+    }
+}
