@@ -961,7 +961,16 @@ public class FormLayoutSnapshotService
             Method method = ReflectionUtils.findMethod(target.getClass(), methodName, Object.class);
             if (method == null)
             {
-                method = target.getClass().getMethod(methodName, Object.class);
+                method = ReflectionUtils.publicMethodOrNull(target.getClass(), methodName, Object.class);
+            }
+            if (method == null)
+            {
+                method = findOneArgMethod(target.getClass(), methodName, argument);
+            }
+            if (method == null)
+            {
+                throw new NoSuchMethodException(target.getClass().getName() + "." + methodName
+                    + "(<one argument accepting " + argument.getClass().getName() + ">)");
             }
             method.setAccessible(true); // NOSONAR reflective access is required (EDT internals, no Require-Bundle)
             return method.invoke(target, argument);
@@ -975,6 +984,34 @@ public class FormLayoutSnapshotService
             }
             return null;
         }
+    }
+
+    /**
+     * The most specific one-parameter method accepting {@code argument}, for EDT members declared with a narrower
+     * type than Object; {@code null} when none applies or two applicable overloads are unrelated.
+     */
+    private static Method findOneArgMethod(Class<?> type, String methodName, Object argument)
+    {
+        Map<Class<?>, Method> byParameter = new LinkedHashMap<>();
+        for (Class<?> c = type; c != null; c = c.getSuperclass())
+        {
+            for (Method method : c.getDeclaredMethods())
+            {
+                if (method.getName().equals(methodName) && method.getParameterCount() == 1 && !method.isSynthetic()
+                    && method.getParameterTypes()[0].isInstance(argument))
+                {
+                    byParameter.putIfAbsent(method.getParameterTypes()[0], method); // an override: the subclass's
+                }
+            }
+        }
+        for (Map.Entry<Class<?>, Method> candidate : byParameter.entrySet())
+        {
+            if (byParameter.keySet().stream().allMatch(other -> other.isAssignableFrom(candidate.getKey())))
+            {
+                return candidate.getValue();
+            }
+        }
+        return null;
     }
 
     /** The rendered size; read without a new render, so it matches the layout the elements came from. */

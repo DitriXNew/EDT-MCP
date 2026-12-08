@@ -80,6 +80,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter;
 import com.ditrix.edt.mcp.server.utils.DcsMainSchemaOwner;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExternalObjectRoots;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormGenerationSupport;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -538,8 +539,17 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                 + "('...Form.F.<ItemKind>.Item.Handler.<Event>' or '...Form.F.Handler.<Event>'). " //$NON-NLS-1$
                 + "The FQN '" + fqn + "' is not a form event handler; omit callType.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        String formResult = tryDispatchFormFqn(projectName, normFqn, formRef, properties, params,
-            normReport, callType);
+        String formResult;
+        try
+        {
+            formResult = tryDispatchFormFqn(projectName, normFqn, formRef, properties, params,
+                normReport, callType);
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException e)
+        {
+            // Two owners of a nested form that differ only in case: a normal tool error (#1149).
+            return ToolResult.error(e.getMessage()).toJson();
+        }
         if (formResult != null)
         {
             return formResult;
@@ -2727,6 +2737,22 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
+     * The form path {@code <owner>.forms.<Form>} of a form of an external data source Table / Cube /
+     * DimensionTable, in the CANONICAL owner address and names the model resolved (never the caller's
+     * spelling: the workspace compares paths case-sensitively); {@code null} for any other form.
+     */
+    private static String nestedFormPath(String formPath, MdObject mdForm)
+    {
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (address == null || !address.isNested() || mdForm == null || mdForm.getName() == null
+            || !(mdForm.eContainer() instanceof MdObject))
+        {
+            return null;
+        }
+        return MetadataNodeResolver.addressOf((MdObject)mdForm.eContainer()) + ".forms." + mdForm.getName(); //$NON-NLS-1$
+    }
+
+    /**
      * Where the module of an edited form lives, relative to the project, built from the names the
      * MODEL resolved (see {@link #resolvedFormNames}) - or {@code null} when it cannot give them.
      *
@@ -2736,6 +2762,11 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      */
     static String formModulePath(String formPath, MdObject mdForm)
     {
+        String nested = nestedFormPath(formPath, mdForm);
+        if (nested != null)
+        {
+            return MetadataPathResolver.resolveFormModulePath(nested);
+        }
         String[] names = resolvedFormNames(formPath, mdForm);
         if (names == null)
         {
@@ -2761,6 +2792,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      */
     static String formOwnerAddress(String formPath, MdObject mdForm)
     {
+        String nested = nestedFormPath(formPath, mdForm);
+        if (nested != null)
+        {
+            // A form of an external data source Table / Cube is revalidated with its data source.
+            String[] owner = nested.split("\\."); //$NON-NLS-1$
+            return owner[0] + "." + owner[1]; //$NON-NLS-1$
+        }
         String[] names = resolvedFormNames(formPath, mdForm);
         String type = names != null ? MetadataTypeUtils.toEnglishSingular(names[0]) : null;
         return type != null ? type + "." + names[1] : null; //$NON-NLS-1$
@@ -2805,8 +2843,10 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             return columns;
         }
         String[] seg = formPath.split("\\."); //$NON-NLS-1$
-        if (seg.length < 2)
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (seg.length < 2 || (address != null && address.isNested()))
         {
+            // Tables of an external data source have no tabular sections to take columns from.
             return columns;
         }
         MdObject owner = scope.findObject(seg[0], seg[1]);
@@ -3043,7 +3083,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             }
 
             final long ownerBmId = ((IBmObject)owner).bmGetId();
-            final String ownerFqn = ((IBmObject)owner).bmGetFqn();
+            final String ownerFqn = FormElementWriter.exportFqnOf(owner);
             final String formName = ref.formName;
             final String synonym = props.synonym;
             final String comment = props.comment;

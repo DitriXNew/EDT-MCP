@@ -78,6 +78,8 @@ automatically: call `apply_quick_fix` explicitly. The parameter's name, type and
 
 `ObjectModule` (default), `ManagerModule`, `RecordSetModule`, `Module` resolve to `<Dir>/<Name>/<moduleType>.bsl`. `FormModule` resolves to `<Dir>/<Name>/Forms/<formName>/Module.bsl` and REQUIRES `formName` — except CommonForm, which has no per-form name and resolves to `CommonForms/<Name>/Module.bsl`. `CommandModule` resolves to `<Dir>/<Name>/Commands/<commandName>/CommandModule.bsl` and REQUIRES `commandName` — except CommonCommand, which resolves to `CommonCommands/<Name>/CommandModule.bsl`.
 
+A form of an external data source Table, Cube or DimensionTable: pass the owner as `objectName` (`ExternalDataSource.E.Table.T`, `ExternalDataSource.E.Cube.C` or `ExternalDataSource.E.Cube.C.DimensionTable.DT`, Russian tokens too), `moduleType=FormModule` and `formName`; the path is `ExternalDataSources/E/Tables/T/Forms/<formName>/Module.bsl` (`Cubes/C/Forms/...`, `Cubes/C/DimensionTables/DT/Forms/...`). Any other `moduleType` for such an owner is not supported by `objectName` yet and is refused; pass that module's `modulePath` instead. A module is created only beside an existing `Form.form`; for a missing form nothing is written.
+
 ## Modes
 
 - `searchReplace` (default): finds `oldSource` and replaces it with `source`. `oldSource` is REQUIRED and must match EXACTLY ONE location — zero matches or multiple matches are rejected with a steer to read again / give a larger fragment. The match runs on the raw file content (trailing newline preserved), so a fragment ending at EOF including its final newline is found. The file must already exist.

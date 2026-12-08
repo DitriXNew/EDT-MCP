@@ -99,6 +99,7 @@ import com.ditrix.edt.mcp.server.utils.ExchangePlanContentWriter;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExcludedCommandsSupport;
 import com.ditrix.edt.mcp.server.utils.FieldListSupport;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -626,7 +627,15 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return ToolResult.error(columnErr).toJson();
             }
-            return dispatchFormMemberFqn(ctx, normFqn, formRef, args);
+            try
+            {
+                return dispatchFormMemberFqn(ctx, normFqn, formRef, args);
+            }
+            catch (MetadataNodeResolver.AmbiguousAddressException e)
+            {
+                // Two owners of a nested form that differ only in case: a normal tool error (#1149).
+                return ToolResult.error(e.getMessage()).toJson();
+            }
         }
 
         // A four-part OWNED-form FQN names two objects (issue #995): the form's metadata object (a
@@ -641,9 +650,17 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             boolean headless = HostKind.current() == HostKind.HEADLESS;
             String formFqn = normFqn;
             String formPath = formRootPath;
-            FormRoute route = readPreparation(ctx.project, () -> routeOwnedForm(preparationScope(ctx),
-                formPath, formFqn, args.properties,
-                args.hasRolePayload || args.hasContentPayload));
+            FormRoute route;
+            try
+            {
+                route = readPreparation(ctx.project, () -> routeOwnedForm(preparationScope(ctx),
+                    formPath, formFqn, args.properties,
+                    args.hasRolePayload || args.hasContentPayload));
+            }
+            catch (MetadataNodeResolver.AmbiguousAddressException e)
+            {
+                return ToolResult.error(e.getMessage()).toJson();
+            }
             if (route.node == null)
             {
                 return formRootNotFoundError(formRootPath);
@@ -655,6 +672,16 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             if (route.refusal != null)
             {
                 return route.refusal;
+            }
+            FormAddress routed = FormAddress.ofPath(formRootPath);
+            if (routed != null && routed.isNested())
+            {
+                // The metadata-object write re-navigates from the top object by name; that walk does not
+                // know the owner chain of a form of an external data source Table / Cube (#1149).
+                return ToolResult.error("Properties of the metadata object of a form of an external data " //$NON-NLS-1$
+                    + "source table, cube or dimension table (name, synonym, comment...) are not " //$NON-NLS-1$
+                    + "supported yet; the form's content-root properties (title, ...) and its members are. " //$NON-NLS-1$
+                    + NOTHING_CHANGED).toJson();
             }
             // Headless, the node is resolved again inside the write preparation (it must not leave a read).
             return applyGenericPropertyChanges(ctx, args.projectName, normFqn, headless ? null : route.node,
@@ -953,7 +980,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         }
         if (resolvedTarget == null)
         {
-            return FormElementWriter.parseFormObjectCreate(formRootPath) != null;
+            return FormElementWriter.parseOwnedFormObject(formRootPath) != null;
         }
         if (!(resolvedTarget instanceof BasicForm))
         {
@@ -1081,21 +1108,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
 
     private static String formRootNotFoundMessage(String formPath)
     {
-        String[] parts = formPath == null ? new String[0] : formPath.split("\\."); //$NON-NLS-1$
-        if (parts.length == 4)
-        {
-            String ownerFqn = parts[0] + "." + parts[1]; //$NON-NLS-1$
-            return "Form '" + parts[3] + "' not found on owner '" + ownerFqn //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Use get_metadata_details on '" + ownerFqn + "' to list its forms, or " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to verify the owner FQN."; //$NON-NLS-1$
-        }
-        if (parts.length == 2)
-        {
-            return "Common form '" + parts[1] + "' not found. Use " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to list available CommonForm FQNs."; //$NON-NLS-1$
-        }
-        return "Form not found for '" + formPath //$NON-NLS-1$
-            + "'. Use get_metadata_objects to verify the owner and form FQN."; //$NON-NLS-1$
+        return FormAddress.notFoundMessage(formPath);
     }
 
     /**
@@ -1576,6 +1589,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 "The adopted form itself has states: address 'Type.Name.Form.FormName'."); //$NON-NLS-1$
         }
         String formPath = FormElementWriter.parseFormPath(normFqn);
+        FormAddress stateForm = FormAddress.ofPath(formPath);
+        if (stateForm != null && stateForm.isNested())
+        {
+            return stateAddressRefusal(fqn, "a form of an external data source table, cube or dimension table", //$NON-NLS-1$
+                "extension states of such forms are not supported yet", //$NON-NLS-1$
+                "Property states are set on top-level objects and their direct members."); //$NON-NLS-1$
+        }
         if (shouldDispatchFormRoot(formPath, null, List.of()))
         {
             MetadataNodeResolver.MetadataNode form = MetadataNodeResolver.formNode(scope, formPath);

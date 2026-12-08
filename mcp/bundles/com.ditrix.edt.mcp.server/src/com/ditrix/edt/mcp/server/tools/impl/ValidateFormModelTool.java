@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormModelValidator;
 import com.ditrix.edt.mcp.server.utils.FormSourceCheck;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
+import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -152,6 +153,13 @@ public class ValidateFormModelTool implements IMcpTool
             if (ready != null)
             {
                 return ready;
+            }
+            MetadataNodeResolver.AmbiguousAddressException ambiguous =
+                MetadataNodeResolver.AmbiguousAddressException.in(e);
+            if (ambiguous != null)
+            {
+                // A nested form's owner named twice in different case: the resolver's own message (#1149).
+                return ToolResult.error(ambiguous.getMessage()).toJson();
             }
             return ToolResult.error("Could not validate '" + normFqn + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())).toJson();

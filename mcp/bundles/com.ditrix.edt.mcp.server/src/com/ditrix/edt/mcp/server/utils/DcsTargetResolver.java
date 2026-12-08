@@ -203,6 +203,11 @@ public final class DcsTargetResolver
             return RootClassification.success(TargetKind.OWNED_TEMPLATE, normalized, null);
         }
 
+        if (FormAddress.isNestedForm(normalized))
+        {
+            return RootClassification.failed(new Failure(FailureCode.UNSUPPORTED_ROOT, normalized, null,
+                FormAddress.notSupportedYet("the data composition schema tools")));
+        }
         String formPath = FormElementWriter.parseFormPath(normalized);
         if (formPath != null)
         {
