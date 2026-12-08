@@ -35,6 +35,7 @@ import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
 import com.ditrix.edt.mcp.server.tools.impl.EdtDialogTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetBmActivityTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetJobStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
@@ -127,10 +128,12 @@ public class McpServer
      * have ended, so all of them can be held by work that does not end - and these tools are how an agent gets out
      * of that: they are admitted on slots of their own, not in the queue of the operations they are about. Among
      * them the call history, which every answer that leaves a call's outcome open, or says it did not start, sends
-     * the agent to.
+     * the agent to. And the BM activity report, which tells busy work from a jammed BM gate and is the tool for
+     * exactly the case where every execution slot is held.
      */
     public static final Set<String> CONTROL_TOOLS = Set.of(CancelJobTool.NAME, EdtDialogTool.NAME,
-        TerminateLaunchTool.NAME, GetJobStatusTool.NAME, GetServerStatusTool.NAME, GetMcpHistoryTool.NAME);
+        TerminateLaunchTool.NAME, GetJobStatusTool.NAME, GetServerStatusTool.NAME, GetMcpHistoryTool.NAME,
+        GetBmActivityTool.NAME);
 
     /**
      * How many {@link #CONTROL_TOOLS} calls the HTTP transport runs at once, on slots of their own. A choice, not

@@ -42,6 +42,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BoundedProbe;
 import com.ditrix.edt.mcp.server.utils.CleanFamilyPreflight;
@@ -274,7 +275,7 @@ public class CleanProjectTool implements IMcpTool
                 + PlatformFailures.describe(e) + ")").toJson(); //$NON-NLS-1$
         }
         return refusal == null ? null
-            : cleanBuildNotStarted(refusal.why()).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
+            : cleanBuildNotStarted(refusal.why(), true).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
     }
 
     /** The production readings of {@link CleanFamilyPreflight}. */
@@ -407,11 +408,21 @@ public class CleanProjectTool implements IMcpTool
      */
     private static ToolResult cleanBuildNotStarted(String why)
     {
+        return cleanBuildNotStarted(why, false);
+    }
+
+    /**
+     * {@link #cleanBuildNotStarted(String)}; {@code gateHint} adds the BM gate counters while a service operation
+     * waits.
+     */
+    private static ToolResult cleanBuildNotStarted(String why, boolean gateHint)
+    {
         String reason = why.endsWith(".") ? why.substring(0, why.length() - 1) : why; //$NON-NLS-1$
         String notStarted = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
             "the clean build", reason); //$NON-NLS-1$
-        return ToolResult.error(notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
-            + " Wait for EDT to finish first, or restart EDT if it stays stuck."); //$NON-NLS-1$
+        String answer = notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+            + " Wait for EDT to finish first, or restart EDT if it stays stuck."; //$NON-NLS-1$
+        return ToolResult.error(gateHint ? BmActivityReader.withGateHint(answer) : answer);
     }
 
     private static long realRemainingMs(long deadline)
@@ -1013,7 +1024,8 @@ public class CleanProjectTool implements IMcpTool
                     + ", so a started context cannot be told from the one before the clean. ") //$NON-NLS-1$
                 + "Recovery was not attempted for pending or unobservable restarts. " //$NON-NLS-1$
                 + "Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck. " //$NON-NLS-1$
-                + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
+                + BmActivityReader.withGateHint("Use list_projects for available state; it does not expose the " //$NON-NLS-1$
+                    + "context phase.")); //$NON-NLS-1$
         }
 
         /**
@@ -2682,7 +2694,7 @@ public class CleanProjectTool implements IMcpTool
             + (seconds == 1 ? " second" : " seconds") + onProject(projectName) //$NON-NLS-1$ //$NON-NLS-2$
             + ". Cancellation was requested, but EDT may still be working on it, so the model can be " //$NON-NLS-1$
             + "mid-rebuild: check list_projects until the project reports 'ready' before relying on " //$NON-NLS-1$
-            + "the model. " + lever).toJson(); //$NON-NLS-1$
+            + "the model. " + BmActivityReader.withGateHint(lever)).toJson(); //$NON-NLS-1$
     }
 
     /**
