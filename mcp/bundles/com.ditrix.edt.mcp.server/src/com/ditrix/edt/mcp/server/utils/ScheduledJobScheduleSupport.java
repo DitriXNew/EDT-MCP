@@ -623,27 +623,50 @@ public final class ScheduledJobScheduleSupport
 
     // ---------------------------------------------------------------- write
 
-    /** Sets every feature of {@code target} from {@code plan}: lists are cleared and refilled. */
+    /**
+     * Sets every feature of {@code target} from {@code plan}. A feature whose stored value already reads as
+     * the plan's value is left untouched (so a null date/time stays null, and the stored weekday/month order
+     * and daily-schedule objects survive when the set is unchanged); only differing parts are rewritten.
+     */
     public static void copyInto(Plan plan, Schedule target)
     {
+        Plan current = fromModel(target);
         try
         {
-            target.setBeginDate(ScheduleDateTimeUtil.dateFromString(plan.beginDate()));
-            target.setEndDate(ScheduleDateTimeUtil.dateFromString(plan.endDate()));
-            target.setBeginTime(ScheduleDateTimeUtil.timeFromString(plan.beginTime()));
-            target.setEndTime(ScheduleDateTimeUtil.timeFromString(plan.endTime()));
-            target.setCompletionTime(ScheduleDateTimeUtil.timeFromString(plan.completionTime()));
-            target.getDailySchedules().clear();
-            for (Daily daily : plan.dailySchedules())
+            if (!plan.beginDate().equals(current.beginDate()))
             {
-                DailySchedule item = ScheduleFactory.eINSTANCE.createDailySchedule();
-                item.setBeginTime(ScheduleDateTimeUtil.timeFromString(daily.beginTime()));
-                item.setEndTime(ScheduleDateTimeUtil.timeFromString(daily.endTime()));
-                item.setCompletionTime(ScheduleDateTimeUtil.timeFromString(daily.completionTime()));
-                item.setCompletionInterval(daily.completionInterval());
-                item.setRepeatPeriodInDay(daily.repeatPeriodInDay());
-                item.setRepeatPause(daily.repeatPause());
-                target.getDailySchedules().add(item);
+                target.setBeginDate(ScheduleDateTimeUtil.dateFromString(plan.beginDate()));
+            }
+            if (!plan.endDate().equals(current.endDate()))
+            {
+                target.setEndDate(ScheduleDateTimeUtil.dateFromString(plan.endDate()));
+            }
+            if (!plan.beginTime().equals(current.beginTime()))
+            {
+                target.setBeginTime(ScheduleDateTimeUtil.timeFromString(plan.beginTime()));
+            }
+            if (!plan.endTime().equals(current.endTime()))
+            {
+                target.setEndTime(ScheduleDateTimeUtil.timeFromString(plan.endTime()));
+            }
+            if (!plan.completionTime().equals(current.completionTime()))
+            {
+                target.setCompletionTime(ScheduleDateTimeUtil.timeFromString(plan.completionTime()));
+            }
+            if (!plan.dailySchedules().equals(current.dailySchedules()))
+            {
+                target.getDailySchedules().clear();
+                for (Daily daily : plan.dailySchedules())
+                {
+                    DailySchedule item = ScheduleFactory.eINSTANCE.createDailySchedule();
+                    item.setBeginTime(ScheduleDateTimeUtil.timeFromString(daily.beginTime()));
+                    item.setEndTime(ScheduleDateTimeUtil.timeFromString(daily.endTime()));
+                    item.setCompletionTime(ScheduleDateTimeUtil.timeFromString(daily.completionTime()));
+                    item.setCompletionInterval(daily.completionInterval());
+                    item.setRepeatPeriodInDay(daily.repeatPeriodInDay());
+                    item.setRepeatPause(daily.repeatPause());
+                    target.getDailySchedules().add(item);
+                }
             }
         }
         catch (ParseException e)
@@ -656,10 +679,16 @@ public final class ScheduledJobScheduleSupport
         target.setRepeatPause(plan.repeatPause());
         target.setDaysRepeatPeriod(plan.daysRepeatPeriod());
         target.setWeeksPeriod(plan.weeksPeriod());
-        target.getWeekDays().clear();
-        plan.weekDays().forEach(day -> target.getWeekDays().add(WeekDays.get(day)));
-        target.getMonths().clear();
-        plan.months().forEach(month -> target.getMonths().add(Months.get(month)));
+        if (!plan.weekDays().equals(current.weekDays()))
+        {
+            target.getWeekDays().clear();
+            plan.weekDays().forEach(day -> target.getWeekDays().add(WeekDays.get(day)));
+        }
+        if (!plan.months().equals(current.months()))
+        {
+            target.getMonths().clear();
+            plan.months().forEach(month -> target.getMonths().add(Months.get(month)));
+        }
         target.setDayInMonth(plan.dayInMonth());
         target.setWeekDayInMonth(plan.weekDayInMonth());
     }
@@ -764,6 +793,11 @@ public final class ScheduledJobScheduleSupport
         if (raw == null)
         {
             job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, schedule);
+        }
+        if (firstDifference(plan, schedule) == null)
+        {
+            // Already exactly the plan (e.g. a designer-made schedule written back): leave the file as is.
+            return fqn;
         }
         copyInto(plan, schedule);
         String difference = firstDifference(plan, schedule);

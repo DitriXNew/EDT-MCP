@@ -177,6 +177,36 @@ public class ScheduledJobScheduleSupportTest
         assertEquals(bare.getWeeksPeriod(), written.getWeeksPeriod());
         assertEquals(bare.getWeekDays(), written.getWeekDays());
         assertEquals(bare.getMonths(), written.getMonths());
+        assertNull("a default date stays null, not 0001-01-01", written.getBeginDate());
+        assertNull(written.getEndDate());
+        assertNull(written.getBeginTime());
+        assertNull(written.getEndTime());
+        assertNull(written.getCompletionTime());
+    }
+
+    @Test
+    public void testStoredWeekdayOrderSurvivesAWriteBackUnchanged()
+    {
+        Schedule stored = ScheduleFactory.eINSTANCE.createSchedule();
+        List<WeekDays> monToSun = List.of(WeekDays.MONDAY, WeekDays.TUESDAY, WeekDays.WEDNESDAY, WeekDays.THURSDAY,
+            WeekDays.FRIDAY, WeekDays.SATURDAY, WeekDays.SUNDAY);
+        stored.getWeekDays().clear();
+        stored.getWeekDays().addAll(monToSun);
+        Plan plan = parse(ScheduledJobScheduleSupport.render(ScheduledJobScheduleSupport.fromModel(stored)));
+        ScheduledJobScheduleSupport.copyInto(plan, stored);
+        assertEquals("same set: the stored order is kept", monToSun, stored.getWeekDays());
+        assertNull(stored.getBeginDate());
+        // commit() leaves an already matching schedule alone, too
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, stored);
+        Map<String, IBmObject> top = new HashMap<>();
+        top.put(FQN, (IBmObject)stored);
+        ScheduledJobScheduleSupport.commit(fakeTx(top, new ArrayList<>()), job, plan, fakeGenerator(FQN));
+        assertEquals(monToSun, stored.getWeekDays());
+        assertNull(stored.getEndTime());
+        // a changed set is rewritten
+        ScheduledJobScheduleSupport.copyInto(parse("{\"weekDays\":[1,2]}"), stored);
+        assertEquals(List.of(WeekDays.MONDAY, WeekDays.TUESDAY), stored.getWeekDays());
     }
 
     @Test
@@ -462,6 +492,12 @@ public class ScheduledJobScheduleSupportTest
         job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, ScheduleFactory.eINSTANCE.createSchedule());
         assertTrue(ScheduledJobScheduleSupport.hasSchedule(job));
         assertFalse(ScheduledJobScheduleSupport.hasSchedule(MdClassFactory.eINSTANCE.createCatalog()));
+        ScheduledJob proxied = MdClassFactory.eINSTANCE.createScheduledJob();
+        Schedule proxy = ScheduleFactory.eINSTANCE.createSchedule();
+        ((InternalEObject)proxy).eSetProxyURI(BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule"));
+        proxied.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
+        assertTrue("eIsSet is true for a proxy", proxied.eIsSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE));
+        assertFalse("a proxy of a missing file is not a schedule", ScheduledJobScheduleSupport.hasSchedule(proxied));
     }
 
     @Test
