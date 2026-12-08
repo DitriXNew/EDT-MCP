@@ -903,6 +903,33 @@ public final class BackgroundJobs implements AutoCloseable
         return start("background_jobs_test", timeoutMs, maxRunning, initialProgress, work); //$NON-NLS-1$
     }
 
+    /** @return whether {@link #close()} has run, so no further job is admitted */
+    public boolean isClosed()
+    {
+        return closed;
+    }
+
+    /**
+     * Forgets a job whose result the caller has already received, so it neither occupies a registry
+     * slot nor is evicted ahead of another owner's unread result. A running job is left alone.
+     *
+     * @param jobId job identifier
+     * @return {@code true} when a terminal record was removed
+     */
+    public boolean discard(String jobId)
+    {
+        synchronized (jobsLock)
+        {
+            JobRecord record = jobs.get(jobId);
+            if (record == null || record.completedAtMs() <= 0)
+            {
+                return false;
+            }
+            jobs.remove(jobId);
+            return true;
+        }
+    }
+
     /** @return current job snapshot, or {@code null} when the id is unknown/evicted */
 
     public JobSnapshot get(String jobId)
