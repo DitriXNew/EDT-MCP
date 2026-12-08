@@ -43,6 +43,8 @@ import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
 import com.ditrix.edt.mcp.server.utils.CleanRestartTestJob;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
+import com.ditrix.edt.mcp.server.utils.FakeBmGate;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -331,6 +333,33 @@ public class CleanProjectToolRestartReliabilityTest
                 release.countDown();
                 unrelated.join();
             }
+        }
+    }
+
+    @Test
+    public void testUnconfirmedLifecycleCarriesTheGateHintOnlyWhileAServiceOperationWaits()
+    {
+        try (Platform platform = new Platform())
+        {
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 1));
+            platform.signal(IStatus.CANCEL, "cancelled from Progress");
+            String error = platform.run(5_000).get("error").getAsString();
+            assertTrue(error, error.contains("lifecycleRestart is not confirmed"));
+            assertTrue(error, error.contains("BM platform: 1 active transaction, 1 service operation waiting"));
+        }
+        finally
+        {
+            BmActivityReader.overrideHintPlatformForTests(null);
+        }
+        try (Platform platform = new Platform())
+        {
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 0));
+            platform.signal(IStatus.CANCEL, "cancelled from Progress");
+            assertFalse(platform.run(5_000).get("error").getAsString().contains("BM platform"));
+        }
+        finally
+        {
+            BmActivityReader.overrideHintPlatformForTests(null);
         }
     }
 

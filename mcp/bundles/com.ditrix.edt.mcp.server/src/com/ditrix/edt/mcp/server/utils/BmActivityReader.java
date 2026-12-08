@@ -32,6 +32,9 @@ public final class BmActivityReader implements BmActivity.Reader
     private static final BmActivity.FirstSeen TRANSACTIONS = new BmActivity.FirstSeen();
     private static final BmActivity.FirstSeen WAITERS = new BmActivity.FirstSeen();
 
+    /** Where {@link #withGateHint} finds the BM platform; replaced only by tests. */
+    private static volatile Supplier<Object> hintPlatform = BmActivityReader::edtPlatform;
+
     private final Supplier<Object> platform;
 
     /** The production reader over {@code IBmModelManager.getBmPlatform()}. */
@@ -137,19 +140,43 @@ public final class BmActivityReader implements BmActivity.Reader
         return activator.getBmModelManager().getBmPlatform();
     }
 
-    private static List<String> startingProjects()
+    /**
+     * {@code text} followed by the BM gate hint while a service operation waits or runs; {@code text} itself when
+     * the gate is quiet or cannot be read. Counters only (field reads, no thread dump, no lock).
+     */
+    public static String withGateHint(String text)
     {
-        List<String> result = new ArrayList<>();
         try
         {
-            for (IProject project : ResourcesPlugin.getWorkspace().getRoot().getProjects())
-            {
-                ProjectLifecycle.Phase phase = ProjectLifecycle.read(project).phase();
-                if (phase == ProjectLifecycle.Phase.STARTING || phase == ProjectLifecycle.Phase.RESTARTING)
-                {
-                    result.add(project.getName());
-                }
-            }
+            Object platform = hintPlatform.get();
+            return platform == null ? text : BmActivity.withGateHint(text, BmActivity.readGate(platform));
+        }
+        catch (VirtualMachineError e)
+        {
+            throw e;
+        }
+        catch (Throwable e)
+        {
+            return text;
+        }
+    }
+
+    /**
+     * Test seam: the platform {@link #withGateHint} reads instead of EDT's.
+     *
+     * @param source the fake platform, or {@code null} to restore EDT's
+     */
+    public static void overrideHintPlatformForTests(Supplier<Object> source)
+    {
+        hintPlatform = source == null ? BmActivityReader::edtPlatform : source;
+    }
+
+    private static List<String> startingProjects()
+    {
+        try
+        {
+            return startingProjects(ResourcesPlugin.getWorkspace().getRoot().getProjects(),
+                ProjectLifecycle.PLATFORM);
         }
         catch (VirtualMachineError e)
         {
@@ -158,6 +185,25 @@ public final class BmActivityReader implements BmActivity.Reader
         catch (Throwable e)
         {
             return List.of();
+        }
+    }
+
+    /**
+     * The projects whose context is starting or restarting, from the UI-thread-safe lifecycle read only:
+     * registration, the context state and the project's own restart request are map lookups that never wait for
+     * the BM gate. The full {@link ProjectLifecycle#read(IProject, ProjectLifecycle.Platform)} also reads the BM
+     * model manager and the base, which may block while the gate is jammed - the very case this tool is for.
+     */
+    static List<String> startingProjects(IProject[] projects, ProjectLifecycle.Platform platform)
+    {
+        List<String> result = new ArrayList<>();
+        for (IProject project : projects)
+        {
+            ProjectLifecycle.Phase phase = ProjectLifecycle.readOnUiThread(project, platform).phase();
+            if (phase == ProjectLifecycle.Phase.STARTING || phase == ProjectLifecycle.Phase.RESTARTING)
+            {
+                result.add(project.getName());
+            }
         }
         return result;
     }

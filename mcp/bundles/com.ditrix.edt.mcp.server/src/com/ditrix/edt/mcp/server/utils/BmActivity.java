@@ -18,6 +18,7 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
  * A lock-free snapshot of what the BM platform is doing: the counters of its operation gate, the threads
@@ -371,6 +372,47 @@ public final class BmActivity
         }
         logOnce("the BM field " + name + " is missing in " + target.getClass().getName()); //$NON-NLS-1$ //$NON-NLS-2$
         return null;
+    }
+
+    /**
+     * The one-line hint for a refusal or a timeout report: the gate counters, only while a service operation waits
+     * for the gate or holds it, which is when a busy EDT may be a jammed one.
+     *
+     * @param gate the counters read lock-free
+     * @return the line, or {@code null} when the gate is quiet or its service-operation counters are unknown
+     */
+    public static String gateHint(GateCounters gate)
+    {
+        if (gate == null)
+        {
+            return null;
+        }
+        int waiting = gate.waitingServiceOperations() == null ? 0 : gate.waitingServiceOperations().intValue();
+        boolean running = Boolean.TRUE.equals(gate.serviceOperationRunning());
+        if (waiting <= 0 && !running)
+        {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        int active = gate.activeTransactions() == null ? 0 : gate.activeTransactions().intValue();
+        parts.add(active + (active == 1 ? " active transaction" : " active transactions")); //$NON-NLS-1$ //$NON-NLS-2$
+        if (waiting > 0)
+        {
+            parts.add(waiting + (waiting == 1 ? " service operation waiting" : " service operations waiting")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (running)
+        {
+            parts.add("a service operation running"); //$NON-NLS-1$
+        }
+        return "BM platform: " + String.join(", ", parts) + " - call " + McpConstants.TOOL_GET_BM_ACTIVITY //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " to see the owner."; //$NON-NLS-1$
+    }
+
+    /** {@code text} followed by the {@link #gateHint(GateCounters) hint}, or {@code text} itself without one. */
+    public static String withGateHint(String text, GateCounters gate)
+    {
+        String hint = gateHint(gate);
+        return hint == null ? text : text + " " + hint; //$NON-NLS-1$
     }
 
     /** Logs the first reflection problem of the session at INFO; later ones stay silent. */

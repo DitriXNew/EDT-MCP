@@ -21,6 +21,8 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartScope;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.RestartSupport;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
+import com.ditrix.edt.mcp.server.utils.FakeBmGate;
 import com.ditrix.edt.mcp.server.utils.FamilyStand;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
@@ -89,6 +91,26 @@ public class CleanProjectToolFamilyPreflightTest
             targets -> CleanProjectTool.familyAdmission(targets, stand));
         assertNotStarted(result, "B");
         assertEquals("no refresh, no CLEAN_BUILD", 0, cleans.get());
+    }
+
+    @Test public void theRefusalCarriesTheGateHintOnlyWhileAServiceOperationWaits()
+    {
+        FamilyStand stand = FamilyStand.twoConfigurations();
+        stand.node("B").building();
+        try
+        {
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 1));
+            String hinted = CleanProjectTool.familyAdmission(collection(stand, "A").projectsToClean, stand);
+            assertTrue(hinted, hinted.contains("BM platform: 1 active transaction, 1 service operation waiting"));
+            assertTrue(hinted, hinted.contains("get_bm_activity"));
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 0));
+            String quiet = CleanProjectTool.familyAdmission(collection(stand, "A").projectsToClean, stand);
+            assertFalse(quiet, quiet.contains("BM platform"));
+        }
+        finally
+        {
+            BmActivityReader.overrideHintPlatformForTests(null);
+        }
     }
 
     @Test public void aSiblingThatStartsBuildingAfterTheSnapshotIsCaughtRightBeforeTheClean()

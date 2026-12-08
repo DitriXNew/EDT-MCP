@@ -19,10 +19,11 @@ Read-only diagnosis of the BM platform's operation gate: is EDT busy, or stuck b
   - `unknown`: the gate counters could not be read on this EDT. Nothing is claimed.
 - `gate`: `activeTransactions`, `serviceOperationRunning`, `waitingServiceOperations`, `uninterruptableOperations`, `state`, and `serviceOperationRunner` when one runs. A counter that could not be read is absent.
 - `transactions`: one entry per active transaction (read-only ones included): the owner `thread` (`name`, `id`, `state`, `job`, `cpuMsInSample`, `stackChangedInSample`, `waitingOn`, `topFrames`), `readOnly`, `namespaces` (BM namespace ids the transaction touched; best effort, absent when unreadable) and `ownerIsMcpTool`.
-- `waitingServiceOperations`: threads parked in `beginServiceOperation` with the `operation` they run. `blockedOnGate`: threads parked in `beginTransaction`, queued behind the gate. `uiThread`: the UI thread, absent on a headless host. `startingProjects`: projects that are starting or restarting.
+- `waitingServiceOperations`: threads parked in `beginServiceOperation` with the `operation` they run. `blockedOnGate`: threads parked in `beginTransaction`, queued behind the gate. `uiThread`: the UI thread, absent on a headless host. `startingProjects`: projects that are starting or restarting (read from registration, context state and the project's own restart request only, never from the BM model).
 
 ## Notes & gotchas
+- `clean_project` reports (timeout, restart not confirmed, refused start) and the writers' starting/restarting refusals end with one line, "BM platform: N active transactions, M service operations waiting - call get_bm_activity ...", only while a service operation waits or runs.
 - `observedForMs` counts from the first time THIS tool saw the transaction or waiter, not from when it started: BM keeps no start time. It is absent on the first call; call again to get it. A server restart resets it.
 - Values come from private fields without any lock, so a counter can be a few milliseconds stale. When EDT changes its internals the affected fields turn absent and the verdict degrades to `unknown`; that is logged once at INFO.
-- Nothing is cancelled or interrupted. The tool never opens a BM transaction and never touches the UI thread, so it answers even while the gate is jammed.
+- Nothing is cancelled or interrupted. The tool never opens a BM transaction and never touches the UI thread, so it answers even while the gate is jammed - and it has control slots of its own, so it answers while every execution slot is held by stuck work.
 - An EDT-side switch for BM's own object-lock monitoring is `-De1c.bm.enableMonitoring=true`; it does not cover this gate.

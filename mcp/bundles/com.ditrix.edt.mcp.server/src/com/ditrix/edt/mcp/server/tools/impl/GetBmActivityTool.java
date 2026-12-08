@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BmActivity;
@@ -33,7 +34,7 @@ import com.ditrix.edt.mcp.server.utils.BmActivityVerdict.Verdict;
  */
 public class GetBmActivityTool implements IMcpTool
 {
-    public static final String NAME = "get_bm_activity"; //$NON-NLS-1$
+    public static final String NAME = McpConstants.TOOL_GET_BM_ACTIVITY;
 
     static final String KEY_SAMPLE_MS = "sampleMs"; //$NON-NLS-1$
     static final String KEY_MAX_FRAMES = "maxFrames"; //$NON-NLS-1$
