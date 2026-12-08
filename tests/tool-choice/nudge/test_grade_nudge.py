@@ -278,5 +278,28 @@ class StageTests(unittest.TestCase):
                     self.assertNotIn("Traceback", result.stderr)
 
 
+    def test_bad_operator_files_cli_report_error_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "stage"
+            with redirect_stdout(io.StringIO()):
+                stage(destination)
+            mapping_path = destination / "operator/MAPPING.json"
+            mapping = read_json(mapping_path)
+            blind = next(iter(mapping))
+            catalog = destination / "arms" / blind / "catalog.json"
+            cases = (("missing mapping", lambda: mapping_path.unlink(), "ERROR:"),
+                     ("list mapping", lambda: mapping_path.write_text("[]", encoding="utf-8"), "Invalid mapping"),
+                     ("missing catalog", lambda: catalog.unlink(), "ERROR ("))
+            for name, damage, expected in cases:
+                with self.subTest(name):
+                    mapping_path.write_text(json.dumps(mapping), encoding="utf-8")
+                    damage()
+                    result = subprocess.run([sys.executable, str(HERE / "grade_nudge.py"),
+                                             "--stage", str(destination)], capture_output=True, text=True)
+                    self.assertEqual(1, result.returncode)
+                    self.assertIn(expected, result.stdout)
+                    self.assertNotIn("Traceback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

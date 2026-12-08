@@ -184,19 +184,24 @@ def print_table(metrics):
 
 
 def run(stage):
-    questions = read_json(HERE / "questions.json")
-    mapping = read_json(stage / "operator" / "MAPPING.json")
-    if (len(mapping) != len(ARMS) or set(mapping.values()) != set(ARMS)
-            or any(not re.fullmatch(r"arm_[0-9a-f]{12}", blind) for blind in mapping)):
-        raise ValueError("Invalid mapping")
+    try:
+        questions = read_json(HERE / "questions.json")
+        mapping = read_json(stage / "operator" / "MAPPING.json")
+        if (not isinstance(mapping, dict) or len(mapping) != len(ARMS)
+                or set(mapping.values()) != set(ARMS)
+                or any(not re.fullmatch(r"arm_[0-9a-f]{12}", blind) for blind in mapping)):
+            raise ValueError("Invalid mapping: operator/MAPPING.json")
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}")
+        return 1
     metrics, all_problems = {}, {}
     for blind, arm in mapping.items():
         try:
             answers = load_answers(stage, blind, questions)
-        except ValueError as exc:
+            tools = read_json(stage / "arms" / blind / "catalog.json")
+        except (OSError, ValueError) as exc:
             print(f"ERROR ({arm}): {exc}")
             return 1
-        tools = read_json(stage / "arms" / blind / "catalog.json")
         metrics[arm], all_problems[arm] = grade(questions, answers, tools)
     print_table(metrics)
     for arm in ARMS:

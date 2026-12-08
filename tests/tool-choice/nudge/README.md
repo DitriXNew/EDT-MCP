@@ -129,8 +129,15 @@ arm directory outside the checkout with only Read/Glob/Grep, no MCP servers
 | --- | --- | --- | --- |
 | Main: search before first write | 0/40, 0/40 | 40/40, 40/40 | 40/40, 40/40 |
 | Controls: any semantic_search | 0/10, 0/10 | 0/10, 0/10 | 2/10, 2/10 |
-| Invented / toolset calls | 0, 0 | 0, 0 | 0, 0 |
+| Invented tool calls | 0, 0 | 0, 0 | 0, 0 |
+| list_toolsets / enable_toolset calls | 0, 0 | 0, 0 | 0, 0 |
 | Contract-valid calls | 100%, 100% | 100%, 100% | 100%, 100% |
+
+On this set the runner searches first without the sentence, so the nudge
+cannot add anything here. Its cost is a needless read-only search on two of
+six bespoke new methods (q025, q030, both ticket-specific code generators);
+in-place edits never searched. The conditional wording caused no semantic,
+invented or toolset calls in the absent arm.
 
 **First draft of the set** (since replaced: about a third of its main requests
 were generic utilities or platform built-ins, and three controls stated that
@@ -141,12 +148,7 @@ no analogue existed):
 | Main: search before first write | 0/40, 0/40 | 28/40, 20/40 | 39/40, 39/40 |
 | Controls: any semantic_search | 0/10, 0/10 | 0/10, 0/10 | 0/10, 0/10 |
 
-Reading: when requests read as BSP/SSL functionality, the runner searches
-first without the sentence, so the nudge cannot add anything there. When
-requests read as generic utilities, the sentence raises search-before-write
-from 50-70% to 97.5%. Misses cluster by batch (one no-nudge runner skipped
-search for its whole batch), so a batch, not a request, is the unit of
-variance. The cost is a needless read-only search on two of six bespoke new
-methods (q025, q030, both ticket-specific code generators); in-place edits
-never searched. The conditional wording caused no semantic, invented or
-toolset calls in the absent arm.
+When requests read as generic utilities, the sentence raises
+search-before-write from 50-70% to 97.5%. Misses cluster by batch (one
+no-nudge runner skipped search for its whole batch), so a batch, not a
+request, is the unit of variance.
