@@ -13,6 +13,7 @@ import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
 
 /**
  * The address of a project's own configuration ROOT - the {@link Configuration} object of a
@@ -125,8 +126,9 @@ public final class ConfigurationRoot
     /**
      * What a NATIVE configuration root takes in addition to the nine (issue #1152): the data lock control
      * mode. It is a plain enum feature: EDT's editor binds it with no command, refactoring or side effect,
-     * {@code ConfigurationRule} hides it only for a mobile-device-only configuration, and a
-     * {@code ConfigurationExtension} holds no property state for it, so the write is always kept on disk.
+     * {@code ConfigurationRule} DISABLES it for a configuration used only on mobile devices (this tool
+     * refuses it there too, {@link #isMobileOnly}), and a {@code ConfigurationExtension} holds no property
+     * state for it, so the write is always kept on disk.
      * EDT's {@code AdoptedConfigurationRule} does not enable it on an extension root, so an extension root
      * does not take it. A holder, like {@link Settable}.
      */
@@ -369,6 +371,52 @@ public final class ConfigurationRoot
     public static boolean isSettable(String name, boolean extension)
     {
         return isSettable(name) || extension && isExtensionOnly(name) || !extension && isNativeOnly(name);
+    }
+
+    /**
+     * Whether the configuration is used only on mobile devices: EDT's {@code ConfigurationRule} disables the
+     * data lock control mode for it.
+     *
+     * @param configuration the root, may be {@code null}
+     * @return {@code true} for a mobile-device-only configuration
+     */
+    public static boolean isMobileOnly(Configuration configuration)
+    {
+        return configuration != null && MdClassUtil.isMobileApplicationUsePurposes(configuration.getUsePurposes());
+    }
+
+    /**
+     * {@link #isSettable(String, boolean)} for a root that may be a mobile-device-only configuration, whose
+     * data lock control mode EDT disables.
+     *
+     * @param name the property name, may be {@code null}
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     * @return {@code true} when {@code modify_metadata} sets it there
+     */
+    public static boolean isSettable(String name, boolean extension, boolean mobileOnly)
+    {
+        return isSettable(name, extension) && !(mobileOnly && isNativeOnly(name));
+    }
+
+    /**
+     * {@link #notSettableMessage(String, boolean)} for a root that may be a mobile-device-only
+     * configuration.
+     *
+     * @param name the refused property name
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     * @return the actionable message
+     */
+    public static String notSettableMessage(String name, boolean extension, boolean mobileOnly)
+    {
+        if (!extension && mobileOnly && isNativeOnly(name))
+        {
+            return "'" + name + "' is not settable on this configuration root: EDT disables this property for a " //$NON-NLS-1$ //$NON-NLS-2$
+                + "configuration used only on mobile devices (usePurposes). Settable there: " //$NON-NLS-1$
+                + String.join(", ", settableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return notSettableMessage(name, extension);
     }
 
     /**

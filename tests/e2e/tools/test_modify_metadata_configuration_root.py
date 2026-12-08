@@ -280,8 +280,12 @@ def test_configuration_root_data_lock_control_mode_is_listed_and_settable():
     row = [line for line in (view.text or "").splitlines() if line.startswith("| dataLockControlMode |")]
     if len(row) != 1:
         _fail("the assignable view lists dataLockControlMode exactly once: %r" % (view.text or "")[:900])
-    for literal in ("Automatic", "Managed", "AutomaticAndManaged"):
-        assert_contains(row[0], literal, "the row lists the allowed value %s" % literal)
+    cells = [c.strip() for c in row[0].strip().strip("|").split("|")]
+    if len(cells) != 4 or cells[1] != "ENUM" or cells[2] != "Managed":
+        _fail("the row is an ENUM holding the fixture's Managed: %r" % (row[0],))
+    allowed = {v.strip() for v in cells[3].split(",")}
+    if allowed != {"Automatic", "Managed", "AutomaticAndManaged"}:
+        _fail("the row lists exactly the three allowed values: %r" % (row[0],))
 
     r = call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
                                  "properties": [{"name": "dataLockControlMode", "value": "AutomaticAndManaged"}]})
@@ -296,7 +300,7 @@ def test_configuration_root_data_lock_control_mode_is_listed_and_settable():
 
     props = call("get_configuration_properties", {"projectName": PROJECT})
     assert_ok(props, "read the root back")
-    assert_contains(props.text, "AutomaticAndManaged", "the model holds the new data lock mode")
+    assert_contains(props.text, "dataLockControlMode: AutomaticAndManaged", "the model holds the new data lock mode")
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
@@ -313,7 +317,7 @@ def test_configuration_root_data_lock_control_mode_refuses_a_bad_value_and_an_ex
         "projectName": TESTS_PROJECT, "fqn": "Configuration",
         "properties": [{"name": "dataLockControlMode", "value": "Managed"}]}),
         "the data lock mode on an extension root")
-    assert_error_quality(err, names=["dataLockControlMode"], suggests=["configuration", "extension"],
+    assert_error_quality(err, names=["dataLockControlMode"], suggests=["is a setting of a configuration", "extension"],
                          ctx="an extension's root does not take the data lock mode")
     assert_no_diff_rel(TESTS_PROJECT_REL, "the refused extension write changed nothing")
 

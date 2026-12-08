@@ -21,8 +21,10 @@ import java.util.function.Function;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScopeTestFixtures;
@@ -84,6 +86,31 @@ public class ModifyMetadataConfigurationRootTest
         String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, true);
         assertNotNull(refusal);
         assertTrue(refusal, refusal.startsWith("'dataLockControlMode' is a setting of a configuration")); //$NON-NLS-1$
+    }
+
+    /** EDT's ConfigurationRule disables the data lock control mode for a mobile-device-only configuration. */
+    @Test
+    public void testTheDataLockControlModeIsRefusedOnAMobileOnlyConfiguration()
+    {
+        Configuration mobile = MdClassFactory.eINSTANCE.createConfiguration();
+        mobile.getUsePurposes().add(ApplicationUsePurpose.MOBILE_DEVICE);
+        assertTrue(ConfigurationRoot.isMobileOnly(mobile));
+        Configuration desktop = MdClassFactory.eINSTANCE.createConfiguration();
+        desktop.getUsePurposes().add(ApplicationUsePurpose.PERSONAL_COMPUTER);
+        assertFalse(ConfigurationRoot.isMobileOnly(desktop));
+        assertFalse(ConfigurationRoot.isMobileOnly(null));
+
+        List<JsonObject> mode = props("{name:'dataLockControlMode', value:'Managed'}"); //$NON-NLS-1$
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, false,
+            ConfigurationRoot.isMobileOnly(mobile));
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("EDT disables this property for a configuration used only on mobile devices")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("version")); //$NON-NLS-1$
+        assertEquals(refusal, ModifyMetadataTool.configurationRootRefusal(null, false, false, mode, false, true));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false,
+            ConfigurationRoot.isMobileOnly(desktop)));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(
+            props("{name:'version', value:'1.0'}"), false, true)); //$NON-NLS-1$
     }
 
     @Test
@@ -208,8 +235,8 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(guide, guide.contains("## Configuration root")); //$NON-NLS-1$
         String listed = "`" + String.join("`, `", NINE.subList(0, NINE.size() - 1)) + "` and `" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + NINE.get(NINE.size() - 1) + "`"; //$NON-NLS-1$
-        assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine (an extension's " //$NON-NLS-1$
-            + "root also takes three more, below): " + listed //$NON-NLS-1$
+        assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine (a configuration " //$NON-NLS-1$
+            + "root also takes `dataLockControlMode`, an extension's root three more, below): " + listed //$NON-NLS-1$
             + " - nine of the properties EDT's own editor lets you edit on an extension root (the others stay " //$NON-NLS-1$
             + "closed, see below), and an extension root keeps all nine on disk.")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`get_configuration_properties` also reads the root's name, behaviour " //$NON-NLS-1$
@@ -218,6 +245,8 @@ public class ModifyMetadataConfigurationRootTest
             guide.contains("reads the rest")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`keepMappingToExtendedConfigurationObjectsByIDs`")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("A NATIVE configuration's root also takes `dataLockControlMode`")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("`configuration-data-lock-mode`")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("disables this property for a configuration used only on mobile devices")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("fqn:'Configuration', properties:[{name:'version'")); //$NON-NLS-1$
     }
 

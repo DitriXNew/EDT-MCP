@@ -18,6 +18,7 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -146,6 +147,17 @@ public class GetMetadataDetailsConfigurationRootTest
         {
             assertTrue(row, row.contains(literal));
         }
+    }
+
+    /** EDT disables the data lock control mode for a mobile-device-only configuration: it is not listed. */
+    @Test
+    public void testAMobileOnlyRootDoesNotListTheDataLockMode()
+    {
+        Configuration config = configuration();
+        config.getUsePurposes().add(ApplicationUsePurpose.MOBILE_DEVICE);
+        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config);
+        assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| version |")); //$NON-NLS-1$
     }
 
     /** An extension's root does not offer the data lock control mode: EDT's editor does not enable it there. */
