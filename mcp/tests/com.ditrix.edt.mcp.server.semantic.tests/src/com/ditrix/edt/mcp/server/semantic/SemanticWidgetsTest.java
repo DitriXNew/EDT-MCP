@@ -25,17 +25,9 @@ public class SemanticWidgetsTest {
             assertTrue(root.getChildren()[0] instanceof Link);
             assertEquals("<a>" + UiMessages.text("documentationLink") + "</a>",
                 ((Link) root.getChildren()[0]).getText());
-            var key = java.util.Arrays.stream(root.getChildren()).filter(c -> c instanceof Text && (c.getStyle() & SWT.PASSWORD) != 0)
+            var key = controls(root).filter(c -> c instanceof Text && (c.getStyle() & SWT.PASSWORD) != 0)
                 .map(c -> (Text)c).findFirst().orElseThrow();
-            var children = root.getChildren();
-            Text bulk = null;
-            for (int i = 0; i + 1 < children.length; i++) {
-                if (children[i] instanceof Label label && label.getText().equals(UiMessages.text("BULK_SESSIONS"))) {
-                    bulk = (Text) children[i + 1];
-                    break;
-                }
-            }
-            assertNotNull(bulk);
+            Text bulk = field(root, "BULK_SESSIONS");
             assertEquals("1", bulk.getMessage());
             key.setText("new-key");
             bulk.setText("0");
@@ -47,8 +39,7 @@ public class SemanticWidgetsTest {
             assertFalse(disk.containsKey("API_KEY"));
             assertFalse(disk.containsValue("new-key"));
             assertFalse("Untouched inherited value is not a preference", disk.containsKey("BULK_SESSIONS"));
-            assertTrue(java.util.Arrays.stream(root.getChildren()).filter(c -> c instanceof Label)
-                .map(c -> ((Label)c).getText()).anyMatch(v -> v.contains(property)));
+            assertTrue(labels(root).contains(property));
         } finally {
             if (previous == null) { System.clearProperty(property); } else { System.setProperty(property, previous); }
             page.dispose(); shell.dispose(); if (own) { display.dispose(); }
@@ -151,17 +142,71 @@ public class SemanticWidgetsTest {
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
+    @Test public void settingsAreGroupedAndOnlyTheSelectedProviderZoneIsEditable() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "", java.util.Map.of());
+            var builtinZone = group(root, "builtinGroup");
+            var openaiZone = group(root, "openaiGroup");
+            var indexingZone = group(root, "indexingGroup");
+            for (String id : java.util.List.of("GPU_BATCH", "BULK_SESSIONS", "INTRA_THREADS", "SIDECAR_DIR", "MODEL_DIR")) {
+                assertSame(id, builtinZone, field(root, id).getParent());
+            }
+            for (String id : java.util.List.of("URL", "apiKey", "MODEL", "TIMEOUT_SECONDS", "CHAIN", "TRUNCATE_DIM", "REVISION")) {
+                assertSame(id, openaiZone, field(root, id).getParent());
+            }
+            for (String id : java.util.List.of("DOC_DIRS", "TEST_DIRS")) { assertSame(id, indexingZone, field(root, id).getParent()); }
+            assertTrue(field(root, "BULK_SESSIONS").isEnabled());
+            assertFalse(field(root, "URL").isEnabled());
+            assertFalse("Managed model download: the folder stays disabled", field(root, "MODEL_DIR").isEnabled());
+            clickProvider(root, "openai");
+            assertFalse(field(root, "BULK_SESSIONS").isEnabled());
+            assertTrue(field(root, "URL").isEnabled());
+            assertTrue(field(root, "apiKey").isEnabled());
+            clickProvider(root, "none");
+            assertFalse(field(root, "BULK_SESSIONS").isEnabled());
+            assertFalse(field(root, "URL").isEnabled());
+            assertTrue("Indexing settings apply to every provider", field(root, "DOC_DIRS").isEnabled());
+            field(root, "URL").setText("http://localhost:9999/v1");
+            assertTrue(page.performOk());
+            assertEquals("Dormant zone values are still saved", "http://localhost:9999/v1", disk.get("URL"));
+        } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    private static java.util.stream.Stream<Control> controls(Composite root) {
+        return java.util.Arrays.stream(root.getChildren()).flatMap(c -> c instanceof Composite composite && !(c instanceof Combo)
+            ? java.util.stream.Stream.concat(java.util.stream.Stream.of(c), controls(composite)) : java.util.stream.Stream.of(c));
+    }
+
     private static String labels(Composite root) {
-        return java.util.Arrays.stream(root.getChildren()).filter(c -> c instanceof Label).map(c -> ((Label)c).getText())
+        return controls(root).filter(c -> c instanceof Label).map(c -> ((Label)c).getText())
             .collect(java.util.stream.Collectors.joining("\n"));
     }
 
+    private static Group group(Composite root, String id) {
+        return controls(root).filter(c -> c instanceof Group g && g.getText().equals(UiMessages.text(id)))
+            .map(c -> (Group)c).findFirst().orElseThrow(() -> new AssertionError("Missing group: " + id));
+    }
+
     private static Text field(Composite root, String id) {
-        var children = root.getChildren();
-        for (int i = 0; i + 1 < children.length; i++) {
-            if (children[i] instanceof Label label && label.getText().equals(UiMessages.text(id))) { return (Text)children[i + 1]; }
+        var all = controls(root).toList();
+        for (int i = 0; i + 1 < all.size(); i++) {
+            if (all.get(i) instanceof Label label && label.getText().equals(UiMessages.text(id))) { return (Text)all.get(i + 1); }
         }
         throw new AssertionError("Missing field: " + id);
+    }
+
+    private static void clickProvider(Composite root, String id) {
+        selectProvider(root, id);
+        for (var child : group(root, "provider").getChildren()) {
+            if (child instanceof Button button && button.getSelection()) { button.notifyListeners(SWT.Selection, new Event()); }
+        }
     }
 
     private static void selectProvider(Composite root, String id) {

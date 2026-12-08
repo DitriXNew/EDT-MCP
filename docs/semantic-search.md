@@ -185,8 +185,8 @@ reported and keyword search remains available.
 
 ## Search from EDT
 
-- **Status indicator**: next to MCP in the status bar. Hover for project
-  coverage and progress; click for Start indexing, Stop indexing, Full
+- **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for project
+  coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux.
   Select a project, type a query and filter by sources, module kinds and

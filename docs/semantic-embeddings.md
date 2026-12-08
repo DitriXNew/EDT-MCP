@@ -24,7 +24,7 @@ affect the built-in engine; JVM and environment overrides still apply. The page
 lists inherited settings and warns about invalid inherited values without blocking
 preference saves. Restart EDT to apply changes.
 
-Start indexing explicitly from the Semantic search status indicator next to MCP,
+Start indexing explicitly from the `Semantic:` status indicator left of MCP,
 or with the indexing tool. The indicator shows each project's keyword and vector
 progress, including estimated rates and time remaining; its menu also stops,
 reindexes or clears a project index (only after confirmation naming the project). Cache export, import and confirmed clearing

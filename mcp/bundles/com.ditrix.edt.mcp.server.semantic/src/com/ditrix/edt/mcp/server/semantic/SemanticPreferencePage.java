@@ -20,7 +20,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private Text key;
     private Label cache, sourceLabel, warningLabel;
     private Map<String, String> env;
-    private Composite root;
+    private Composite root, builtinGroup, openaiGroup;
     private String originalKey;
     private String nativeProblem;
     private Map<String, String> stored, effective;
@@ -69,47 +69,51 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             case "none" -> none.setSelection(true);
             default -> builtin.setSelection(true);
         }
-        field("URL", "http://localhost:1234/v1", values, false);
-        new Label(root, SWT.NONE).setText(text("apiKey"));
-        key = new Text(root, SWT.BORDER | SWT.PASSWORD);
-        key.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        originalKey = savedKey;
-        if (savedKey != null) { key.setText(savedKey); }
-        else { key.setEnabled(false); setErrorMessage(text("secureError")); }
-        field("MODEL", ProviderDescriptor.USER2.model(), values, false);
-        field("QUERY_TEMPLATE", "", values, false);
-        field("DOCUMENT_TEMPLATE", "", values, false);
-        field("CHAIN", "", values, false);
-        field("OUTPUT_DIM", "", values, false);
-        field("TRUNCATE_DIM", "", values, false);
-        field("REVISION", "", values, false);
-        field("TIMEOUT_SECONDS", "", values, false);
-        new Label(root, SWT.NONE).setText(text("DEVICE"));
-        device = new Combo(root, SWT.READ_ONLY);
+        for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
+        builtinGroup = section("builtinGroup");
+        new Label(builtinGroup, SWT.NONE).setText(text("DEVICE"));
+        device = new Combo(builtinGroup, SWT.READ_ONLY);
         device.setItems(new String[] {"auto", "cpu", "gpu"});
         device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
-        field("GPU_BATCH", Integer.toString(settings.gpuBatch()), values, false);
-        field("SIDECAR_DIR", "", values, false);
-        field("BULK_SESSIONS", Integer.toString(settings.bulkSessions()), values, false);
-        field("INTRA_THREADS", Integer.toString(settings.intraThreads()), values, false);
-        new Label(root, SWT.NONE).setText(text("modelSource"));
-        local = new Button(root, SWT.CHECK); local.setText(text("localModel"));
+        field(builtinGroup, "GPU_BATCH", Integer.toString(settings.gpuBatch()), values, false);
+        field(builtinGroup, "BULK_SESSIONS", Integer.toString(settings.bulkSessions()), values, false);
+        field(builtinGroup, "INTRA_THREADS", Integer.toString(settings.intraThreads()), values, false);
+        field(builtinGroup, "SIDECAR_DIR", "", values, false);
+        new Label(builtinGroup, SWT.NONE).setText(text("modelSource"));
+        local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel"));
         local.setSelection(effective.containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
-        field("MODEL_DIR", "", values, false);
-        fields.get("MODEL_DIR").setEnabled(local.getSelection());
+        field(builtinGroup, "MODEL_DIR", "", values, false);
         local.addListener(SWT.Selection, e -> {
             if (!local.getSelection() && inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR")) {
                 fields.get("MODEL_DIR").setText("");
                 local.setSelection(true);
             }
-            fields.get("MODEL_DIR").setEnabled(local.getSelection());
+            updateZones();
         });
-        new Label(root, SWT.NONE).setText(text("scope"));
-        scope = new Combo(root, SWT.READ_ONLY);
+        openaiGroup = section("openaiGroup");
+        field(openaiGroup, "URL", "http://localhost:1234/v1", values, false);
+        new Label(openaiGroup, SWT.NONE).setText(text("apiKey"));
+        key = new Text(openaiGroup, SWT.BORDER | SWT.PASSWORD);
+        key.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        originalKey = savedKey;
+        if (savedKey != null) { key.setText(savedKey); }
+        else { setErrorMessage(text("secureError")); }
+        field(openaiGroup, "MODEL", ProviderDescriptor.USER2.model(), values, false);
+        field(openaiGroup, "TIMEOUT_SECONDS", "", values, false);
+        field(openaiGroup, "QUERY_TEMPLATE", "", values, false);
+        field(openaiGroup, "DOCUMENT_TEMPLATE", "", values, false);
+        field(openaiGroup, "CHAIN", "", values, false);
+        field(openaiGroup, "OUTPUT_DIM", "", values, false);
+        field(openaiGroup, "TRUNCATE_DIM", "", values, false);
+        field(openaiGroup, "REVISION", "", values, false);
+        var indexing = section("indexingGroup");
+        new Label(indexing, SWT.NONE).setText(text("scope"));
+        scope = new Combo(indexing, SWT.READ_ONLY);
         scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
-        field("DOC_DIRS", "", values, true);
-        field("TEST_DIRS", "", values, true);
+        field(indexing, "DOC_DIRS", "", values, true);
+        field(indexing, "TEST_DIRS", "", values, true);
+        updateZones();
         var cacheGroup = group("cache");
         cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
         button(cacheGroup, "exportCache", () -> transfer(true));
@@ -152,15 +156,29 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         group.setLayout(new RowLayout(SWT.HORIZONTAL)); return group;
     }
+    private Composite section(String label) {
+        var group = new Group(root, SWT.NONE); group.setText(text(label));
+        group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        group.setLayout(new GridLayout(2, false)); return group;
+    }
+    // Only the selected provider's zone is editable; dormant values are still kept and saved.
+    private void updateZones() {
+        for (var child : builtinGroup.getChildren()) {
+            child.setEnabled(builtin.getSelection() && (child != fields.get("MODEL_DIR") || local.getSelection()));
+        }
+        for (var child : openaiGroup.getChildren()) {
+            child.setEnabled(openai.getSelection() && (child != key || originalKey != null));
+        }
+    }
     private Button radio(Composite parent, String label) {
         var b = new Button(parent, SWT.RADIO); b.setText(text(label)); return b;
     }
     private void button(Composite parent, String label, Runnable action) {
         var b = new Button(parent, SWT.PUSH); b.setText(text(label)); b.addListener(SWT.Selection, e -> action.run());
     }
-    private void field(String id, String fallback, Map<String, String> values, boolean multi) {
-        new Label(root, SWT.NONE).setText(text(id));
-        var field = new Text(root, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
+    private void field(Composite parent, String id, String fallback, Map<String, String> values, boolean multi) {
+        new Label(parent, SWT.NONE).setText(text(id));
+        var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
         var data = new GridData(SWT.FILL, SWT.CENTER, true, false);
         if (multi) { data.heightHint = 52; }
         field.setLayoutData(data);
@@ -232,7 +250,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setToolTipText(hint.isEmpty() ? null : hint);
         });
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
-        fields.get("MODEL_DIR").setEnabled(local.getSelection());
+        updateZones();
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
         scope.select(inherited.scope().ordinal());
         setErrorMessage(null);
