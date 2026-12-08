@@ -13,7 +13,7 @@ MARKDOWN (getResponseType() == MARKDOWN), so the payload is in r.text
     ---
     ## Storages
 
-    - <storage id>        (or "(none)" when no dictionary storage is attached)
+    - <storage id>        (or "(none)" when LanguageTool lists no storage at all)
 
     ## Translation providers
 
@@ -23,13 +23,15 @@ ENVIRONMENT DEPENDENCY (documented, not a bug):
   This tool REQUIRES EDT with LanguageTool installed. Activator.getProjectInformationApi()
   returns null when LanguageTool is absent, and execute() then returns
   ToolResult.error("LanguageTool IProjectInformationApi is not available. Install
-  LanguageTool in EDT."). The TestConfiguration fixture also has NO dictionary storage
-  attached, so even WITH LanguageTool the Storages list is legitimately empty ("(none)",
-  storagesCount: 0). The happy-path test therefore asserts the STRUCTURAL contract that
-  holds whenever the API is available (the two section headings + the FrontMatter tool
-  tag), which still fails if the tool no-ops / renders the wrong sections / swaps the
-  body, rather than asserting a specific storage/provider id that the fixture does not
-  guarantee. See GetTranslationProjectInfoTool.java for the exact branches.
+  LanguageTool in EDT."). With LanguageTool 1.11 the Storages list of this fixture is not empty
+  although the fixture attaches no dictionary storage: LanguageTool also lists its built-in storages
+  (`context:interface`, `context:model`, `dictionary:common*` - five for this fixture with
+  LanguageTool 1.11), and that set depends on the project and the LanguageTool version. The happy-path test
+  therefore asserts the STRUCTURAL contract that holds whenever the API is available (the
+  two section headings, the FrontMatter tool tag, and each count equal to the length of its
+  section's list), which still fails if the tool no-ops / renders the wrong sections / swaps
+  the body / miscounts, rather than asserting a specific storage/provider id or count that
+  the fixture does not guarantee. See GetTranslationProjectInfoTool.java for the exact branches.
 
 Real error paths in GetTranslationProjectInfoTool.execute():
   - missing projectName      -> "projectName is required"                  (JsonUtils.requireArgument)
@@ -38,8 +40,10 @@ Real error paths in GetTranslationProjectInfoTool.execute():
   - LanguageTool absent       -> "LanguageTool IProjectInformationApi is not available. ..."
 
 Fixture inventory used (TestConfiguration, English Names): the project itself
-(projectName "TestConfiguration"); no dictionary storage attached.
+(projectName "TestConfiguration"); the fixture itself attaches no dictionary storage.
 """
+
+import re
 
 from harness import (
     call,
@@ -49,8 +53,33 @@ from harness import (
     assert_contains,
     assert_no_diff,
     e2e_test,
+    E2EAssertion,
     PROJECT,
+    LANGUAGETOOL_EXPECTED,
+    languagetool_unavailable_sentinel,
 )
+
+
+def _assert_count_matches_section(text, count_key, heading):
+    """The FrontMatter `count_key` (exactly once) equals the number of backticked items under `## heading`
+    ("(none)" renders an empty list)."""
+    fm = re.match(r"\A\s*---\n(.*?\n)---\n", text, re.S)
+    if not fm:
+        raise E2EAssertion("the answer must open with FrontMatter:\n%s" % text[:600])
+    found = re.findall(r"^%s: (\d+)$" % re.escape(count_key), fm.group(1), re.M)
+    if len(found) != 1:
+        raise E2EAssertion("FrontMatter must carry %s exactly once, as an integer:\n%s" % (count_key, text[:600]))
+    section = re.search(r"^## %s\n\n(.*?)(?=^## |\Z)" % re.escape(heading), text, re.M | re.S)
+    if not section:
+        raise E2EAssertion("body must render the %s section:\n%s" % (heading, text[:600]))
+    lines = [ln for ln in section.group(1).splitlines() if ln.strip()]
+    items = [ln for ln in lines if re.match(r"^- `[^`]+`$", ln)]
+    if not lines or (lines != items and lines != ["(none)"]):
+        raise E2EAssertion("the %s section must be backticked items or the single line (none):\n%s"
+                           % (heading, section.group(1)[:300]))
+    if int(found[0]) != len(items):
+        raise E2EAssertion("%s is %s but the %s section lists %d item(s):\n%s"
+                           % (count_key, found[0], heading, len(items), text[:600]))
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -63,7 +92,7 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
     get_translation_project_info wraps LanguageTool's IProjectInformationApi.
     - WITH LanguageTool installed: returns the structured MARKDOWN info document
       (FrontMatter tool/project tags + the two fixed section headings).
-    - WITHOUT LanguageTool (this EDT): Activator.getProjectInformationApi() is null
+    - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): Activator.getProjectInformationApi() is null
       and the tool returns a CLEAR, ACTIONABLE error: "LanguageTool ... is not
       available. Install LanguageTool in EDT." Both are correct behavior.
 
@@ -75,6 +104,12 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
     if r.is_error:
         # LanguageTool absent: the sentinel must name LanguageTool and be actionable.
         err = r.error_text()
+        if LANGUAGETOOL_EXPECTED:
+            raise E2EAssertion("this run installs LanguageTool (EDT_MCP_LANGUAGETOOL_E2E), so the "
+                               "not-available sentinel means it did not load: %r" % err[:300])
+        if not (languagetool_unavailable_sentinel(r) and "IProjectInformationApi is not available" in err):
+            raise E2EAssertion("the only error answer without LanguageTool is the server's own "
+                               "IProjectInformationApi sentinel, got: %r" % err[:300])
         assert_error_quality(err, names=["LanguageTool"], suggests=["Install"],
                              ctx="LanguageTool-unavailable sentinel is clear and actionable")
     else:
@@ -87,8 +122,19 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
                         "body must render the Storages section heading")
         assert_contains(r.text, "## Translation providers",
                         "body must render the Translation providers section heading")
-        assert_contains(r.text, "storagesCount: 0",
-                        "fixture has no storage attached -> storagesCount must be 0")
+        # The fixture attaches no storage, but LanguageTool lists storages of its own
+        # (`context:*`, `dictionary:common*`), and their set depends on its version. What holds
+        # everywhere: each count in the FrontMatter is the length of the list its section renders.
+        _assert_count_matches_section(r.text, "storagesCount", "Storages")
+        _assert_count_matches_section(r.text, "providersCount", "Translation providers")
+        if LANGUAGETOOL_EXPECTED:
+            # The LanguageTool workflow installs LanguageTool 1.11; the guide gives the storages it lists for this
+            # fixture, which attaches none, as its example. This list is kept by hand: a release that no longer
+            # lists one of them fails here until this list and the guide are updated.
+            for storage in ("context:interface", "context:model", "dictionary:common",
+                            "dictionary:common-camelcase", "dictionary:common-interface"):
+                assert_contains(r.text, "- `%s`" % storage,
+                                "LanguageTool 1.11 lists its built-in storage %s (named in the guide)" % storage)
 
     assert_no_diff("a read tool must not touch the project on disk")
 

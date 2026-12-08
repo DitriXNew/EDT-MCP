@@ -9,10 +9,12 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EClass;
@@ -860,7 +862,11 @@ public final class MetadataNodeResolver
             SubsystemHit hit = resolveSubsystemChain(scope, fqn, yoFallback);
             return hit == null ? null : hit.leaf;
         }
-        String formPath = FormElementWriter.parseFormPath(fqn);
+        // Top-level forms only (#1149): the ~15 resolveAddress callers (clone, ordering, membership,
+        // navigation, vendor guard...) have not been checked against forms of external data source
+        // tables / cubes, so those stay unresolved here; the in-scope tools use resolveUniqueAddress.
+        FormAddress formAddress = FormAddress.ofFqn(fqn);
+        String formPath = formAddress != null && !formAddress.isNested() ? formAddress.formPath() : null;
         if (formPath != null)
         {
             MdObject form = FormStructureReader.resolveMdForm(scope, formPath);
@@ -903,6 +909,26 @@ public final class MetadataNodeResolver
             super("Ambiguous metadata address '" + fqn + "'. Candidates: " //$NON-NLS-1$ //$NON-NLS-2$
                 + String.join("; ", candidates) //$NON-NLS-1$
                 + ". Resolve duplicate programmatic Names in EDT, then preview again."); //$NON-NLS-1$
+        }
+
+        /**
+         * The ambiguity {@code failure} carries, looked for along its cause chain (a BM task may wrap it),
+         * or {@code null} when the failure is something else.
+         *
+         * @param failure the failure (may be {@code null})
+         * @return the ambiguity, or {@code null}
+         */
+        public static AmbiguousAddressException in(Throwable failure)
+        {
+            Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Throwable t = failure; t != null && seen.add(t); t = t.getCause())
+            {
+                if (t instanceof AmbiguousAddressException)
+                {
+                    return (AmbiguousAddressException)t;
+                }
+            }
+            return null;
         }
     }
 
