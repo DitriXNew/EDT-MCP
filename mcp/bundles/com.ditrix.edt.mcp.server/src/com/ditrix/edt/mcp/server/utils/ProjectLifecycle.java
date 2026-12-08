@@ -243,6 +243,13 @@ public final class ProjectLifecycle
          */
         public String writeRefusalOrNull(String projectName, String operationName)
         {
+            String refusal = phaseRefusalOrNull(projectName, operationName);
+            // The gate counters, when a service operation waits: a restart that does not end may be a jammed BM gate.
+            return refusal == null ? null : BmActivityReader.withGateHint(refusal);
+        }
+
+        private String phaseRefusalOrNull(String projectName, String operationName)
+        {
             switch (phase())
             {
                 case RESTARTING:
