@@ -46,16 +46,24 @@ non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliase
 Accepted non-redirecting reparse files are opened normally so Windows cloud/dedup filters can hydrate them;
 ordinary files use a no-follow open. Nonempty all-NUL content is rejected as an unreadable placeholder.
 On other systems only regular files are read: a FIFO, socket or device named like a document is skipped.
-Link checks run before and after each read, which keeps an accidental link out of the index but cannot
-stop a concurrent writer that swaps a parent folder for a link mid-read: configure only folders that
-other OS users cannot write to.
-A changed or vanished file gets at most one automatic retry for the same changed-file set; subsequent
-observed changes or an explicit start can initiate a new run. Stable read failures (including access denied,
-persistent sharing violations, oversize, and invalid UTF-8) do not trigger automatic jobs; they are retried
-when the file's own size/mtime changes or on explicit start. Previous chunks remain searchable for an
-unreadable file or incompletely walked subtree until it reads cleanly or disappears.
-Path-based attributes give hard links the same stamp at enumeration and recheck. Unchanged size/mtime
-with verified prior chunks avoids a file read/hash; changed stamps are checked by content hash.
+File link/stamp checks run before and after a read and at final reconciliation. Directory link checks
+are cached within each run's pre-read, post-read and final-recheck phases, not repeated for each file.
+This keeps accidental links out of the index but cannot stop a concurrent writer that swaps a parent
+folder for a link mid-read: configure only folders that other OS users cannot write to.
+A changed or vanished file or a recognized sharing/lock violation gets one automatic retry for the same
+problem-file set. If the retry still fails and its end walk observes a different stamp for a problem file,
+a subsequent walk matching that end stamp can schedule a further attempt to index the settled file.
+A later observed stamp change can also trigger a run; an unchanged, persistent sharing or lock violation
+does not repeatedly retry. Folder-triggered automatic jobs (including retries) are limited to one per
+configuration base per 30 minutes within the service session; method/model-triggered or explicit jobs
+are unaffected. Stable read failures such as access denied or unreadable placeholders retain previous
+chunks until a clean read or confirmed deletion; an incompletely walked subtree also retains prior chunks.
+Oversize and invalid UTF-8 files are excluded, removing any previously indexed chunks. Stable problems
+are reconsidered when the file's own size/mtime changes or on explicit start.
+Path-based attributes give hard links the same stamp at enumeration and recheck. Automatic runs skip
+reading/hashing an unchanged size/mtime with verified prior chunks; same-size edits that preserve mtime
+(or fall within its resolution) can therefore be missed. Explicit start reads and hashes every eligible readable
+file, including those with unchanged stamps, and reuses chunks by content hash where possible.
 Folder churn does not invalidate a method checkpoint.
 Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
 at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
@@ -63,7 +71,7 @@ Document and test chunks use their own stored script for hybrid versus dense rou
 Use `sources=["documentation"]` or `sources=["tests"]` for separate searches, or omit `sources` for all three.
 Method filters do not affect folder hits, which include a path, line range, titles and excerpt; scenario
 hits also include tags. Run `semantic_index action=start` to reconcile file changes, or wait for the
-ten-minute automatic walk. Changing folder preferences takes effect on service restart.
+ten-minute automatic walk (subject to the 30-minute per-base job limit). Changing folder preferences takes effect on service restart.
 Known cost: even a doc-only change re-extracts every module's AST; unchanged vectors are reused from cache.
 Tags remain searchable in chunk text; there is no tag filter parameter.
 The Gherkin step catalogue is out of scope.

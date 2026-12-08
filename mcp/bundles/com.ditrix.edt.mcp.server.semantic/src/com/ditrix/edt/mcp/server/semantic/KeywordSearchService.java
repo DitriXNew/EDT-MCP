@@ -24,6 +24,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 {
     private static final int CHECKPOINT_MODULES = 256;
     private static final long CHECKPOINT_MS = 30_000;
+    private static final long FOLDER_REFRESH_INTERVAL_MS = TimeUnit.MINUTES.toMillis(30);
     private static final String UNREADABLE = "Cannot read semantic index; run semantic_index action=clearIndex, then start";
     private final SemanticHost host;
     private final FolderCorpus.Walker folderWalker;
@@ -76,6 +77,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     });
     private final Object ioLock = new Object();
     private final Map<String, Job> active = new HashMap<>();
+    private final Map<String, Long> lastFolderRefresh = new HashMap<>();
     private final Map<String, Job> jobs = new LinkedHashMap<>();
     private final SemanticHost.Registration jobSource;
     private final SemanticHost.Registration preDrain;
@@ -419,7 +421,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             }
                         }
                         build.restoreModules(published, restore, sameChunker && java.util.Objects.equals(
-                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope());
+                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope(), pending);
                     }
                     long retainedFiles = fileAddresses(manifest, source).stream()
                         .filter(address -> !current.contains(address)).count();
@@ -532,7 +534,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         boolean matchingStamp = prior != null && prior.sameChunker()
                             && file.stamp().equals(prior.data().get(stampKey));
                         List<TextDocument> chunks = null;
-                        if (matchingStamp && oldProblem.isEmpty()) {
+                        if (job.automatic && matchingStamp && oldProblem.isEmpty()) {
                             chunks = prior.chunks(file);
                         }
                         // A stamp hit needs actual stored chunks, not just a manifest entry.
@@ -544,13 +546,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         long count;
                         if (!content.problem().isEmpty()) {
                             job.progress("Skipped " + file.file() + ": " + content.problem());
-                            if (inCheckpoint) { count = Long.parseLong(manifest.get(countKey)); }
+                            if (FolderCorpus.policyRejection(content.problem())) {
+                                if (inCheckpoint) {
+                                    build.deleteModules(Set.of(address));
+                                    job.vectorCount = build.vectorCount();
+                                }
+                                count = 0;
+                            } else if (inCheckpoint) { count = Long.parseLong(manifest.get(countKey)); }
                             else {
-                                var restored = restoreFolder(build, prior, file, manifest);
+                                var restored = restoreFolder(build, prior, file, manifest, pending);
                                 count = restored.chunks();
                                 job.vectorCount += restored.vectors();
                             }
-                            // Retained chunks must not become a clean stamp/hash hit.
+                            // Problems must not become a clean stamp/hash hit.
                             manifest.remove(hashKey);
                         } else {
                             if (chunks == null && prior != null && prior.sameChunker()
@@ -594,12 +602,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
                 if (remote != null && !job.stopping()) {
                     spool(remote, pending, job);
-                    if (job.vectorError == null && remote.dirty > settings.remoteDirtyCap()) {
-                        synchronized (this) { paused.add(job.base); }
-                        job.stop("Remote embedding paused: " + remote.dirty + " dirty documents (approximately "
-                            + Math.round(remote.chars / 3.0) + " tokens); confirm with semantic_index action=start");
-                        return;
-                    }
+                    if (remoteCapExceeded(remote, job)) { return; }
                     try (var reader = remote.reader()) {
                         for (String line; (line = reader.readLine()) != null;) {
                             if (job.stopping()) { return; }
@@ -624,7 +627,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 String problem = finalChecks.recheck(file);
                                 if (!problem.isEmpty()) {
                                     build.deleteModules(Set.of(address));
-                                    long count = restoreFolder(build, filePriors.get(address), file, manifest).chunks();
+                                    long count = restoreFolder(build, filePriors.get(address), file, manifest, pending).chunks();
                                     manifest.put("fileProblem:" + address, problem);
                                     manifest.put("fileDocs:" + address, Long.toString(count));
                                     manifest.remove("fileHash:" + address);
@@ -634,7 +637,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             finishFolderRetry(job, entry.getKey(), entry.getValue(), previousManifest, manifest);
                         }
                         job.vectorCount = build.vectorCount();
-                        manifest.put("vectorCount", Long.toString(job.vectorCount));
+                        if (remote != null) {
+                            countRemoteDirty(remote, pending, job);
+                            if (remoteCapExceeded(remote, job)) { return; }
+                        }
+                        if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
                         if (!host.configurationProjects(job.base).equals(job.family)) {
                             throw new IOException("Configuration membership changed during indexing; retry");
                         }
@@ -649,7 +656,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             .map(k -> k.substring(8)).filter(a -> "0".equals(manifest.get("docs:" + a)))
                             .collect(java.util.stream.Collectors.toSet());
                         build.restoreModules(published, addresses, java.util.Objects.equals(
-                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope());
+                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope(), pending);
                         job.vectorCount = build.vectorCount();
                         manifest.put("vectorCount", Long.toString(job.vectorCount));
                     }
@@ -717,9 +724,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     private KeywordIndex.PriorText.Restored restoreFolder(KeywordIndex.Build build, FolderPrior prior, FolderCorpus.FileEntry file,
-        Map<String, String> manifest) throws IOException {
+        Map<String, String> manifest, List<IndexedDocument> pending) throws IOException {
         return prior == null ? new KeywordIndex.PriorText.Restored(0, 0) : prior.text().restore(build, file, prior.sameChunker() && java.util.Objects.equals(
-            prior.data().get("vectorIdentity"), manifest.get("vectorIdentity")));
+            prior.data().get("vectorIdentity"), manifest.get("vectorIdentity")), pending);
     }
 
     private void finishFolderRetry(Job job, Source source, FolderCorpus.Scan scan, KeywordIndex.Manifest previous,
@@ -732,6 +739,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             && signature.equals(previous.data().get(source + ":retrySet"));
         manifest.put(source + ":retrySet", signature);
         manifest.put(source + ":retryExhausted", Boolean.toString(exhausted));
+        manifest.put(source + ":retrySettledCandidate", "false");
         if (exhausted && !job.stopping()) {
             // A repeated mid-run change must not force another full job solely by
             // invalidating the starting stamp. Observe the final walk, but only
@@ -739,8 +747,20 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var end = FolderCorpus.scan(host, job.family, source, configuredFolders(source), job::stopping, folderWalker);
             if (!job.stopping() && scan.stampIgnoring(retry).equals(end.stampIgnoring(retry))) {
                 manifest.put(source + ":stamp", end.stamp());
+                // fileStamp records the attempted stamp, not the end observation.
+                // If the latter still matches on a later walk, the file may
+                // finally have settled. Persist this signal with the baseline.
+                boolean candidate = end.files().stream().anyMatch(file -> retry.contains(file.address())
+                    && !file.stamp().equals(manifest.get("fileStamp:" + file.address())));
+                manifest.put(source + ":retrySettledCandidate", Boolean.toString(candidate));
             }
         }
+    }
+
+    private static boolean retryStampMoved(FolderCorpus.Scan scan, Map<String, String> details) {
+        return scan.files().stream().anyMatch(file -> FolderCorpus.transientProblem(details.getOrDefault(
+            "fileProblem:" + file.address(), "")) && details.containsKey("fileStamp:" + file.address())
+            && !file.stamp().equals(details.get("fileStamp:" + file.address())));
     }
 
     private static String summarize(List<String> items) {
@@ -847,24 +867,33 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             try { writer.close(); } finally { java.nio.file.Files.deleteIfExists(file); }
         }
     }
-    private void spool(RemotePending remote, List<IndexedDocument> pending, Job job) throws IOException {
-        for (int start = 0; start < pending.size(); start += settings.embeddingBatchSize()) {
+    private boolean remoteCapExceeded(RemotePending remote, Job job) {
+        if (job.vectorError != null || remote.dirty <= settings.remoteDirtyCap()) { return false; }
+        synchronized (this) { paused.add(job.base); }
+        job.stop("Remote embedding paused: " + remote.dirty + " dirty documents (approximately "
+            + Math.round(remote.chars / 3.0) + " tokens); confirm with semantic_index action=start");
+        return true;
+    }
+
+    private void countRemoteDirty(RemotePending remote, List<IndexedDocument> pending, Job job) {
+        for (int start = 0; start < pending.size() && job.vectorError == null; start += settings.embeddingBatchSize()) {
             var batch = pending.subList(start, Math.min(start + settings.embeddingBatchSize(), pending.size()));
-            if (job.vectorError == null) {
-                try {
-                    var texts = batch.stream().filter(method -> {
-                        return job.matchingPrior(method) == null;
-                    }).map(IndexedDocument::embedText).toList();
-                    var cached = vectors.cached(texts);
-                    for (int i = 0; i < texts.size(); i++) {
-                        if (!cached.get(i)) { remote.dirty++; remote.chars += texts.get(i).length(); }
-                    }
-                } catch (IOException failure) { job.vectorError = reason(failure); }
-            }
-            for (var method : batch) {
-                remote.writer.write((method instanceof MethodDocument ? "M" : "T") + remote.gson.toJson(method));
-                remote.writer.newLine();
-            }
+            try {
+                var texts = batch.stream().filter(method -> job.matchingPrior(method) == null)
+                    .map(IndexedDocument::embedText).toList();
+                var cached = vectors.cached(texts);
+                for (int i = 0; i < texts.size(); i++) {
+                    if (!cached.get(i)) { remote.dirty++; remote.chars += texts.get(i).length(); }
+                }
+            } catch (IOException failure) { job.vectorError = reason(failure); }
+        }
+    }
+
+    private void spool(RemotePending remote, List<IndexedDocument> pending, Job job) throws IOException {
+        countRemoteDirty(remote, pending, job);
+        for (var method : pending) {
+            remote.writer.write((method instanceof MethodDocument ? "M" : "T") + remote.gson.toJson(method));
+            remote.writer.newLine();
         }
         pending.clear();
     }
@@ -1042,10 +1071,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     for (Source source : List.of(Source.documentation, Source.tests)) {
                         var scan = FolderCorpus.scan(host, family, source, configuredFolders(source), () -> folderRefreshStopping(base), folderWalker);
                         if (folderRefreshStopping(base)) { break; }
-                        if (!scan.stamp().equals(manifest.data().get(source + ":stamp")) || !manifest.data().getOrDefault(source + ":retrySet",
-                                sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty()
-                            && !Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"))) {
-                            autoRefresh(base); break;
+                        boolean changed = !scan.stamp().equals(manifest.data().get(source + ":stamp"));
+                        boolean retry = !manifest.data().getOrDefault(source + ":retrySet",
+                            sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty();
+                        boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
+                        boolean settled = Boolean.parseBoolean(manifest.data().get(source + ":retrySettledCandidate"));
+                        // Older exhausted manifests already have both observations:
+                        // the attempted per-file stamps and the adopted end-walk stamp.
+                        if (!changed && retry && exhausted && !manifest.data().containsKey(source + ":retrySettledCandidate")) {
+                            var details = index(base).manifest();
+                            settled = details != null && retryStampMoved(scan, details.data());
+                        }
+                        if (changed || retry && (!exhausted || settled)) {
+                            synchronized (this) {
+                                if (folderRefreshStopping(base)) { break; }
+                                long now = clock.getAsLong();
+                                Long last = lastFolderRefresh.get(base);
+                                if (last == null || now - last >= FOLDER_REFRESH_INTERVAL_MS) {
+                                    enqueue(family, false, true, false);
+                                    lastFolderRefresh.put(base, now);
+                                }
+                            }
+                            break;
                         }
                     }
                 } catch (IOException | RuntimeException e) {

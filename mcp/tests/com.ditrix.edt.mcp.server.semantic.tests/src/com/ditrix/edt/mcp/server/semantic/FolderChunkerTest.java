@@ -34,6 +34,22 @@ public class FolderChunkerTest {
         assertEquals("documentation:[\"folder\",\"sub/Guide.MD\",[\"Guide.MD\",\"First\",\"Deep\"],0]", chunks.get(1).key());
     }
 
+    @Test public void openingThematicBreakDoesNotSwallowHeadingAndRequirements() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md",
+            "---\n# Setup\nRequirements:\n- JDK 17\n- Maven\n---\nNext");
+        assertTrue(chunks.stream().anyMatch(c -> c.headings().equals(List.of("a.md", "Setup"))
+            && c.text().contains("Requirements:\n- JDK 17\n- Maven\n---")));
+    }
+
+    @Test public void listContinuationFollowedByThematicBreakIsNotSetext() {
+        for (String continuation : List.of("  continued", "continued")) {
+            var chunks = FolderChunker.markdown("P", "folder", "a.md", "- item\n" + continuation + "\n---");
+            assertEquals(1, chunks.size());
+            assertEquals(List.of("a.md"), chunks.get(0).headings());
+            assertEquals("- item\n" + continuation + "\n---", chunks.get(0).text());
+        }
+    }
+
     @Test public void markdownOversizeSplitsWithOverlapAndKeepsText() {
         var chunks = FolderChunker.markdown("P", "folder", "a.md",
             "# A\n" + "first ".repeat(65) + "\n\n" + "overlap ".repeat(40) + "\n\n" + "last ".repeat(75));

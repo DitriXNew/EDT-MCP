@@ -8,7 +8,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "3";
+    static final String VERSION = "4";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
@@ -132,7 +132,7 @@ final class FolderChunker {
             boolean key = false;
             for (int i = 1; i < lines.length && i < 100; i++) {
                 if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
-                if (lines[i].isBlank() || lines[i].stripLeading().startsWith("#")) { continue; }
+                if (lines[i].isBlank() || key && lines[i].stripLeading().startsWith("#")) { continue; }
                 if (key && (lines[i].startsWith(" ") || lines[i].startsWith("\t")
                     || lines[i].matches("-[ \t]+.*"))) { continue; }
                 if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
@@ -145,9 +145,11 @@ final class FolderChunker {
         depths.add(0);
         String fence = null;
         int section = start;
+        boolean listParagraph = false;
         for (int i = start; i < lines.length; i++) {
             var f = FENCE.matcher(lines[i]);
             if (f.matches()) {
+                listParagraph = false;
                 String marker = f.group(1);
                 if (fence == null) { fence = marker; }
                 else if (marker.charAt(0) == fence.charAt(0) && marker.length() >= fence.length()
@@ -156,8 +158,13 @@ final class FolderChunker {
             }
             var heading = HEADING.matcher(lines[i]);
             boolean atx = heading.matches();
-            boolean setext = !atx && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
-                && !lines[i].matches(" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+.*")
+            // A list item's paragraph may have lazy, even unindented continuation
+            // lines. A thematic break after it is not a setext underline.
+            if (fence == null) {
+                if (lines[i].isBlank() || atx || lines[i].strip().matches("[-=]+")) { listParagraph = false; }
+                else if (lines[i].matches(" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+.*")) { listParagraph = true; }
+            }
+            boolean setext = !atx && !listParagraph && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
                 && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
                 && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
             if (fence == null && (atx || setext)) {
@@ -167,6 +174,7 @@ final class FolderChunker {
                 depths.add(depth);
                 chain.add(atx ? heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip() : lines[i].strip());
                 section = i;
+                listParagraph = false;
                 if (setext) { i++; }
             }
         }

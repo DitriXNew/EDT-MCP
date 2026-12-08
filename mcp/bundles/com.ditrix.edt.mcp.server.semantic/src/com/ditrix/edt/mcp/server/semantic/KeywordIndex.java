@@ -237,7 +237,7 @@ final class KeywordIndex
         /** Restore the actual snapshot, even when the current writer has replaced
          * a resumed checkpoint. A term lookup avoids scanning all method docs. */
         record Restored(long chunks, long vectors) {}
-        Restored restore(Build build, FolderCorpus.FileEntry entry, boolean retainVectors) throws IOException {
+        Restored restore(Build build, FolderCorpus.FileEntry entry, boolean retainVectors, List<IndexedDocument> pending) throws IOException {
             var query = new TermQuery(new Term("module", entry.address()));
             int count = searcher.count(query);
             long vectors = 0;
@@ -253,9 +253,11 @@ final class KeywordIndex
                         doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
                         stored(doc, "vectorKey", old.get("vectorKey"));
                         vectors++;
+                        build.writer.addDocument(doc);
+                        continue;
                     }
                 }
-                build.writer.addDocument(doc);
+                pending.add(chunk);
             }
             return new Restored(count, vectors);
         }
@@ -324,7 +326,8 @@ final class KeywordIndex
 
         // Copy only skipped modules from the published snapshot. Recreate indexed fields
         // from their stored headers; no AST or provider access is needed.
-        void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope) throws IOException {
+        void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
+            List<IndexedDocument> pending) throws IOException {
             if (modules.isEmpty()) { return; }
             deleteModules(modules);
             try (var source = new NIOFSDirectory(previous.path); var reader = DirectoryReader.open(source)) {
@@ -344,8 +347,8 @@ final class KeywordIndex
                             if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
                                 doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
                                 stored(doc, "vectorKey", old.get("vectorKey"));
-                            }
-                            writer.addDocument(doc);
+                                writer.addDocument(doc);
+                            } else { pending.add(chunk); }
                             continue;
                         }
                         String address = locator.get("project") + "/" + locator.get("path");

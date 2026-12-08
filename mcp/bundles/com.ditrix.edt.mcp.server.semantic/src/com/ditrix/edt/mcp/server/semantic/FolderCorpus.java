@@ -160,7 +160,17 @@ final class FolderCorpus {
         return excluded(path) ? "hidden or excluded directory" : null;
     }
     static String cause(Throwable e) {
-        return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        String prefix = "";
+        if (e instanceof FileSystemException fs && fs.getReason() != null) {
+            String reason = fs.getReason().toLowerCase(Locale.ROOT);
+            if (reason.contains("sharing violation") || reason.contains("lock violation")
+                || reason.contains("error_sharing_violation") || reason.contains("error_lock_violation")
+                || reason.contains("being used by another process") || reason.contains("in use by another process")
+                || reason.contains("locked by another process") || reason.contains("another process has locked")) {
+                prefix = "sharing or lock violation: ";
+            }
+        }
+        return prefix + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
     }
     /** A separate directory cache per check phase; no cache survives a run.
      * The scan has already validated ancestors above the configured root. */
@@ -207,7 +217,10 @@ final class FolderCorpus {
     }
     static boolean transientProblem(String problem) {
         return problem.startsWith("file changed during indexing") || problem.startsWith("entry changed to ")
-            || problem.startsWith("NoSuchFileException");
+            || problem.startsWith("NoSuchFileException") || problem.startsWith("sharing or lock violation: ");
+    }
+    static boolean policyRejection(String problem) {
+        return "oversize".equals(problem) || "decode failure".equals(problem);
     }
     @FunctionalInterface
     interface Opener {
