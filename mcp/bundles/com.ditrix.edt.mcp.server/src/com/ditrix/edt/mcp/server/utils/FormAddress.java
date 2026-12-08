@@ -187,6 +187,75 @@ public final class FormAddress
     }
 
     /**
+     * The "form not found" reason for a syntactically valid form path ({@link #formPath()} shape): the
+     * text {@code get_metadata_details} and {@code modify_metadata} share. Owned forms of top-level
+     * objects and CommonForms keep the wording they always had; a form of an external data source
+     * Table / Cube / DimensionTable names its owner by the canonical address.
+     *
+     * @param formPath the internal form path (may be {@code null})
+     * @return the message
+     */
+    public static String notFoundMessage(String formPath)
+    {
+        String[] parts = formPath == null ? new String[0] : formPath.split("\\."); //$NON-NLS-1$
+        FormAddress nested = ofPath(formPath);
+        if (nested != null && nested.isNested())
+        {
+            String owner = MetadataTypeUtils.toCanonicalEnglishFqn(nested.ownerFqn());
+            return "Form '" + nested.formName + "' not found on owner '" + owner //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Check the form name and the owner address (ExternalDataSource.<Source>.Table.<T>, " //$NON-NLS-1$
+                + "...Cube.<C> or ...Cube.<C>.DimensionTable.<DT>); get_metadata_objects does not list " //$NON-NLS-1$
+                + "external data source members."; //$NON-NLS-1$
+        }
+        if (parts.length == 4)
+        {
+            String ownerFqn = parts[0] + "." + parts[1]; //$NON-NLS-1$
+            return "Form '" + parts[3] + "' not found on owner '" + ownerFqn //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Use get_metadata_details on '" + ownerFqn + "' to list its forms, or " //$NON-NLS-1$ //$NON-NLS-2$
+                + "get_metadata_objects to verify the owner FQN."; //$NON-NLS-1$
+        }
+        if (parts.length == 2)
+        {
+            return "Common form '" + parts[1] //$NON-NLS-1$
+                + "' not found. Use get_metadata_objects to list " //$NON-NLS-1$
+                + "available CommonForm FQNs."; //$NON-NLS-1$
+        }
+        return "Form not found for '" + formPath //$NON-NLS-1$
+            + "'. Use get_metadata_objects to verify the owner and form FQN."; //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal of a tool that does not support forms of external data source Tables, Cubes and
+     * DimensionTables yet (#1149); refusing is the only safe answer where the shared form parsers would
+     * otherwise make such a form reachable.
+     *
+     * @param tool the tool or feature name, as the caller words it
+     * @return the message
+     */
+    public static String notSupportedYet(String tool)
+    {
+        return "Forms of external data source tables, cubes and dimension tables are not supported by " //$NON-NLS-1$
+            + tool + " yet; nothing was changed."; //$NON-NLS-1$
+    }
+
+    /**
+     * Whether {@code fqn} (or a form path) names a form, or a member of a form, owned by an external
+     * data source Table / Cube / DimensionTable.
+     *
+     * @param normFqn the normalized FQN or the internal form path (may be {@code null})
+     * @return {@code true} for a nested form or a member of one
+     */
+    public static boolean isNestedForm(String normFqn)
+    {
+        FormAddress address = ofPrefix(normFqn, 0);
+        if (address == null)
+        {
+            address = ofPath(normFqn);
+        }
+        return address != null && address.isNested();
+    }
+
+    /**
      * Whether {@code token} is any spelling the shared alias catalogue publishes for the nested kind
      * whose canonical English name is {@code canonicalEnglish}.
      */

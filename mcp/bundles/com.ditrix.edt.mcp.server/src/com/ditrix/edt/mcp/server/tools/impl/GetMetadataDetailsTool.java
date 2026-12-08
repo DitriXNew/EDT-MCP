@@ -62,6 +62,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.ExcludedCommandsSupport;
 import com.ditrix.edt.mcp.server.utils.FieldListSupport;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
@@ -456,6 +457,21 @@ public class GetMetadataDetailsTool implements IMcpTool
     private void processFqnRead(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
         LazyContent content)
     {
+        try
+        {
+            processFqnReadUnguarded(fqn, sb, failures, ctx, content);
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException e)
+        {
+            // A form of an external data source Table / Cube resolves its owner by a unique address; two
+            // owners differing only in case are a normal tool error, never an escaping exception (#1149).
+            failures.add(new String[] { fqn, e.getMessage() });
+        }
+    }
+
+    private void processFqnReadUnguarded(String fqn, StringBuilder sb, List<String[]> failures,
+        RenderContext ctx, LazyContent content)
+    {
         // A section's command interface renders its commands by panel group (issue #666). Checked
         // first: it is its own top object, and no other view has anything to say about it.
         CommandInterfaceAddress commandInterface = CommandInterfaceAddress.parse(fqn);
@@ -747,7 +763,7 @@ public class GetMetadataDetailsTool implements IMcpTool
         // object's own assignable features (inside readEditableForm's BM READ transaction) under their
         // own heading.
         String formRootPath = FormElementWriter.parseFormPath(normFqn);
-        if (FormElementWriter.parseFormObjectCreate(normFqn) != null)
+        if (FormElementWriter.parseOwnedFormObject(normFqn) != null)
         {
             MdObject mdForm = resolveFormRootForAssignable(ctx.scope, normFqn);
             if (mdForm == null)
@@ -1639,22 +1655,7 @@ public class GetMetadataDetailsTool implements IMcpTool
      */
     static String formRootNotFoundReason(String formPath)
     {
-        String[] parts = formPath == null ? new String[0] : formPath.split("\\."); //$NON-NLS-1$
-        if (parts.length == 4)
-        {
-            String ownerFqn = parts[0] + "." + parts[1]; //$NON-NLS-1$
-            return "Form '" + parts[3] + "' not found on owner '" + ownerFqn //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Use get_metadata_details on '" + ownerFqn + "' to list its forms, or " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to verify the owner FQN."; //$NON-NLS-1$
-        }
-        if (parts.length == 2)
-        {
-            return "Common form '" + parts[1] //$NON-NLS-1$
-                + "' not found. Use get_metadata_objects to list " //$NON-NLS-1$
-                + "available CommonForm FQNs."; //$NON-NLS-1$
-        }
-        return "Form not found for '" + formPath //$NON-NLS-1$
-            + "'. Use get_metadata_objects to verify the owner and form FQN."; //$NON-NLS-1$
+        return FormAddress.notFoundMessage(formPath);
     }
 
     /**
