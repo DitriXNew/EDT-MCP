@@ -96,7 +96,9 @@ public final class DesignerBatchFiles
             ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))} //$NON-NLS-1$
             : new FileAttribute<?>[0];
         Set<StandardOpenOption> options = EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        try (SeekableByteChannel channel = Files.newByteChannel(file, options, attributes))
+        // CREATE_NEW: when the open fails (the name exists already, among others) the file is not ours to delete.
+        SeekableByteChannel channel = Files.newByteChannel(file, options, attributes);
+        try (channel)
         {
             ByteBuffer buffer = ByteBuffer.wrap(content);
             while (buffer.hasRemaining())
@@ -106,6 +108,7 @@ public final class DesignerBatchFiles
         }
         catch (IOException | RuntimeException e)
         {
+            // This call created the file: remove the part it wrote.
             delete(file);
             throw e;
         }

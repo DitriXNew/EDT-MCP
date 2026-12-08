@@ -18,6 +18,7 @@ import org.eclipse.core.resources.IProject;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport;
 import com.ditrix.edt.mcp.server.utils.ExternalProcess;
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
 
 /**
  * Launches one Designer batch command on a configuration repository.
@@ -103,11 +104,13 @@ public final class DesignerBatchRunner
 
     /**
      * @param request the launch
-     * @return the outcome; {@link DesignerOutcome.Status#UNKNOWN} whenever the output does not prove the result
+     * @return the outcome; {@link DesignerOutcome.Status#UNKNOWN} whenever the output does not prove the result,
+     *     also when Designer was started but its output could not be read
      * @throws IllegalArgumentException when the object scope is missing or empty; nothing was launched
      * @throws RepositoryOperationLock.Busy when another operation held the infobase for the whole wait
      * @throws InterruptedException when interrupted; the process was stopped and the files deleted
-     * @throws DesignerRunException when the files cannot be written or the process cannot be started
+     * @throws DesignerRunException when the files cannot be written or the process cannot be started; Designer did
+     *     not run
      */
     public DesignerOutcome run(Request request) throws InterruptedException, DesignerRunException
     {
@@ -132,7 +135,7 @@ public final class DesignerBatchRunner
                     objectList = DesignerBatchFiles.create(privateDirectory, id + "-objects.xml", //$NON-NLS-1$
                         command.objectListContent());
                 }
-                List<String> parameters = command.parameters(request.infobase(), request.credentials(), objectList,
+                List<DesignerCommand.Parameter> parameters = command.parameters(request.infobase(), request.credentials(), objectList,
                     log);
                 requireEnglish(parameters);
                 parameterFile = DesignerBatchFiles.create(privateDirectory, id + ".params", //$NON-NLS-1$
@@ -140,8 +143,24 @@ public final class DesignerBatchRunner
 
                 List<String> argv = List.of(request.designer().toString(), "DESIGNER", "/@", //$NON-NLS-1$ //$NON-NLS-2$
                     parameterFile.toString());
-                ExternalProcess.Result result = launcher.run(argv, request.timeoutMs());
-                DesignerBatchFiles.LogText text = DesignerBatchFiles.readLog(log);
+                ExternalProcess.Result result;
+                DesignerBatchFiles.LogText text;
+                try
+                {
+                    result = launcher.run(argv, request.timeoutMs());
+                }
+                catch (DesignerProcessLauncher.StartedButUnreadException e)
+                {
+                    return DesignerOutputParser.startedButUnread(scrubber.describe(e.getCause()));
+                }
+                try
+                {
+                    text = DesignerBatchFiles.readLog(log);
+                }
+                catch (IOException | RuntimeException e)
+                {
+                    return DesignerOutputParser.startedButUnread(scrubber.describe(e));
+                }
                 return DesignerOutputParser.parse(result.exitCode(), result.timedOut(),
                     text == null ? null : text.text(), text != null && text.cut(), processOutput(result),
                     scrubber);
@@ -165,11 +184,12 @@ public final class DesignerBatchRunner
     }
 
     /** The last guard: a launch without {@code /L en} is an implementation error, never a run. */
-    static void requireEnglish(List<String> parameters)
+    static void requireEnglish(List<DesignerCommand.Parameter> parameters)
     {
         for (int i = 0; i + 1 < parameters.size(); i++)
         {
-            if ("/L".equals(parameters.get(i)) && "en".equals(parameters.get(i + 1))) //$NON-NLS-1$ //$NON-NLS-2$
+            if (parameters.get(i).equals(DesignerCommand.Parameter.key("/L")) //$NON-NLS-1$
+                && parameters.get(i + 1).equals(DesignerCommand.Parameter.value("en"))) //$NON-NLS-1$
             {
                 return;
             }

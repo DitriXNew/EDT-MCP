@@ -13,7 +13,7 @@ import java.util.List;
  * already scrubbed of credentials.
  *
  * @param status the classification
- * @param exitCode the process exit code, {@code -1} when it was stopped on time-out
+ * @param exitCode the process exit code, {@code -1} when it was stopped on time-out or its result could not be read
  * @param timedOut whether the launch ran past its time limit and was stopped
  * @param lockedByOthers objects Designer reported as locked by another user
  * @param objectNotChanged whether Designer reported {@code Object is not changed}

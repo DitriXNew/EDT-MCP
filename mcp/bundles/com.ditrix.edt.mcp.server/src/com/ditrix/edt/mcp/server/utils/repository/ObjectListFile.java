@@ -58,6 +58,11 @@ final class ObjectListFile
     private static String canonicalObject(String object)
     {
         String address = object == null ? "" : object.strip(); //$NON-NLS-1$
+        if (!address.codePoints().allMatch(ObjectListFile::isXmlCharacter))
+        {
+            throw new IllegalArgumentException("An object address holds a control character or another character " //$NON-NLS-1$
+                + "that an XML 1.0 file cannot carry; remove it."); //$NON-NLS-1$
+        }
         if (CONFIGURATION_ROOT.equalsIgnoreCase(address) || "Конфигурация".equalsIgnoreCase(address)) //$NON-NLS-1$
         {
             return CONFIGURATION_ROOT;
@@ -105,6 +110,13 @@ final class ObjectListFile
         System.arraycopy(BOM, 0, bytes, 0, BOM.length);
         System.arraycopy(body, 0, bytes, BOM.length, body.length);
         return bytes;
+    }
+
+    /** XML 1.0 {@code Char} without tab and line breaks, which no object name holds. */
+    private static boolean isXmlCharacter(int codePoint)
+    {
+        return codePoint >= 0x20 && codePoint <= 0xD7FF || codePoint >= 0xE000 && codePoint <= 0xFFFD
+            || codePoint >= 0x10000 && codePoint <= 0x10FFFF;
     }
 
     private static String escape(String text)

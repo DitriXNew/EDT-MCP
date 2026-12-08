@@ -35,9 +35,32 @@ public final class DesignerCommand
     /** Options the runner owns. */
     private static final Set<String> RESERVED_OPTIONS = Set.of("-objects"); //$NON-NLS-1$
 
+    /** A switch as the code writes it: {@code /L}, {@code -force}, {@code /AppAutoCheckVersion-}. */
+    private static final Pattern KEY = Pattern.compile("[/-][A-Za-z][A-Za-z0-9]*-?"); //$NON-NLS-1$
+
+    /**
+     * One token of the parameter file: a switch ({@code /F}, {@code -force}), written bare, or a value, always written
+     * in quotes.
+     *
+     * @param text the token
+     * @param isValue whether it is a value
+     */
+    record Parameter(String text, boolean isValue)
+    {
+        static Parameter key(String text)
+        {
+            return new Parameter(text, false);
+        }
+
+        static Parameter value(String text)
+        {
+            return new Parameter(text, true);
+        }
+    }
+
     private final RepositoryOperation operation;
     private final List<String> arguments = new ArrayList<>();
-    private final List<String> options = new ArrayList<>();
+    private final List<Parameter> options = new ArrayList<>();
     private List<String> objects;
     private boolean wholeConfiguration;
     private boolean includeChildObjects = true;
@@ -113,7 +136,7 @@ public final class DesignerCommand
      */
     public DesignerCommand argument(String value)
     {
-        arguments.add(checkedValue(value));
+        arguments.add(checkedValue(value, "A command argument")); //$NON-NLS-1$
         return this;
     }
 
@@ -123,7 +146,7 @@ public final class DesignerCommand
      */
     public DesignerCommand option(String name)
     {
-        options.add(checkedName(name));
+        options.add(Parameter.key(checkedName(name)));
         return this;
     }
 
@@ -134,15 +157,17 @@ public final class DesignerCommand
      */
     public DesignerCommand option(String name, String value)
     {
-        options.add(checkedName(name));
-        String checked = checkedValue(value);
+        checkedName(name);
+        String checked = checkedValue(value, "The value of " + name); //$NON-NLS-1$
         if (checked.startsWith("/")) //$NON-NLS-1$
         {
-            // Unquoted, Designer would read it as a switch: a comment "/L" would override /L en.
+            // Designer could read it as a switch: a comment "/L" would override /L en. The quotes are not proven to
+            // prevent that on a real 1cv8, so it is refused.
             throw new IllegalArgumentException("The value of " + name + " starts with '/', which Designer would " //$NON-NLS-1$ //$NON-NLS-2$
                 + "read as a switch; pass it without the leading slash."); //$NON-NLS-1$
         }
-        options.add(checked);
+        options.add(Parameter.key(name));
+        options.add(Parameter.value(checked));
         return this;
     }
 
@@ -182,49 +207,69 @@ public final class DesignerCommand
      * The whole parameter list: infobase and login, repository credentials, {@code /L en}, startup switches,
      * {@code /Out}, the command, its arguments, {@code -Objects} and the options.
      */
-    List<String> parameters(DesignerInfobase infobase, RepositoryCredentials credentials, Path objectList, Path out)
+    List<Parameter> parameters(DesignerInfobase infobase, RepositoryCredentials credentials, Path objectList, Path out)
     {
         requireScope();
-        List<String> tokens = new ArrayList<>(infobase.parameters());
-        tokens.add("/ConfigurationRepositoryF"); //$NON-NLS-1$
-        tokens.add(credentials.address());
-        tokens.add("/ConfigurationRepositoryN"); //$NON-NLS-1$
-        tokens.add(credentials.user());
+        List<Parameter> tokens = new ArrayList<>(infobase.parameters());
+        tokens.add(Parameter.key("/ConfigurationRepositoryF")); //$NON-NLS-1$
+        tokens.add(Parameter.value(credentials.address()));
+        tokens.add(Parameter.key("/ConfigurationRepositoryN")); //$NON-NLS-1$
+        tokens.add(Parameter.value(credentials.user()));
         if (!credentials.password().isEmpty())
         {
-            tokens.add("/ConfigurationRepositoryP"); //$NON-NLS-1$
-            tokens.add(credentials.password());
+            tokens.add(Parameter.key("/ConfigurationRepositoryP")); //$NON-NLS-1$
+            tokens.add(Parameter.value(credentials.password()));
         }
-        tokens.add("/L"); //$NON-NLS-1$
-        tokens.add("en"); //$NON-NLS-1$
-        tokens.addAll(STARTUP_SWITCHES);
-        tokens.add("/Out"); //$NON-NLS-1$
-        tokens.add(out.toString());
-        tokens.add(operation.designerSwitch());
-        tokens.addAll(arguments);
+        tokens.add(Parameter.key("/L")); //$NON-NLS-1$
+        tokens.add(Parameter.value("en")); //$NON-NLS-1$
+        STARTUP_SWITCHES.forEach(startupSwitch -> tokens.add(Parameter.key(startupSwitch)));
+        tokens.add(Parameter.key("/Out")); //$NON-NLS-1$
+        tokens.add(Parameter.value(out.toString()));
+        tokens.add(Parameter.key(operation.designerSwitch()));
+        arguments.forEach(argument -> tokens.add(Parameter.value(argument)));
         if (objects != null)
         {
-            tokens.add("-Objects"); //$NON-NLS-1$
-            tokens.add(objectList.toString());
+            tokens.add(Parameter.key("-Objects")); //$NON-NLS-1$
+            tokens.add(Parameter.value(objectList.toString()));
         }
         tokens.addAll(options);
         return tokens;
     }
 
     /**
-     * Renders the parameters as the {@code /@} file: one line, UTF-8 with a BOM, every value that is empty or holds a
-     * space or a quote wrapped in quotes with inner quotes doubled.
+     * Renders the parameters as the {@code /@} file: one line, UTF-8 with a BOM, switches bare and every value in
+     * double quotes. Each value is checked again here, whatever built it: a line break or another control character
+     * would start a new parameter line, and a double quote would end the value early - doubling it is how 1C escapes a
+     * quote, but that is not yet verified on a real {@code 1cv8}, so a quote is refused rather than escaped. The
+     * error names the switch, never the value.
+     *
+     * @throws IllegalArgumentException for a value that holds a control character or a double quote
      */
-    static byte[] parameterFile(List<String> tokens)
+    static byte[] parameterFile(List<Parameter> tokens)
     {
         StringBuilder line = new StringBuilder();
-        for (String token : tokens)
+        String previousKey = null;
+        for (Parameter token : tokens)
         {
             if (line.length() > 0)
             {
                 line.append(' ');
             }
-            line.append(quote(token));
+            if (token.isValue())
+            {
+                String what = previousKey == null ? "A Designer parameter value" //$NON-NLS-1$
+                    : "The value of " + previousKey; //$NON-NLS-1$
+                line.append('"').append(checkedValue(token.text(), what)).append('"');
+            }
+            else
+            {
+                if (token.text() == null || !KEY.matcher(token.text()).matches())
+                {
+                    throw new IllegalStateException("A Designer switch is malformed."); //$NON-NLS-1$
+                }
+                previousKey = token.text();
+                line.append(token.text());
+            }
         }
         byte[] body = line.toString().getBytes(StandardCharsets.UTF_8);
         byte[] bytes = new byte[body.length + 3];
@@ -235,13 +280,38 @@ public final class DesignerCommand
         return bytes;
     }
 
-    static String quote(String token)
+    /**
+     * The check every value of the parameter file passes, both where it enters (the credentials, the infobase, the
+     * options) and in {@link #parameterFile(List)}.
+     *
+     * @param value the value
+     * @param what what the value is, for the message, e.g. {@code The configuration repository password}; the message
+     *     never holds the value itself
+     * @return the value
+     * @throws IllegalArgumentException when the value is not set, or holds a line break, another control character or
+     *     a double quote
+     */
+    static String checkedValue(String value, String what)
     {
-        if (!token.isEmpty() && token.chars().noneMatch(c -> Character.isWhitespace(c) || c == '"'))
+        if (value == null)
         {
-            return token;
+            throw new IllegalArgumentException(what + " is not set."); //$NON-NLS-1$
         }
-        return '"' + token.replace("\"", "\"\"") + '"'; //$NON-NLS-1$ //$NON-NLS-2$
+        for (int i = 0; i < value.length(); i++)
+        {
+            char c = value.charAt(i);
+            if (Character.getType(c) == Character.CONTROL || c == '\u2028' || c == '\u2029')
+            {
+                throw new IllegalArgumentException(what + " holds a line break or another control character; the " //$NON-NLS-1$
+                    + "Designer parameter file is one line, so remove it."); //$NON-NLS-1$
+            }
+            if (c == '"')
+            {
+                throw new IllegalArgumentException(what + " holds a double quote, which the Designer parameter file " //$NON-NLS-1$
+                    + "cannot carry yet; remove it."); //$NON-NLS-1$
+            }
+        }
+        return value;
     }
 
     private static String checkedName(String name)
@@ -253,20 +323,6 @@ public final class DesignerCommand
                 + "use a dash and letters (e.g. -force); -Objects is set through the object list."); //$NON-NLS-1$
         }
         return name;
-    }
-
-    private static String checkedValue(String value)
-    {
-        if (value == null)
-        {
-            throw new IllegalArgumentException("An option value is not set."); //$NON-NLS-1$
-        }
-        if (value.chars().anyMatch(c -> c < 0x20 || c == 0x7F))
-        {
-            throw new IllegalArgumentException("An option value holds a line break or another control " //$NON-NLS-1$
-                + "character; the parameter file is one line, so remove it."); //$NON-NLS-1$
-        }
-        return value;
     }
 
     @Override

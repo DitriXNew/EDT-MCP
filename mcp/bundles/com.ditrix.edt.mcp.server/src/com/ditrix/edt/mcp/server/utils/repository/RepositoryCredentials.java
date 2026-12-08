@@ -24,6 +24,9 @@ public final class RepositoryCredentials
      * @param address the repository address ({@code /ConfigurationRepositoryF}), never empty
      * @param user the repository user ({@code /ConfigurationRepositoryN}), never empty
      * @param password the repository password ({@code /ConfigurationRepositoryP}), {@code null} or empty for none
+     * @throws IllegalArgumentException for an empty address or user, or a value with a line break, another control
+     *     character or a double quote (see {@link DesignerCommand#checkedValue(String, String)}); the message never
+     *     holds the value
      */
     public RepositoryCredentials(String address, String user, String password)
     {
@@ -35,9 +38,10 @@ public final class RepositoryCredentials
         {
             throw new IllegalArgumentException("The configuration repository user is empty."); //$NON-NLS-1$
         }
-        this.address = address;
-        this.user = user;
-        this.password = password == null ? "" : password; //$NON-NLS-1$
+        this.address = DesignerCommand.checkedValue(address, "The configuration repository address"); //$NON-NLS-1$
+        this.user = DesignerCommand.checkedValue(user, "The configuration repository user"); //$NON-NLS-1$
+        this.password = password == null ? "" //$NON-NLS-1$
+            : DesignerCommand.checkedValue(password, "The configuration repository password"); //$NON-NLS-1$
     }
 
     String address()

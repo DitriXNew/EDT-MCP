@@ -12,6 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
 
 /**
  * Classifies a Designer batch launch by its exit code and its English messages. Every launch runs with {@code /L en},
@@ -24,13 +25,19 @@ final class DesignerOutputParser
     /** At most this many unknown lines are kept in an outcome. */
     static final int MAX_LINES = 50;
 
+    /*
+     * Each known message must be the whole line (stripped), with at most trailing punctuation: a longer line that only
+     * contains one, such as "Error: ... Object is not changed ... failed", is an unknown line.
+     */
+
     /** {@code Object is locked for editing by another user: Справочник.Справочник1 (admin)}. */
     private static final Pattern LOCKED_BY_OTHER = Pattern.compile(
-        "Object is locked for editing by another user:\\s*(.+?)\\s*\\((.*)\\)\\s*$"); //$NON-NLS-1$
+        "Object is locked for editing by another user:\\s*(\\S+?)\\s*\\((.*)\\)[.;!]?"); //$NON-NLS-1$
 
-    private static final String NOT_CHANGED = "Object is not changed"; //$NON-NLS-1$
+    /** {@code Object is not changed}, optionally followed by one object address: {@code : Catalog.Products}. */
+    private static final Pattern NOT_CHANGED = Pattern.compile("Object is not changed(?::\\s*[^\\s:]+)?[.;!]?"); //$NON-NLS-1$
 
-    private static final String INFOBASE_BUSY = "Error locking infobase for configuration"; //$NON-NLS-1$
+    private static final Pattern INFOBASE_BUSY = Pattern.compile("Error locking infobase for configuration[.;!]?"); //$NON-NLS-1$
 
     private DesignerOutputParser()
     {
@@ -56,17 +63,17 @@ final class DesignerOutputParser
         for (String line : lines(log, processOutput))
         {
             Matcher matcher = LOCKED_BY_OTHER.matcher(line);
-            if (matcher.find())
+            if (matcher.matches())
             {
                 String name = scrubber.scrub(matcher.group(1));
                 locked.add(new DesignerOutcome.LockedObject(name, MetadataTypeUtils.normalizeFqn(name),
                     scrubber.scrub(matcher.group(2))));
             }
-            else if (line.contains(NOT_CHANGED))
+            else if (NOT_CHANGED.matcher(line).matches())
             {
                 notChanged = true;
             }
-            else if (line.contains(INFOBASE_BUSY))
+            else if (INFOBASE_BUSY.matcher(line).matches())
             {
                 infobaseBusy = true;
             }
@@ -131,6 +138,19 @@ final class DesignerOutputParser
                 + "confirmed."; //$NON-NLS-1$
         }
         return new DesignerOutcome(status, exitCode, timedOut, locked, notChanged, infobaseBusy, unknown, reason);
+    }
+
+    /**
+     * The outcome of a launch whose process was started but whose result could not be read.
+     *
+     * @param detail the scrubbed description of the failure
+     * @return an {@link DesignerOutcome.Status#UNKNOWN} outcome
+     */
+    static DesignerOutcome startedButUnread(String detail)
+    {
+        return new DesignerOutcome(DesignerOutcome.Status.UNKNOWN, -1, false, List.of(), false, false, List.of(),
+            "Designer was started, but its result could not be read (" + detail + "); the repository may have " //$NON-NLS-1$ //$NON-NLS-2$
+                + "been changed, so read its state again before the next change."); //$NON-NLS-1$
     }
 
     private static String failureReason(int exitCode, int lockedCount, boolean infobaseBusy, boolean notChanged)

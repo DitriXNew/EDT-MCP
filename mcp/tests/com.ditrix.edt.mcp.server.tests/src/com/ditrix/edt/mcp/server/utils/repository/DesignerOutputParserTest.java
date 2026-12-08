@@ -16,6 +16,8 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
+
 /**
  * {@link DesignerOutputParser}, {@link SecretScrubber} and {@link ObjectListFile}: English messages only, anything
  * cut off or unknown is {@link DesignerOutcome.Status#UNKNOWN}, never success; credentials never survive.
@@ -97,6 +99,26 @@ public class DesignerOutputParserTest
     }
 
     @Test
+    public void knownMessagesMatchWholeLinesOnly()
+    {
+        // A known message inside a longer line is an unknown line, never success.
+        DesignerOutcome embedded = parse(0, "Error: commit of Catalog.A. Object is not changed because the update failed"); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, embedded.status());
+        assertFalse(embedded.objectNotChanged());
+        assertEquals(DesignerOutcome.Status.UNKNOWN,
+            parse(1, "Warning: Error locking infobase for configuration was ignored").status()); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, parse(1,
+            "Not reported: Object is locked for editing by another user: Catalog.A (admin)").status()); //$NON-NLS-1$
+        // Trailing punctuation and whitespace are allowed.
+        DesignerOutcome dotted = parse(0, "  Object is not changed.  "); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.SUCCEEDED, dotted.status());
+        assertTrue(dotted.objectNotChanged());
+        assertTrue(parse(1, "Error locking infobase for configuration.").infobaseBusy()); //$NON-NLS-1$
+        assertEquals(1, parse(1, "Object is locked for editing by another user: Catalog.A (admin).") //$NON-NLS-1$
+            .lockedByOthers().size());
+    }
+
+    @Test
     public void processOutputIsParsedToo()
     {
         DesignerOutcome outcome = DesignerOutputParser.parse(0, false, "", false, "stray stdout\n", NONE); //$NON-NLS-1$ //$NON-NLS-2$
@@ -167,6 +189,16 @@ public class DesignerOutputParserTest
             () -> ObjectListFile.canonical(List.of("Catalog.Products.Attribute.Code"))); //$NON-NLS-1$
         assertThrows(IllegalArgumentException.class, () -> DesignerCommand.of(RepositoryOperation.REPORT)
             .objects(List.of("Catalog.Products"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void objectAddressWithCharacterIllegalInXmlIsRefused()
+    {
+        for (String bad : List.of("Catalog.A\u0001B", "Catalog.A\uFFFEB", "Catalog.A\uD800B", "Catalog.A\tB")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertThrows(bad, IllegalArgumentException.class, () -> ObjectListFile.canonical(List.of(bad)));
+        }
+        assertEquals(List.of("Catalog.\uD83D\uDE00"), ObjectListFile.canonical(List.of("Catalog.\uD83D\uDE00"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

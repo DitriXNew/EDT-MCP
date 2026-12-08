@@ -4,7 +4,7 @@
  * Licensed under AGPL-3.0-or-later
  */
 
-package com.ditrix.edt.mcp.server.utils.repository;
+package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,23 +19,26 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Removes the repository address, user and password (and the infobase login) from any text before it reaches a log,
- * an error or a result. Every Designer text passes through it: the {@code /Out} log, stdout, stderr and the messages
- * of exceptions.
+ * Removes known secret values - passwords, logins, addresses - from any text before it reaches a log, an error or a
+ * result. The configuration repository launcher passes every Designer text through it: the {@code /Out} log, stdout,
+ * stderr and the messages of exceptions.
  * <p>
- * Each secret is replaced case-insensitively, also in the spellings the parameter file and Designer produce: with
+ * Each secret is replaced case-insensitively, also in the spellings a 1C parameter file and the platform produce: with
  * doubled quotes, and with the other path separator. A one-character secret cannot be replaced without mangling the
- * text, so a text that holds one is withheld whole. Independently of the known values, the value after any
- * credential switch ({@code /ConfigurationRepositoryF|N|P}, {@code /N}, {@code /P}) is replaced, should Designer
+ * text, so a text that holds one is withheld whole. Independently of the known values, the value after any 1C
+ * credential switch ({@code /ConfigurationRepositoryF|N|P}, {@code /N}, {@code /P}) is replaced, should the platform
  * echo its parameters.
+ * <p>
+ * {@code InfobaseAccessSupport.scrubCredentialText} predates this class and still has its own logic; moving it onto
+ * this one is a separate change.
  */
 public final class SecretScrubber
 {
     /** What a secret is replaced with. */
-    static final String MARKER = "[REDACTED]"; //$NON-NLS-1$
+    public static final String MARKER = "[REDACTED]"; //$NON-NLS-1$
 
     /** What a text that holds a one-character secret is replaced with. */
-    static final String WITHHELD = "(Designer text withheld: it holds a configuration repository credential.)"; //$NON-NLS-1$
+    public static final String WITHHELD = "(Text withheld: it holds a credential.)"; //$NON-NLS-1$
 
     private static final int MAX_CAUSE_DEPTH = 8;
 

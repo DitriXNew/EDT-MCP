@@ -15,22 +15,29 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.utils.ExternalProcess;
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
 
 /**
  * {@link DesignerBatchRunner} against a fake Designer: credentials only in the {@code /@} file, the file owner-only and
@@ -42,7 +49,7 @@ public class DesignerBatchRunnerTest
     /** Dummy credentials: distinctive so that any leak is found by a plain search. */
     private static final String ADDRESS = "tcp://repo-host/DummyRepo"; //$NON-NLS-1$
     private static final String USER = "dummy-repo-user"; //$NON-NLS-1$
-    private static final String PASSWORD = "Dummy Pass \"q\" 42"; //$NON-NLS-1$
+    private static final String PASSWORD = "Dummy Pass q 42"; //$NON-NLS-1$
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();
@@ -118,9 +125,6 @@ public class DesignerBatchRunnerTest
         assertTrue(p.containsAll(DesignerCommand.STARTUP_SWITCHES));
         assertTrue(p.contains("/ConfigurationRepositoryLock")); //$NON-NLS-1$
         assertTrue(p.indexOf("/Out") > 0); //$NON-NLS-1$
-        // The quotes inside the password are doubled in the file.
-        String text = new String(designer.parameterBytes, StandardCharsets.UTF_8);
-        assertTrue(text, text.contains("\"Dummy Pass \"\"q\"\" 42\"")); //$NON-NLS-1$
         if (designer.parameterPermissions != null)
         {
             assertEquals("rw-------", designer.parameterPermissions); //$NON-NLS-1$
@@ -349,20 +353,97 @@ public class DesignerBatchRunnerTest
     @Test
     public void launchWithoutEnglishIsAnImplementationError()
     {
-        assertThrows(IllegalStateException.class,
-            () -> DesignerBatchRunner.requireEnglish(List.of("/F", "x", "/L", "ru"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        DesignerBatchRunner.requireEnglish(List.of("/L", "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalStateException.class, () -> DesignerBatchRunner.requireEnglish(
+            List.of(DesignerCommand.Parameter.key("/F"), DesignerCommand.Parameter.value("x"), //$NON-NLS-1$ //$NON-NLS-2$
+                DesignerCommand.Parameter.key("/L"), DesignerCommand.Parameter.value("ru")))); //$NON-NLS-1$ //$NON-NLS-2$
+        DesignerBatchRunner.requireEnglish(
+            List.of(DesignerCommand.Parameter.key("/L"), DesignerCommand.Parameter.value("en"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
-    public void parameterQuotingRoundTrips()
+    public void parameterFileHasExactBytes()
     {
-        List<String> tokens = List.of("/F", "C:\\Bases\\My Base", "", "a\"b", "plain"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        byte[] bytes = DesignerCommand.parameterFile(tokens);
-        assertArrayEquals(new byte[] {(byte)0xEF, (byte)0xBB, (byte)0xBF}, java.util.Arrays.copyOf(bytes, 3));
-        String line = new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
-        assertFalse(line.contains("\n")); //$NON-NLS-1$
-        assertEquals(tokens, FakeDesigner.tokens(line));
+        // The expectation is written out by hand, not produced by the quoting code under test.
+        byte[] bytes = DesignerCommand.parameterFile(List.of(DesignerCommand.Parameter.key("/F"), //$NON-NLS-1$
+            DesignerCommand.Parameter.value("C:\\Bases\\My Base"), DesignerCommand.Parameter.key("/P"), //$NON-NLS-1$ //$NON-NLS-2$
+            DesignerCommand.Parameter.value(""), DesignerCommand.Parameter.key("/L"), //$NON-NLS-1$ //$NON-NLS-2$
+            DesignerCommand.Parameter.value("en"), DesignerCommand.Parameter.key("/AppAutoCheckVersion-"), //$NON-NLS-1$ //$NON-NLS-2$
+            DesignerCommand.Parameter.key("-force"), DesignerCommand.Parameter.value("\u0422\u0435\u0441\u0442"))); //$NON-NLS-1$ //$NON-NLS-2$
+        byte[] expected = {(byte)0xEF, (byte)0xBB, (byte)0xBF, '/', 'F', ' ', '"', 'C', ':', '\\', 'B', 'a', 's', 'e',
+            's', '\\', 'M', 'y', ' ', 'B', 'a', 's', 'e', '"', ' ', '/', 'P', ' ', '"', '"', ' ', '/', 'L', ' ', '"', 'e',
+            'n', '"', ' ', '/', 'A', 'p', 'p', 'A', 'u', 't', 'o', 'C', 'h', 'e', 'c', 'k', 'V', 'e', 'r', 's', 'i', 'o',
+            'n', '-', ' ', '-', 'f', 'o', 'r', 'c', 'e', ' ', '"', (byte)0xD0, (byte)0xA2, (byte)0xD0, (byte)0xB5,
+            (byte)0xD1, (byte)0x81, (byte)0xD1, (byte)0x82, '"'};
+        assertArrayEquals(expected, bytes);
+    }
+
+    @Test
+    public void runnerWritesExactParameterLine() throws Exception
+    {
+        FakeDesigner designer = FakeDesigner.exiting(0, ""); //$NON-NLS-1$
+        runner(designer).run(lock(List.of("Catalog.Products"))); //$NON-NLS-1$
+        String expected = "\uFEFF/F \"" + infobase + "\"" //$NON-NLS-1$ //$NON-NLS-2$
+            + " /ConfigurationRepositoryF \"tcp://repo-host/DummyRepo\"" //$NON-NLS-1$
+            + " /ConfigurationRepositoryN \"dummy-repo-user\"" //$NON-NLS-1$
+            + " /ConfigurationRepositoryP \"Dummy Pass q 42\"" //$NON-NLS-1$
+            + " /L \"en\" /DisableStartupDialogs /DisableStartupMessages /AppAutoCheckVersion-" //$NON-NLS-1$
+            + " /Out \"" + designer.outFile + "\"" //$NON-NLS-1$ //$NON-NLS-2$
+            + " /ConfigurationRepositoryLock -Objects \"" + designer.objectListFile + "\""; //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(expected, new String(designer.parameterBytes, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void lineBreakInThePasswordIsRefusedWithoutTheSecret()
+    {
+        String secret = "Dummy-Secret-77"; //$NON-NLS-1$
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+            () -> new RepositoryCredentials(ADDRESS, USER, secret + "\n/ConfigurationRepositoryF other")); //$NON-NLS-1$
+        assertFalse(refused.getMessage(), refused.getMessage().contains(secret));
+        assertTrue(refused.getMessage(), refused.getMessage().contains("password")); //$NON-NLS-1$
+        // Every line separator and control character Java or Designer might split on, in every credential.
+        for (String bad : List.of("\r", "\n", "\u0000", "\u001F", "\u007F", "\u0085", "\u2028", "\u2029", "\"")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+        {
+            String value = secret + bad + "x"; //$NON-NLS-1$
+            List<IllegalArgumentException> failures = List.of(
+                assertThrows(IllegalArgumentException.class, () -> new RepositoryCredentials(value, USER, PASSWORD)),
+                assertThrows(IllegalArgumentException.class, () -> new RepositoryCredentials(ADDRESS, value, PASSWORD)),
+                assertThrows(IllegalArgumentException.class, () -> new RepositoryCredentials(ADDRESS, USER, value)),
+                assertThrows(IllegalArgumentException.class,
+                    () -> DesignerInfobase.file(infobase).withLogin(value, null)),
+                assertThrows(IllegalArgumentException.class,
+                    () -> DesignerInfobase.file(infobase).withLogin(null, value)),
+                assertThrows(IllegalArgumentException.class, () -> DesignerInfobase.server("srv", value)), //$NON-NLS-1$
+                assertThrows(IllegalArgumentException.class, () -> DesignerInfobase.server(value, "ib")), //$NON-NLS-1$
+                assertThrows(IllegalArgumentException.class,
+                    () -> DesignerCommand.of(RepositoryOperation.COMMIT).option("-comment", value)), //$NON-NLS-1$
+                assertThrows(IllegalArgumentException.class,
+                    () -> DesignerCommand.of(RepositoryOperation.REPORT).argument(value)),
+                // The central check in the file writer, whatever built the value.
+                assertThrows(IllegalArgumentException.class, () -> DesignerCommand.parameterFile(
+                    List.of(DesignerCommand.Parameter.key("/P"), DesignerCommand.Parameter.value(value))))); //$NON-NLS-1$
+            for (IllegalArgumentException failure : failures)
+            {
+                assertFalse(failure.getMessage(), failure.getMessage().contains(secret));
+            }
+        }
+    }
+
+    @Test
+    public void quoteInAPathIsRefusedCentrallyWithoutLaunching() throws Exception
+    {
+        // The batch directory is not checked by any constructor: only the file writer stands between it and the file.
+        Path quoted = temp.getRoot().toPath().toRealPath().resolve("a\"b"); //$NON-NLS-1$
+        FakeDesigner designer = FakeDesigner.exiting(0, ""); //$NON-NLS-1$
+        DesignerBatchRunner runner = new DesignerBatchRunner(quoted, designer, new RepositoryOperationLock());
+        DesignerRunException failure = assertThrows(DesignerRunException.class,
+            () -> runner.run(lock(List.of("Catalog.Products")))); //$NON-NLS-1$
+        assertTrue(failure.getMessage(), failure.getMessage().contains("double quote")); //$NON-NLS-1$
+        assertFalse(failure.getMessage(), failure.getMessage().contains(PASSWORD));
+        assertEquals(0, designer.launches.get());
+        try (var files = Files.list(quoted))
+        {
+            assertEquals(List.of(), files.toList());
+        }
     }
 
     @Test
@@ -371,8 +452,93 @@ public class DesignerBatchRunnerTest
         DesignerCommand command = DesignerCommand.of(RepositoryOperation.COMMIT);
         assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "line one\nline two")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "/L")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "say \"hi\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("-Objects", "x.xml")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("/ConfigurationRepositoryP")); //$NON-NLS-1$
-        command.option("-comment", "Task 42: fix \"quotes\""); //$NON-NLS-1$ //$NON-NLS-2$
+        command.option("-comment", "Task 42: fix 'quotes'"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void readerFailureAfterStartIsUnknownNotFailure() throws Exception
+    {
+        FakeDesigner designer = new FakeDesigner(out -> {
+            throw new DesignerProcessLauncher.StartedButUnreadException(
+                new TimeoutException("output reader still open, user " + USER)); //$NON-NLS-1$
+        });
+        DesignerOutcome outcome = runner(designer).run(lock(List.of("Catalog.Products"))); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, outcome.status());
+        assertTrue(outcome.reason(), outcome.reason().contains("may have been changed")); //$NON-NLS-1$
+        assertFalse(outcome.reason(), outcome.reason().contains(USER));
+        assertNoBatchFiles();
+    }
+
+    @Test
+    public void unreadableLogAfterStartIsUnknown() throws Exception
+    {
+        // A directory where the log should be: reading it fails after Designer ran.
+        FakeDesigner designer = new FakeDesigner(out -> {
+            Files.createDirectory(out);
+            return new ExternalProcess.Result(0, new byte[0], new byte[0], false);
+        });
+        DesignerOutcome outcome = runner(designer).run(lock(List.of("Catalog.Products"))); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, outcome.status());
+        assertNoBatchFiles();
+    }
+
+    @Test
+    public void existingFileIsNotDeletedByCreate() throws Exception
+    {
+        Path privateDirectory = DesignerBatchFiles.prepare(directory);
+        Path existing = Files.writeString(privateDirectory.resolve(DesignerBatchFiles.PREFIX + "taken.params"), //$NON-NLS-1$
+            "keep"); //$NON-NLS-1$
+        assertThrows(FileAlreadyExistsException.class, () -> DesignerBatchFiles.create(privateDirectory,
+            DesignerBatchFiles.PREFIX + "taken.params", new byte[] {1})); //$NON-NLS-1$
+        assertEquals("keep", Files.readString(existing)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void batchDirectoryIsOwnerOnly() throws Exception
+    {
+        Path privateDirectory = DesignerBatchFiles.prepare(directory);
+        Assume.assumeTrue(
+            Files.getFileAttributeView(privateDirectory, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null);
+        assertEquals("rwx------", PosixFilePermissions.toString( //$NON-NLS-1$
+            Files.getPosixFilePermissions(privateDirectory, LinkOption.NOFOLLOW_LINKS)));
+    }
+
+    @Test
+    public void lockEntriesArePrunedWhenUnused() throws Exception
+    {
+        RepositoryOperationLock locks = new RepositoryOperationLock();
+        DesignerBatchRunner runner = new DesignerBatchRunner(directory, FakeDesigner.exiting(0, ""), locks); //$NON-NLS-1$
+        for (int i = 0; i < 3; i++)
+        {
+            Path other = Files.createDirectories(infobase.resolveSibling("ib-" + i)); //$NON-NLS-1$
+            runner.run(new DesignerBatchRunner.Request(Path.of("/opt/1cv8/1cv8"), DesignerInfobase.file(other), //$NON-NLS-1$
+                new RepositoryCredentials(ADDRESS, USER, PASSWORD),
+                DesignerCommand.of(RepositoryOperation.LOCK).objects(List.of("Catalog.Products")), 60_000L, 0L)); //$NON-NLS-1$
+        }
+        assertEquals(0, locks.size());
+        try (RepositoryOperationLock.Lease held = locks.acquire("k", 0L)) //$NON-NLS-1$
+        {
+            assertThrows(RepositoryOperationLock.Busy.class, () -> {
+                // Another thread: the lock is reentrant for this one.
+                ExecutorService other = Executors.newSingleThreadExecutor();
+                try
+                {
+                    other.submit(() -> locks.acquire("k", 0L)).get(10, TimeUnit.SECONDS); //$NON-NLS-1$
+                }
+                catch (java.util.concurrent.ExecutionException e)
+                {
+                    throw e.getCause();
+                }
+                finally
+                {
+                    other.shutdownNow();
+                }
+            });
+            assertEquals(1, locks.size());
+        }
+        assertEquals(0, locks.size());
     }
 }

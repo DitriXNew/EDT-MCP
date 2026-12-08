@@ -43,7 +43,9 @@ public final class DesignerInfobase
         {
             throw new IllegalArgumentException("The repository infobase directory is not set."); //$NON-NLS-1$
         }
-        return new DesignerInfobase(false, directory.toAbsolutePath().normalize().toString(), null, null);
+        String location = directory.toAbsolutePath().normalize().toString();
+        return new DesignerInfobase(false,
+            DesignerCommand.checkedValue(location, "The repository infobase directory"), null, null); //$NON-NLS-1$
     }
 
     /**
@@ -57,6 +59,8 @@ public final class DesignerInfobase
         {
             throw new IllegalArgumentException("The repository infobase server or infobase name is empty."); //$NON-NLS-1$
         }
+        DesignerCommand.checkedValue(cluster, "The repository infobase server"); //$NON-NLS-1$
+        DesignerCommand.checkedValue(reference, "The repository infobase name"); //$NON-NLS-1$
         return new DesignerInfobase(true, cluster.strip() + "\\" + reference.strip(), null, null); //$NON-NLS-1$
     }
 
@@ -67,22 +71,34 @@ public final class DesignerInfobase
      */
     public DesignerInfobase withLogin(String infobaseUser, String infobasePassword)
     {
-        return new DesignerInfobase(server, location, blankToNull(infobaseUser), blankToNull(infobasePassword));
+        String checkedUser = blankToNull(infobaseUser);
+        String checkedPassword = blankToNull(infobasePassword);
+        if (checkedUser != null)
+        {
+            DesignerCommand.checkedValue(checkedUser, "The repository infobase user"); //$NON-NLS-1$
+        }
+        if (checkedPassword != null)
+        {
+            DesignerCommand.checkedValue(checkedPassword, "The repository infobase password"); //$NON-NLS-1$
+        }
+        return new DesignerInfobase(server, location, checkedUser, checkedPassword);
     }
 
     /** @return the parameter-file tokens that open this infobase, login included */
-    List<String> parameters()
+    List<DesignerCommand.Parameter> parameters()
     {
-        List<String> tokens = new ArrayList<>(List.of(server ? "/S" : "/F", location)); //$NON-NLS-1$ //$NON-NLS-2$
+        List<DesignerCommand.Parameter> tokens = new ArrayList<>();
+        tokens.add(DesignerCommand.Parameter.key(server ? "/S" : "/F")); //$NON-NLS-1$ //$NON-NLS-2$
+        tokens.add(DesignerCommand.Parameter.value(location));
         if (user != null)
         {
-            tokens.add("/N"); //$NON-NLS-1$
-            tokens.add(user);
+            tokens.add(DesignerCommand.Parameter.key("/N")); //$NON-NLS-1$
+            tokens.add(DesignerCommand.Parameter.value(user));
         }
         if (password != null)
         {
-            tokens.add("/P"); //$NON-NLS-1$
-            tokens.add(password);
+            tokens.add(DesignerCommand.Parameter.key("/P")); //$NON-NLS-1$
+            tokens.add(DesignerCommand.Parameter.value(password));
         }
         return tokens;
     }
