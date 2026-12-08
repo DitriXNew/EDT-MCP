@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -23,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,7 +42,10 @@ import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
+import com.ditrix.edt.mcp.server.protocol.AgentTexts;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
 
 /**
  * Deterministic tests of the background-job path of {@link SearchInCodeTool} (#1138): the scan is
@@ -261,12 +264,73 @@ public class SearchInCodeJobTest
     }
 
     @Test
-    public void searchInCode_stoppedRegistry_runsInline()
+    public void searchInCode_stoppedRegistry_isShuttingDownErrorAndScansNothing() throws Exception
     {
         BackgroundJobs stopped = registry(1);
         stopped.close();
+        gate = new CountDownLatch(1); // a scan started by mistake would block here, not finish
         String result = search(new SearchInCodeTool(stopped), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(result, result.contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains(McpConstants.HOST_SHUTTING_DOWN));
+        assertTrue(result, result.contains(McpConstants.NOTHING_RAN));
+        assertFalse(result, result.contains("Total:")); //$NON-NLS-1$
+        assertEquals(1, entered.getCount()); // no file was opened
+        // No registry at all (the bundle is stopping): the same answer.
+        String none = search(new SearchInCodeTool(() -> null, SearchInCodeTool.JOB_TIMEOUT_MS), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(none, none.contains(McpConstants.HOST_SHUTTING_DOWN));
+    }
+
+    @Test
+    public void searchInCode_queueFull_isNothingRanErrorAndStoresNothing() throws Exception
+    {
+        BackgroundJobs full = new BackgroundJobs(2, 1);
+        registries.add(full);
+        CountDownLatch hold = new CountDownLatch(1);
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                full.start("other_tool", 60_000L, "busy", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    hold.await();
+                    return "x"; //$NON-NLS-1$
+                });
+            }
+            String result = search(new SearchInCodeTool(full), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains(McpConstants.NOTHING_RAN));
+            assertTrue(result, result.contains("Too many searches")); //$NON-NLS-1$
+            assertTrue(result, result.contains(AgentTexts.retrySameCallIn(30)));
+            assertFalse(result, result.contains("Pending")); //$NON-NLS-1$
+            assertEquals(2, full.running().size());
+            assertTrue(full.running().stream().noneMatch(j -> "search_in_code".equals(j.getOwningTool()))); //$NON-NLS-1$
+        }
+        finally
+        {
+            hold.countDown();
+        }
+    }
+
+    @Test
+    public void searchInCode_sharedRegistryRefusedAfterShutdown_untilRestart()
+    {
+        try
+        {
+            SearchInCodeJobs.shutdownShared();
+            assertNull(SearchInCodeJobs.shared()); // a late poll must not create a registry nobody closes
+            String status = new GetJobStatusTool().execute(Map.of("jobId", "no-such-job")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(status, status.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(search(new SearchInCodeTool()).contains(McpConstants.HOST_SHUTTING_DOWN));
+            assertNull(SearchInCodeJobs.shared());
+        }
+        finally
+        {
+            SearchInCodeJobs.startShared();
+        }
+        BackgroundJobs reopened = SearchInCodeJobs.shared();
+        assertNotNull(reopened);
+        assertFalse(reopened.isClosed());
+        SearchInCodeJobs.shutdownShared();
+        SearchInCodeJobs.startShared();
     }
 
     @Test
@@ -342,21 +406,5 @@ public class SearchInCodeJobTest
         assertEquals(Status.CANCELLED, snapshot.getStatus());
         assertEquals(null, snapshot.getResult());
         assertEquals(Status.CANCELLED, jobs.get(id).getStatus());
-    }
-
-    @Test
-    public void searchInCode_interruptedInlineWalk_isReportedIncomplete() throws Exception
-    {
-        BackgroundJobs stopped = registry(1); // a stopping host is the one case that scans inline
-        stopped.close();
-        gate = new CountDownLatch(1);
-        AtomicReference<String> out = new AtomicReference<>();
-        Thread caller = new Thread(() -> out.set(search(new SearchInCodeTool(stopped))));
-        caller.start();
-        assertTrue(entered.await(10, TimeUnit.SECONDS));
-        caller.interrupt();
-        caller.join(10_000);
-        assertFalse(caller.isAlive());
-        assertTrue(out.get(), out.get().contains("results may be incomplete")); //$NON-NLS-1$
     }
 }

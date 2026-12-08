@@ -22,8 +22,10 @@ import org.eclipse.core.runtime.CoreException;
 
 import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
 
+import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -110,7 +112,7 @@ public class SearchInCodeTool implements IMcpTool
         this(() -> jobs, jobTimeoutMs);
     }
 
-    private SearchInCodeTool(Supplier<BackgroundJobs> jobsSupplier, long jobTimeoutMs)
+    SearchInCodeTool(Supplier<BackgroundJobs> jobsSupplier, long jobTimeoutMs)
     {
         this.jobsSupplier = jobsSupplier;
         this.jobTimeoutMs = jobTimeoutMs;
@@ -348,12 +350,16 @@ public class SearchInCodeTool implements IMcpTool
      * Runs the scan as a background job and waits up to {@code waitSeconds} for it. A scan that
      * finishes in time answers exactly as an inline scan would; otherwise the caller gets the job id.
      * With every worker busy the job is queued (its budget covers the wait), so the call still returns
-     * its jobId within {@code waitSeconds}. Only a stopping host runs the scan inline. A result handed
+     * its jobId within {@code waitSeconds}. A stopping host answers with an error and runs nothing. A result handed
      * back here leaves no record behind; only a job still running is left for polling.
      */
     private String startOrInline(int waitSeconds, Supplier<String> scan)
     {
         BackgroundJobs jobs = jobsSupplier.get();
+        if (jobs == null || jobs.isClosed())
+        {
+            return shuttingDown();
+        }
         JobSnapshot started;
         try
         {
@@ -362,19 +368,18 @@ public class SearchInCodeTool implements IMcpTool
         }
         catch (RejectedExecutionException e)
         {
-            if (jobs.isClosed())
+            if (jobs.isClosed() || McpConstants.HOST_SHUTTING_DOWN.equals(e.getMessage()))
             {
-                return scan.get();
+                return shuttingDown();
             }
-            return ToolResult.error("Too many searches are running or queued. Poll the earlier " //$NON-NLS-1$
-                + "search jobs with get_job_status, or retry shortly.").toJson(); //$NON-NLS-1$
+            return ToolResult.error(McpConstants.NOTHING_RAN_RETRY_IS_SAFE
+                + " Too many searches are running or queued; no job was started. Poll the earlier " //$NON-NLS-1$
+                + "search jobs with get_job_status, or " + AgentTexts.retrySameCallIn(30)).toJson(); //$NON-NLS-1$
         }
         JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds);
         if (latest == null)
         {
-            return ToolResult.error("The search background job '" + started.getId() //$NON-NLS-1$
-                + "' expired before this call could poll it. Call " + NAME //$NON-NLS-1$
-                + " again to start a new search.").toJson(); //$NON-NLS-1$
+            return shuttingDown();
         }
         if (latest.getStatus() == BackgroundJobs.Status.RUNNING)
         {
@@ -398,6 +403,12 @@ public class SearchInCodeTool implements IMcpTool
         }
         jobs.discard(latest.getId());
         return answer;
+    }
+
+    /** The host is stopping: no scan was started, and none runs unbounded in the caller's thread. */
+    private static String shuttingDown()
+    {
+        return ToolResult.error(McpConstants.HOST_SHUTTING_DOWN + ' ' + McpConstants.NOTHING_RAN).toJson();
     }
 
     private static TimeoutMessages timeoutMessages(long budgetMs)

@@ -25,17 +25,25 @@ public final class SearchInCodeJobs
 
     private static final Object LOCK = new Object();
     private static BackgroundJobs shared;
+    private static boolean stopped;
 
     private SearchInCodeJobs()
     {
         // static holder
     }
 
-    /** @return the search registry, recreated lazily after a bundle restart */
+    /**
+     * @return the search registry, created lazily; {@code null} once {@link #shutdownShared()} ran and
+     *         until {@link #startShared()}, so a late caller can never recreate a registry nobody closes
+     */
     public static BackgroundJobs shared()
     {
         synchronized (LOCK)
         {
+            if (stopped)
+            {
+                return null;
+            }
             if (shared == null || shared.isClosed())
             {
                 shared = new BackgroundJobs(MAX_STORED_JOBS, WORKER_THREADS);
@@ -44,12 +52,22 @@ public final class SearchInCodeJobs
         }
     }
 
-    /** Stops and forgets the search registry. Safe to call repeatedly. */
+    /** Reopens admission; only bundle activation calls it. */
+    public static void startShared()
+    {
+        synchronized (LOCK)
+        {
+            stopped = false;
+        }
+    }
+
+    /** Stops and forgets the search registry, and refuses a new one. Safe to call repeatedly. */
     public static void shutdownShared()
     {
         BackgroundJobs toClose;
         synchronized (LOCK)
         {
+            stopped = true;
             toClose = shared;
             shared = null;
         }

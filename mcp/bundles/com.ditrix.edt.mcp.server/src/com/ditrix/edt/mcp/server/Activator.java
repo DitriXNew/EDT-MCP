@@ -105,6 +105,7 @@ public class Activator extends AbstractUIPlugin
         RestartEvidenceSource.Step<Exception> stopStdio,
         RestartEvidenceSource.Step<Exception> closeHeadless,
         RestartEvidenceSource.Step<Exception> unregisterBridge,
+        RestartEvidenceSource.Step<Exception> shutdownSearchJobs,
         RestartEvidenceSource.Step<Exception> shutdownBackgroundJobs,
         RestartEvidenceSource.Step<Exception> stopServer,
         RestartEvidenceSource.Step<Exception> shutdownHistory,
@@ -135,10 +136,8 @@ public class Activator extends AbstractUIPlugin
             com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop,
             this::closeHeadlessLifetime,
             this::unregisterBridge,
-            () -> {
-                com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.shutdownShared();
-                BackgroundJobs.shutdownShared();
-            },
+            com.ditrix.edt.mcp.server.utils.SearchInCodeJobs::shutdownShared,
+            BackgroundJobs::shutdownShared,
             () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); } },
             McpCallHistoryFileLog::shutdown,
             com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll,
@@ -153,6 +152,7 @@ public class Activator extends AbstractUIPlugin
     {
         super.start(context);
         QueryValidationJobs.startShared();
+        com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.startShared();
         if (HostKind.current() == HostKind.WINDOWED) { NativeRenderModeProbe.captureStartupModes(); }
         plugin = this; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
         mcpServer = new McpServer();
@@ -273,6 +273,7 @@ public class Activator extends AbstractUIPlugin
             new LifecycleCleanup.Step("HeadlessLifetime.close", actions.closeHeadless()), //$NON-NLS-1$
             new LifecycleCleanup.Step("bridgeRegistration.unregister", actions.unregisterBridge()), //$NON-NLS-1$
             // Cancel conversations before disposing the services and class loader they use.
+            new LifecycleCleanup.Step("SearchInCodeJobs.shutdownShared", actions.shutdownSearchJobs()), //$NON-NLS-1$
             new LifecycleCleanup.Step("BackgroundJobs.shutdownShared", actions.shutdownBackgroundJobs()), //$NON-NLS-1$
             new LifecycleCleanup.Step("McpServer.stop", actions.stopServer()), //$NON-NLS-1$
             new LifecycleCleanup.Step("McpCallHistoryFileLog.shutdown", actions.shutdownHistory()), //$NON-NLS-1$
