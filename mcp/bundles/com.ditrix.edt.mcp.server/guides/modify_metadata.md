@@ -396,3 +396,6 @@ Supply `dataPath` only once in a modification batch. Repeated assignments are re
 
 ## Additional columns
 An additional column is `...Form.F.Attribute.Object.Column.<TabularSection>.<Name>`; `type`, `title`, `view` and `edit` apply as for a collection column. See get_tool_guide('create_metadata', section='Additional columns').
+
+## Forms of external data source objects
+The members of a form of an external data source Table, Cube or DimensionTable are addressed like any form member: `ExternalDataSource.E.Table.T.Form.F.Attribute.A`, `...Cube.C.Form.F.Item.I`, `...Cube.C.DimensionTable.DT.Form.F.Command.C` (Russian tokens too), and the form content root (`...Form.F`) takes its content properties. The owner must resolve uniquely; an unknown or ambiguous owner is refused and nothing is written. Changing the form object's own name, synonym or comment, and the extension property-state calls on such a form, are not supported yet and are refused unchanged. Also not supported yet: get_form_layout_snapshot and the form screenshot, `dcs`/`template_content` targets on a form attribute, `rename_metadata_object`, `adopt_metadata_object`, `find_references` and `resync_to_disk`.
