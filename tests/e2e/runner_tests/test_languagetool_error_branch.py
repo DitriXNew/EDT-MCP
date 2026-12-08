@@ -118,6 +118,25 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
                        "{action} failed: None of specified languages found in the project: Other"):
             self.check(answer, "installed", expected=True, passes=False)
 
+    def test_the_languagetool_workflow_takes_the_refusal_only_without_a_mutation_mark(self):
+        h = self.harness
+        for action, (api, refusal) in ACTIONS.items():
+            text = "%s failed: %s" % (action, refusal)
+            for mark, passes in ((None, True), ("mutationOutcomeUnknown", False), ("mutationCommitted", False)):
+                structured = {"success": False, "error": text}
+                if mark:
+                    structured[mark] = True
+                answer = h.Result({"result": {"isError": True, "structuredContent": structured,
+                                              "content": [{"type": "text", "text": text}]}})
+                with self.subTest(action=action, mark=mark), \
+                        mock.patch.object(h, "call", return_value=self.probe("installed")), \
+                        mock.patch.object(h, "LANGUAGETOOL_EXPECTED", True):
+                    if passes:
+                        h.assert_languagetool_error(answer, action, api, PROJECT)
+                    else:
+                        with self.assertRaises(h.E2EAssertion):
+                            h.assert_languagetool_error(answer, action, api, PROJECT)
+
     def test_another_languagetool_takes_a_relayed_reason_naming_the_project(self):
         for answer in ("{action} failed: {refusal}", "{action} failed: {other_refusal}",
                        "{action} failed: Failed for TestConfiguration"):
