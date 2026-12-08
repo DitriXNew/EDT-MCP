@@ -1628,7 +1628,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /**
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
-     * {@link ConfigurationRoot#settableProperties()}; every refusal comes before anything is written. An
+     * the nine of {@link ConfigurationRoot#settableProperties()}, an extension root's own three, or a native
+     * root's data lock control mode (not for a mobile-device-only configuration); every refusal comes
+     * before anything is written. An
      * accepted call goes down the generic property path with the root as a top-level node, so its
      * validation, its one BM write transaction, the export of the root's own top object
      * ({@link ConfigurationRoot#FQN}) and its result are those of any other object. Returns {@code null}
@@ -1642,7 +1644,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 var root = ConfigurationRoot.resolve(preparationScope(ctx), args.fqn);
                 if (root == null) return new RootDispatch(false, null);
                 String refusal = configurationRootRefusal(root.error, args.hasRolePayload,
-                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project));
+                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project),
+                    root.node != null && ConfigurationRoot.isMobileOnly((Configuration)root.node.object));
                 return new RootDispatch(true, refusal == null ? null : ToolResult.error(refusal).toJson());
             });
             if (!decision.matches) return null;
@@ -1757,7 +1760,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             return null;
         }
         String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties,
-            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()));
+            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()),
+            root.node != null && ConfigurationRoot.isMobileOnly((Configuration)root.node.object));
         if (refusal != null)
         {
             return ToolResult.error(refusal).toJson();
@@ -1780,6 +1784,26 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         List<JsonObject> properties)
     {
         return configurationRootRefusal(resolutionError, rolePayload, contentPayload, properties, false);
+    }
+
+    /**
+     * {@link #configurationRootRefusal(String, boolean, boolean, List, boolean)} for the root of a
+     * configuration that may be used only on mobile devices (EDT disables its data lock control mode).
+     *
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     * @return the first refusal that applies, or {@code null} when the call may proceed
+     */
+    static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
+        List<JsonObject> properties, boolean extension, boolean mobileOnly)
+    {
+        if (resolutionError != null)
+        {
+            return resolutionError;
+        }
+        String payloadError = configurationRootPayloadError(rolePayload, contentPayload);
+        return payloadError != null ? payloadError
+            : configurationRootPropertiesError(properties, extension, mobileOnly);
     }
 
     /**
@@ -1848,6 +1872,19 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      */
     static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension)
     {
+        return configurationRootPropertiesError(properties, extension, false);
+    }
+
+    /**
+     * {@link #configurationRootPropertiesError(List, boolean)} for a configuration that may be used only on
+     * mobile devices, whose data lock control mode EDT disables.
+     *
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     */
+    static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension,
+        boolean mobileOnly)
+    {
         if (properties == null)
         {
             return null;
@@ -1859,9 +1896,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return "Each entry in 'properties' needs a non-empty 'name'."; //$NON-NLS-1$
             }
-            if (!ConfigurationRoot.isSettable(name, extension))
+            if (!ConfigurationRoot.isSettable(name, extension, mobileOnly))
             {
-                return ConfigurationRoot.notSettableMessage(name, extension);
+                return ConfigurationRoot.notSettableMessage(name, extension, mobileOnly);
             }
         }
         return null;

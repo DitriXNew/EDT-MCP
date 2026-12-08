@@ -1170,7 +1170,7 @@ public class GetMetadataDetailsTool implements IMcpTool
     static String formatConfigurationRootAssignable(Configuration config, boolean extension)
     {
         return formatAssignableSection("## Assignable properties: ", ConfigurationRoot.FQN, config, null, //$NON-NLS-1$
-            name -> ConfigurationRoot.isSettable(name, extension))
+            name -> ConfigurationRoot.isSettable(name, extension, ConfigurationRoot.isMobileOnly(config)))
             + "\nOnly these properties of the " //$NON-NLS-1$
             + "configuration root are settable; get_configuration_properties also reads its name, behaviour " //$NON-NLS-1$
             + "settings and languages.\n"; //$NON-NLS-1$

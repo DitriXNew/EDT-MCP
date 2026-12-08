@@ -18,6 +18,7 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -46,6 +47,14 @@ public class GetMetadataDetailsConfigurationRootTest
     private static final Set<String> NINE = new HashSet<>(Arrays.asList("synonym", "comment", "version", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "vendor", "copyright", "briefInformation", "detailedInformation", "vendorInformationAddress", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         "configurationInformationAddress")); //$NON-NLS-1$
+
+    /** What a native root lists: the nine and the data lock control mode (issue #1152). */
+    private static final Set<String> TEN = new HashSet<>(NINE);
+
+    static
+    {
+        TEN.add("dataLockControlMode"); //$NON-NLS-1$
+    }
 
     /** A root with values in the nine AND in the properties that must stay out of the view. */
     private static Configuration configuration()
@@ -99,7 +108,7 @@ public class GetMetadataDetailsConfigurationRootTest
     }
 
     @Test
-    public void testTheAssignableRootRendersExactlyTheNine()
+    public void testTheAssignableRootRendersExactlyTheNineAndTheDataLockMode()
     {
         List<String[]> failures = new ArrayList<>();
         String md = render(MetadataScope.ofConfiguration(configuration()), "Configuration", true, failures); //$NON-NLS-1$
@@ -110,7 +119,7 @@ public class GetMetadataDetailsConfigurationRootTest
         assertTrue(md, md.contains("| vendor | STRING | V |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| synonym | LOCALIZED_STRING |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| copyright | LOCALIZED_STRING |")); //$NON-NLS-1$
-        assertEquals(md, NINE, rowNames(md));
+        assertEquals(md, TEN, rowNames(md));
         for (String closed : new String[] { "| catalogs |", "| scriptVariant |", "| compatibilityMode |", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "| keepMappingToExtendedConfigurationObjectsByIDs |", "| namePrefix |", "| uuid |", "| name |" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
@@ -118,6 +127,46 @@ public class GetMetadataDetailsConfigurationRootTest
         }
         assertTrue("the view says the rest is read elsewhere: " + md, //$NON-NLS-1$
             md.contains("get_configuration_properties")); //$NON-NLS-1$
+    }
+
+    /** Issue #1152: the root lists dataLockControlMode as an ENUM row with every allowed value. */
+    @Test
+    public void testTheAssignableRootListsTheDataLockModeWithItsAllowedValues()
+    {
+        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration());
+        String row = null;
+        for (String line : md.split("\n")) //$NON-NLS-1$
+        {
+            if (line.startsWith("| dataLockControlMode |")) //$NON-NLS-1$
+            {
+                row = line;
+            }
+        }
+        assertTrue(md, row != null && row.contains("| ENUM |")); //$NON-NLS-1$
+        for (String literal : new String[] { "Automatic", "Managed", "AutomaticAndManaged" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertTrue(row, row.contains(literal));
+        }
+    }
+
+    /** EDT disables the data lock control mode for a mobile-device-only configuration: it is not listed. */
+    @Test
+    public void testAMobileOnlyRootDoesNotListTheDataLockMode()
+    {
+        Configuration config = configuration();
+        config.getUsePurposes().add(ApplicationUsePurpose.MOBILE_DEVICE);
+        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config);
+        assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| version |")); //$NON-NLS-1$
+    }
+
+    /** An extension's root does not offer the data lock control mode: EDT's editor does not enable it there. */
+    @Test
+    public void testAnExtensionRootDoesNotListTheDataLockMode()
+    {
+        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration(), true);
+        assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| namePrefix |")); //$NON-NLS-1$
     }
 
     @Test
@@ -129,7 +178,7 @@ public class GetMetadataDetailsConfigurationRootTest
             String md = render(MetadataScope.ofConfiguration(configuration()), address, true, failures);
             assertTrue(address + ": " + rows(failures), failures.isEmpty()); //$NON-NLS-1$
             assertTrue(address + ": " + md, md.contains(ROOT_HEADING)); //$NON-NLS-1$
-            assertEquals(address, NINE, rowNames(md));
+            assertEquals(address, TEN, rowNames(md));
         }
     }
 
@@ -203,7 +252,7 @@ public class GetMetadataDetailsConfigurationRootTest
         String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration());
         assertTrue(md, md.startsWith(ROOT_HEADING));
         assertTrue(md, md.contains("Set these with `modify_metadata`")); //$NON-NLS-1$
-        assertEquals(md, NINE, rowNames(md));
+        assertEquals(md, TEN, rowNames(md));
         assertTrue(md, md.endsWith("\nOnly these properties of the configuration root are settable; " //$NON-NLS-1$
             + "get_configuration_properties also reads its name, behaviour settings and languages.\n")); //$NON-NLS-1$
         assertFalse(md, md.contains("reads the rest")); //$NON-NLS-1$
