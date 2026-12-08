@@ -99,6 +99,7 @@ import com.ditrix.edt.mcp.server.utils.ExchangePlanContentWriter;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExcludedCommandsSupport;
 import com.ditrix.edt.mcp.server.utils.FieldListSupport;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -626,7 +627,15 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return ToolResult.error(columnErr).toJson();
             }
-            return dispatchFormMemberFqn(ctx, normFqn, formRef, args);
+            try
+            {
+                return dispatchFormMemberFqn(ctx, normFqn, formRef, args);
+            }
+            catch (MetadataNodeResolver.AmbiguousAddressException e)
+            {
+                // Two owners of a nested form that differ only in case: a normal tool error (#1149).
+                return ToolResult.error(e.getMessage()).toJson();
+            }
         }
 
         // A four-part OWNED-form FQN names two objects (issue #995): the form's metadata object (a
@@ -641,9 +650,17 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             boolean headless = HostKind.current() == HostKind.HEADLESS;
             String formFqn = normFqn;
             String formPath = formRootPath;
-            FormRoute route = readPreparation(ctx.project, () -> routeOwnedForm(preparationScope(ctx),
-                formPath, formFqn, args.properties,
-                args.hasRolePayload || args.hasContentPayload));
+            FormRoute route;
+            try
+            {
+                route = readPreparation(ctx.project, () -> routeOwnedForm(preparationScope(ctx),
+                    formPath, formFqn, args.properties,
+                    args.hasRolePayload || args.hasContentPayload));
+            }
+            catch (MetadataNodeResolver.AmbiguousAddressException e)
+            {
+                return ToolResult.error(e.getMessage()).toJson();
+            }
             if (route.node == null)
             {
                 return formRootNotFoundError(formRootPath);
@@ -655,6 +672,16 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             if (route.refusal != null)
             {
                 return route.refusal;
+            }
+            FormAddress routed = FormAddress.ofPath(formRootPath);
+            if (routed != null && routed.isNested())
+            {
+                // The metadata-object write re-navigates from the top object by name; that walk does not
+                // know the owner chain of a form of an external data source Table / Cube (#1149).
+                return ToolResult.error("Properties of the metadata object of a form of an external data " //$NON-NLS-1$
+                    + "source table, cube or dimension table (name, synonym, comment...) are not " //$NON-NLS-1$
+                    + "supported yet; the form's content-root properties (title, ...) and its members are. " //$NON-NLS-1$
+                    + NOTHING_CHANGED).toJson();
             }
             // Headless, the node is resolved again inside the write preparation (it must not leave a read).
             return applyGenericPropertyChanges(ctx, args.projectName, normFqn, headless ? null : route.node,
@@ -953,7 +980,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         }
         if (resolvedTarget == null)
         {
-            return FormElementWriter.parseFormObjectCreate(formRootPath) != null;
+            return FormElementWriter.parseOwnedFormObject(formRootPath) != null;
         }
         if (!(resolvedTarget instanceof BasicForm))
         {
@@ -1081,21 +1108,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
 
     private static String formRootNotFoundMessage(String formPath)
     {
-        String[] parts = formPath == null ? new String[0] : formPath.split("\\."); //$NON-NLS-1$
-        if (parts.length == 4)
-        {
-            String ownerFqn = parts[0] + "." + parts[1]; //$NON-NLS-1$
-            return "Form '" + parts[3] + "' not found on owner '" + ownerFqn //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Use get_metadata_details on '" + ownerFqn + "' to list its forms, or " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to verify the owner FQN."; //$NON-NLS-1$
-        }
-        if (parts.length == 2)
-        {
-            return "Common form '" + parts[1] + "' not found. Use " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to list available CommonForm FQNs."; //$NON-NLS-1$
-        }
-        return "Form not found for '" + formPath //$NON-NLS-1$
-            + "'. Use get_metadata_objects to verify the owner and form FQN."; //$NON-NLS-1$
+        return FormAddress.notFoundMessage(formPath);
     }
 
     /**
@@ -1576,6 +1589,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 "The adopted form itself has states: address 'Type.Name.Form.FormName'."); //$NON-NLS-1$
         }
         String formPath = FormElementWriter.parseFormPath(normFqn);
+        FormAddress stateForm = FormAddress.ofPath(formPath);
+        if (stateForm != null && stateForm.isNested())
+        {
+            return stateAddressRefusal(fqn, "a form of an external data source table, cube or dimension table", //$NON-NLS-1$
+                "extension states of such forms are not supported yet", //$NON-NLS-1$
+                "Property states are set on top-level objects and their direct members."); //$NON-NLS-1$
+        }
         if (shouldDispatchFormRoot(formPath, null, List.of()))
         {
             MetadataNodeResolver.MetadataNode form = MetadataNodeResolver.formNode(scope, formPath);
@@ -1608,7 +1628,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     /**
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
-     * {@link ConfigurationRoot#settableProperties()}; every refusal comes before anything is written. An
+     * the nine of {@link ConfigurationRoot#settableProperties()}, an extension root's own three, or a native
+     * root's data lock control mode (not for a mobile-device-only configuration); every refusal comes
+     * before anything is written. An
      * accepted call goes down the generic property path with the root as a top-level node, so its
      * validation, its one BM write transaction, the export of the root's own top object
      * ({@link ConfigurationRoot#FQN}) and its result are those of any other object. Returns {@code null}
@@ -1622,7 +1644,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 var root = ConfigurationRoot.resolve(preparationScope(ctx), args.fqn);
                 if (root == null) return new RootDispatch(false, null);
                 String refusal = configurationRootRefusal(root.error, args.hasRolePayload,
-                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project));
+                    args.hasContentPayload, args.properties, ExtensionOriginUtils.isExtensionProject(ctx.project),
+                    root.node != null && ConfigurationRoot.isMobileOnly((Configuration)root.node.object));
                 return new RootDispatch(true, refusal == null ? null : ToolResult.error(refusal).toJson());
             });
             if (!decision.matches) return null;
@@ -1737,7 +1760,8 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             return null;
         }
         String refusal = configurationRootRefusal(root.error, rolePayload, contentPayload, properties,
-            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()));
+            scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()),
+            root.node != null && ConfigurationRoot.isMobileOnly((Configuration)root.node.object));
         if (refusal != null)
         {
             return ToolResult.error(refusal).toJson();
@@ -1760,6 +1784,26 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         List<JsonObject> properties)
     {
         return configurationRootRefusal(resolutionError, rolePayload, contentPayload, properties, false);
+    }
+
+    /**
+     * {@link #configurationRootRefusal(String, boolean, boolean, List, boolean)} for the root of a
+     * configuration that may be used only on mobile devices (EDT disables its data lock control mode).
+     *
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     * @return the first refusal that applies, or {@code null} when the call may proceed
+     */
+    static String configurationRootRefusal(String resolutionError, boolean rolePayload, boolean contentPayload,
+        List<JsonObject> properties, boolean extension, boolean mobileOnly)
+    {
+        if (resolutionError != null)
+        {
+            return resolutionError;
+        }
+        String payloadError = configurationRootPayloadError(rolePayload, contentPayload);
+        return payloadError != null ? payloadError
+            : configurationRootPropertiesError(properties, extension, mobileOnly);
     }
 
     /**
@@ -1828,6 +1872,19 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      */
     static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension)
     {
+        return configurationRootPropertiesError(properties, extension, false);
+    }
+
+    /**
+     * {@link #configurationRootPropertiesError(List, boolean)} for a configuration that may be used only on
+     * mobile devices, whose data lock control mode EDT disables.
+     *
+     * @param extension whether the project is an extension
+     * @param mobileOnly whether the configuration is used only on mobile devices
+     */
+    static String configurationRootPropertiesError(List<JsonObject> properties, boolean extension,
+        boolean mobileOnly)
+    {
         if (properties == null)
         {
             return null;
@@ -1839,9 +1896,9 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return "Each entry in 'properties' needs a non-empty 'name'."; //$NON-NLS-1$
             }
-            if (!ConfigurationRoot.isSettable(name, extension))
+            if (!ConfigurationRoot.isSettable(name, extension, mobileOnly))
             {
-                return ConfigurationRoot.notSettableMessage(name, extension);
+                return ConfigurationRoot.notSettableMessage(name, extension, mobileOnly);
             }
         }
         return null;
@@ -2810,6 +2867,15 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                 if (!exportFqns.contains(cascadedFqn))
                 {
                     exportFqns.add(cascadedFqn);
+                }
+            }
+            // An external top object a change wrote (a ScheduledJob's schedule, issue #1145).
+            for (PreparedChange change : changes)
+            {
+                String written = change.exportFqn();
+                if (written != null && !exportFqns.contains(written))
+                {
+                    exportFqns.add(written);
                 }
             }
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, exportFqns);
@@ -5965,6 +6031,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         final String buttonName = ref.name;
         final String commandNameFinal = commandName;
         final boolean persisted;
+        final String[] stored = new String[1];
         try
         {
             FormElementWriter.FormEditContext fctx = FormElementWriter.resolveForEdit(ctx.project,
@@ -5994,6 +6061,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     {
                         throw new FormValidationException(ToolResult.error(err).toJson());
                     }
+                    stored[0] = FormElementWriter.storedCustomCommandRef(formModel, button);
                 });
         }
         catch (Exception e)
@@ -6013,7 +6081,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             .put(KEY_APPLIED, java.util.Collections.singletonList(PROP_COMMAND))
             .put(KEY_PERSISTED, persisted)
             .put(McpKeys.MESSAGE, "Re-pointed button '" + buttonName + "' at command '" //$NON-NLS-1$ //$NON-NLS-2$
-                + commandNameFinal + "'") //$NON-NLS-1$
+                + (stored[0] != null ? stored[0] : commandNameFinal) + "'") //$NON-NLS-1$
             .toJson();
     }
 

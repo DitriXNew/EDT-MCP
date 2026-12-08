@@ -305,9 +305,14 @@ public class ConfigurationRootTest
             {
                 assertTrue(name, ConfigurationRoot.isSettable(name));
             }
+            else if (ConfigurationRoot.isNativeOnly(name))
+            {
+                assertTrue(name, ConfigurationRoot.isSettable(name, false));
+            }
             else
             {
                 assertFalse("'" + name + "' must stay closed on the root", ConfigurationRoot.isSettable(name)); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(name, ConfigurationRoot.isSettable(name, false));
                 closed++;
             }
         }
@@ -349,6 +354,30 @@ public class ConfigurationRootTest
         assertFalse(ConfigurationRoot.isSettable("configurationExtensionPurpose", true)); //$NON-NLS-1$
         assertFalse(ConfigurationRoot.isSettable("compatibilityMode", true)); //$NON-NLS-1$
         assertTrue(ConfigurationRoot.isSettable("version", false)); //$NON-NLS-1$
+    }
+
+    /** Issue #1152: the data lock control mode is a setting of a native configuration's root only. */
+    @Test
+    public void testTheDataLockControlModeIsSettableOnANativeRootOnly()
+    {
+        assertTrue(ConfigurationRoot.isNativeOnly("dataLockControlMode")); //$NON-NLS-1$
+        assertTrue(ConfigurationRoot.isNativeOnly("DATALOCKCONTROLMODE")); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isNativeOnly("version")); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isNativeOnly(null));
+        assertTrue(ConfigurationRoot.isSettable("dataLockControlMode", false)); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isSettable("dataLockControlMode", true)); //$NON-NLS-1$
+        assertFalse("the nine stay the surface of isSettable(name)", ConfigurationRoot.isSettable("dataLockControlMode")); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> nativeRoot = ConfigurationRoot.nativeSettableProperties();
+        assertEquals(nativeRoot.toString(), 10, nativeRoot.size());
+        assertTrue(nativeRoot.containsAll(NINE));
+        assertTrue(nativeRoot.contains("dataLockControlMode")); //$NON-NLS-1$
+        assertNotNull(MetadataPropertyIntrospector.findFeature(MdClassFactory.eINSTANCE.createConfiguration(),
+            "dataLockControlMode")); //$NON-NLS-1$
+        String onExtension = ConfigurationRoot.notSettableMessage("dataLockControlMode", true); //$NON-NLS-1$
+        assertTrue(onExtension, onExtension.startsWith("'dataLockControlMode' is a setting of a configuration")); //$NON-NLS-1$
+        assertTrue(onExtension, onExtension.contains("namePrefix")); //$NON-NLS-1$
+        String refusal = ConfigurationRoot.notSettableMessage("compatibilityMode", false); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("dataLockControlMode")); //$NON-NLS-1$
     }
 
     @Test

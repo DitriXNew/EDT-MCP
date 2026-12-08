@@ -80,6 +80,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter;
 import com.ditrix.edt.mcp.server.utils.DcsMainSchemaOwner;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExternalObjectRoots;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormGenerationSupport;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -242,8 +243,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             .property("properties", //$NON-NLS-1$
                 "Properties to apply at creation, as [{name, value, language?}]. Most kinds: only " //$NON-NLS-1$
                 + "'synonym' (with a 'language' code) and 'comment'; other names are rejected (use " //$NON-NLS-1$
-                + "modify_metadata). A Subsystem also takes what modify_metadata sets on it, e.g. " //$NON-NLS-1$
-                + "includeInCommandInterface. A Template: 'templateType' = TextDocument / " //$NON-NLS-1$
+                + "modify_metadata). A Subsystem or a ScheduledJob also takes what modify_metadata sets on it, e.g. " //$NON-NLS-1$
+                + "includeInCommandInterface, or a job's schedule. A Template: 'templateType' = TextDocument / " //$NON-NLS-1$
                 + "SpreadsheetDocument / DataCompositionSchema (English or Russian). A form content member " //$NON-NLS-1$
                 + "('...Form.<F>.<Kind>.<Name>'): 'title' (+ 'language'), 'parent' (the group to nest " //$NON-NLS-1$
                 + "under), 'dataPath' / 'attribute' (a Field's / Table's bound attribute), 'command' (a " //$NON-NLS-1$
@@ -511,10 +512,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         String normFqn = normalizeLeafName(MetadataTypeUtils.normalizeFqn(fqn), normReport);
         if ((JsonUtils.extractBooleanArgument(params, KEY_GENERATE_CONTENT, false)
             || JsonUtils.extractStringArgument(params, KEY_FORM_TYPE) != null)
-            && FormElementWriter.parseFormObjectCreate(normFqn) == null)
+            && FormElementWriter.parseFormObjectCreate(normFqn) == null
+            && FormElementWriter.parseNestedFormObjectCreate(normFqn) == null)
         {
             return ToolResult.error("generateContent=true and formType require an owned form FQN "
-                + "('Type.Object.Form.FormName'); '" + fqn
+                + "('Type.Object.Form.FormName', or for an external data source " //$NON-NLS-1$
+                + "'ExternalDataSource.E.Table.T.Form.F' / 'ExternalDataSource.E.Cube.C.Form.F' / " //$NON-NLS-1$
+                + "'ExternalDataSource.E.Cube.C.DimensionTable.DT.Form.F'); '" + fqn //$NON-NLS-1$
                 + "' is not one. Omit these options or create an owned form.").toJson();
         }
         if (insertPosition != null)
@@ -535,8 +539,17 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                 + "('...Form.F.<ItemKind>.Item.Handler.<Event>' or '...Form.F.Handler.<Event>'). " //$NON-NLS-1$
                 + "The FQN '" + fqn + "' is not a form event handler; omit callType.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        String formResult = tryDispatchFormFqn(projectName, normFqn, formRef, properties, params,
-            normReport, callType);
+        String formResult;
+        try
+        {
+            formResult = tryDispatchFormFqn(projectName, normFqn, formRef, properties, params,
+                normReport, callType);
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException e)
+        {
+            // Two owners of a nested form that differ only in case: a normal tool error (#1149).
+            return ToolResult.error(e.getMessage()).toJson();
+        }
         if (formResult != null)
         {
             return formResult;
@@ -577,8 +590,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         props.templateTarget = isTemplateFqn(normFqn);
         // A subsystem - top-level or nested, either language - takes modify_metadata's properties at
         // creation (issue #930); every other kind refuses them by name.
-        String propErr = parseProperties(properties, props, normReport,
-            SubsystemUtils.parseSubsystemPath(normFqn) != null);
+        // A top-level ScheduledJob takes them too (issue #1145).
+        String propErr = parseProperties(properties, props, normReport, takesWriterProperties(normFqn));
         if (propErr != null)
         {
             return propErr;
@@ -599,7 +612,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // A subsystem's properties beyond synonym / comment are validated by modify_metadata's rules
             // before anything is created, and written in the creating transaction (issue #930).
             String writerErr = prepareWriterChanges(project, ctx.scope, config, projectVersion(project),
-                MdClassPackage.Literals.SUBSYSTEM, props, normReport, ExtensionOriginUtils.isExtensionProject(project));
+                isScheduledJobFqn(normFqn) ? MdClassPackage.Literals.SCHEDULED_JOB : MdClassPackage.Literals.SUBSYSTEM,
+                props, normReport, ExtensionOriginUtils.isExtensionProject(project));
             if (writerErr != null)
             {
                 return () -> writerErr;
@@ -860,6 +874,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         // form member (6+ parts, handled above) nor an mdclass member (Form is not a child-kind token).
         // It creates a working managed form (the BasicForm mdo + a renderable content Form).
         FormElementWriter.FormObjectRef formObjectRef = FormElementWriter.parseFormObjectCreate(normFqn);
+        if (formObjectRef != null)
+        {
+            return createFormObject(projectName, normFqn, formObjectRef, properties, params, normReport);
+        }
+        // The same form OBJECT on a nested object of an external data source (a Table, a Cube or a cube
+        // DimensionTable): a 6- or 8-part address whose owner is resolved through the shared node resolver.
+        formObjectRef = FormElementWriter.parseNestedFormObjectCreate(normFqn);
         if (formObjectRef != null)
         {
             return createFormObject(projectName, normFqn, formObjectRef, properties, params, normReport);
@@ -1530,6 +1551,14 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             if (templateContentFqnHolder[0] != null)
             {
                 exportFqns.add(templateContentFqnHolder[0]);
+            }
+            for (MetadataPropertyApplier.PreparedChange change : req.props.writerChanges)
+            {
+                String written = change.exportFqn();
+                if (written != null && !exportFqns.contains(written))
+                {
+                    exportFqns.add(written);
+                }
             }
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return success(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
@@ -2708,6 +2737,22 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
+     * The form path {@code <owner>.forms.<Form>} of a form of an external data source Table / Cube /
+     * DimensionTable, in the CANONICAL owner address and names the model resolved (never the caller's
+     * spelling: the workspace compares paths case-sensitively); {@code null} for any other form.
+     */
+    private static String nestedFormPath(String formPath, MdObject mdForm)
+    {
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (address == null || !address.isNested() || mdForm == null || mdForm.getName() == null
+            || !(mdForm.eContainer() instanceof MdObject))
+        {
+            return null;
+        }
+        return MetadataNodeResolver.addressOf((MdObject)mdForm.eContainer()) + ".forms." + mdForm.getName(); //$NON-NLS-1$
+    }
+
+    /**
      * Where the module of an edited form lives, relative to the project, built from the names the
      * MODEL resolved (see {@link #resolvedFormNames}) - or {@code null} when it cannot give them.
      *
@@ -2717,6 +2762,11 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      */
     static String formModulePath(String formPath, MdObject mdForm)
     {
+        String nested = nestedFormPath(formPath, mdForm);
+        if (nested != null)
+        {
+            return MetadataPathResolver.resolveFormModulePath(nested);
+        }
         String[] names = resolvedFormNames(formPath, mdForm);
         if (names == null)
         {
@@ -2742,6 +2792,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      */
     static String formOwnerAddress(String formPath, MdObject mdForm)
     {
+        String nested = nestedFormPath(formPath, mdForm);
+        if (nested != null)
+        {
+            // A form of an external data source Table / Cube is revalidated with its data source.
+            String[] owner = nested.split("\\."); //$NON-NLS-1$
+            return owner[0] + "." + owner[1]; //$NON-NLS-1$
+        }
         String[] names = resolvedFormNames(formPath, mdForm);
         String type = names != null ? MetadataTypeUtils.toEnglishSingular(names[0]) : null;
         return type != null ? type + "." + names[1] : null; //$NON-NLS-1$
@@ -2786,8 +2843,10 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             return columns;
         }
         String[] seg = formPath.split("\\."); //$NON-NLS-1$
-        if (seg.length < 2)
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (seg.length < 2 || (address != null && address.isNested()))
         {
+            // Tables of an external data source have no tabular sections to take columns from.
             return columns;
         }
         MdObject owner = scope.findObject(seg[0], seg[1]);
@@ -2967,12 +3026,32 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             IProject project = ctx.project;
             Configuration config = ctx.config;
 
-            MdObject owner = ctx.scope.findObject(ref.ownerType, ref.ownerName);
+            final MdObject owner;
+            try
+            {
+                owner = ref.isNested()
+                    ? MetadataNodeResolver.resolveUniqueAddress(ctx.scope, ref.ownerFqn(), false)
+                    : ctx.scope.findObject(ref.ownerType, ref.ownerName);
+            }
+            catch (IllegalArgumentException e)
+            {
+                return () -> ToolResult.error(e.getMessage()).toJson();
+            }
             if (owner == null)
             {
                 return () -> ToolResult.error("Owner object not found: " + ref.ownerFqn() + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "Use get_metadata_objects to list available objects." //$NON-NLS-1$
+                    + (ref.isNested()
+                        ? "External data source members cannot be listed by get_metadata_objects; use " //$NON-NLS-1$
+                            + "get_metadata_details on the data source to see its tables and cubes." //$NON-NLS-1$
+                        : "Use get_metadata_objects to list available objects.") //$NON-NLS-1$
                     + ctx.scope.addressingHint(ref.ownerFqn())).toJson();
+            }
+            if (ref.isNested() && FormGenerationSupport.nestedOwnerKind(owner) == null)
+            {
+                return () -> ToolResult.error("An external data source form is owned by a Table, a Cube or a cube " //$NON-NLS-1$
+                    + "DimensionTable; '" + ref.ownerFqn() + "' is not one of them. Use " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'ExternalDataSource.<Source>.Table.<T>.Form.<F>', '...Cube.<C>.Form.<F>' or " //$NON-NLS-1$
+                    + "'...Cube.<C>.DimensionTable.<DT>.Form.<F>'.").toJson(); //$NON-NLS-1$
             }
             if (!(owner instanceof IBmObject))
             {
@@ -3004,7 +3083,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             }
 
             final long ownerBmId = ((IBmObject)owner).bmGetId();
-            final String ownerFqn = ((IBmObject)owner).bmGetFqn();
+            final String ownerFqn = FormElementWriter.exportFqnOf(owner);
             final String formName = ref.formName;
             final String synonym = props.synonym;
             final String comment = props.comment;
@@ -3012,7 +3091,9 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // The main Object attribute's value type is '<EnglishType>Object.<Name>' (e.g.
             // DocumentObject.Invoice); resolve the owner type token to its canonical English singular so the
             // token matches regardless of the FQN's (bilingual) type spelling.
-            final String ownerEnglishType = MetadataTypeUtils.toEnglishSingular(ref.ownerType);
+            final boolean nestedOwner = ref.isNested();
+            final String ownerEnglishType = nestedOwner ? FormGenerationSupport.nestedOwnerKind(owner)
+                : MetadataTypeUtils.toEnglishSingular(ref.ownerType);
             final boolean fGenerateContent = generateContent;
             final String requestedFormType = JsonUtils.extractStringArgument(params, KEY_FORM_TYPE);
             // The bound object fields ride along to createForm, which resolves an omitted (null) list to the
@@ -3038,17 +3119,30 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                         {
                             throw new RuntimeException("Owner object not found in transaction"); //$NON-NLS-1$
                         }
-                        FormType formType = FormGenerationSupport.resolveType(requestedFormType, ownerEnglishType);
-                        FormGenerationSupport.validate((MdObject)txOwner, ownerEnglishType, formType,
-                            fGenerateContent, fSetAsDefault, fObjectFields);
+                        FormType formType = nestedOwner
+                            ? FormGenerationSupport.resolveNestedType(requestedFormType, (MdObject)txOwner)
+                            : FormGenerationSupport.resolveType(requestedFormType, ownerEnglishType);
+                        if (nestedOwner)
+                        {
+                            FormGenerationSupport.validateNested((MdObject)txOwner, formType, fSetAsDefault,
+                                fObjectFields);
+                        }
+                        else
+                        {
+                            FormGenerationSupport.validate((MdObject)txOwner, ownerEnglishType, formType,
+                                fGenerateContent, fSetAsDefault, fObjectFields);
+                        }
+                        // The designer wizard generates every kind of a nested owner, the object form included.
+                        boolean wizardContent = fGenerateContent && (nestedOwner || formType != FormType.OBJECT);
                         EReference destination = (EReference)txOwner.eClass().getEStructuralFeature("forms");
                         MetadataOrdering.validateInsertPosition(insertPosition,
                             MetadataOrdering.members(txOwner, destination).size());
                         String contentFqn = FormElementWriter.createForm(tx, (MdObject)txOwner, formName, synonymLanguage,
                             synonym, comment, fSetAsDefault, svc.mdFactory, svc.formFactory, svc.fqnGenerator,
-                            svc.version, russianAutoNames, fGenerateContent && formType == FormType.OBJECT,
+                            svc.version, russianAutoNames,
+                            fGenerateContent && !nestedOwner && formType == FormType.OBJECT,
                             ownerEnglishType, fObjectFields, formType,
-                            fGenerateContent && formType != FormType.OBJECT
+                            wizardContent
                                 ? (formOwner, mdForm) -> FormGenerationSupport.generate(formOwner, mdForm, formType,
                                     svc.v8Project, headless ? defaultLanguageCode : ctx.scope.resolveLanguageCode(null)) : null);
                         MetadataOrdering.positionCreated(txOwner, destination,
@@ -3826,6 +3920,24 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn), project, version);
     }
 
+    /** Whether a create of {@code fqn} takes modify_metadata's properties: a subsystem or a ScheduledJob. */
+    static boolean takesWriterProperties(String fqn)
+    {
+        return SubsystemUtils.parseSubsystemPath(fqn) != null || isScheduledJobFqn(fqn);
+    }
+
+    /** Whether {@code fqn} addresses a top-level ScheduledJob, in either language. */
+    static boolean isScheduledJobFqn(String fqn)
+    {
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        if (canonical == null)
+        {
+            return false;
+        }
+        String[] parts = canonical.split("\\."); //$NON-NLS-1$
+        return parts.length == 2 && "ScheduledJob".equals(parts[0]); //$NON-NLS-1$
+    }
+
     /** The project's platform version best-effort, or {@code null} when EDT cannot tell yet. */
     private static Version projectVersion(IProject project)
     {
@@ -3848,7 +3960,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
      * kept for modify_metadata's rules ({@link Props#writerProperties}, {@link #prepareWriterChanges});
      * otherwise it is refused by name (issue #930).
      */
-    private String parseProperties(List<JsonObject> properties, Props out,
+    String parseProperties(List<JsonObject> properties, Props out,
         MdNameNormalizer.Report normReport, boolean writerAccepted)
     {
         for (JsonObject prop : properties)

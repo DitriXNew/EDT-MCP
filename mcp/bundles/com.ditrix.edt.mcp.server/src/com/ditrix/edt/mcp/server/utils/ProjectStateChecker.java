@@ -117,6 +117,8 @@ public final class ProjectStateChecker
         CONTEXT_NOT_STARTED,
         CONTEXT_STARTING,
         CONTEXT_RESTARTING,
+        /** EDT holds and started the project, but its BM model is not registered (cause unknown). */
+        MODEL_NOT_REGISTERED,
         BUILDING,
         BUILD_STATE_UNKNOWN
     }
@@ -337,6 +339,71 @@ public final class ProjectStateChecker
             verdict.getMessage(), STARTING_CONTEXT);
     }
 
+    /**
+     * The verdict {@code list_projects} shows: the derived-data/context verdict of
+     * {@link #checkProjectState(IProject)}, except that a READY verdict is not kept when the lifecycle
+     * snapshot DEFINITELY contradicts it (#1106): a pending restart or a not-started context reads
+     * {@code building} (the latter with the bounded {@link ProjectLifecycle#STARTING_ADVICE}, not "poll until
+     * ready": it may be stranded), a started context of an EDT project without a registered BM model reads
+     * {@code unknown}, and a project EDT did not hold at the lifecycle read (registered between the two reads)
+     * reads {@code building}. Unknown lifecycle facts never downgrade a verdict, and a not-ready verdict keeps its
+     * own reason; the snapshot sentence is appended to its explanation either way.
+     */
+    public static ProjectStateResult listingState(ProjectStateResult verdict, ProjectLifecycle.Snapshot lifecycle)
+    {
+        String facts = lifecycle.describe();
+        if (!verdict.isReady())
+        {
+            if (facts == null)
+            {
+                return verdict;
+            }
+            String detail = verdict.getContextDetail() == null ? facts
+                : verdict.getContextDetail() + ". " + facts; //$NON-NLS-1$
+            return new ProjectStateResult(verdict.getState(), verdict.getReason(), verdict.getMessage(), detail);
+        }
+        switch (lifecycle.phase())
+        {
+            case RESTARTING:
+                return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_RESTARTING,
+                    "EDT is restarting this project: a restart request for it or its base is queued, or a " //$NON-NLS-1$
+                        + "project-restart job that reaches it has not ended; poll list_projects until it reads " //$NON-NLS-1$
+                        + "'ready'", //$NON-NLS-1$
+                    facts);
+            case STARTING:
+                // Not 'poll until ready': a context with no restart pending may be stranded, and only
+                // clean_project (or a reopen) ends that - the same bounded advice the writers' refusal gives.
+                String starting = "EDT holds this project but reports its context as not in the STARTED " //$NON-NLS-1$
+                    + "state, " //$NON-NLS-1$
+                    + lifecycle.startingCause() + " " + ProjectLifecycle.STARTING_ADVICE; //$NON-NLS-1$
+                return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_STARTING,
+                    starting.substring(0, starting.length() - 1), facts);
+            case NOT_STARTED:
+                // The two reads disagree: EDT did not hold the project when the lifecycle was read, and the state
+                // read after it found it ready - it has just been registered. Not 'ready' on a split reading.
+                return new ProjectStateResult(ProjectState.BUILDING, NotReadyReason.CONTEXT_STARTING,
+                    "EDT registered this project while list_projects was reading it (it did not hold it a moment " //$NON-NLS-1$
+                        + "earlier): it has just started; call list_projects again", //$NON-NLS-1$
+                    facts);
+            case STARTED:
+            case UNKNOWN:
+                // UNKNOWN (the context-started fact could not be read) is covered too: a definite "no model
+                // registered" contradicts 'ready' whatever the other facts say.
+                if (Boolean.FALSE.equals(lifecycle.bmModelRegistered()))
+                {
+                    return new ProjectStateResult(ProjectState.UNKNOWN, NotReadyReason.MODEL_NOT_REGISTERED,
+                        "EDT has no BM model registered for this project; the cause " //$NON-NLS-1$
+                            + "and how long it lasts are unknown (normal for a few seconds after a start). " //$NON-NLS-1$
+                            + "Model-based tools refuse until it is registered; if it stays, run clean_project " //$NON-NLS-1$
+                            + "on it or close and reopen the project in EDT", //$NON-NLS-1$
+                        facts);
+                }
+                return verdict;
+            default:
+                return verdict;
+        }
+    }
+
     /** Why a registered DT project whose derived data is not ready may stay that way. */
     static final String STARTING_CONTEXT =
         "EDT is starting this project's context (services are starting). If it stays here " //$NON-NLS-1$
@@ -459,6 +526,47 @@ public final class ProjectStateChecker
         }
 
         return checkDerivedDataState(ddManager);
+    }
+
+    /**
+     * Whether a registered project is actually computing, for the clean admission (#1106): the pipeline is not idle,
+     * or a model synchronisation is active while derived data is incomplete (the #699-safe gate). A project that is
+     * idle with incomplete derived data and no model sync (for instance after a failed computation) is not working -
+     * a clean is the way out of that state, so it must not block one.
+     *
+     * @param dtProject the registered project
+     * @return what is computing, in the words of the build refusal, or {@code null} when nothing is
+     * @throws IllegalStateException when the derived-data manager is unavailable or its state cannot be read
+     */
+    public static String activeComputationOrNull(IDtProject dtProject)
+    {
+        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManager ddManager = ddProvider == null ? null : ddProvider.get(dtProject);
+        if (ddManager == null)
+        {
+            throw new IllegalStateException("the derived-data manager is unavailable"); //$NON-NLS-1$
+        }
+        return activeComputationOrNull(ddManager);
+    }
+
+    /** The admission predicate of {@link #activeComputationOrNull(IDtProject)} on a derived-data manager. */
+    static String activeComputationOrNull(IDerivedDataManager ddManager)
+    {
+        if (!ddManager.isIdle())
+        {
+            return checkDerivedDataState(ddManager).getMessage();
+        }
+        if (ddManager.isAllComputed())
+        {
+            return null;
+        }
+        DerivedDataStatus status = ddManager.getDerivedDataStatus();
+        if (status == null)
+        {
+            throw new IllegalStateException("the derived-data status is unavailable"); //$NON-NLS-1$
+        }
+        return status.isModelSyncActive()
+            ? "Project build in progress (derived data not complete, model sync active)" : null; //$NON-NLS-1$
     }
 
     /**

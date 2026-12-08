@@ -1530,6 +1530,23 @@ public class GetProjectErrorsToolTest
     }
 
     @Test
+    public void testAnAmbiguousAddressRefusesTheCallWithTheResolverMessage()
+    {
+        // A nested form whose owner names two nodes differing only in case (#1149): the resolver's own
+        // ambiguity message refuses the call, never the generic "could not decide".
+        String form = "ExternalDataSource.E.Table.T.Form.F"; //$NON-NLS-1$
+        GetProjectErrorsTool.ProjectResolution ambiguous = new GetProjectErrorsTool.ProjectResolution("P"); //$NON-NLS-1$
+        ambiguous.ambiguity = "Ambiguous metadata address 'ExternalDataSource.E.Table.T'. Candidates: T; t."; //$NON-NLS-1$
+        ambiguous.undecided.add(form);
+        GetProjectErrorsTool.AddressResolution resolution = new GetProjectErrorsTool.AddressResolution();
+        GetProjectErrorsTool.foldProjectDecisions(resolution, Collections.singletonList(form),
+            Collections.singletonList(form), Collections.singletonList(ambiguous));
+        assertNotNull(resolution.error);
+        assertTrue(resolution.error, resolution.error.contains("Ambiguous metadata address")); //$NON-NLS-1$
+        assertTrue(resolution.notFound.isEmpty());
+    }
+
+    @Test
     public void testAnUnreadableEdtProjectIsUndecidedWhileANonEdtOneIsSkipped()
     {
         // The two reasons a project in scope has no readable model are NOT the same fact, and the

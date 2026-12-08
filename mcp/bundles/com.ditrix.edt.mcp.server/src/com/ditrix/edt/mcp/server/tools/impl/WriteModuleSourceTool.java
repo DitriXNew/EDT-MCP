@@ -59,8 +59,10 @@ import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.EmptyModuleRemoval;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
+import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
@@ -367,6 +369,14 @@ public class WriteModuleSourceTool implements IMcpTool
             }
             req.modulePath = BslModuleUtils.sourceRelativePath(file);
             boolean fileExists = file.exists();
+
+            // A form module of an external data source table / cube / dimension table is created only
+            // beside an existing Form.form: otherwise the write would leave an orphan folder (#1149).
+            String orphan = missingNestedFormError(file, fileExists);
+            if (orphan != null)
+            {
+                return orphan;
+            }
 
             // For non-replace modes, file must exist
             if (!fileExists && !MODE_REPLACE.equals(req.mode))
@@ -3104,6 +3114,55 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
+     * The refusal for a new {@code ExternalDataSources/.../Forms/<F>/Module.bsl} whose form does not exist
+     * ({@code Form.form} missing beside it), or {@code null}.
+     */
+    static String missingNestedFormError(IFile file, boolean fileExists)
+    {
+        String path = file.getProjectRelativePath().toString();
+        if (fileExists || !path.startsWith("src/ExternalDataSources/") || !path.contains("/Forms/") //$NON-NLS-1$ //$NON-NLS-2$
+            || !path.endsWith("/Module.bsl") || !(file.getParent() instanceof IFolder)) //$NON-NLS-1$
+        {
+            return null;
+        }
+        if (((IFolder)file.getParent()).getFile("Form.form").exists()) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return ToolResult.error("Form not found: there is no Form.form beside src/" //$NON-NLS-1$
+            + BslModuleUtils.sourceRelativePath(file) + ". Create the form first with create_metadata; " //$NON-NLS-1$
+            + "nothing was written.").toJson(); //$NON-NLS-1$
+    }
+
+    /**
+     * The module path of a form of an external data source Table / Cube / DimensionTable, relative to
+     * {@code src/}, or a ready error payload (see {@link #isErrorJson}). By objectName only
+     * moduleType=FormModule is supported for such an owner yet; any other module of it is written by
+     * modulePath.
+     */
+    static String resolveNestedFormModulePath(String objectName, String moduleType, String formName)
+    {
+        if (!"FormModule".equals(moduleType)) //$NON-NLS-1$
+        {
+            return ToolResult.error("objectName '" + objectName + "' is a table, cube or dimension table of an " //$NON-NLS-1$ //$NON-NLS-2$
+                + "external data source: by objectName only moduleType=FormModule (with formName) is " //$NON-NLS-1$
+                + "supported for it yet. For another module, pass its modulePath (list_modules lists them); " //$NON-NLS-1$
+                + "nothing was written.").toJson(); //$NON-NLS-1$
+        }
+        if (formName == null || formName.isEmpty())
+        {
+            return ToolResult.error("formName is required when moduleType=FormModule").toJson(); //$NON-NLS-1$
+        }
+        String path = MetadataPathResolver.resolveFormModulePath(objectName + ".Form." + formName); //$NON-NLS-1$
+        if (path == null || !path.startsWith("src/")) //$NON-NLS-1$
+        {
+            return ToolResult.error("cannot resolve the form module of '" + objectName + "' form '" //$NON-NLS-1$ //$NON-NLS-2$
+                + formName + "'. Use list_modules and pass an existing modulePath.").toJson(); //$NON-NLS-1$
+        }
+        return path.substring(4);
+    }
+
+    /**
      * Resolves objectName + moduleType to a module file path relative to src/.
      * On success returns the plain path; on failure returns a ready
      * {@link ToolResult#error} JSON payload (detected by {@link #isErrorJson})
@@ -3113,6 +3172,14 @@ public class WriteModuleSourceTool implements IMcpTool
     private String resolveModulePath(String objectName, String moduleType,
         String formName, String commandName)
     {
+        // objectName is the owner of a form of an external data source Table / Cube / DimensionTable
+        // (ExternalDataSource.E.Table.T, ...Cube.C, ...Cube.C.DimensionTable.DT): only FormModule is supported
+        // by objectName yet.
+        if (FormAddress.isNestedForm(objectName + ".Form.F")) //$NON-NLS-1$
+        {
+            return resolveNestedFormModulePath(objectName, moduleType, formName);
+        }
+
         // Parse objectName: "Document.MyDoc" -> typePart="Document", namePart="MyDoc"
         int dotIndex = objectName.indexOf('.'); //$NON-NLS-1$
         if (dotIndex <= 0 || dotIndex >= objectName.length() - 1)

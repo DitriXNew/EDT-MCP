@@ -42,8 +42,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BoundedProbe;
+import com.ditrix.edt.mcp.server.utils.CleanFamilyPreflight;
 import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
@@ -147,6 +149,9 @@ public class CleanProjectTool implements IMcpTool
                 "Projects whose final context start or restart completion is unconfirmed.") //$NON-NLS-1$
             .stringArrayProperty("recovered", "Dependent projects started after this call's recovery attempt following an incomplete EDT restart.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("dependentsStillBuilding", "Dependent projects restarted by this clean whose derived data had not settled when the wait ended.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringArrayProperty("busyProjects", //$NON-NLS-1$
+                "On a refusal before the clean began: projects of the cleaned configuration that were still " //$NON-NLS-1$
+                + "building, or whose state or configuration could not be read.") //$NON-NLS-1$
             .stringProperty("restartFailure", "Platform restart status and exception messages.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("phase", //$NON-NLS-1$
                 "The phase whose completion could not be confirmed: lifecycleRestart or derivedData.") //$NON-NLS-1$
@@ -179,7 +184,7 @@ public class CleanProjectTool implements IMcpTool
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         
-        return cleanProject(projectName, resolveCleanTimeoutMs(params), true);
+        return cleanProjectImpl(projectName, resolveCleanTimeoutMs(params));
     }
 
     /**
@@ -238,14 +243,108 @@ public class CleanProjectTool implements IMcpTool
      */
     public static String cleanProject(String projectName, long cleanTimeoutMs)
     {
-        return cleanProject(projectName, cleanTimeoutMs, false);
+        return cleanProjectImpl(projectName, cleanTimeoutMs);
     }
 
-    private record CleanRequest(CleanCollection collection, RestartSupport support)
+    private record CleanRequest(CleanCollection collection, RestartSupport support,
+        CleanFamilyPreflight.Platform family)
     {
     }
 
-    private static String cleanProject(String projectName, long cleanTimeoutMs, boolean checkBuilding)
+    /**
+     * #1106: the refusal of a clean while a project of the configuration of one of {@code targets} - the target, its
+     * base, a sibling extension - is still building, or while that cannot be read; {@code null} when it may begin.
+     * The answer is the "did not start" result with the busy projects named ({@code busyProjects}).
+     */
+    static String familyAdmission(List<ProjectCleanInfo> targets, CleanFamilyPreflight.Platform platform)
+    {
+        List<CleanFamilyPreflight.Target> family = new ArrayList<>();
+        for (ProjectCleanInfo info : targets)
+        {
+            family.add(new CleanFamilyPreflight.Target(info.name, info.project, info.lifecycleApplicable));
+        }
+        CleanFamilyPreflight.Refusal refusal;
+        try
+        {
+            refusal = CleanFamilyPreflight.check(family, platform);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning("Could not read the configuration family of the projects to clean: " + e); //$NON-NLS-1$
+            return cleanBuildNotStarted("the state of the projects of the same configuration could not be read (" //$NON-NLS-1$
+                + PlatformFailures.describe(e) + ")").toJson(); //$NON-NLS-1$
+        }
+        return refusal == null ? null
+            : cleanBuildNotStarted(refusal.why(), true).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
+    }
+
+    /** The production readings of {@link CleanFamilyPreflight}. */
+    static final class FamilyPlatform implements CleanFamilyPreflight.Platform
+    {
+        private final IDtProjectManager manager;
+        private final IWorkspaceOrchestrator workspace;
+
+        FamilyPlatform(IDtProjectManager manager, IWorkspaceOrchestrator workspace)
+        {
+            this.manager = manager;
+            this.workspace = workspace;
+        }
+
+        @Override
+        public IProject[] workspaceProjects()
+        {
+            return ProjectContext.allProjects();
+        }
+
+        @Override
+        public IDtProject registered(IProject project)
+        {
+            if (manager == null)
+            {
+                throw new IllegalStateException("EDT's project registry is unavailable"); //$NON-NLS-1$
+            }
+            return manager.getDtProject(project);
+        }
+
+        @Override
+        public IDtProject parent(IDtProject project)
+        {
+            return manager.findParentProject(project);
+        }
+
+        @Override
+        public Boolean bmNature(IProject project)
+        {
+            return ProjectStateChecker.hasBmModelProjectNature(project);
+        }
+
+        @Override
+        public ExtensionOriginUtils.DeclaredBase declaredBase(IProject project)
+        {
+            return ExtensionOriginUtils.readDeclaredBaseAsEdt(project);
+        }
+
+        @Override
+        public Boolean started(IProject project)
+        {
+            try
+            {
+                return workspace == null ? null : workspace.isStarted(project);
+            }
+            catch (RuntimeException e)
+            {
+                return null;
+            }
+        }
+
+        @Override
+        public String activeComputation(IDtProject project)
+        {
+            return ProjectStateChecker.activeComputationOrNull(project);
+        }
+    }
+
+    private static String cleanProjectImpl(String projectName, long cleanTimeoutMs)
     {
         long deadline = System.nanoTime()
             + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS);
@@ -254,28 +353,27 @@ public class CleanProjectTool implements IMcpTool
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
                 IDtProjectManager manager = Activator.getDefault().getDtProjectManager();
                 CleanCollection collection = new CleanCollection();
-                if (checkBuilding && projectName != null && !projectName.isEmpty())
-                {
-                    String building = ProjectStateChecker.buildingErrorOrNull(projectName);
-                    if (building != null)
-                    {
-                        collection.error = ToolResult.error(building).toJson();
-                    }
-                }
+                // #1106: no separate named-target "is building" gate - the family gate below covers the target itself,
+                // and the old one refused a stranded context (reason CONTEXT_STARTING) that clean_project recovers.
+                collection = collectProjectsToClean(projectName, manager);
+                IWorkspaceOrchestrator orchestrator = Activator.getDefault().getWorkspaceOrchestrator();
+                CleanFamilyPreflight.Platform family = new FamilyPlatform(manager, orchestrator);
                 if (collection.error == null)
                 {
-                    collection = collectProjectsToClean(projectName, manager);
+                    // #1106: every target - the named one, or all of a clean-all - before anything is touched. This
+                    // first check only spares registering listeners; the binding one is right before CLEAN_BUILD.
+                    collection.error = familyAdmission(collection.projectsToClean, family);
                 }
-                return new CleanRequest(collection, new RestartSupport(manager,
-                    Activator.getDefault().getWorkspaceOrchestrator(),
-                    Activator.getDefault().getDtProjectLifecycleBootstrap()));
+                return new CleanRequest(collection, new RestartSupport(manager, orchestrator,
+                    Activator.getDefault().getDtProjectLifecycleBootstrap()), family);
             });
             if (request.collection.error != null)
             {
                 return request.collection.error;
             }
             return runCleanLifecycle(request.collection, cleanTimeoutMs,
-                (info, monitor) -> cleanSingleProject(info.project, monitor), request.support, deadline);
+                (info, monitor) -> cleanSingleProject(info.project, monitor), request.support, deadline,
+                targets -> familyAdmission(targets, request.family));
         }
         catch (InterruptedException e)
         {
@@ -293,6 +391,10 @@ public class CleanProjectTool implements IMcpTool
         }
     }
 
+    /** The admission's answer when the family could not be read within the call budget. */
+    private static final String FAMILY_UNREAD = cleanBuildNotStarted("the state of the projects of the same " //$NON-NLS-1$
+        + "configuration could not be read within the call budget").toJson(); //$NON-NLS-1$
+
     private static ToolResult collectionUnavailable()
     {
         return cleanBuildNotStarted("the project could not be observed within the call budget"); //$NON-NLS-1$
@@ -306,11 +408,21 @@ public class CleanProjectTool implements IMcpTool
      */
     private static ToolResult cleanBuildNotStarted(String why)
     {
+        return cleanBuildNotStarted(why, false);
+    }
+
+    /**
+     * {@link #cleanBuildNotStarted(String)}; {@code gateHint} adds the BM gate counters while a service operation
+     * waits.
+     */
+    private static ToolResult cleanBuildNotStarted(String why, boolean gateHint)
+    {
         String reason = why.endsWith(".") ? why.substring(0, why.length() - 1) : why; //$NON-NLS-1$
         String notStarted = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
             "the clean build", reason); //$NON-NLS-1$
-        return ToolResult.error(notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
-            + " Wait for EDT to finish first, or restart EDT if it stays stuck."); //$NON-NLS-1$
+        String answer = notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+            + " Wait for EDT to finish first, or restart EDT if it stays stuck."; //$NON-NLS-1$
+        return ToolResult.error(gateHint ? BmActivityReader.withGateHint(answer) : answer);
     }
 
     private static long realRemainingMs(long deadline)
@@ -322,8 +434,16 @@ public class CleanProjectTool implements IMcpTool
     static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs, long lifecycleTimeoutMs,
         ICleanAction action, RestartSupport support)
     {
+        // The lifecycle tests' subject is the restart evidence; the family admission has its own overload and tests.
+        return runCleanLifecycle(collection, cleanTimeoutMs, lifecycleTimeoutMs, action, support, targets -> null);
+    }
+
+    /** {@link #runCleanLifecycle(CleanCollection, long, long, ICleanAction, RestartSupport)} with the admission. */
+    static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs, long lifecycleTimeoutMs,
+        ICleanAction action, RestartSupport support, Function<List<ProjectCleanInfo>, String> familyAdmission)
+    {
         long deadline = support.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + lifecycleTimeoutMs);
-        return runCleanLifecycle(collection, cleanTimeoutMs, action, support, deadline);
+        return runCleanLifecycle(collection, cleanTimeoutMs, action, support, deadline, familyAdmission);
     }
 
     /**
@@ -333,7 +453,8 @@ public class CleanProjectTool implements IMcpTool
      * fences derived data by context generation. {@link CleanReport} preserves established facts on error.
      */
     private static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs,
-        ICleanAction action, RestartSupport support, long deadline)
+        ICleanAction action, RestartSupport support, long deadline,
+        Function<List<ProjectCleanInfo>, String> familyAdmission)
     {
         RestartScope scope = new RestartScope();
         CleanReport report = new CleanReport(collection, scope);
@@ -384,7 +505,10 @@ public class CleanProjectTool implements IMcpTool
                 }
                 if (drained)
                 {
-                    return null;
+                    // #1106: re-read the family right before the first CLEAN_BUILD. After it, the family is busy by
+                    // this call's own restart, and the drain above governs the later targets of a clean-all.
+                    return report.cleaned.isEmpty() ? probe(budget.getAsLong(),
+                        () -> familyAdmission.apply(collection.projectsToClean), FAMILY_UNREAD) : null;
                 }
                 if (report.cleaned.isEmpty())
                 {
@@ -900,7 +1024,8 @@ public class CleanProjectTool implements IMcpTool
                     + ", so a started context cannot be told from the one before the clean. ") //$NON-NLS-1$
                 + "Recovery was not attempted for pending or unobservable restarts. " //$NON-NLS-1$
                 + "Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck. " //$NON-NLS-1$
-                + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
+                + BmActivityReader.withGateHint("Use list_projects for available state; it does not expose the " //$NON-NLS-1$
+                    + "context phase.")); //$NON-NLS-1$
         }
 
         /**
@@ -2569,7 +2694,7 @@ public class CleanProjectTool implements IMcpTool
             + (seconds == 1 ? " second" : " seconds") + onProject(projectName) //$NON-NLS-1$ //$NON-NLS-2$
             + ". Cancellation was requested, but EDT may still be working on it, so the model can be " //$NON-NLS-1$
             + "mid-rebuild: check list_projects until the project reports 'ready' before relying on " //$NON-NLS-1$
-            + "the model. " + lever).toJson(); //$NON-NLS-1$
+            + "the model. " + BmActivityReader.withGateHint(lever)).toJson(); //$NON-NLS-1$
     }
 
     /**

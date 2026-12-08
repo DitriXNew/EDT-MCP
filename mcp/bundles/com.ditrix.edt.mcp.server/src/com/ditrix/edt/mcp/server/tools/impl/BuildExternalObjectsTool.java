@@ -6,7 +6,10 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -19,16 +22,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.ProgressMonitorWrapper;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -43,14 +51,26 @@ import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.ExternalObjectDumpSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
@@ -73,15 +93,18 @@ import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
  * with an authentication/connection-shaped error it appends an actionable hint pointing
  * at {@code create_infobase} / {@code set_infobase_credentials}.
  *
- * <h2>Unattended-safety</h2>
- * The dump loop runs in a background {@link Job} (never on the JSON-RPC / UI thread)
- * with a bounded timeout. The {@link InfobaseAuthDialogSuppressor} (auth-dialog auto-cancel
- * is activity-scoped since #230; this tool joins its Job synchronously inside the dispatch,
- * so it stays in scope) and the armed {@link LaunchUpdateDialogAutoConfirmer} keep any
- * blocking EDT/1C modal from hanging the call. Per-object success/failure is captured
- * honestly: the response lists each object's output path on success or its error on
- * failure, and {@code success} is
- * {@code false} when any object failed.
+ * <h2>Background job (#1080, stand/work/1080/MODEL.md section 9)</h2>
+ * The call validates its arguments, then hands the whole build to a background-job owner admitted
+ * atomically per project and output directory ({@link BackgroundJobAdmission#startProject}). The call
+ * waits up to {@code waitSeconds} and returns the terminal result inline, or a {@code jobId} to poll with
+ * {@code get_job_status}. Resolution, enumeration and the dumper lookup run in the owner before
+ * {@code tryCommit}; the first filesystem change follows it. After commit the owner keeps the auth-dialog
+ * activity ({@link InfobaseAuthDialogSuppressor}) and the launch/restructure arm
+ * ({@link LaunchUpdateDialogAutoConfirmer}) and waits for the native {@link Job} to END - the owner, and so
+ * the job record, never finishes while a dump is still running. Budget expiry or an owner interrupt only
+ * requests a stop between objects and keeps waiting; the objects it skipped are reported in
+ * {@code notBuilt}. Per-object success/failure, written paths and Comment-stamp facts are always reported,
+ * and {@code success} is {@code false} when any object failed or was skipped.
  *
  * <p>The dumper resolution, the per-object output file name and the {@code .epf}/{@code
  * .erf} extension are owned by {@link ExternalObjectDumpSupport}; this tool only
@@ -127,12 +150,51 @@ public class BuildExternalObjectsTool implements IMcpTool
     /** Per-result key: build duration for this object in milliseconds. */
     private static final String RES_DURATION_MS = "durationMs"; //$NON-NLS-1$
 
-    /** Timeout (ms) for the background build Job (compile + dump of all objects). */
-    private static final long BUILD_TIMEOUT_MS = 300_000L;
+    /** Input param: per-call wait before a pending jobId is returned. */
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** Output key: background job id of a pending build. */
+    private static final String KEY_JOB_ID = "jobId"; //$NON-NLS-1$
+
+    /** Output key: background job state of a pending build. */
+    private static final String KEY_STATUS = "status"; //$NON-NLS-1$
+
+    /** Output key: names of requested objects the build skipped after a stop was requested between objects. */
+    private static final String KEY_NOT_BUILT = "notBuilt"; //$NON-NLS-1$
+
+    /** Per-result key: the Comment build stamp was committed to the model for this object. */
+    private static final String RES_BUILD_TIME_RECORDED = "buildTimeRecorded"; //$NON-NLS-1$
+
+    /** Per-result key: EDT refused the save task for this object's stamped .mdo (the stamp stays in the model). */
+    private static final String RES_STAMP_EXPORT_REFUSED = "stampExportRefused"; //$NON-NLS-1$
+
+    /** Output key: how the bounded wait for the stamped .mdo export ended (DRAINED, PENDING, UNOBSERVABLE). */
+    private static final String KEY_STAMP_EXPORT_STATE = "stampExportState"; //$NON-NLS-1$
+
+    /** Per-result key: a previous output file was deleted before this object's dump. */
+    private static final String RES_STALE_OUTPUT_DELETED = "staleOutputDeleted"; //$NON-NLS-1$
+
+    /** Per-result key: a file the failed dump left at the target path; it is not a verified build. */
+    private static final String RES_UNVERIFIED_OUTPUT = "unverifiedOutput"; //$NON-NLS-1$
+
+    private static final int DEFAULT_WAIT_SECONDS = 20;
+
+    private static final int MAX_WAIT_SECONDS = 45;
+
+    /**
+     * Owner budget (queue, resolution and native build). Before commit its expiry fails the job as a no-run;
+     * after commit it only requests a stop between objects - the owner still waits for the native end.
+     */
+    static final long DEFAULT_BUDGET_MS = 1_800_000L;
+
+    /** Slice of one wait on the native build job; between slices the owner checks its budget. */
+    static final long OBSERVE_SLICE_MS = 1_000L;
+
+    private static final String ACCEPTED = McpConstants.BUILD_EXTERNAL_OBJECTS_ACCEPTED;
 
     /**
      * Bound on waiting for the default application's infobase lock inside the build Job - the
-     * same bound {@code infobase_sessions} waits, well inside {@link #BUILD_TIMEOUT_MS}.
+     * same bound {@code infobase_sessions} waits, well inside {@link #DEFAULT_BUDGET_MS}.
      */
     private static final long APPLICATION_LOCK_TIMEOUT_MS = 30_000L;
 
@@ -147,6 +209,23 @@ public class BuildExternalObjectsTool implements IMcpTool
     /** Build-stamp timestamp format (local, human-readable — to see which build was the latest). */
     private static final DateTimeFormatter STAMP_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"); //$NON-NLS-1$
 
+    private final BackgroundJobAdmission submissions;
+    private final Support support;
+    private final long budgetMs;
+
+    public BuildExternalObjectsTool()
+    {
+        this(null, new Support(), DEFAULT_BUDGET_MS);
+    }
+
+    /** Test seams: the real registry, admission and result rendering stay in use. */
+    BuildExternalObjectsTool(BackgroundJobAdmission submissions, Support support, long budgetMs)
+    {
+        this.submissions = submissions;
+        this.support = support;
+        this.budgetMs = budgetMs;
+    }
+
     @Override
     public String getName()
     {
@@ -159,7 +238,8 @@ public class BuildExternalObjectsTool implements IMcpTool
         return "Compile external 1C data processors and reports into deployable files. NOT self-contained: " //$NON-NLS-1$
             + "the project needs an associated infobase AND a resolvable 1C runtime - without either the " //$NON-NLS-1$
             + "call fails with a setup error, not a compile error (see create_infobase / " //$NON-NLS-1$
-            + "set_infobase_credentials). Parameters and examples: " //$NON-NLS-1$
+            + "set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; " //$NON-NLS-1$
+            + "do not repeat the build while it runs. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('build_external_objects')."; //$NON-NLS-1$
     }
 
@@ -183,6 +263,8 @@ public class BuildExternalObjectsTool implements IMcpTool
                     + "flushed to disk, so the object records when it was last built. Set false to build " //$NON-NLS-1$
                     + "without modifying the object (no Comment change, no .mdo diff); the build time is " //$NON-NLS-1$
                     + "still reported in the response message either way.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel the build") //$NON-NLS-1$
             .build();
     }
 
@@ -191,13 +273,28 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty(RES_SUCCESS,
-                "true only when every requested object was built; false when any object failed.", true) //$NON-NLS-1$
+                "true only when every requested object was built; false when any object failed or was skipped. " //$NON-NLS-1$
+                    + "On a pending answer (status running, jobId) true means only that the build was accepted.", //$NON-NLS-1$
+                true)
+            .stringProperty(KEY_JOB_ID, "Background build id when the build is pending; poll get_job_status.") //$NON-NLS-1$
+            .stringProperty(KEY_STATUS, "Background job state when the build is pending.") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT, "Target EDT external-object project name.") //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_DIR, "Absolute output directory the files were written to.") //$NON-NLS-1$
             .integerProperty(KEY_BUILT, "Count of objects built successfully.") //$NON-NLS-1$
             .integerProperty(KEY_FAILED, "Count of objects that failed to build.") //$NON-NLS-1$
             .objectArrayProperty(KEY_RESULTS,
-                "Per-object results: {name, success, path (on success), error (on failure)}.") //$NON-NLS-1$
+                "Per-object results: {name, success, path (on success), error (on failure), durationMs, " //$NON-NLS-1$
+                    + "buildTimeRecorded (Comment stamp committed), stampExportRefused (EDT refused the save " //$NON-NLS-1$
+                    + "task of the stamped .mdo), staleOutputDeleted, unverifiedOutput " //$NON-NLS-1$
+                    + "(file a failed dump left behind)}.") //$NON-NLS-1$
+            .stringArrayProperty(KEY_NOT_BUILT,
+                "Requested objects not attempted: skipped after a stop was requested between objects " //$NON-NLS-1$
+                    + "(budget expiry), or left unattempted by a fatal failure (see message).") //$NON-NLS-1$
+            .enumProperty(KEY_STAMP_EXPORT_STATE,
+                "Present when any Comment stamp was committed: how the bounded wait for the stamped .mdo " //$NON-NLS-1$
+                    + "export ended. DRAINED - nothing is queued; PENDING or UNOBSERVABLE - the stamp is in the " //$NON-NLS-1$
+                    + "model but its write to disk is not confirmed (the message carries a warning).", //$NON-NLS-1$
+                "DRAINED", "PENDING", "UNOBSERVABLE") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .booleanProperty("outsideWorkspace", //$NON-NLS-1$
                 "Present and true when outputDir is outside the EDT workspace (a warning, not a failure).") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
@@ -221,7 +318,14 @@ public class BuildExternalObjectsTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        // 1. Required arguments (projectName + outputDir; objectName is optional).
+        // 1. Cheap argument validation only: nothing is scheduled or touched before it passes.
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        }
         String argErr = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_OUTPUT_DIR);
         if (argErr != null)
         {
@@ -234,55 +338,138 @@ public class BuildExternalObjectsTool implements IMcpTool
         boolean recordBuildTime =
             parseRecordBuildTime(JsonUtils.extractStringArgument(params, KEY_RECORD_BUILD_TIME));
 
-        // 2. Normalize the output directory: absolute, reject a file path, create if missing,
-        //    warn (do not reject) when it is outside the workspace. Mirrors export_configuration_to_xml.
-        //    Done first (pure java.nio) so a malformed destination is rejected up front.
-        OutputDirResolution outputDirResolution = resolveOutputDir(outputDirStr);
+        // 2. Normalize the output directory and refuse a path that is a file (read-only checks, pure
+        //    java.nio). The directory itself is created by the owner only after it commits.
+        OutputDirResolution outputDirResolution = checkOutputDir(outputDirStr);
         if (outputDirResolution.errorJson != null)
         {
             return outputDirResolution.errorJson;
         }
         Path outputDir = outputDirResolution.outputDir;
-        boolean outsideWorkspace = outputDirResolution.outsideWorkspace;
 
-        // 3. Refuse only the transient BUILDING state; a missing/closed project falls through
-        //    to the value-naming "Project not found" below (same idiom as update_database).
-        //    A project this server just switched still holds the previous branch's model (#922).
-        String building = ProjectStateChecker.strictWriteErrorOrNull(projectName);
-        if (building != null)
+        // 3. Admission: one owner per project and per (overlapping) output directory, shared with the other
+        //    project jobs. A duplicate gets the running owner's identity and starts nothing.
+        BackgroundJobAdmission owner = submissions == null
+            ? BackgroundJobAdmission.shared(NAME, ACCEPTED, budgetMs, timeoutMessages(budgetMs)) : submissions;
+        try
         {
-            return ToolResult.error(building).toJson();
+            BackgroundJobAdmission.Submission submission = owner.startProject(projectName, outputDir,
+                progress -> runBuild(projectName, objectName, outputDir, recordBuildTime, progress));
+            if (!submission.admitted())
+            {
+                return ToolResult.error("Project '" + projectName + "' or outputDir '" + outputDir //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
+                    + "no second build was started.") //$NON-NLS-1$
+                    .put(KEY_JOB_ID, submission.job().getId()).toJson();
+            }
+            JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
+            if (latest == null)
+            {
+                return ToolResult.error("External object build job is no longer available. Inspect outputDir " //$NON-NLS-1$
+                    + "and the objects' Comment before building again.").toJson(); //$NON-NLS-1$
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.DONE)
+            {
+                return String.valueOf(latest.getResult());
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.FAILED)
+            {
+                return ToolResult.error(latest.getErrorMessage()).toJson();
+            }
+            if (latest.getStatus() == BackgroundJobs.Status.CANCELLED)
+            {
+                return ToolResult.error("External object build was cancelled before EDT handoff. " //$NON-NLS-1$
+                    + "Nothing was built, deleted or stamped.") //$NON-NLS-1$
+                    .put(KEY_JOB_ID, latest.getId()).toJson();
+            }
+            // JSON pending branch (update_database precedent): success means accepted, never built.
+            return ToolResult.success().put(KEY_JOB_ID, latest.getId())
+                .put(KEY_STATUS, latest.getStatus().value())
+                .put(McpKeys.MESSAGE, ACCEPTED + "\n\n" + BackgroundJobRenderer.render(latest)).toJson(); //$NON-NLS-1$
         }
-
-        // 4. Resolve the project and ensure it is an external-object project.
-        ResolvedProject resolved = resolveExternalObjectProject(projectName);
-        if (resolved.errorJson != null)
+        catch (RejectedExecutionException e)
         {
-            return resolved.errorJson;
+            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
+                NAME, PlatformFailures.describe(e)) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+                + " Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
         }
-
-        // 5. Resolve the dumper (1C runtime gate). A null sentinel means the dump service/runtime
-        //    is not resolvable — graceful, actionable precondition error (variant A).
-        IExternalObjectDumper dumper = ExternalObjectDumpSupport.resolveDumper();
-        if (dumper == null)
+        catch (UncheckedIOException e)
         {
-            return ToolResult.error("External object dumper is not available: the EDT platform-services " //$NON-NLS-1$
-                + "plugin or a 1C runtime is not registered. Ensure a 1C runtime is installed and an " //$NON-NLS-1$
-                + "infobase is associated (create_infobase), then retry.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("Cannot resolve outputDir '" + outputDirStr //$NON-NLS-1$
+                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
+                .toJson();
         }
+    }
 
-        // 6. Enumerate the target objects inside a BM read boundary (model reads only there).
-        EnumerationResult enumeration = enumerateTargets(resolved, objectName);
-        if (enumeration.errorJson != null)
+    private static TimeoutMessages timeoutMessages(long budgetMs)
+    {
+        String budget = budgetMs + " ms (including queue and project resolution)"; //$NON-NLS-1$
+        return new TimeoutMessages(noRun("the build owner budget of " + budget + " expired before the build"), //$NON-NLS-1$ //$NON-NLS-2$
+            "The build owner budget of " + budget //$NON-NLS-1$
+                + " expired after commit; a stop between objects is requested and the job reports after the " //$NON-NLS-1$
+                + "native build has ended."); //$NON-NLS-1$
+    }
+
+    private static String noRun(String detail)
+    {
+        return String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME, detail)
+            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
+    }
+
+    /**
+     * The background owner: re-resolves everything in the worker, commits immediately before the first
+     * filesystem change, then runs the native build and waits for its real end (MODEL section 9).
+     */
+    private String runBuild(String projectName, String objectName, Path outputDir, boolean recordBuildTime,
+        ProgressReporter progress)
+    {
+        progress.add("Resolving the external-object project, the dumper and the objects to build."); //$NON-NLS-1$
+        Preparation prepared;
+        try
         {
-            return enumeration.errorJson;
+            prepared = support.prepare(projectName, objectName);
         }
-
-        // 7. Run the dump loop off the calling thread, with dialog suppressors armed and a timeout.
-        //    projectName is derived from resolved.project.getName() in BuildContext: for a resolved
-        //    workspace project handle IWorkspaceRoot.getProject(name).getName() equals the passed name.
-        return runBuild(new BuildContext(resolved.project, enumeration.bmModel, dumper,
-            enumeration.targets, outputDir, outsideWorkspace, recordBuildTime));
+        catch (RuntimeException e)
+        {
+            // Resolution only read state: nothing was handed to EDT yet.
+            Activator.logError(NAME + ": resolution failed for project " + projectName, e); //$NON-NLS-1$
+            return ToolResult.error(noRun(PlatformFailures.describe(e))).toJson();
+        }
+        if (prepared.errorJson != null)
+        {
+            return prepared.errorJson;
+        }
+        if (!progress.tryCommit())
+        {
+            // The registry already published the cancellation or the pre-commit deadline; this text is unused.
+            return ToolResult.error(noRun("the job ended before commit")).toJson(); //$NON-NLS-1$
+        }
+        try
+        {
+            Files.createDirectories(outputDir);
+        }
+        catch (Exception e) // NOSONAR any filesystem failure must surface as an actionable tool error
+        {
+            return ToolResult.error("Could not prepare outputDir '" + outputDir + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                + PlatformFailures.describe(e) + ". Nothing was built.").toJson(); //$NON-NLS-1$
+        }
+        boolean outsideWorkspace = support.outsideWorkspace(outputDir);
+        if (outsideWorkspace)
+        {
+            Activator.logWarning(NAME + ": outputDir is OUTSIDE the EDT workspace: " + outputDir //$NON-NLS-1$
+                + " (trusted-caller-only — see docs/security.md)."); //$NON-NLS-1$
+        }
+        BuildContext bc = new BuildContext(prepared.project, prepared.bmModel, prepared.dumper, prepared.targets,
+            outputDir, outsideWorkspace, recordBuildTime);
+        long buildStartMs = System.currentTimeMillis();
+        // Build ALL over an empty project: nothing to compile — a clear success with built=0/failed=0
+        // (no native job, no infobase needed). A specific objectName that matched nothing already errored.
+        if (bc.targets.isEmpty())
+        {
+            return buildResponse(bc, System.currentTimeMillis() - buildStartMs);
+        }
+        progress.add("Building " + bc.targets.size() + " external object(s) to " + outputDir + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return runCommitted(bc, progress, buildStartMs);
     }
 
     /**
@@ -357,39 +544,30 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Normalizes the output directory string to an absolute path, rejects a path that exists but is
-     * a file, creates the directory if missing, and flags (does not reject) a directory outside the
-     * EDT workspace. Mirrors {@code export_configuration_to_xml}.
+     * Normalizes the output directory string to an absolute path and rejects a path that exists but is a
+     * file. Read-only: the directory is created by the owner after it commits, and the outside-workspace
+     * warning is logged there too.
      *
      * @param outputDirStr the raw output directory argument
-     * @return the resolved directory + outside-workspace flag, or a ready-to-return JSON error
+     * @return the resolved directory, or a ready-to-return JSON error
      */
-    private static OutputDirResolution resolveOutputDir(String outputDirStr)
+    private static OutputDirResolution checkOutputDir(String outputDirStr)
     {
-        Path outputDir;
         try
         {
-            outputDir = Paths.get(outputDirStr).toAbsolutePath().normalize();
+            Path outputDir = Paths.get(outputDirStr).toAbsolutePath().normalize();
             if (Files.exists(outputDir) && !Files.isDirectory(outputDir))
             {
                 return OutputDirResolution.failure(
                     ToolResult.error("outputDir exists but is not a directory: " + outputDir).toJson()); //$NON-NLS-1$
             }
-            Files.createDirectories(outputDir);
+            return OutputDirResolution.ok(outputDir);
         }
-        catch (Exception e) // NOSONAR any filesystem failure must surface as an actionable tool error
+        catch (Exception e) // NOSONAR any path failure must surface as an actionable tool error
         {
             return OutputDirResolution.failure(ToolResult.error("Could not prepare outputDir '" //$NON-NLS-1$
                 + outputDirStr + "': " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
-
-        boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(outputDir);
-        if (outsideWorkspace)
-        {
-            Activator.logWarning(NAME + ": outputDir is OUTSIDE the EDT workspace: " + outputDir //$NON-NLS-1$
-                + " (trusted-caller-only — see docs/security.md)."); //$NON-NLS-1$
-        }
-        return OutputDirResolution.ok(outputDir, outsideWorkspace);
     }
 
     /**
@@ -499,184 +677,283 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Runs the per-object dump loop in a background {@link Job} with a bounded timeout, the
-     * auth-dialog suppressor filter installed and the launch update/restructure auto-confirmer
-     * armed, so the unattended call never blocks on an EDT/1C modal. Auth-dialog auto-cancel is
-     * now activity-scoped (#230); this build joins its {@link Job} synchronously inside the tool
-     * dispatch, so IN_FLIGHT stays &gt; 0 and the auth modal raised by the dump Job is still
-     * auto-cancelled. Captures per-object success/failure honestly and builds the JSON response.
+     * Runs the committed build: the auth-dialog activity is marked, the launch update/restructure
+     * auto-confirmer armed and the admission slot retained; the native job is scheduled and the owner waits
+     * for that job's real END (MODEL section 9, B2). Budget expiry or an owner interrupt only requests a stop
+     * between objects. The response is built from what the native job observed, after it ended. When the
+     * owner loses track of a native job that already entered, it hands the release to that job's own end, so
+     * neither the arm, the activity nor the project/outputDir admission is given up while a dump may run.
      *
      * @param bc the resolved build context
+     * @param progress the owner's progress reporter (budget and progress lines)
+     * @param buildStartMs when the build started, for the reported duration
      * @return the JSON response
      */
-    private static String runBuild(BuildContext bc)
+    private String runCommitted(BuildContext bc, ProgressReporter progress, long buildStartMs)
     {
-        long buildStartMs = System.currentTimeMillis();
-        // Build ALL over an empty project: nothing to compile — return a clear success with
-        // built=0/failed=0 (no Job, no infobase needed) rather than failing. This only happens
-        // for build-all; a specific objectName that matched nothing already errored in enumeration.
-        if (bc.targets.isEmpty())
-        {
-            return buildResponse(bc, new ArrayList<>(), System.currentTimeMillis() - buildStartMs);
-        }
-
-        // Ensure the auth-dialog suppressor filter is installed. Auth-dialog auto-cancel is now
-        // activity-scoped (#230); this build runs synchronously inside the tool dispatch (the Job
-        // is joined below), so IN_FLIGHT stays > 0 and the "Configure Infobase access Settings"
-        // modal raised by the build's background Job is still auto-cancelled.
-        InfobaseAuthDialogSuppressor.ensureInstalled();
-
-        // Synchronized: the Job thread appends while the calling thread may snapshot it on timeout.
-        final List<Map<String, Object>> results = Collections.synchronizedList(new ArrayList<>());
-        final Throwable[] fatalHolder = new Throwable[1];
-        // One timestamp per build run: every object stamped in this call shares the same build time.
-        final String buildStamp = STAMP_PREFIX + LocalDateTime.now().format(STAMP_FMT);
-
-        Job buildJob = new Job(NAME + ": " + bc.project.getName()) //$NON-NLS-1$
-        {
-            @Override
-            protected IStatus run(IProgressMonitor monitor)
-            {
-                try
-                {
-                    // The dump PREPARES the project's default application, and preparing a
-                    // server-backed one starts its standalone server. A server another operation
-                    // has just launched is still STARTING, and EDT starts only a STOPPED one — the
-                    // start then fails the whole dump with its "can only start server that is
-                    // stopped" refusal. Settling the state first turns that race into a short wait.
-                    // The pre-flight and every dump run under the default application's infobase
-                    // lock, so an explicit standalone_server stop cannot land between them.
-                    StandaloneServerStateRecovery.ensureDefaultApplicationStartableThen(
-                        ExternalObjectDumpSupport.infobaseProject(bc.project),
-                        APPLICATION_LOCK_TIMEOUT_MS, monitor, "Nothing was built.", () -> { //$NON-NLS-1$
-                            for (Target target : bc.targets)
-                            {
-                                // The caller stops waiting at BUILD_TIMEOUT_MS and cancels this
-                                // job, but cancellation is cooperative: without this check the job
-                                // would keep deleting outputs and stamping Comments long after the
-                                // tool reported the timeout. Each object is a mutation, so the
-                                // check belongs per object.
-                                if (monitor.isCanceled())
-                                {
-                                    break;
-                                }
-                                results.add(dumpOne(bc, target, buildStamp, monitor));
-                            }
-                        });
-                }
-                catch (Throwable t) // NOSONAR a dump failure must be captured, never crash the Job
-                {
-                    fatalHolder[0] = t;
-                }
-                return Status.OK_STATUS;
-            }
-        };
-
-        // Arm the launch update + restructure auto-confirmers around the whole build (the dump may
-        // route through EDT's "Application update" / "Restructure data" modals).
-        String interrupted = scheduleAndJoinBuild(() -> {
-                buildJob.setUser(false);
-                McpJobs.schedule(buildJob);
-            },
-            () -> buildJob.join(BUILD_TIMEOUT_MS, new NullProgressMonitor()),
-            () -> inFlightBuildError(bc, "External object build was interrupted.")); //$NON-NLS-1$
-        if (interrupted != null)
-        {
-            return interrupted;
-        }
-
-        if (buildJob.getState() != Job.NONE)
-        {
-            buildJob.cancel();
-            long builtSoFar;
-            synchronized (results)
-            {
-                builtSoFar = results.stream().filter(r -> Boolean.TRUE.equals(r.get(RES_SUCCESS))).count();
-            }
-            return inFlightBuildError(bc, "External object build timed out after " //$NON-NLS-1$
-                + (BUILD_TIMEOUT_MS / 1000) + " seconds (" + builtSoFar + " object(s) were already built to " //$NON-NLS-1$ //$NON-NLS-2$
-                + bc.outputDir + " before the timeout). The 1C runtime may be slow or an infobase may " //$NON-NLS-1$
-                + "be missing — ensure one is associated (create_infobase / set_infobase_credentials) " //$NON-NLS-1$
-                + "and retry."); //$NON-NLS-1$
-        }
-        if (fatalHolder[0] != null)
-        {
-            Activator.logError(NAME + " failed for project " + bc.project.getName(), fatalHolder[0]); //$NON-NLS-1$
-            return buildError(bc, "External object build failed: " + fatalHolder[0].getMessage() //$NON-NLS-1$
-                + authHint(fatalHolder[0]));
-        }
-
-        return buildResponse(bc, results, System.currentTimeMillis() - buildStartMs);
-    }
-
-    /** A wait that can be interrupted: {@link Job#join(long, IProgressMonitor)} as a seam. */
-    @FunctionalInterface
-    interface InterruptibleJoin
-    {
-        /**
-         * Waits.
-         *
-         * @throws InterruptedException when the waiting thread is interrupted
-         */
-        void join() throws InterruptedException;
-    }
-
-    /**
-     * Schedules the build and waits for it inside the launch-dialog auto-confirmer window.
-     *
-     * <p>The arm is taken immediately before the {@code try} whose {@code finally} releases it, and
-     * the release runs only when the arm reported that it armed something. An arm without a
-     * workbench display is a no-op; releasing after it anyway would take one count from a
-     * concurrent launch that did arm, and that launch's modals would stop being auto-answered.
-     * Scheduling stands inside the {@code try}, so a scheduling failure still releases the arm.
-     *
-     * @param arm takes the arm and reports whether it armed anything
-     * @param disarm releases the arm
-     * @param schedule schedules the build job
-     * @param join waits for the build job
-     * @param onInterrupted builds the response for an interrupted wait
-     * @return the interrupted-wait response, or {@code null} when the wait ended without an
-     *         interruption (finished or timed out)
-     */
-    static String scheduleAndJoinArmed(BooleanSupplier arm, Runnable disarm, Runnable schedule,
-        InterruptibleJoin join, Supplier<String> onInterrupted)
-    {
-        boolean autoConfirmerArmed = arm.getAsBoolean();
+        // Auth-dialog auto-cancel is activity-scoped (#230): the activity is held for the native build, not
+        // by the HTTP call, so it covers the build even after the call returned a jobId.
+        support.ensureAuthDialogSuppressorInstalled();
+        bc.remainingBudget = progress::remainingMillis;
+        NativeHold hold = new NativeHold(support::disarmLaunchDialogs, support::markActivityEnd,
+            progress.retainSlot());
         try
         {
-            schedule.run();
-            join.join();
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            return onInterrupted.get();
+            support.markActivityStart();
+            hold.armed(support.armLaunchDialogs());
+            try
+            {
+                NativeRun run = support.start(NAME + ": " + bc.project.getName(), //$NON-NLS-1$
+                    monitor -> runNative(bc, monitor), hold::nativeEnded);
+                awaitNativeEnd(run, bc, progress);
+            }
+            catch (InterruptedException e)
+            {
+                // Rethrown only after the native end (I9): restore the flag, report what was observed.
+                Thread.currentThread().interrupt();
+            }
+            catch (Throwable t) // NOSONAR an Error while observing must still keep the typed facts
+            {
+                if (bc.revoke())
+                {
+                    // Entered: the native job may still be dumping; only its own end may release the hold.
+                    hold.handOff();
+                }
+                return unobserved(bc, t, System.currentTimeMillis() - buildStartMs);
+            }
+            return buildResponse(bc, System.currentTimeMillis() - buildStartMs);
         }
         finally
         {
-            if (autoConfirmerArmed)
-            {
-                disarm.run();
-            }
+            hold.releaseByOwner();
         }
-        return null;
+    }
+
+    private static String budgetExpired(long budgetMs)
+    {
+        return "the build owner budget of " + (budgetMs / 1000) + " s expired"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
-     * {@link #scheduleAndJoinArmed} with the build's own arm and release — the one call
-     * {@code runBuild} makes, so the pair it passes is the pair the tests exercise.
-     *
-     * @param schedule schedules the build job
-     * @param join waits for the build job
-     * @param onInterrupted builds the response for an interrupted wait
-     * @return the interrupted-wait response, or {@code null} when the wait ended without an
-     *         interruption
+     * Waits for the native build job to END. Neither budget expiry nor an interrupt ends this wait: each
+     * only requests a stop between objects once, and the wait goes on. An observed interrupt is rethrown
+     * after the native end so the caller restores it (I9).
      */
-    static String scheduleAndJoinBuild(Runnable schedule, InterruptibleJoin join,
-        Supplier<String> onInterrupted)
+    private void awaitNativeEnd(NativeRun run, BuildContext bc, ProgressReporter progress) throws InterruptedException
     {
-        return scheduleAndJoinArmed(BuildExternalObjectsTool::armLaunchDialogs,
-            BuildExternalObjectsTool::disarmLaunchDialogs, schedule, join, onInterrupted);
+        boolean interrupted = false;
+        while (true)
+        {
+            try
+            {
+                if (run.awaitEnd(OBSERVE_SLICE_MS))
+                {
+                    break;
+                }
+            }
+            catch (InterruptedException e)
+            {
+                interrupted = true;
+            }
+            if ((interrupted || progress.remainingMillis() <= 0) && bc.markStop(interrupted
+                ? "the build owner was interrupted" : budgetExpired(budgetMs))) //$NON-NLS-1$
+            {
+                progress.add("Requested a stop between objects (" + bc.stopReason //$NON-NLS-1$
+                    + "); waiting for the object in progress to end."); //$NON-NLS-1$
+                run.requestStop();
+            }
+        }
+        if (interrupted)
+        {
+            throw new InterruptedException("external object build owner interrupted"); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The native job's body: the entry gate, then the per-object loop under the application lock. The job
+     * monitor carries the owner's stop and is checked only between objects; each dump gets a monitor that
+     * stop cannot reach, because EDT's dumper treats a cancelled monitor as "return without writing".
+     */
+    private void runNative(BuildContext bc, IProgressMonitor monitor)
+    {
+        if (!bc.enter())
+        {
+            return;
+        }
+        IProgressMonitor dumpMonitor = uncancellable(monitor);
+        try
+        {
+            // The dump PREPARES the project's default application, and preparing a server-backed one starts
+            // its standalone server. A server another operation has just launched is still STARTING, and EDT
+            // starts only a STOPPED one — the start then fails the whole dump with its "can only start server
+            // that is stopped" refusal. Settling the state first turns that race into a short wait. The
+            // pre-flight and every dump run under the default application's infobase lock, so an explicit
+            // standalone_server stop cannot land between them.
+            support.underApplicationLock(bc.project, monitor, () -> {
+                for (Target target : bc.targets)
+                {
+                    // A stop requested by the owner (budget expiry or interrupt) is honoured between
+                    // objects only; the object in progress always runs to its own end. The budget is read
+                    // here too: the owner observes it only once per slice, and a dump started in between
+                    // could not be stopped any more.
+                    if (monitor.isCanceled() || bc.budgetExpiredAtBoundary(budgetMs))
+                    {
+                        break;
+                    }
+                    bc.results.add(dumpOne(bc, target, dumpMonitor));
+                }
+            });
+        }
+        catch (Throwable t) // NOSONAR a dump failure must be captured, never crash the Job
+        {
+            bc.fatal = t;
+        }
+        finally
+        {
+            awaitStampExport(bc);
+        }
+    }
+
+    /**
+     * After the loop, still inside the native job (so the project/outputDir admission is held): when any
+     * stamp was committed, a bounded wait for the project's .mdo export queue, so the job does not report
+     * done while its own save is still queued. The outcome is reported as a fact, never retried.
+     */
+    private void awaitStampExport(BuildContext bc)
+    {
+        if (!bc.mutationCommitted.get())
+        {
+            return;
+        }
+        try
+        {
+            bc.stampExportState = support.awaitStampExport(bc);
+        }
+        catch (RuntimeException e)
+        {
+            Activator.logWarning(NAME + ": could not observe the stamped .mdo export of project " //$NON-NLS-1$
+                + bc.project.getName() + ": " + PlatformFailures.describe(e)); //$NON-NLS-1$
+            bc.stampExportState = DiskExportState.UNOBSERVABLE;
+        }
+    }
+
+    /**
+     * A view of the job monitor for one dump: progress and task names pass through, cancellation never does.
+     * EDT 2026.2 {@code ExternalObjectDumper.dump} checks {@code isCanceled()} at entry and after resolving the
+     * infobase and, when cancelled, deletes its temp folder and returns normally without writing the file.
+     */
+    static IProgressMonitor uncancellable(IProgressMonitor monitor)
+    {
+        return new ProgressMonitorWrapper(monitor)
+        {
+            @Override
+            public boolean isCanceled()
+            {
+                return false;
+            }
+
+            @Override
+            public void setCanceled(boolean value)
+            {
+                // The owner's stop applies between objects only; it must not reach the object in progress.
+            }
+        };
+    }
+
+    /**
+     * Scheduling or observing the native job failed. The caller closed the entry gate first: a body that has
+     * not entered never will, so that case is a no-run; an entered body leaves the outcome unknown.
+     */
+    private static String unobserved(BuildContext bc, Throwable failure, long elapsedMs)
+    {
+        if (!bc.isEntered())
+        {
+            return ToolResult.error(noRun(PlatformFailures.describe(failure))).toJson();
+        }
+        Activator.logError(NAME + ": lost track of the native build for project " + bc.project.getName(), failure); //$NON-NLS-1$
+        ToolResult result = ToolResult.errorWithUnknownMutationOutcome("Lost track of the external object build: " //$NON-NLS-1$
+            + PlatformFailures.describe(failure) + ". Outputs and Comments may still change; the project and " //$NON-NLS-1$
+            + "outputDir stay reserved until the native build ends. Inspect outputDir and the objects before " //$NON-NLS-1$
+            + "building again."); //$NON-NLS-1$
+        return putFacts(result, bc, snapshot(bc), false).toJson();
+    }
+
+    /**
+     * What the committed build holds until the native job really ends: the launch/restructure arm (released
+     * only when the arm reported that it armed something - a headless arm is a no-op, and releasing after it
+     * would take one count from a concurrent launch that did arm, #618), the auth-dialog activity and the
+     * owner's admission slot (project + outputDir). Released exactly once, in that order, by the owner after it
+     * observed the native end or saw that the body never entered, or - once handed off - by the native job's
+     * own end.
+     */
+    static final class NativeHold
+    {
+        private final Runnable disarm;
+        private final Runnable activityEnd;
+        private final Runnable slot;
+        private final AtomicBoolean released = new AtomicBoolean();
+        private volatile boolean armed;
+        private volatile boolean handedOff;
+
+        NativeHold(Runnable disarm, Runnable activityEnd, Runnable slot)
+        {
+            this.disarm = disarm;
+            this.activityEnd = activityEnd;
+            this.slot = slot;
+        }
+
+        /** Records what the arm reported; only an arm that took effect is released. */
+        void armed(boolean tookEffect)
+        {
+            armed = tookEffect;
+        }
+
+        /** The owner lost track of an entered native job: from now on only that job's end releases. */
+        void handOff()
+        {
+            handedOff = true;
+        }
+
+        /** The owner's release: a no-op once handed off to the native end. */
+        void releaseByOwner()
+        {
+            if (!handedOff)
+            {
+                release();
+            }
+        }
+
+        /** The native job ended: nothing it started can still raise a modal or write output. */
+        void nativeEnded()
+        {
+            release();
+        }
+
+        private void release()
+        {
+            if (!released.compareAndSet(false, true))
+            {
+                return;
+            }
+            try
+            {
+                if (armed)
+                {
+                    disarm.run();
+                }
+            }
+            finally
+            {
+                try
+                {
+                    activityEnd.run();
+                }
+                finally
+                {
+                    slot.run();
+                }
+            }
+        }
     }
 
     /**
@@ -696,93 +973,132 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Dumps a single external object to {@code outputDir}, capturing success or failure as a result
-     * map (never throwing — a per-object failure is recorded, not propagated, so a build of ALL
-     * objects continues past one bad object).
-     *
-     * <p>The object is re-resolved from its captured BM id via {@code tx.getObjectById(bmId)} inside a
-     * <b>SHORT</b> {@link BmTransactions#read} that does nothing else, then {@link IExternalObjectDumper#dump}
-     * is called <b>OUTSIDE</b> that transaction (still on this Job thread, with the dialog suppressors armed
-     * by {@link #runBuild}). The dump is NOT a passive caller-performed model read: the platform impl
-     * resolves the infobase, runs {@code IApplicationManager.prepare(...)} (an infobase synchronization /
-     * DB update) and launches a thick client to compile the artifact — a long external operation that can
-     * itself open transactions on this same BM model. Holding a read lock across it would block any
-     * concurrent writer (another metadata-edit tool, EDT's own background save) for the whole bounded
-     * window and risks self-deadlock if {@code prepare()} needs a write/nested transaction. So we mirror
-     * how the platform itself drives this API: EDT's own {@code ExternalObjectDumpSupport$DumpJob.run()}
-     * calls {@code dumper.dump(...)} in a plain Job with NO surrounding BM transaction, and the analogous
-     * {@code update_database} runs its long {@code appManager.update(...)} outside any BM transaction too.
-     * The short re-resolve is the codebase canon ({@code CreateMetadataTool} / {@code ModifyMetadataTool} /
-     * {@code TemplateScreenshotHelper}); holding the resolved handle past the read close is exactly what
-     * {@code DumpJob} does. The name and {@code .epf}/{@code .erf} file name were already resolved in
-     * {@link #enumerateTargets}.
+     * Dumps a single external object to {@code outputDir}, capturing success or failure as a result map
+     * (never throwing - a per-object failure is recorded, not propagated, so a build of ALL objects continues
+     * past one bad object). Runs on the native job thread. The facts of what this object changed (stale
+     * output deleted, Comment stamp committed, a file a failed dump left behind) are recorded with it.
      *
      * @param bc the build context
      * @param target the external object to dump (BM id + pre-computed file name)
-     * @param monitor the Job progress monitor
+     * @param monitor the dump's progress monitor (never cancelled by the owner's stop)
      * @return a result map for this object
      */
-    private static Map<String, Object> dumpOne(BuildContext bc, Target target, String buildStamp,
-            IProgressMonitor monitor)
+    private Map<String, Object> dumpOne(BuildContext bc, Target target, IProgressMonitor monitor)
     {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(RES_NAME, target.name);
         long startMs = System.currentTimeMillis();
+        Path targetPath = bc.outputDir.resolve(target.fileName);
         try
         {
-            Path targetPath = bc.outputDir.resolve(target.fileName);
             // Delete any stale output FIRST: EDT can cache the compiled artifact, so an old .epf/.erf
             // left in place may shadow the fresh build (its old version "hangs there"). Removing it forces
             // a clean write; a deletion failure surfaces as an honest per-object error, not a silent stale
             // file.
-            Files.deleteIfExists(targetPath);
+            if (Files.deleteIfExists(targetPath))
+            {
+                result.put(RES_STALE_OUTPUT_DELETED, true);
+            }
             // Stamp the build time into the object's Comment (overwrite), then flush the .mdo to disk so
             // the compiled .epf/.erf records when it was built (the maintainer's "version bump"). The
-            // mutation runs in a WRITE boundary; forceExportToDisk persists the .mdo OUTSIDE it. Skipped
+            // mutation runs in a WRITE boundary; the export persists the .mdo OUTSIDE it. Skipped
             // when recordBuildTime=false, so the build leaves the object (and its .mdo) untouched.
             if (bc.recordBuildTime)
             {
-                BmTransactions.write(bc.bmModel, "BuildExternalObjects.stampBuildTime", (tx, pm) -> //$NON-NLS-1$
+                if (!support.stampBuildTime(bc, target))
                 {
-                    Object mo = tx.getObjectById(target.bmId);
-                    if (mo instanceof MdObject)
-                    {
-                        ((MdObject)mo).setComment(buildStamp);
-                    }
-                    return Boolean.TRUE;
-                });
-                // The BM transaction has returned successfully. Everything below (export,
+                    // The object left the model between enumeration and this transaction: nothing was
+                    // stamped, so no stamp fact is recorded and the object is not dumped.
+                    throw new IllegalStateException("External object '" + target.name //$NON-NLS-1$
+                        + "' is no longer in the model (it may have been deleted); it was not stamped or built."); //$NON-NLS-1$
+                }
+                // The BM transaction found the object and returned successfully. Everything below (export,
                 // re-resolve and runtime dump) can fail after this committed model change.
                 bc.mutationCommitted.set(true);
-                BmTransactions.forceExportToDisk(bc.project, target.fqn);
+                result.put(RES_BUILD_TIME_RECORDED, true);
+                if (!support.exportStamp(bc, target))
+                {
+                    // The stamp stays in the model; only its .mdo save was not accepted. Reported, not fatal.
+                    result.put(RES_STAMP_EXPORT_REFUSED, true);
+                }
             }
-            // Re-resolve the object handle inside a SHORT read transaction (a BM-model lookup must run in
-            // a transaction), then close it and hand the handle to dump() OUTSIDE the transaction so no
-            // read lock is held across the long external compile. getObjectById may return null if the
-            // object was deleted between enumeration and the dump — surface that as an honest per-object
-            // failure rather than an NPE.
-            EObject object = BmTransactions.read(bc.bmModel, "BuildExternalObjects.resolve", //$NON-NLS-1$
-                (tx, pm) -> (EObject)tx.getObjectById(target.bmId));
+            // Re-resolve the object handle inside a SHORT read transaction, then dump OUTSIDE it (see
+            // Support#resolveObject). null = the object was deleted between enumeration and the dump.
+            EObject object = support.resolveObject(bc, target);
             if (object == null)
             {
                 throw new IllegalStateException("External object '" + target.name //$NON-NLS-1$
                     + "' could not be re-resolved (it may have been deleted)."); //$NON-NLS-1$
             }
-            // OUTSIDE any BM transaction (mirrors update_database's appManager.update() and EDT's own
-            // DumpJob): the dump synchronizes the infobase and launches a thick client to compile.
-            bc.dumper.dump(bc.project, object, targetPath, monitor);
+            support.dump(bc, object, targetPath, monitor);
+            if (!isWrittenOutput(targetPath))
+            {
+                // EDT's dumper returns normally when it decides not to write (a cancelled monitor, an
+                // internal early exit): never report such an object as built.
+                throw new IllegalStateException("The dump returned without writing output '" + targetPath //$NON-NLS-1$
+                    + "'; the object was not built."); //$NON-NLS-1$
+            }
             result.put(RES_SUCCESS, true);
             result.put(RES_PATH, targetPath.toString());
         }
         catch (Throwable t) // NOSONAR capture per-object failure honestly; never abort the whole build
         {
-            Activator.logError(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
+            if (isNoInfobasePrecondition(t))
+            {
+                // An environment precondition (no developing infobase application), not a server fault: the
+                // answer below already carries the platform's text, so the log gets a warning, not an error.
+                Activator.logWarning(NAME + ": cannot build external object '" + target.name //$NON-NLS-1$
+                    + "': " + t.getMessage()); //$NON-NLS-1$
+            }
+            else
+            {
+                Activator.logError(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             result.put(RES_SUCCESS, false);
             result.put(RES_ERROR,
                 (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()) + authHint(t));
+            if (Files.exists(targetPath))
+            {
+                // The stale file was deleted first, so this one comes from the failed dump: name it, never as built.
+                result.put(RES_UNVERIFIED_OUTPUT, targetPath.toString());
+            }
         }
         result.put(RES_DURATION_MS, System.currentTimeMillis() - startMs);
         return result;
+    }
+
+    /**
+     * Whether the failure is EDT's refusal to dump because the project has no developing infobase application:
+     * a {@link CoreException} thrown directly by {@code AbstractExternalObjectOperator.getInfobase}. Checked by
+     * the top stack frame (class and method name), so it is language-independent and does not match wrappers
+     * or other failures.
+     *
+     * @param t the per-object failure (may be {@code null})
+     * @return {@code true} for the no-infobase precondition
+     */
+    static boolean isNoInfobasePrecondition(Throwable t)
+    {
+        if (!(t instanceof CoreException))
+        {
+            return false;
+        }
+        StackTraceElement[] frames = t.getStackTrace();
+        return frames.length > 0
+            && "getInfobase".equals(frames[0].getMethodName()) //$NON-NLS-1$
+            && frames[0].getClassName().endsWith(".AbstractExternalObjectOperator"); //$NON-NLS-1$
+    }
+
+    /** Whether the dump left a regular, non-empty file at the target (a link or an empty file is not output). */
+    private static boolean isWrittenOutput(Path targetPath)
+    {
+        try
+        {
+            return Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS) && Files.size(targetPath) > 0;
+        }
+        catch (IOException e)
+        {
+            return false;
+        }
     }
 
     /**
@@ -803,59 +1119,148 @@ public class BuildExternalObjectsTool implements IMcpTool
             + " ms; " + failed + " failed" + first; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private static String buildResponse(BuildContext bc, List<Map<String, Object>> results, long elapsedMs)
+    /**
+     * Builds the terminal JSON response after the native job ended: {@code success} is true only when every
+     * requested object built, nothing was skipped and the loop raised nothing. Partial results, written
+     * paths and stamp facts are kept on every branch; an error after a committed stamp says so.
+     *
+     * @param bc the build context
+     * @param elapsedMs the build duration
+     * @return the JSON response
+     */
+    private static String buildResponse(BuildContext bc, long elapsedMs)
     {
-        int built = 0;
-        int failed = 0;
-        for (Map<String, Object> result : results)
-        {
-            if (Boolean.TRUE.equals(result.get(RES_SUCCESS)))
-            {
-                built++;
-            }
-            else
-            {
-                failed++;
-            }
-        }
-
-        String failure = failureMessage(results, built, failed, elapsedMs);
-        boolean allOk = failed == 0;
-        ToolResult tr = allOk ? ToolResult.success()
-            : bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(failure)
-            : ToolResult.error(failure);
-        tr.put(McpKeys.PROJECT, bc.project.getName())
-            .put(KEY_OUTPUT_DIR, bc.outputDir.toString())
-            .put(KEY_BUILT, built)
-            .put(KEY_FAILED, failed)
-            .put(KEY_RESULTS, results);
-        if (bc.outsideWorkspace)
-        {
-            tr.put("outsideWorkspace", true); //$NON-NLS-1$
-        }
+        List<Map<String, Object>> results = snapshot(bc);
+        int built = countBuilt(results);
+        int failed = results.size() - built;
+        List<String> notBuilt = notBuilt(bc, results);
+        boolean allOk = failed == 0 && notBuilt.isEmpty() && bc.fatal == null;
         if (allOk)
         {
             String message = results.isEmpty()
                 ? "The external-object project has no external data processors/reports to build; nothing to build." //$NON-NLS-1$
                 : "Built " + built + " external object(s) to " + bc.outputDir + " in " + elapsedMs //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " ms (built at " + Instant.now() + ")."; //$NON-NLS-1$ //$NON-NLS-2$
-            tr.put(McpKeys.MESSAGE, message);
+                    + " ms (built at " + Instant.now() + ")." + stampExportNote(bc, results); //$NON-NLS-1$ //$NON-NLS-2$
+            return putFacts(ToolResult.success(), bc, results, true).put(McpKeys.MESSAGE, message).toJson();
         }
-        return tr.toJson();
+        String message;
+        if (bc.fatal != null)
+        {
+            Activator.logError(NAME + " failed for project " + bc.project.getName(), bc.fatal); //$NON-NLS-1$
+            message = "External object build failed: " + bc.fatal.getMessage() + authHint(bc.fatal); //$NON-NLS-1$
+            if (!results.isEmpty())
+            {
+                message += " " + failureMessage(results, built, failed, elapsedMs); //$NON-NLS-1$
+            }
+        }
+        else
+        {
+            message = failureMessage(results, built, failed, elapsedMs);
+        }
+        if (!notBuilt.isEmpty())
+        {
+            message += bc.fatal != null
+                ? " Not attempted after the failure: " + notBuilt + "." //$NON-NLS-1$ //$NON-NLS-2$
+                : " A stop was requested between objects (" //$NON-NLS-1$
+                    + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
+                    + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        message += stampExportNote(bc, results);
+        ToolResult tr = bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)
+            : ToolResult.error(message);
+        return putFacts(tr, bc, results, true).toJson();
     }
 
-    /** Builds a failed response from the BM commit signal shared with the background job. */
-    private static String buildError(BuildContext bc, String message)
+    /**
+     * A warning when a committed stamp's .mdo is not known to be on disk: EDT refused a save task, or the
+     * export queue did not drain (or could not be observed) within the bounded wait. Empty otherwise.
+     */
+    private static String stampExportNote(BuildContext bc, List<Map<String, Object>> results)
     {
-        return (bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)
-            : ToolResult.error(message)).toJson();
+        List<Object> refused = new ArrayList<>();
+        for (Map<String, Object> r : results)
+        {
+            if (Boolean.TRUE.equals(r.get(RES_STAMP_EXPORT_REFUSED)))
+            {
+                refused.add(r.get(RES_NAME));
+            }
+        }
+        DiskExportState state = bc.stampExportState;
+        if (refused.isEmpty() && (state == null || state == DiskExportState.DRAINED))
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String why;
+        if (!refused.isEmpty())
+        {
+            why = "EDT refused the .mdo save of " + refused; //$NON-NLS-1$
+        }
+        else if (state == DiskExportState.PENDING)
+        {
+            why = "the .mdo export queue did not drain within " + (WriteExportBarrier.DEADLINE_MS / 1000) + " s"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else
+        {
+            why = "the .mdo export queue could not be observed"; //$NON-NLS-1$
+        }
+        return " Warning: the build-time Comment stamp is committed in the model, but its write to disk is not " //$NON-NLS-1$
+            + "confirmed (" + why + "). Check the project with list_projects and use resync_to_disk before " //$NON-NLS-1$ //$NON-NLS-2$
+            + "committing the working tree."; //$NON-NLS-1$
     }
 
-    /** A timed-out Job may still cross the stamp transaction after this thread samples the flag. */
-    private static String inFlightBuildError(BuildContext bc, String message)
+    /** The per-object results recorded so far, copied under the list's own lock. */
+    private static List<Map<String, Object>> snapshot(BuildContext bc)
     {
-        return (bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)
-            : ToolResult.errorWithUnknownMutationOutcome(message)).toJson();
+        synchronized (bc.results)
+        {
+            return new ArrayList<>(bc.results);
+        }
+    }
+
+    private static int countBuilt(List<Map<String, Object>> results)
+    {
+        return (int)results.stream().filter(r -> Boolean.TRUE.equals(r.get(RES_SUCCESS))).count();
+    }
+
+    /** The requested objects after the last attempted one: the loop records one result per target, in order. */
+    private static List<String> notBuilt(BuildContext bc, List<Map<String, Object>> results)
+    {
+        List<String> names = new ArrayList<>();
+        for (Target target : bc.targets.subList(Math.min(results.size(), bc.targets.size()), bc.targets.size()))
+        {
+            names.add(target.name);
+        }
+        return names;
+    }
+
+    /**
+     * Adds the build facts to a result. {@code notBuilt} is added only when the native job is known to have
+     * ended - before that, a skipped-looking object may still be built.
+     */
+    private static ToolResult putFacts(ToolResult tr, BuildContext bc, List<Map<String, Object>> results,
+        boolean nativeEnded)
+    {
+        int built = countBuilt(results);
+        tr.put(McpKeys.PROJECT, bc.project.getName())
+            .put(KEY_OUTPUT_DIR, bc.outputDir.toString())
+            .put(KEY_BUILT, built)
+            .put(KEY_FAILED, results.size() - built)
+            .put(KEY_RESULTS, results);
+        List<String> skipped = notBuilt(bc, results);
+        if (nativeEnded && !skipped.isEmpty())
+        {
+            tr.put(KEY_NOT_BUILT, skipped);
+        }
+        if (bc.outsideWorkspace)
+        {
+            tr.put("outsideWorkspace", true); //$NON-NLS-1$
+        }
+        DiskExportState exportState = bc.stampExportState;
+        if (nativeEnded && exportState != null)
+        {
+            tr.put(KEY_STAMP_EXPORT_STATE, exportState.name());
+        }
+        return tr;
     }
 
     /**
@@ -920,28 +1325,26 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
     }
 
-    /** Outcome of {@link #resolveOutputDir}: the absolute directory + flag, or a JSON error. */
+    /** Outcome of {@link #checkOutputDir}: the absolute directory, or a JSON error. */
     private static final class OutputDirResolution
     {
         final Path outputDir;
-        final boolean outsideWorkspace;
         final String errorJson;
 
-        private OutputDirResolution(Path outputDir, boolean outsideWorkspace, String errorJson)
+        private OutputDirResolution(Path outputDir, String errorJson)
         {
             this.outputDir = outputDir;
-            this.outsideWorkspace = outsideWorkspace;
             this.errorJson = errorJson;
         }
 
-        static OutputDirResolution ok(Path outputDir, boolean outsideWorkspace)
+        static OutputDirResolution ok(Path outputDir)
         {
-            return new OutputDirResolution(outputDir, outsideWorkspace, null);
+            return new OutputDirResolution(outputDir, null);
         }
 
         static OutputDirResolution failure(String errorJson)
         {
-            return new OutputDirResolution(null, false, errorJson);
+            return new OutputDirResolution(null, errorJson);
         }
     }
 
@@ -957,7 +1360,7 @@ public class BuildExternalObjectsTool implements IMcpTool
      * and re-resolving it is the codebase canon (see {@code CreateMetadataTool}/{@code
      * ModifyMetadataTool}/{@code TemplateScreenshotHelper}).
      */
-    private static final class Target
+    static final class Target
     {
         final long bmId;
         final String fqn;
@@ -1002,14 +1405,43 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
     }
 
+    /** Outcome of {@link Support#prepare}: what the owner resolved before commit, or a JSON error. */
+    static final class Preparation
+    {
+        final IProject project;
+        final IBmModel bmModel;
+        final IExternalObjectDumper dumper;
+        final List<Target> targets;
+        final String errorJson;
+
+        private Preparation(IProject project, IBmModel bmModel, IExternalObjectDumper dumper, List<Target> targets,
+            String errorJson)
+        {
+            this.project = project;
+            this.bmModel = bmModel;
+            this.dumper = dumper;
+            this.targets = targets;
+            this.errorJson = errorJson;
+        }
+
+        static Preparation ok(IProject project, IBmModel bmModel, IExternalObjectDumper dumper, List<Target> targets)
+        {
+            return new Preparation(project, bmModel, dumper, List.copyOf(targets), null);
+        }
+
+        static Preparation failure(String errorJson)
+        {
+            return new Preparation(null, null, null, null, errorJson);
+        }
+    }
+
     /**
-     * Immutable bundle of the resolved inputs threaded through the build loop. The project name is
-     * derived from {@link #project} via {@code project.getName()} at its read sites rather than carried
-     * as a separate field: for a resolved workspace project handle
-     * {@code IWorkspaceRoot.getProject(name).getName()} equals the passed name, so this is identical to
-     * the original {@code projectName} argument.
+     * The resolved inputs threaded through the build loop, plus the owner state the native job writes and the
+     * owner reads after the native end (MODEL section 9). The project name is derived from {@link #project}:
+     * for a resolved workspace project handle {@code IWorkspaceRoot.getProject(name).getName()} equals the
+     * passed name.
      */
-    private static final class BuildContext
+    static final class BuildContext
     {
         final IProject project;
         final IBmModel bmModel;
@@ -1018,12 +1450,25 @@ public class BuildExternalObjectsTool implements IMcpTool
         final Path outputDir;
         final boolean outsideWorkspace;
         final boolean recordBuildTime;
+        /** One timestamp per build run: every object stamped in this build shares it. */
+        final String buildStamp = STAMP_PREFIX + LocalDateTime.now().format(STAMP_FMT);
         /** Written by the dump Job after a stamp transaction returns; read by every error exit. */
         final AtomicBoolean mutationCommitted = new AtomicBoolean();
+        /** One result per attempted object, in target order. */
+        final List<Map<String, Object>> results = Collections.synchronizedList(new ArrayList<>());
+        /** A failure of the loop itself (application lock, server pre-flight), not of one object. */
+        volatile Throwable fatal;
+        /** Why a stop between objects was requested (by the owner or at an object boundary), or {@code null}. */
+        volatile String stopReason;
+        /** The owner's remaining budget, read by the native loop at each object boundary. */
+        volatile LongSupplier remainingBudget = () -> Long.MAX_VALUE;
+        /** How the wait for the stamped .mdo export ended; {@code null} when nothing was stamped. */
+        volatile DiskExportState stampExportState;
+        private boolean entered;
+        private boolean revoked;
 
-        private BuildContext(IProject project, IBmModel bmModel,
-                IExternalObjectDumper dumper, List<Target> targets, Path outputDir, boolean outsideWorkspace,
-                boolean recordBuildTime)
+        BuildContext(IProject project, IBmModel bmModel, IExternalObjectDumper dumper, List<Target> targets,
+            Path outputDir, boolean outsideWorkspace, boolean recordBuildTime)
         {
             this.project = project;
             this.bmModel = bmModel;
@@ -1032,6 +1477,240 @@ public class BuildExternalObjectsTool implements IMcpTool
             this.outputDir = outputDir;
             this.outsideWorkspace = outsideWorkspace;
             this.recordBuildTime = recordBuildTime;
+        }
+
+        /** Records the first stop reason; {@code true} only for the call that recorded it. */
+        synchronized boolean markStop(String reason)
+        {
+            if (stopReason != null)
+            {
+                return false;
+            }
+            stopReason = reason;
+            return true;
+        }
+
+        /** At an object boundary: whether the owner budget has run out (then the stop reason is recorded). */
+        boolean budgetExpiredAtBoundary(long budgetMs)
+        {
+            if (remainingBudget.getAsLong() > 0)
+            {
+                return false;
+            }
+            markStop(budgetExpired(budgetMs));
+            return true;
+        }
+
+        /** The native body's gate: false once the owner revoked, so a late body changes nothing. */
+        synchronized boolean enter()
+        {
+            if (revoked)
+            {
+                return false;
+            }
+            entered = true;
+            return true;
+        }
+
+        /** Whether the native body passed its gate. */
+        synchronized boolean isEntered()
+        {
+            return entered;
+        }
+
+        /** Closes the gate and reports whether the native body had already entered. */
+        synchronized boolean revoke()
+        {
+            revoked = true;
+            return entered;
+        }
+    }
+
+    /** A scheduled native build: a bounded wait for its end, and a cooperative stop between objects. */
+    interface NativeRun
+    {
+        /**
+         * Waits up to {@code timeoutMs} for the native job to end.
+         *
+         * @return whether it has ended
+         * @throws InterruptedException when the waiting thread is interrupted
+         */
+        boolean awaitEnd(long timeoutMs) throws InterruptedException;
+
+        /**
+         * Asks the native job to stop before its next object; the object in progress runs to its end (its
+         * dump gets a monitor this stop cannot reach).
+         */
+        void requestStop();
+    }
+
+    /** The EDT/platform boundary of the owner. Re-resolved in the worker, never carried from the request. */
+    static class Support
+    {
+        /** Resolution before commit: building state, project kind, dumper and the BM enumeration. */
+        Preparation prepare(String projectName, String objectName)
+        {
+            // Refuse only the transient BUILDING state; a missing/closed project falls through to the
+            // value-naming "Project not found" below (same idiom as update_database). A project this server
+            // just switched still holds the previous branch's model (#922).
+            String building = ProjectStateChecker.strictWriteErrorOrNull(projectName);
+            if (building != null)
+            {
+                return Preparation.failure(ToolResult.error(building).toJson());
+            }
+            ResolvedProject resolved = resolveExternalObjectProject(projectName);
+            if (resolved.errorJson != null)
+            {
+                return Preparation.failure(resolved.errorJson);
+            }
+            // The dumper (1C runtime gate): a null sentinel means the dump service/runtime is not resolvable.
+            IExternalObjectDumper dumper = ExternalObjectDumpSupport.resolveDumper();
+            if (dumper == null)
+            {
+                return Preparation.failure(ToolResult.error("External object dumper is not available: the EDT " //$NON-NLS-1$
+                    + "platform-services plugin or a 1C runtime is not registered. Ensure a 1C runtime is " //$NON-NLS-1$
+                    + "installed and an infobase is associated (create_infobase), then retry.").toJson()); //$NON-NLS-1$
+            }
+            EnumerationResult enumeration = enumerateTargets(resolved, objectName);
+            if (enumeration.errorJson != null)
+            {
+                return Preparation.failure(enumeration.errorJson);
+            }
+            return Preparation.ok(resolved.project, enumeration.bmModel, dumper, enumeration.targets);
+        }
+
+        boolean outsideWorkspace(Path outputDir)
+        {
+            return WorkspacePaths.isOutsideWorkspace(outputDir);
+        }
+
+        void ensureAuthDialogSuppressorInstalled()
+        {
+            InfobaseAuthDialogSuppressor.ensureInstalled();
+        }
+
+        void markActivityStart()
+        {
+            InfobaseAuthDialogSuppressor.markActivityStart();
+        }
+
+        void markActivityEnd()
+        {
+            InfobaseAuthDialogSuppressor.markActivityEnd();
+        }
+
+        boolean armLaunchDialogs()
+        {
+            return BuildExternalObjectsTool.armLaunchDialogs();
+        }
+
+        void disarmLaunchDialogs()
+        {
+            BuildExternalObjectsTool.disarmLaunchDialogs();
+        }
+
+        /**
+         * Schedules the native build as a non-user Eclipse {@link Job}; {@code onEnd} runs from the job's
+         * done-listener, so it fires on the job's real end even when the owner no longer observes it.
+         */
+        NativeRun start(String name, Consumer<IProgressMonitor> body, Runnable onEnd)
+        {
+            Job job = new Job(name)
+            {
+                @Override
+                protected IStatus run(IProgressMonitor monitor)
+                {
+                    body.accept(monitor);
+                    return Status.OK_STATUS;
+                }
+            };
+            job.setUser(false);
+            job.addJobChangeListener(new JobChangeAdapter()
+            {
+                @Override
+                public void done(IJobChangeEvent event)
+                {
+                    onEnd.run();
+                }
+            });
+            McpJobs.schedule(job);
+            return new NativeRun()
+            {
+                @Override
+                public boolean awaitEnd(long timeoutMs) throws InterruptedException
+                {
+                    job.join(timeoutMs, new NullProgressMonitor());
+                    return job.getState() == Job.NONE;
+                }
+
+                @Override
+                public void requestStop()
+                {
+                    job.cancel();
+                }
+            };
+        }
+
+        void underApplicationLock(IProject project, IProgressMonitor monitor, Runnable loop)
+        {
+            StandaloneServerStateRecovery.ensureDefaultApplicationStartableThen(
+                ExternalObjectDumpSupport.infobaseProject(project), APPLICATION_LOCK_TIMEOUT_MS, monitor,
+                "Nothing was built.", loop); //$NON-NLS-1$
+        }
+
+        /**
+         * Overwrites the object's Comment with the run's build stamp inside a BM write boundary.
+         *
+         * @return {@code true} only when the transaction found the object and set its Comment
+         */
+        boolean stampBuildTime(BuildContext bc, Target target)
+        {
+            return Boolean.TRUE.equals(BmTransactions.write(bc.bmModel, "BuildExternalObjects.stampBuildTime", //$NON-NLS-1$
+                (tx, pm) -> {
+                    Object mo = tx.getObjectById(target.bmId);
+                    if (!(mo instanceof MdObject))
+                    {
+                        return Boolean.FALSE;
+                    }
+                    ((MdObject)mo).setComment(bc.buildStamp);
+                    return Boolean.TRUE;
+                }));
+        }
+
+        /**
+         * Submits the stamped .mdo to EDT's asynchronous save, outside the write boundary.
+         *
+         * @return whether EDT accepted the save task
+         */
+        boolean exportStamp(BuildContext bc, Target target)
+        {
+            return BmTransactions.forceExportToDisk(bc.project, target.fqn);
+        }
+
+        /** The bounded wait for the project's .mdo export queue after the stamps were submitted. */
+        DiskExportState awaitStampExport(BuildContext bc)
+        {
+            return BuildUtils.waitForDiskExport(bc.project, WriteExportBarrier.DEADLINE_MS);
+        }
+
+        /**
+         * Re-resolves the object handle from its captured BM id inside a SHORT read transaction that does
+         * nothing else; the caller hands it to the dumper OUTSIDE that transaction. The dump is NOT a passive
+         * model read: the platform impl resolves the infobase, runs {@code IApplicationManager.prepare(...)}
+         * and launches a thick client - a long external operation that can itself open transactions on this
+         * model, so holding a read lock across it would block writers and risk self-deadlock. EDT's own
+         * {@code ExternalObjectDumpSupport$DumpJob.run()} calls {@code dumper.dump(...)} with no surrounding
+         * BM transaction, as {@code update_database} runs {@code appManager.update(...)}.
+         */
+        EObject resolveObject(BuildContext bc, Target target)
+        {
+            return BmTransactions.read(bc.bmModel, "BuildExternalObjects.resolve", //$NON-NLS-1$
+                (tx, pm) -> (EObject)tx.getObjectById(target.bmId));
+        }
+
+        void dump(BuildContext bc, EObject object, Path targetPath, IProgressMonitor monitor) throws Exception
+        {
+            bc.dumper.dump(bc.project, object, targetPath, monitor);
         }
     }
 }

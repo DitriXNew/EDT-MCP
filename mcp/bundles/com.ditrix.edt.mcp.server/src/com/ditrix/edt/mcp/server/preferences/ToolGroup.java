@@ -27,7 +27,7 @@ public enum ToolGroup
         "export_configuration_to_xml", "import_configuration_from_xml", //$NON-NLS-1$ //$NON-NLS-2$
         "import_project_from_file", "import_existing_project", //$NON-NLS-1$ //$NON-NLS-2$
         "delete_project", "create_project", "set_extension_base_project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "get_event_log", "get_mcp_history"), //$NON-NLS-1$ //$NON-NLS-2$
+        "get_event_log", "get_mcp_history", "get_bm_activity"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     PROBLEMS("problems", "Errors & Problems", //$NON-NLS-1$ //$NON-NLS-2$
         "Error reporting, validation, and workspace markers (bookmarks, tasks)", //$NON-NLS-1$

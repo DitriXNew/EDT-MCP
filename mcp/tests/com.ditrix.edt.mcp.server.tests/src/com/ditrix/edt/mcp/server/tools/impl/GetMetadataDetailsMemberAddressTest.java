@@ -33,6 +33,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.Template;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com.ditrix.edt.mcp.server.utils.DcsStructureReader;
+import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScopeTestFixtures;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
@@ -244,9 +245,38 @@ public class GetMetadataDetailsMemberAddressTest
     @Test
     public void testFormPathKeepsItsOwnNoContentReasonWithoutABmModel()
     {
+        goods.getForms().add(named(MdClassFactory.eINSTANCE.createCatalogForm(), "ItemForm"));
         Rendered result = render("Catalog.Goods.Form.ItemForm");
         assertEquals("", result.body);
         assertTrue(result.reason(), result.reason().contains("the form has no editable content model"));
+    }
+
+    @Test
+    public void testAMissingFormIsNotFoundOnItsOwner()
+    {
+        // A form that is not there (never created, or deleted) is not reported as one without a content
+        // model (#1149).
+        Rendered result = render("Catalog.Goods.Form.NoSuchForm");
+        assertEquals("", result.body);
+        assertTrue(result.reason(), result.reason().contains("Form 'NoSuchForm' not found on owner 'Catalog.Goods'"));
+        assertFalse(result.reason(), result.reason().contains("editable content model"));
+    }
+
+    @Test
+    public void testAMissingNestedFormIsNotFoundOnItsOwnerInBothLanguages()
+    {
+        var eds = new ExternalDataSourceFixtures();
+        String owner = ExternalDataSourceFixtures.TABLE;
+        String ruForm = "\u0424\u043e\u0440\u043c\u0430"; //$NON-NLS-1$
+        String ruAddress = ExternalDataSourceFixtures.RU_EDS + ".Eds." //$NON-NLS-1$
+            + ExternalDataSourceFixtures.RU_TABLE + ".T." + ruForm + ".Nope"; //$NON-NLS-1$ //$NON-NLS-2$
+        for (String fqn : new String[] { owner + ".Form.Nope", ruAddress }) //$NON-NLS-1$
+        {
+            Rendered result = render(eds.scope(), fqn, false, false, null);
+            assertEquals("", result.body);
+            assertTrue(result.reason(),
+                result.reason().contains("Form 'Nope' not found on owner '" + owner + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     @Test

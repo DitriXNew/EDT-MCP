@@ -44,6 +44,8 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.IDtProjectSettle;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.ProjectCleanInfo;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
+import com.ditrix.edt.mcp.server.utils.FakeBmGate;
 
 /**
  * Tests for {@link CleanProjectTool}.
@@ -113,6 +115,31 @@ public class CleanProjectToolTest
 
     /** Bound that a bounded call must beat comfortably. */
     private static final long SANE_RETURN_MS = 30_000;
+
+    @Test
+    public void testTimeoutReportCarriesTheGateHintOnlyWhileAServiceOperationWaits() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        List<ProjectCleanInfo> projects =
+            Collections.singletonList(new ProjectCleanInfo(null, null, "Demo")); //$NON-NLS-1$
+        try
+        {
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 1));
+            String hinted = CleanProjectTool.runCleanPhase(projects, SHORT_TIMEOUT_MS,
+                (info, monitor) -> awaitQuietly(release));
+            assertTrue(hinted, hinted.contains("Clean build did not finish within")); //$NON-NLS-1$
+            assertTrue(hinted, hinted.contains("BM platform: 1 active transaction, 1 service operation waiting")); //$NON-NLS-1$
+            BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 0));
+            String quiet = CleanProjectTool.runCleanPhase(projects, SHORT_TIMEOUT_MS,
+                (info, monitor) -> awaitQuietly(release));
+            assertFalse(quiet, quiet.contains("BM platform")); //$NON-NLS-1$
+        }
+        finally
+        {
+            BmActivityReader.overrideHintPlatformForTests(null);
+            release.countDown();
+        }
+    }
 
     @Test
     public void testWedgedCleanFailsOnItsDeadlineWithAnActionableError() throws Exception

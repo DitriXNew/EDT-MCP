@@ -14,7 +14,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   The tool wraps LanguageTool's CLI API
   (com.e1c.langtool.v8.dt.cli.api.IGenerateTranslationStringsApi) via reflection.
   LanguageTool is installed SEPARATELY (Help -> Install New Software) and is NOT
-  bundled with the EDT base distribution. In THIS EDT it is absent, so
+  bundled with the EDT base distribution. Without it (the standard E2E 2026.2 workflow)
   Activator.getGenerateTranslationStringsApi() returns null and execute() returns
   the sentinel:
     "LanguageTool IGenerateTranslationStringsApi is not available. Install
@@ -27,7 +27,7 @@ WHY THE DESTRUCTIVE HAPPY PATH IS SAFE HERE (no fixture-corruption risk)
   Unlike import_configuration_from_xml / update_database, a successful generate
   writes into the project's declared dictionary STORAGE, never blindly over the
   TestConfiguration source. The TestConfiguration fixture has NO dictionary
-  storage configured, and LanguageTool is absent anyway, so the call cannot mutate
+  storage configured, and LanguageTool, where installed, refuses it before writing, so the call cannot mutate
   the committed fixture. Every test still asserts assert_no_diff() as the on-disk
   guardrail: a tool that secretly wrote into TestConfiguration/ would be caught.
 
@@ -67,6 +67,8 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    assert_languagetool_error,
+    assert_languagetool_success_allowed,
 )
 
 
@@ -77,16 +79,21 @@ from harness import (
 def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
     """Happy path is ENVIRONMENT-DEPENDENT (like the form-render / translation tools).
 
-    Call with a valid configuration project + a valid target language list. Two
+    Call with a valid configuration project + a valid target language list. Three
     correct outcomes:
-      - WITHOUT LanguageTool (this EDT): api == null -> the tool returns a CLEAR,
+      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): api == null -> the tool returns a CLEAR,
         ACTIONABLE error naming LanguageTool and telling the caller to Install it.
       - WITH LanguageTool installed: the reflection call runs and the tool returns
         the FrontMatter MARKDOWN document echoing the request (tool/project/
         targetLanguages tags) and status: success.
+      - WITH LanguageTool installed, refusing the fixture by its own check (it is not
+        set up for translation), or failing: the relayed error names the failed action.
+        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
+        exactly its "None of specified languages found in the project: TestConfiguration",
+        and a success answer fails.
 
-    Assert the REAL observed branch — both are mutation-sensitive:
-      * a no-op / vague / blank sentinel fails the error branch
+    Assert the REAL observed branch — each is mutation-sensitive:
+      * a no-op / vague / blank sentinel or refusal fails its error branch
         (assert_error_quality rejects a bare/empty/stacktrace error);
       * a tool that returned the wrong document / dropped the echoed request /
         omitted status:success fails the success branch.
@@ -97,13 +104,10 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
         "targetLanguages": ["en"],
     })
     if r.is_error:
-        # LanguageTool absent: the sentinel must name LanguageTool and be actionable.
-        err = r.error_text()
-        assert_error_quality(
-            err, names=["LanguageTool"], suggests=["Install"],
-            ctx="LanguageTool-unavailable sentinel must be clear + actionable")
+        assert_languagetool_error(r, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)
     else:
-        # LanguageTool installed: assert the FrontMatter success contract. The
+        assert_languagetool_success_allowed(PROJECT)
+        # LanguageTool installed, outside the LanguageTool workflow: assert the FrontMatter success contract. The
         # document must echo the producing tool, the requested project, the
         # requested language, and report success — a broken tool that ran but
         # mis-rendered (or silently no-op'd) would not produce all four.
@@ -185,7 +189,7 @@ def test_empty_target_languages_array_errors_clearly():
 def test_from_provider_without_provider_id_errors_clearly():
     """Conditional-required parameter: fillUpType=FROM_PROVIDER but no providerId.
     execute() rejects this BEFORE project resolution and BEFORE the LanguageTool
-    check, so it is env-robust even here (LanguageTool absent). projectName +
+    check, so it is env-robust with or without LanguageTool. projectName +
     targetLanguages are supplied so the failure is isolated to the providerId
     branch. The error is highly actionable: it names the offending combination
     and points at the sibling tool that lists valid providers.

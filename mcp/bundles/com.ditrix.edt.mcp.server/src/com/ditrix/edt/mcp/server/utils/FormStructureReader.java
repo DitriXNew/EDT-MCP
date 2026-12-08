@@ -83,6 +83,14 @@ public final class FormStructureReader
 
     /** EAttribute name (Boolean) carrying an item's visibility on a {@code FormVisualEntity}. */
     private static final String FEATURE_VISIBLE = "visible"; //$NON-NLS-1$
+    private static final String FEATURE_COMMAND_BAR_LOCATION = "commandBarLocation"; //$NON-NLS-1$
+    private static final String FEATURE_SHOW_COMMAND_BAR = "showCommandBar"; //$NON-NLS-1$
+    private static final String FEATURE_HORIZONTAL_ALIGN = "horizontalAlign"; //$NON-NLS-1$
+    private static final String FEATURE_AUTO_FILL = "autoFill"; //$NON-NLS-1$
+    private static final String FEATURE_INTERFACE_TYPE = "interfaceType"; //$NON-NLS-1$
+    private static final String FEATURE_MD_FORM = "mdForm"; //$NON-NLS-1$
+    private static final String FEATURE_INTERFACE_COMPATIBILITY_MODE = "interfaceCompatibilityMode"; //$NON-NLS-1$
+    private static final String FEATURE_USE_IN_INTERFACE_MODE = "useInInterfaceCompatibilityMode"; //$NON-NLS-1$
     /** EReference name holding the contained {@code DataPath} on a bound {@code FormItem}. */
     private static final String FEATURE_DATA_PATH = "dataPath"; //$NON-NLS-1$
     /** EAttribute name (EList of String) carrying the dot-joined path parts on a {@code DataPath}. */
@@ -242,6 +250,20 @@ public final class FormStructureReader
                 return null;
             }
             return findOwnedForm(owner, parts[3]);
+        }
+
+        // ExternalDataSource.E.Table.T.forms.F / ...Cube.C.forms.F / ...Cube.C.DimensionTable.DT.forms.F.
+        // An ambiguous owner address throws IllegalArgumentException (AmbiguousAddressException); every
+        // tool entry point catches it into a structured error.
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (address != null && address.isNested())
+        {
+            MdObject owner = MetadataNodeResolver.resolveUniqueAddress(scope, address.ownerFqn(), false);
+            if (owner == null || FormGenerationSupport.nestedOwnerKind(owner) == null)
+            {
+                return null;
+            }
+            return findOwnedForm(owner, address.formName);
         }
 
         return null;
@@ -1245,12 +1267,128 @@ public final class FormStructureReader
 
     /**
      * @return the item's {@code visible} flag; an absent feature or a non-Boolean value is treated as
-     *         visible ({@code true}), so the render only ever calls out a HIDDEN item
+     *         visible ({@code true}), so the render only ever calls out a HIDDEN item. An
+     *         {@code AutoCommandBar} is not judged by its own {@code visible}, which the platform never uses:
+     *         its owner decides, see {@link #isAutoCommandBarShown} (issue #1136)
      */
     private static boolean visibilityOf(EObject item)
     {
+        if (isAutoCommandBar(item))
+        {
+            return isAutoCommandBarShown(item);
+        }
         Object value = getValue(item, FEATURE_VISIBLE);
         return !(value instanceof Boolean) || ((Boolean)value).booleanValue();
+    }
+
+    /** @return whether {@code item} is an {@code AutoCommandBar} (a form's or a table's command bar) */
+    public static boolean isAutoCommandBar(EObject item)
+    {
+        return item != null && "AutoCommandBar".equals(item.eClass().getName()); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether the form editor shows an {@code AutoCommandBar}; this mirrors EDT's
+     * {@code FormItemsMapping.calculateCommandBarState}. The bar's own {@code visible}/{@code enabled} are never
+     * used; its OWNER (the form or the table, {@code eContainer()}) decides, and the rule is either/or by the
+     * form's interface (see {@link #formInterface}): on the 8.5 interface the bar is hidden when the owner's
+     * {@code showCommandBar} is {@code false}; on Taxi, an older project or when the interface cannot be
+     * determined it is hidden when the owner's {@code commandBarLocation} is {@code None} (the Taxi default).
+     * The editor hides the bar only when it is also the designer default: {@code horizontalAlign} is
+     * {@code Left} and {@code autoFill} is on; any other bar stays visible. An owner without those features, an
+     * unset value or an unknown literal counts as shown (issue #1136). For a table the form's rule is applied
+     * (EDT's own table branch has the interface test inverted).
+     *
+     * @param bar the command bar, may be {@code null}
+     * @return {@code false} only when the owner hides the bar and the bar is the designer default
+     */
+    public static boolean isAutoCommandBarShown(EObject bar)
+    {
+        EObject owner = bar != null ? bar.eContainer() : null;
+        if (owner == null)
+        {
+            return true;
+        }
+        boolean hidden;
+        if (INTERFACE_85.equals(formInterface(owner)))
+        {
+            hidden = Boolean.FALSE.equals(getValue(owner, FEATURE_SHOW_COMMAND_BAR));
+        }
+        else
+        {
+            hidden = "NONE".equals(enumKey(getValue(owner, FEATURE_COMMAND_BAR_LOCATION))); //$NON-NLS-1$
+        }
+        if (!hidden)
+        {
+            return true;
+        }
+        boolean defaultBar = "LEFT".equals(enumKey(getValue(bar, FEATURE_HORIZONTAL_ALIGN))) //$NON-NLS-1$
+            && Boolean.TRUE.equals(getValue(bar, FEATURE_AUTO_FILL));
+        return !defaultBar;
+    }
+
+    private static final String INTERFACE_85 = "VERSION85"; //$NON-NLS-1$
+
+    /**
+     * Reproduces EDT's {@code FormUtil.getInterfaceType}: the form's own {@code interfaceType} when it is not
+     * {@code Any}, else derived from the configuration's {@code interfaceCompatibilityMode} and the md form's
+     * {@code useInInterfaceCompatibilityMode}. The project version test of EDT (8.5.1+) is implied: the 8.5
+     * modes exist only in such projects.
+     *
+     * @return {@code "VERSION85"}, {@code "TAXI"} or {@code ""} when the interface cannot be determined
+     */
+    private static String formInterface(EObject owner)
+    {
+        EObject form = owner;
+        while (form != null && !"Form".equals(form.eClass().getName())) //$NON-NLS-1$
+        {
+            form = form.eContainer();
+        }
+        if (form == null)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String own = enumKey(getValue(form, FEATURE_INTERFACE_TYPE));
+        if (INTERFACE_85.equals(own) || "TAXI".equals(own)) //$NON-NLS-1$
+        {
+            return own;
+        }
+        EObject mdForm = getSingleReference(form, FEATURE_MD_FORM);
+        EObject config = mdForm;
+        while (config != null && !"Configuration".equals(config.eClass().getName())) //$NON-NLS-1$
+        {
+            config = config.eContainer();
+        }
+        if (config == null)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String mode = enumKey(getValue(config, FEATURE_INTERFACE_COMPATIBILITY_MODE));
+        if (INTERFACE_85.equals(mode) || "TAXI".equals(mode)) //$NON-NLS-1$
+        {
+            return mode;
+        }
+        String preferred = enumKey(getValue(mdForm, FEATURE_USE_IN_INTERFACE_MODE));
+        if ("VERSION85ENABLETAXI".equals(mode)) //$NON-NLS-1$
+        {
+            return "TAXI".equals(preferred) ? "TAXI" : INTERFACE_85; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if ("TAXIENABLEVERSION85".equals(mode)) //$NON-NLS-1$
+        {
+            return INTERFACE_85.equals(preferred) ? INTERFACE_85 : "TAXI"; //$NON-NLS-1$
+        }
+        return ""; //$NON-NLS-1$
+    }
+
+    /** @return the enumerator's name, upper-cased with underscores and spaces removed, or {@code ""} */
+    private static String enumKey(Object value)
+    {
+        if (value == null)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String text = value instanceof Enumerator ? ((Enumerator)value).getName() : value.toString();
+        return text.replace("_", "").replace(" ", "").toUpperCase(java.util.Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     /**

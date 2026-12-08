@@ -248,6 +248,9 @@ public final class McpConstants
     /** The tool that lists the calls an EDT ran and how they ended. */
     public static final String TOOL_GET_MCP_HISTORY = "get_mcp_history"; //$NON-NLS-1$
 
+    /** The tool that tells busy work from a jammed BM gate; named in the hint of a refusal made while it waits. */
+    public static final String TOOL_GET_BM_ACTIVITY = "get_bm_activity"; //$NON-NLS-1$
+
     /** Where to look after {@link #OUTCOME_UNKNOWN}; the proxy adds which EDT to ask. */
     public static final String SEE_HISTORY = TOOL_GET_MCP_HISTORY + " shows this call and how it ended if history recorded it."; //$NON-NLS-1$
 
@@ -328,6 +331,12 @@ public final class McpConstants
     public static final String EXPORT_ACCEPTED =
         "Accepted export. Poll get_job_status until terminal; per-call wait expiry does not cancel export. " //$NON-NLS-1$
             + "Before commit, cancel_job can prevent export handoff. " + EXPORT_CANCELLATION_GUIDANCE; //$NON-NLS-1$
+
+    /** The build owner waits for the native build to end; a stop between objects is never offered to callers. */
+    public static final String BUILD_EXTERNAL_OBJECTS_ACCEPTED =
+        "Accepted external object build. Poll get_job_status until terminal; per-call wait expiry does not cancel " //$NON-NLS-1$
+            + "the build. Before commit, cancel_job can prevent the build; after commit cancel_job returns " //$NON-NLS-1$
+            + "alreadyCommitted and the job reports only after the native build has ended."; //$NON-NLS-1$
 
     /** Only the native invocation or publication already in flight can outlive the revoked export owner. */
     public static final String EXPORT_COMPLETION_UNOBSERVABLE =

@@ -47,6 +47,12 @@ public final class MetadataPathResolver
 
         String[] parts = formPath.split("\\."); //$NON-NLS-1$
 
+        // A form of an external data source Table / Cube / DimensionTable (6 / 8 parts).
+        if (parts.length > 4)
+        {
+            return resolveNestedFormFilePath(formPath);
+        }
+
         // CommonForm.FormName (2 parts)
         if (parts.length == 2)
         {
@@ -82,6 +88,42 @@ public final class MetadataPathResolver
         }
 
         return null;
+    }
+
+    /**
+     * The {@code Form.form} path of a form owned by an external data source Table, Cube or cube
+     * DimensionTable - {@code src/ExternalDataSources/<E>/Tables/<T>[/Forms/<F>]}, built from the
+     * ENGLISH plural directory of each kind token (never from the caller's spelling) and the Names as
+     * given. The layout is {@code <owner dir>/Forms/<F>/Form.form}, the same one every owner has.
+     */
+    private static String resolveNestedFormFilePath(String formPath)
+    {
+        FormAddress address = FormAddress.ofFqn(formPath);
+        if (address == null || !address.isNested())
+        {
+            address = FormAddress.ofPath(formPath);
+        }
+        if (address == null || !address.isNested())
+        {
+            return null;
+        }
+        String dirName = resolveMetadataDir(address.ownerParts.get(0));
+        if (dirName == null)
+        {
+            return null;
+        }
+        StringBuilder path = new StringBuilder("src/").append(dirName).append('/') //$NON-NLS-1$
+            .append(address.ownerParts.get(1));
+        for (int i = 2; i + 1 < address.ownerParts.size(); i += 2)
+        {
+            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(address.ownerParts.get(i));
+            if (kind == null)
+            {
+                return null;
+            }
+            path.append('/').append(kind.getEnglish()).append("s/").append(address.ownerParts.get(i + 1)); //$NON-NLS-1$
+        }
+        return path.append("/Forms/").append(address.formName).append("/Form.form").toString(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

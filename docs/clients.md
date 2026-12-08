@@ -159,7 +159,7 @@ result is written - a cancelled one too, until the operation returns. A backgrou
 started keeps the slot as well, until the job ends: a tool that stopped waiting for its job and reported a
 timeout (`clean_project`, for one) still occupies one of the 8 while that job runs.
 The tools that inspect or end stuck work - `get_server_status`, `get_job_status`, `get_mcp_history`,
-`cancel_job`, `edt_dialog` and `terminate_launch` - have 2 slots of their own, with 6 more calls waiting for
+`get_bm_activity`, `cancel_job`, `edt_dialog` and `terminate_launch` - have 2 slots of their own, with 6 more calls waiting for
 them, so they answer even when all 8 are held; the "not started" answer names them.
 `list_projects` has 2 slots of its own, with 30 more calls waiting for them: it only reads the project
 list, and it is how the Multi-EDT proxy sees the projects of an EDT whose 8 slots are all busy and routes

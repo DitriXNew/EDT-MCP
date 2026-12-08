@@ -2018,17 +2018,18 @@ public class MetadataPropertyIntrospectorTest
     }
 
     /**
-     * An external data source table declares the same three mcore.Field lists, and none of them is
-     * classified: they are outside the measured eligibility table (a guard, green by design on
-     * master - it is the test that fails when that table stops being consulted).
+     * An external data source table declares the same three mcore.Field lists, and all three are
+     * classified as field lists since issue #1131 (the measured eligibility table admits them).
      */
     @Test
-    public void testAnExternalTableKeepsItsFieldListsExcluded()
+    public void testAnExternalTableFieldListsAreClassified()
     {
         EObject table = MdClassFactory.eINSTANCE.createTable();
         for (String name : new String[] {"inputByString", "keyFields", "dataLockFields"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            assertNull(name, MetadataPropertyIntrospector.find(table, name));
+            PropertyInfo info = MetadataPropertyIntrospector.find(table, name);
+            assertNotNull(name, info);
+            assertEquals(name, ValueKind.FIELD_LIST, info.valueKind);
         }
     }
 

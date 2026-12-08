@@ -18,7 +18,7 @@ List the BSL modules of an EDT project as a Markdown table. Each row reports the
 - **A specific `metadataType`** uses the EDT configuration model to enumerate objects of that kind, then collects their `.bsl` files. Single-module kinds (`commonModules`, `commonCommands`, `commonForms`, `webServices`, `httpServices`) resolve one known file; multi-module kinds (`documents`, `catalogs`, registers, `reports`, `dataProcessors`, ...) are scanned recursively so object, manager, form and command modules all appear.
 
 ## Module type derivation
-The module type comes from the file name relative to the object directory. `Module.bsl` under a `Forms/` subfolder is reported as `FormModule`; a top-level `Module.bsl` (CommonModule, WebService, HTTPService) stays `Module`; otherwise the file base name is used verbatim (e.g. `ObjectModule`, `ManagerModule`, `CommandModule`).
+The module type comes from the file name relative to the object directory. `Module.bsl` under a `Forms/` subfolder is reported as `FormModule`; a top-level `Module.bsl` (CommonModule, WebService, HTTPService) stays `Module`; otherwise the file base name is used verbatim (e.g. `ObjectModule`, `ManagerModule`, `CommandModule`). The `Module.bsl` of a form of an external data source Table, Cube or DimensionTable (`ExternalDataSources/E/Tables/T/Forms/F/Module.bsl`) is a `FormModule` too, never the `Module` of the data source, and its Parent Name is the full form address (`ExternalDataSource.E.Table.T.Form.F`).
 
 ## Examples
 - Everything: `{projectName: "MyProject"}`.

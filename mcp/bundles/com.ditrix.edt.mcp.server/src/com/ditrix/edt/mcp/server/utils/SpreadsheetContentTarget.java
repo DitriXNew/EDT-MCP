@@ -36,6 +36,8 @@ public final class SpreadsheetContentTarget
 
     public static Identity resolve(MetadataScope scope, String fqn)
     {
+        if (FormAddress.isNestedForm(MetadataTypeUtils.normalizeFqn(fqn)))
+            throw Refusals.argument(FormAddress.notSupportedYet("template_content"));
         var member = FormElementWriter.parse(fqn);
         if (member == null || member.isAttributeColumn() || member.isItemLevel()
             || FormElementWriter.kindForToken(member.kindToken) != FormElementWriter.Kind.ATTRIBUTE)

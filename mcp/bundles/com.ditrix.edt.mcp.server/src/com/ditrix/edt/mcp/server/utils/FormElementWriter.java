@@ -433,22 +433,13 @@ public final class FormElementWriter
             return null;
         }
         String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        String formPath;
-        int rem; // index where the kind/name remainder begins
-        if (p.length >= 6 && isFormToken(p[2]))
-        {
-            formPath = formPathOf(p[0], p[1], p[3]);
-            rem = 4;
-        }
-        else if (p.length >= 4 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
-        {
-            formPath = p[0] + "." + p[1]; //$NON-NLS-1$
-            rem = 2;
-        }
-        else
+        FormAddress address = FormAddress.ofPrefix(normFqn, 2);
+        if (address == null)
         {
             return null;
         }
+        String formPath = address.formPath();
+        int rem = address.partCount; // index where the kind/name remainder begins
         int tail = p.length - rem;
         if (tail == 2)
         {
@@ -503,6 +494,32 @@ public final class FormElementWriter
     }
 
     /**
+     * The FQN a write to {@code owner}'s {@code .mdo} must force-export: the owner itself when it is a
+     * top BM object, else the nearest top object containing it ({@code bmGetFqn()} is legal only on a
+     * top object). Every form owner today is a top object - top-level types and the external data
+     * source Table, Cube and DimensionTable alike (a DimensionTable has its own
+     * {@code Cubes/C/DimensionTables/DT/DT.mdo}, which registers its forms) - so this is the owner's own
+     * FQN; the climb only keeps a future contained owner from calling {@code bmGetFqn()} illegally (#1149).
+     *
+     * @param owner the form's owner (may be {@code null})
+     * @return the top object's FQN, or {@code null} when none can be named
+     */
+    public static String exportFqnOf(EObject owner)
+    {
+        EObject current = owner;
+        java.util.Set<EObject> visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        while (current != null && visited.add(current))
+        {
+            if (current instanceof IBmObject && ((IBmObject)current).bmIsTop())
+            {
+                return ((IBmObject)current).bmGetFqn();
+            }
+            current = current.eContainer();
+        }
+        return null;
+    }
+
+    /**
      * Builds the canonical owned-form path {@code Type.Object.forms.FormName} — THE shape
      * {@code FormStructureReader.resolveMdForm} / {@code MetadataPathResolver} expect. Single
      * owner of the literal so the parse helpers here and external callers (e.g. the delete
@@ -548,13 +565,7 @@ public final class FormElementWriter
      */
     private static boolean isNestedKind(String token, String canonicalEnglish)
     {
-        if (token == null)
-        {
-            return false;
-        }
-        MetadataTypeUtils.NestedKindInfo info =
-            MetadataTypeUtils.resolveNestedKind(token.trim());
-        return info != null && canonicalEnglish.equals(info.getEnglish());
+        return FormAddress.isKind(token, canonicalEnglish);
     }
 
     /**
@@ -566,20 +577,8 @@ public final class FormElementWriter
      */
     public static String parseFormPath(String normFqn)
     {
-        if (normFqn == null)
-        {
-            return null;
-        }
-        String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        if (p.length == 4 && isFormToken(p[2]))
-        {
-            return formPathOf(p[0], p[1], p[3]);
-        }
-        if (p.length == 2 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
-        {
-            return p[0] + "." + p[1]; //$NON-NLS-1$
-        }
-        return null;
+        FormAddress address = FormAddress.ofFqn(normFqn);
+        return address == null ? null : address.formPath();
     }
 
     /** A parsed form-OBJECT create FQN: the owner type/name + the new form's Name. */
@@ -591,18 +590,41 @@ public final class FormElementWriter
         public final String ownerName;
         /** Programmatic Name of the form to create, e.g. {@code ItemForm}. */
         public final String formName;
+        /** The full owner address of a form owned by a NESTED external data source object; else {@code null}. */
+        private final String nestedOwnerFqn;
 
         FormObjectRef(String ownerType, String ownerName, String formName)
+        {
+            this(ownerType, ownerName, formName, null);
+        }
+
+        FormObjectRef(String ownerType, String ownerName, String formName, String nestedOwnerFqn)
         {
             this.ownerType = ownerType;
             this.ownerName = ownerName;
             this.formName = formName;
+            this.nestedOwnerFqn = nestedOwnerFqn;
         }
 
-        /** The {@code Type.Object} owner FQN of the new form. */
+        /**
+         * The owner FQN of the new form: {@code Type.Object}, or the full address of the nested external
+         * data source Table / Cube / DimensionTable that owns it.
+         */
         public String ownerFqn()
         {
-            return ownerType + "." + ownerName; //$NON-NLS-1$
+            return nestedOwnerFqn != null ? nestedOwnerFqn : ownerType + "." + ownerName; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /** Whether the owner is a nested object of an external data source (not a top-level object). */
+        public boolean isNested()
+        {
+            return nestedOwnerFqn != null;
+        }
+
+        /** The internal form path {@code <owner>.forms.<Form>} (the owner has 2, 4 or 6 parts). */
+        public String formPath()
+        {
+            return ownerFqn() + ".forms." + formName; //$NON-NLS-1$
         }
     }
 
@@ -629,6 +651,54 @@ public final class FormElementWriter
             return new FormObjectRef(p[0], p[1], p[3]);
         }
         return null;
+    }
+
+    /**
+     * If {@code normFqn} addresses a FORM OBJECT to CREATE on a NESTED object of an external data source -
+     * {@code ExternalDataSource.E.Table.T.Form.F}, {@code ExternalDataSource.E.Cube.C.Form.F} (6 parts) or
+     * {@code ExternalDataSource.E.Cube.C.DimensionTable.DT.Form.F} (8 parts), a form token second from the
+     * end and the source token first (either language) - returns the parsed reference whose
+     * {@link FormObjectRef#ownerFqn()} is the nested owner's address; otherwise {@code null}. Only the
+     * SHAPE is judged here: whether the owner exists and is a Table, Cube or DimensionTable is decided
+     * against the model by the create tool, so a wrong owner kind gets a precise refusal.
+     * <p>
+     * Kept apart from {@link #parseFormObjectCreate}, which the read / delete / modify tools share and
+     * which stays the exact 4-part grammar.
+     */
+    public static FormObjectRef parseNestedFormObjectCreate(String normFqn)
+    {
+        if (normFqn == null)
+        {
+            return null;
+        }
+        String[] p = normFqn.split("\\."); //$NON-NLS-1$
+        if ((p.length != 6 && p.length != 8) || !isFormToken(p[p.length - 2])
+            || !"ExternalDataSource".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
+        {
+            return null;
+        }
+        String owner = String.join(".", Arrays.copyOfRange(p, 0, p.length - 2)); //$NON-NLS-1$
+        return new FormObjectRef(p[0], p[1], p[p.length - 1], owner);
+    }
+
+    /**
+     * If {@code normFqn} addresses a form OBJECT owned by a top-level object OR by a nested external
+     * data source object ({@code Type.Obj.Form.F}, {@code ...Table.T.Form.F}, {@code ...Cube.C.Form.F},
+     * {@code ...Cube.C.DimensionTable.DT.Form.F}), returns the parsed reference; otherwise {@code null}.
+     * The "is an owned form root" predicate of the read / modify / delete tools; unlike
+     * {@link #parseFormObjectCreate} it also accepts the nested shapes.
+     */
+    public static FormObjectRef parseOwnedFormObject(String normFqn)
+    {
+        FormAddress address = FormAddress.ofFqn(normFqn);
+        if (address == null || !address.isOwned())
+        {
+            return null;
+        }
+        return address.isNested()
+            ? new FormObjectRef(address.ownerParts.get(0), address.ownerParts.get(1), address.formName,
+                address.ownerFqn())
+            : new FormObjectRef(address.ownerParts.get(0), address.ownerParts.get(1), address.formName);
     }
 
     // Russian kind / form tokens, built from code points so this source stays pure ASCII (the same
@@ -5405,6 +5475,11 @@ public final class FormElementWriter
         {
             return invalid;
         }
+        String ambiguous = formPrefixAmbiguity(formModel, container, cmdName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, container, cmdName);
         if (command == null)
         {
@@ -8983,6 +9058,11 @@ public final class FormElementWriter
             return "Provide the form command to point the button at in the 'command' property " //$NON-NLS-1$
                 + "(e.g. {name:'command', value:'Refresh'})."; //$NON-NLS-1$
         }
+        String ambiguous = formPrefixAmbiguity(formModel, button, commandName);
+        if (ambiguous != null)
+        {
+            return ambiguous;
+        }
         EObject command = resolveButtonCommand(formModel, button, commandName);
         if (command == null)
         {
@@ -8992,7 +9072,12 @@ public final class FormElementWriter
         return null;
     }
 
-    /** Custom-first command resolution shared by button creation and rebinding. */
+    /**
+     * Custom-first command resolution shared by button creation and rebinding. Accepted spellings:
+     * the bare form-command name, {@code Form.Command.<Name>} (what EDT stores in
+     * {@code <commandName>}), the full form-command FQN of THIS form, and the standard-command
+     * addresses with or without a leading {@code Form.}. The full FQN of ANOTHER form never resolves.
+     */
     private static EObject resolveButtonCommand(EObject formModel, EObject buttonOrContainer,
         String commandName)
     {
@@ -9003,6 +9088,67 @@ public final class FormElementWriter
         }
 
         String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        String localName = ownFormCommandName(formModel, parts);
+        if (localName != null)
+        {
+            return findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), localName);
+        }
+        if (formCommandAddress(parts) != null)
+        {
+            // The full FQN of a command of another form (or of an unverifiable one): never the local
+            // command of the same name.
+            return null;
+        }
+
+        if (parts.length > 2 && isFormToken(parts[0]))
+        {
+            // Form.StandardCommand.<Name> / Form.Item.<Item>.StandardCommand.<Name>: the documented
+            // Form.-prefixed meaning wins; the legacy reading (an item literally named "Form") only
+            // when the prefixed one does not resolve. Both resolving differently is refused earlier by
+            // formPrefixAmbiguity.
+            String stripped = commandName.substring(parts[0].length() + 1);
+            EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
+                stripped.split("\\.", -1)); //$NON-NLS-1$
+            return prefixed != null ? prefixed
+                : resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+        }
+        return resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+    }
+
+    /**
+     * Refusal text when a {@code Form.}-prefixed standard-command address has two different
+     * resolutions (the form-root meaning and the legacy {@code <Item>.StandardCommand.<Name>} reading
+     * with an item named {@code Form}); {@code null} otherwise.
+     */
+    private static String formPrefixAmbiguity(EObject formModel, EObject buttonOrContainer,
+        String commandName)
+    {
+        if (commandName == null)
+        {
+            return null;
+        }
+        String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        if (parts.length <= 2 || !isFormToken(parts[0]))
+        {
+            return null;
+        }
+        String stripped = commandName.substring(parts[0].length() + 1);
+        EObject prefixed = resolveStandardCommand(formModel, buttonOrContainer, stripped,
+            stripped.split("\\.", -1)); //$NON-NLS-1$
+        EObject legacy = resolveStandardCommand(formModel, buttonOrContainer, commandName, parts);
+        if (prefixed == null || legacy == null || prefixed == legacy)
+        {
+            return null;
+        }
+        return "Button command '" + commandName + "' is ambiguous: it reads both as '" + stripped //$NON-NLS-1$ //$NON-NLS-2$
+            + "' (the form's own standard command) and as a standard command of the form item named '" //$NON-NLS-1$
+            + parts[0] + "'. Use '" + stripped + "' for the form command or 'Item." + commandName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "' for the item command."; //$NON-NLS-1$
+    }
+
+    private static EObject resolveStandardCommand(EObject formModel, EObject buttonOrContainer,
+        String commandName, String[] parts)
+    {
         if (parts.length == 2 && "StandardCommand".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
         {
             return findStandardCommand(formModel, parts[1]);
@@ -9021,6 +9167,172 @@ public final class FormElementWriter
 
         EObject itemCommand = findStandardCommand(itemSource, commandName);
         return itemCommand != null ? itemCommand : findStandardCommand(formModel, commandName);
+    }
+
+    /**
+     * The command Name when {@code parts} is {@code Form.Command.<Name>} or the full command FQN of
+     * THIS form ({@code <Type>.<Object>.Form.<Form>.Command.<Name>}, {@code CommonForm.<Form>.Command.<Name>}
+     * or the nested {@code ExternalDataSource.<E>.Table.<T>.Form.<F>.Command.<Name>} and its Cube /
+     * DimensionTable variants, English or Russian tokens); otherwise {@code null}.
+     */
+    private static String ownFormCommandName(EObject formModel, String[] parts)
+    {
+        if (parts.length == 3 && isFormToken(parts[0]) && isNestedKind(parts[1], "Command")) //$NON-NLS-1$
+        {
+            return parts[2];
+        }
+        FormAddress named = formCommandAddress(parts);
+        if (named == null)
+        {
+            return null;
+        }
+        String[] own = ownFormAddress(formModel);
+        String[] given = canonicalFormAddress(named);
+        if (own == null || own.length != given.length)
+        {
+            return null;
+        }
+        // Tokens are canonical English on both sides; Names compare case-insensitively.
+        for (int i = 0; i < own.length; i++)
+        {
+            if (!own[i].equalsIgnoreCase(given[i]))
+            {
+                return null;
+            }
+        }
+        return parts[parts.length - 1];
+    }
+
+    /**
+     * The form address of {@code <form address>.Command.<Name>} (parsed by the shared
+     * {@link FormAddress}), or {@code null} when {@code parts} is not shaped like a form-command FQN.
+     */
+    private static FormAddress formCommandAddress(String[] parts)
+    {
+        if (parts.length < 4 || !isNestedKind(parts[parts.length - 2], "Command")) //$NON-NLS-1$
+        {
+            return null;
+        }
+        // Parse only the form-address part: FormAddress splits without keeping trailing empty segments,
+        // so a command FQN ending in a dot must not shift the segment count.
+        FormAddress address = FormAddress.ofPrefix(
+            String.join(".", Arrays.copyOf(parts, parts.length - 2)), 0); //$NON-NLS-1$
+        return address != null && address.partCount == parts.length - 2 ? address : null;
+    }
+
+    /**
+     * {@code [Type, Name, ..., FormName]} of a parsed address with canonical English structure tokens:
+     * {@code [Catalog, Products, F]}, {@code [CommonForm, F]} or the nested owner chain plus the form
+     * name ({@code [ExternalDataSource, E, Table, T, F]}).
+     */
+    private static String[] canonicalFormAddress(FormAddress address)
+    {
+        if (!address.isOwned())
+        {
+            return new String[] {"CommonForm", address.formName}; //$NON-NLS-1$
+        }
+        List<String> owner = address.ownerParts;
+        String[] result = new String[owner.size() + 1];
+        for (int i = 0; i < owner.size(); i++)
+        {
+            String token = owner.get(i);
+            if (i % 2 == 1)
+            {
+                result[i] = token;
+            }
+            else if (i == 0)
+            {
+                result[i] = MetadataTypeUtils.toEnglishSingular(token);
+            }
+            else
+            {
+                MetadataTypeUtils.NestedKindInfo info = MetadataTypeUtils.resolveNestedKind(token.trim());
+                result[i] = info != null ? info.getEnglish() : token;
+            }
+        }
+        result[owner.size()] = address.formName;
+        return result;
+    }
+
+    /**
+     * The identity of the form being edited as {@code [OwnerEnglishType, OwnerName, FormName]},
+     * {@code [CommonForm, FormName]} or, for a form of an external data source Table / Cube /
+     * DimensionTable, the full owner chain plus the form name
+     * ({@code [ExternalDataSource, E, Table, T, FormName]}); read from the content form's
+     * {@code mdForm} link (or its container); {@code null} when it cannot be determined.
+     */
+    private static String[] ownFormAddress(EObject formModel)
+    {
+        EObject mdForm = null;
+        EStructuralFeature link = formModel.eClass().getEStructuralFeature(FEATURE_MD_FORM);
+        if (link instanceof EReference && !link.isMany())
+        {
+            mdForm = (EObject)formModel.eGet(link);
+        }
+        if (mdForm == null)
+        {
+            mdForm = formModel.eContainer();
+        }
+        String formName = mdForm != null ? stringFeature(mdForm, FEATURE_NAME) : null;
+        if (formName == null || formName.isEmpty())
+        {
+            return null;
+        }
+        if ("CommonForm".equals(mdForm.eClass().getName())) //$NON-NLS-1$
+        {
+            // A top-level form: its container (the Configuration) is not an owner object.
+            return new String[] {"CommonForm", formName}; //$NON-NLS-1$
+        }
+        EObject owner = mdForm.eContainer();
+        String ownerName = owner != null ? stringFeature(owner, FEATURE_NAME) : null;
+        if (owner == null || ownerName == null || ownerName.isEmpty())
+        {
+            return null;
+        }
+        String nestedKind = FormGenerationSupport.nestedOwnerKind(owner);
+        if (nestedKind == null)
+        {
+            return new String[] {owner.eClass().getName(), ownerName, formName};
+        }
+        return nestedOwnFormAddress(owner, nestedKind, ownerName, formName);
+    }
+
+    /** The own address of a form owned by an external data source Table / Cube / DimensionTable. */
+    private static String[] nestedOwnFormAddress(EObject owner, String kind, String ownerName, String formName)
+    {
+        // Tables, Cubes and DimensionTables are top objects of their own .mdo: the owner chain is the
+        // parentDataSource / parentCube reference, not containment.
+        EObject parent = singleReference(owner, "DimensionTable".equals(kind) ? "parentCube" : "parentDataSource"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String> chain = new ArrayList<>();
+        if ("DimensionTable".equals(kind)) //$NON-NLS-1$
+        {
+            String cubeName = parent != null && "Cube".equals(parent.eClass().getName()) //$NON-NLS-1$
+                ? stringFeature(parent, FEATURE_NAME) : null;
+            if (cubeName == null || cubeName.isEmpty())
+            {
+                return null;
+            }
+            chain.add("Cube"); //$NON-NLS-1$
+            chain.add(cubeName);
+            parent = singleReference(parent, "parentDataSource"); //$NON-NLS-1$
+        }
+        String edsName = parent != null && "ExternalDataSource".equals(parent.eClass().getName()) //$NON-NLS-1$
+            ? stringFeature(parent, FEATURE_NAME) : null;
+        if (edsName == null || edsName.isEmpty())
+        {
+            return null;
+        }
+        List<String> result = new ArrayList<>();
+        result.add("ExternalDataSource"); //$NON-NLS-1$
+        result.add(edsName);
+        if ("DimensionTable".equals(kind)) //$NON-NLS-1$
+        {
+            result.addAll(chain);
+        }
+        result.add(kind);
+        result.add(ownerName);
+        result.add(formName);
+        return result.toArray(new String[0]);
     }
 
     /** The nearest Table/FormField ancestor whose standard commands are relevant to the button. */
@@ -9077,19 +9389,108 @@ public final class FormElementWriter
         return null;
     }
 
-    /** Missing-command error with the standard commands actually visible from this button. */
+    /** Maximum number of the form's own commands named in a missing-command error. */
+    private static final int MAX_LISTED_FORM_COMMANDS = 20;
+
+    /**
+     * Missing-command error: the form's own commands, the standard commands actually visible from this
+     * button and the accepted value formats. A foreign-form FQN gets its own message, and the advice to
+     * create a command is given only when no form command of that name exists.
+     */
     private static String buttonCommandNotFound(EObject formModel, EObject buttonOrContainer,
         String commandName)
     {
+        String[] parts = commandName.split("\\.", -1); //$NON-NLS-1$
+        if (formCommandAddress(parts) != null && ownFormCommandName(formModel, parts) == null)
+        {
+            String[] own = ownFormAddress(formModel);
+            String named = commandName.substring(0, commandName.length() - parts[parts.length - 1].length() - 1);
+            return "Button command '" + commandName + "' addresses a command of '" + named //$NON-NLS-1$ //$NON-NLS-2$
+                + "', which is not the form being edited" //$NON-NLS-1$
+                + (own == null ? " (the form's own address could not be determined)" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + ". A button runs a command of its own form: pass the bare name or " //$NON-NLS-1$
+                + "'Form.Command.<Name>'" //$NON-NLS-1$
+                + (own != null && own.length >= 3
+                    ? " (or '" + String.join(".", Arrays.copyOf(own, own.length - 1)) + ".Form." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + own[own.length - 1] + ".Command.<Name>')" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Form commands: " + formCommandNames(formModel) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String leaf = parts[parts.length - 1];
+        // The "pass the bare name" hint is only right for bare-dotted / Form.Command.* shapes; a
+        // StandardCommand address that failed to resolve names a STANDARD command, and steering it to
+        // a same-named custom command would silently pick a different one.
+        boolean leafIsFormCommand = !hasStandardCommandSegment(parts)
+            && findByName(referenceList(formModel, FEATURE_FORM_COMMANDS), leaf) != null;
         EObject itemSource = owningItemStandardCommandSource(formModel, buttonOrContainer);
         List<String> available = new ArrayList<>();
         appendAvailableStandardCommands(available, itemSource, false);
         appendAvailableStandardCommands(available, formModel, true);
-        return "Button command '" + commandName + "' not found. Available standard commands: " //$NON-NLS-1$ //$NON-NLS-2$
+        return "Button command '" + commandName + "' not found. Form commands: " //$NON-NLS-1$ //$NON-NLS-2$
+            + formCommandNames(formModel) + ". Available standard commands: " //$NON-NLS-1$
             + (available.isEmpty() ? "(none)" : String.join(", ", available)) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Use one of those names (English or Russian), qualify an ambiguous name as " //$NON-NLS-1$
-            + "'StandardCommand.<Name>' or 'Item.<ItemName>.StandardCommand.<Name>', or create a " //$NON-NLS-1$
-            + "custom form command first with create_metadata on the form's Command FQN."; //$NON-NLS-1$
+            + ". Accepted formats: a form command as '<Name>' or 'Form.Command.<Name>' or this form's full Command FQN; a standard " //$NON-NLS-1$
+            + "command by its English or Russian name, qualified as 'StandardCommand.<Name>' or " //$NON-NLS-1$
+            + "'Item.<ItemName>.StandardCommand.<Name>' (a leading 'Form.' is optional). " //$NON-NLS-1$
+            + (leafIsFormCommand
+                ? "A form command named '" + leaf + "' exists on this form: pass '" + leaf //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' or 'Form.Command." + leaf + "'." //$NON-NLS-1$ //$NON-NLS-2$
+                : "To use a new command, create it first with create_metadata on the form's " //$NON-NLS-1$
+                    + "Command FQN."); //$NON-NLS-1$
+    }
+
+    private static boolean hasStandardCommandSegment(String[] parts)
+    {
+        for (String part : parts)
+        {
+            if ("StandardCommand".equalsIgnoreCase(part)) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The form-level spelling stored for the button's command ({@code Form.Command.<Name>}) when it
+     * points at a custom form command, else {@code null} (a standard command keeps the caller's spelling).
+     */
+    public static String storedCustomCommandRef(EObject formModel, EObject button)
+    {
+        EStructuralFeature cmdFeat = button.eClass().getEStructuralFeature("commandName"); //$NON-NLS-1$
+        if (!(cmdFeat instanceof EReference) || cmdFeat.isMany())
+        {
+            return null;
+        }
+        Object target = button.eGet(cmdFeat);
+        if (target instanceof EObject && referenceList(formModel, FEATURE_FORM_COMMANDS).contains(target))
+        {
+            return "Form.Command." + stringFeature((EObject)target, FEATURE_NAME); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The form's own command names (the format to pass), bounded; {@code (none)} when it has none. */
+    private static String formCommandNames(EObject formModel)
+    {
+        List<String> names = new ArrayList<>();
+        for (EObject command : referenceList(formModel, FEATURE_FORM_COMMANDS))
+        {
+            String name = stringFeature(command, FEATURE_NAME);
+            if (name != null && !name.isEmpty())
+            {
+                names.add(name);
+            }
+        }
+        if (names.isEmpty())
+        {
+            return "(none)"; //$NON-NLS-1$
+        }
+        if (names.size() <= MAX_LISTED_FORM_COMMANDS)
+        {
+            return String.join(", ", names); //$NON-NLS-1$
+        }
+        return String.join(", ", names.subList(0, MAX_LISTED_FORM_COMMANDS)) + " (+" //$NON-NLS-1$ //$NON-NLS-2$
+            + (names.size() - MAX_LISTED_FORM_COMMANDS) + " more)"; //$NON-NLS-1$
     }
 
     private static void appendAvailableStandardCommands(List<String> available, EObject source,

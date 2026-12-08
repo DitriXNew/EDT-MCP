@@ -62,6 +62,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.ExcludedCommandsSupport;
 import com.ditrix.edt.mcp.server.utils.FieldListSupport;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
@@ -80,6 +81,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.RoleRightsReader;
+import com.ditrix.edt.mcp.server.utils.ScheduledJobScheduleSupport;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -456,6 +458,21 @@ public class GetMetadataDetailsTool implements IMcpTool
     private void processFqnRead(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
         LazyContent content)
     {
+        try
+        {
+            processFqnReadUnguarded(fqn, sb, failures, ctx, content);
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException e)
+        {
+            // A form of an external data source Table / Cube resolves its owner by a unique address; two
+            // owners differing only in case are a normal tool error, never an escaping exception (#1149).
+            failures.add(new String[] { fqn, e.getMessage() });
+        }
+    }
+
+    private void processFqnReadUnguarded(String fqn, StringBuilder sb, List<String[]> failures,
+        RenderContext ctx, LazyContent content)
+    {
         // A section's command interface renders its commands by panel group (issue #666). Checked
         // first: it is its own top object, and no other view has anything to say about it.
         CommandInterfaceAddress commandInterface = CommandInterfaceAddress.parse(fqn);
@@ -525,8 +542,12 @@ public class GetMetadataDetailsTool implements IMcpTool
             String formStructure = renderFormStructure(ctx.scope, ctx.bmModel, formPath, ctx.effectiveLanguage);
             if (formStructure == null)
             {
-                failures.add(new String[] { fqn, "the form has no editable content model (it may " //$NON-NLS-1$
-                    + "be empty, an ordinary/legacy form, or not yet built)" }); //$NON-NLS-1$
+                // A form that is not there (never created, or deleted) says so; only a form that exists
+                // without a content model gets the content-model reason (#1149).
+                boolean absent = ctx.scope != null && FormStructureReader.resolveMdForm(ctx.scope, formPath) == null;
+                failures.add(new String[] { fqn, absent ? formRootNotFoundReason(formPath)
+                    : "the form has no editable content model (it may " //$NON-NLS-1$
+                        + "be empty, an ordinary/legacy form, or not yet built)" }); //$NON-NLS-1$
                 return;
             }
             sb.append(formStructure);
@@ -747,7 +768,7 @@ public class GetMetadataDetailsTool implements IMcpTool
         // object's own assignable features (inside readEditableForm's BM READ transaction) under their
         // own heading.
         String formRootPath = FormElementWriter.parseFormPath(normFqn);
-        if (FormElementWriter.parseFormObjectCreate(normFqn) != null)
+        if (FormElementWriter.parseOwnedFormObject(normFqn) != null)
         {
             MdObject mdForm = resolveFormRootForAssignable(ctx.scope, normFqn);
             if (mdForm == null)
@@ -1149,7 +1170,7 @@ public class GetMetadataDetailsTool implements IMcpTool
     static String formatConfigurationRootAssignable(Configuration config, boolean extension)
     {
         return formatAssignableSection("## Assignable properties: ", ConfigurationRoot.FQN, config, null, //$NON-NLS-1$
-            name -> ConfigurationRoot.isSettable(name, extension))
+            name -> ConfigurationRoot.isSettable(name, extension, ConfigurationRoot.isMobileOnly(config)))
             + "\nOnly these properties of the " //$NON-NLS-1$
             + "configuration root are settable; get_configuration_properties also reads its name, behaviour " //$NON-NLS-1$
             + "settings and languages.\n"; //$NON-NLS-1$
@@ -1218,6 +1239,14 @@ public class GetMetadataDetailsTool implements IMcpTool
         List<String> atDefault = new ArrayList<>();
         for (MetadataPropertyIntrospector.PropertyInfo p : props)
         {
+            if (isAutoCommandBarVisibleProperty(obj, p))
+            {
+                // The bar's own flag is not used by the platform: its owner decides (issue #1136).
+                String shown = String.valueOf(FormStructureReader.isAutoCommandBarShown(obj));
+                sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), shown,
+                    p.allowedValues.isEmpty() ? null : String.join(", ", p.allowedValues))); //$NON-NLS-1$
+                continue;
+            }
             if (p.currentValue != null && !p.currentValue.isBlank()
                 && !isSet(p.onExtInfo ? (liveMatches ? liveExtInfo : null) : obj, p.feature))
             {
@@ -1237,11 +1266,32 @@ public class GetMetadataDetailsTool implements IMcpTool
         }
         if (!atDefault.isEmpty())
         {
-            // Kept out of the Current cell: Current is sent back to modify_metadata as it is.
+            // Kept out of the Current cell: Current is a value the caller may send back to modify_metadata, so a
+            // hint would corrupt it (the derived bar visible is a value, not a stored default).
             sb.append("\nAt the model default (not written to the source file): ") //$NON-NLS-1$
                 .append(String.join(", ", atDefault)).append(".\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (FormStructureReader.isAutoCommandBar(obj))
+        {
+            sb.append("\nThe platform does not use the command bar's own visible/enabled; the owner (the form or " //$NON-NLS-1$
+                + "the table) decides whether the bar is shown. Current for visible is derived from the owner, " //$NON-NLS-1$
+                + "as the EDT form editor does: false when the owner hides the bar (commandBarLocation is None " //$NON-NLS-1$
+                + "on the Taxi interface or in an older project, showCommandBar is false on the 8.5 interface) " //$NON-NLS-1$
+                + "and the bar is the designer default (horizontalAlign Left, autoFill on); enabled is shown as " //$NON-NLS-1$
+                + "stored, or the model default. Setting visible or enabled on the bar changes nothing; set " //$NON-NLS-1$
+                + "commandBarLocation (Taxi) or showCommandBar (8.5 interface) on the owner instead.\n"); //$NON-NLS-1$
+        }
         return sb.toString();
+    }
+
+    /**
+     * Whether {@code p} is the {@code visible} flag of an {@code AutoCommandBar}. The platform never uses it:
+     * the owner's {@code commandBarLocation}/{@code showCommandBar} decide (issue #1136).
+     */
+    static boolean isAutoCommandBarVisibleProperty(EObject holder, MetadataPropertyIntrospector.PropertyInfo p)
+    {
+        return !p.onExtInfo && p.feature != null && FormStructureReader.isAutoCommandBar(holder)
+            && "visible".equals(p.feature.getName()); //$NON-NLS-1$
     }
 
     /**
@@ -1253,6 +1303,12 @@ public class GetMetadataDetailsTool implements IMcpTool
         if (holder == null || feature == null || feature.isMany())
         {
             return true;
+        }
+        if (ScheduledJobScheduleSupport.isFeature(feature))
+        {
+            // The schedule is a separate top object and the job's reference may be an unresolved proxy
+            // (also one the write path attaches), so "set" means a resolved Schedule exists (issue #1145).
+            return ScheduledJobScheduleSupport.hasSchedule(holder);
         }
         try
         {
@@ -1441,21 +1497,16 @@ public class GetMetadataDetailsTool implements IMcpTool
     }
 
     /**
-     * Returns whether the job has an EXPLICITLY-configured Schedule, via EMF {@code eIsSet} on the
-     * {@code SCHEDULED_JOB__SCHEDULE} feature. This deliberately does NOT use {@code getSchedule() != null}:
-     * a {@code create_metadata}-made job carries a non-null DEFAULT schedule, so a null-check would
-     * always report "set". {@code eIsSet} needs only the EMF feature literal, so it avoids importing the
-     * {@code com._1c.g5.v8.dt.schedule.model} package (which this bundle's {@code MANIFEST.MF} does not
-     * declare) and needs no reflection.
+     * Returns whether the job has an EXPLICITLY-configured Schedule, via
+     * {@link ScheduledJobScheduleSupport#hasSchedule} (a resolved, non-proxy Schedule). This deliberately
+     * does NOT use {@code getSchedule() != null} or {@code eIsSet}: a {@code create_metadata}-made job can
+     * carry a non-null DEFAULT schedule, and a reference may be set to a proxy of a missing file.
      */
     private static boolean scheduledJobHasSchedule(ScheduledJob job)
     {
-        // eIsSet (EXPLICITLY configured), NOT getSchedule() != null: a create_metadata-made job
-        // carries a non-null DEFAULT schedule, so a plain null-check would always render "set".
-        // eIsSet is true only once a schedule is actually assigned - and it takes the EMF feature
-        // literal, so it needs no import of the schedule model package (which this bundle does not
-        // declare in its MANIFEST).
-        return job.eIsSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE);
+        // A resolved Schedule, the same rule as isSet(): a create_metadata-made job's default schedule or
+        // a proxy to a missing file is not an explicitly configured schedule.
+        return ScheduledJobScheduleSupport.hasSchedule(job);
     }
 
     /**
@@ -1639,22 +1690,7 @@ public class GetMetadataDetailsTool implements IMcpTool
      */
     static String formRootNotFoundReason(String formPath)
     {
-        String[] parts = formPath == null ? new String[0] : formPath.split("\\."); //$NON-NLS-1$
-        if (parts.length == 4)
-        {
-            String ownerFqn = parts[0] + "." + parts[1]; //$NON-NLS-1$
-            return "Form '" + parts[3] + "' not found on owner '" + ownerFqn //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Use get_metadata_details on '" + ownerFqn + "' to list its forms, or " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_objects to verify the owner FQN."; //$NON-NLS-1$
-        }
-        if (parts.length == 2)
-        {
-            return "Common form '" + parts[1] //$NON-NLS-1$
-                + "' not found. Use get_metadata_objects to list " //$NON-NLS-1$
-                + "available CommonForm FQNs."; //$NON-NLS-1$
-        }
-        return "Form not found for '" + formPath //$NON-NLS-1$
-            + "'. Use get_metadata_objects to verify the owner and form FQN."; //$NON-NLS-1$
+        return FormAddress.notFoundMessage(formPath);
     }
 
     /**
