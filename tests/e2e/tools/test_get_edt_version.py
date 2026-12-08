@@ -108,6 +108,8 @@ def test_ignores_unexpected_arguments_and_still_succeeds():
                         "tool must not echo client-supplied junk into the version string")
     assert_not_contains(text, "NoSuchProject_ZZZ_e2e",
                         "tool must not echo the spurious projectName")
+    # #1137: the ignored keys (not their values) are named in a warning after the version.
+    assert_contains(text, "'bogusParam'", "the warning names the ignored argument")
 
     assert_no_diff("a read tool must not touch the project on disk")
 

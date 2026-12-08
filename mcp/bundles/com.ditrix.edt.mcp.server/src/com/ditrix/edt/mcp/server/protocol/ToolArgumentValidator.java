@@ -26,8 +26,9 @@ import com.google.gson.JsonPrimitive;
  * or boolean value may arrive as text, {@code "yes"}/{@code "no"}/{@code 1}/{@code 0} are booleans, an
  * {@code array<string>} may be comma-separated text, an array or object may arrive JSON-encoded, an empty
  * string (also for an enum), the text {@code "null"} for a non-string or JSON {@code null} means "omitted",
- * and unknown or missing top-level arguments are left to the tool (it names the sibling tool in its own
- * message). A few parameters deliberately take more than their schema says; {@link #FREE_VALUE} and
+ * and missing top-level arguments are left to the tool. Unknown top-level arguments are not this class's
+ * concern: {@link UnknownArguments} refuses them for a tool that is not read-only and names them in the answer
+ * of a read-only one (#1137). A few parameters deliberately take more than their schema says; {@link #FREE_VALUE} and
  * {@link #EXTRA_ENUM_VALUES} name them. What is refused is a value a reader would
  * silently drop or replace: non-numeric text for an integer, an unrecognised boolean, a value outside an
  * enum, a scalar where an array or object is declared.</p>

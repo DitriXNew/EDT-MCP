@@ -1964,22 +1964,40 @@ public class McpProtocolHandlerTest
     }
 
     @Test
-    public void unknownArgumentsReachTheToolWithoutSchemaRejection()
+    public void unknownArgumentsAreRefusedForAToolThatIsNotReadOnly()
+    {
+        // #1137: an argument the schema does not declare used to reach the tool and be dropped by its reader.
+        var received = new java.util.concurrent.atomic.AtomicReference<Map<String, String>>();
+        registry.register(probe("argument_probe", received));
+        String response = handler.processRequest(TestFrames.call("1", "argument_probe",
+            "{\"autoSortTopObjects\":false,\"unknownFutureArgument\":1}"));
+        assertNull(response, received.get());
+        assertTrue(response, response.contains("Unknown arguments 'autoSortTopObjects', 'unknownFutureArgument'"));
+        assertTrue(response, parseResponse(response).getAsJsonObject("result").get("isError").getAsBoolean());
+    }
+
+    @Test
+    public void unknownArgumentsOfAReadOnlyToolAreNamedInItsAnswer()
     {
         var received = new java.util.concurrent.atomic.AtomicReference<Map<String, String>>();
-        registry.register(new IMcpTool() {
-            @Override public String getName() { return "argument_probe"; }
+        registry.register(probe("get_argument_probe", received));
+        String response = handler.processRequest(TestFrames.call("1", "get_argument_probe",
+            "{\"unknownFutureArgument\":1}"));
+        assertNotNull(response, received.get());
+        assertTrue(response, response.contains("accepted"));
+        assertTrue(response, response.contains("Ignored argument 'unknownFutureArgument'"));
+        assertFalse(response, parseResponse(response).has("error"));
+    }
+
+    private static IMcpTool probe(String name, java.util.concurrent.atomic.AtomicReference<Map<String, String>> received)
+    {
+        return new IMcpTool() {
+            @Override public String getName() { return name; }
             @Override public String getDescription() { return "Argument compatibility probe"; }
             @Override public String getInputSchema() { return JsonSchemaBuilder.object().build(); }
             @Override public String execute(Map<String, String> params) {
                 received.set(params); return "accepted";
             }
-        });
-        String response = handler.processRequest(TestFrames.call("1", "argument_probe",
-            "{\"autoSortTopObjects\":false,\"unknownFutureArgument\":1}"));
-        assertNotNull(response, received.get());
-        assertEquals("false", received.get().get("autoSortTopObjects"));
-        assertTrue(response, response.contains("accepted"));
-        assertFalse(response, parseResponse(response).has("error"));
+        };
     }
 }
