@@ -54,7 +54,7 @@ Runtime layout (all files adjacent in the extracted archive directory):
 | Platform | Files | Host prerequisites |
 |---|---|---|
 | Windows x86_64 | rcore-sidecar.exe, DirectML.dll, msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll, LICENSE, VC-RUNTIME-NOTICE, THIRD-PARTY-NOTICES, onnxruntime-licenses/, directml-licenses/ | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
-| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (physical copy of libonnxruntime.so.1.24.2 in the archive), LICENSE, THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
+| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (physical copy of libonnxruntime.so.1.24.2 in the archive), LICENSE, THIRD-PARTY-NOTICES, BUILD-INFO, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
 
 ONNX Runtime 1.24.2 is statically linked on Windows; no onnxruntime.dll
 is shipped. Linux dynamically links the official CPU-only shared library.
@@ -65,7 +65,10 @@ No system ONNX Runtime installation or `LD_LIBRARY_PATH` is needed. Ship
 the corresponding upstream license and third-party notices alongside it.
 Windows CPU and DirectML are compiled in; the DLL must be present even
 for CPU mode. Never use the system DirectML.dll as a substitute.
-CI checks Windows imports with `dumpbin /dependents` against an allow-list.
+CI checks Windows imports with `dumpbin /dependents` against an allow-list
+and checks that every non-system import exists in the extracted archive.
+The smoke test also checks the paths of all loaded CRT and DirectML modules
+while the RPC process is alive.
 Both archives include `onnxruntime-licenses/LICENSE` and
 `onnxruntime-licenses/ThirdPartyNotices.txt` from the official 1.24.2
 packages. Windows also includes `directml-licenses/LICENSE.txt`,
@@ -86,7 +89,8 @@ and runs transport-only tests on both platforms in addition to release tests.
 
 The reusable workflow .github/workflows/sidecar.yml packages and smoke
 tests each binary in an extracted directory and uploads the archive and
-its SHA-256 side file. It does not publish a release. Java should fall back
+its SHA-256 side file. Each archive includes `BUILD-INFO` with the source
+commit SHA, workflow run ID, and ONNX Runtime version. It does not publish a release. Java should fall back
 to keyword-only search with an actionable message when no matching
 sidecar is installed.
 
@@ -152,7 +156,8 @@ violations return `invalid_config` with the applicable limit.
 Tokenizer-internal parallelism is disabled in the sidecar; ONNX sessions
 provide the parallelism instead. `sessions` defaults to
 1 (conservative fixed RAM budget), range 1–4. `micro_batch` defaults to 1,
-range 1–32; opt-in only for documents. `device` defaults to `auto` (Windows hardware D3D12 adapter with the most dedicated VRAM, otherwise CPU).
+range 1–32; opt-in only for documents. `device` defaults to `cpu` when omitted from the RPC request.
+Explicit `auto` selects the Windows hardware D3D12 adapter with the most dedicated VRAM, otherwise CPU.
 `dml` explicitly requests Windows DirectML; initialization failure stops explicit GPU mode
 while auto falls back to CPU with the reason (ORT may partition unsupported graph operations onto CPU).
 DirectML uses one session and disables memory pattern and parallel execution.

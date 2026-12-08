@@ -95,8 +95,14 @@ The default model is PruhaNLP/USER2-1C-code, upstream revision
 components. Java applies the document/query templates. The CPU engine uses
 512 tokens and singleton inference. Windows auto mode selects a hardware DirectX 12 adapter
 with the most dedicated VRAM, using DirectML; if unavailable or initialization fails, it
-falls back to CPU and reports the reason. Explicit GPU mode fails instead of falling back.
-Linux is CPU-only. Status reports the effective device and adapter/VRAM when applicable.
+falls back to CPU and reports the reason. Auto also switches subsequent bulk launches
+to CPU for the rest of the EDT session after a DirectML inference error; the failed
+batch can be retried without tripping the breaker for that error.
+Explicit GPU mode fails instead of falling back. Query sidecars always use CPU.
+Linux is CPU-only. Status reports the bulk and query devices and adapter/VRAM when applicable.
+The embedding identity is independent of device and GPU batch size, so switching
+devices does not invalidate cached vectors or indexes; the cosine canary still
+checks for incompatible vectors.
 
 | Environment variable | Default / meaning |
 | --- | --- |
@@ -178,7 +184,9 @@ Until the first release is published and pinned, status reports
 "Sidecar release not yet published"; use a self-provided directory to run
 the built-in engine. Both managed assets use pinned sizes and SHA-256,
 resumable downloads and verified, atomic extraction (no symlinks or traversal).
-The verified archive is retained beside the installation for runtime-file hash checks.
+The verified archive is retained beside the installation for reuse. A receipt records
+the archive SHA-256 and per-file SHA-256 values derived from that archive, so file
+integrity checks still work if the download directory is deleted.
 A self-provided directory is never modified.
 
 Archive layouts (all runtime files adjacent):
@@ -193,6 +201,7 @@ Archive layouts (all runtime files adjacent):
         VC-RUNTIME-NOTICE
         LICENSE
         THIRD-PARTY-NOTICES
+        BUILD-INFO
         onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
         directml-licenses/{LICENSE.txt,LICENSE-CODE.txt,ThirdPartyNotices.txt}
 
@@ -202,21 +211,29 @@ Archive layouts (all runtime files adjacent):
         libonnxruntime.so.1
         LICENSE
         THIRD-PARTY-NOTICES
+        BUILD-INFO
         onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
 
 Build locally via [native/embed-sidecar](../native/embed-sidecar/README.md),
 or use the extracted binaries from the sidecar CI workflow.
-Windows CI tests the packaged executable with a system-only PATH. Linux
-materializes the SONAME alias as a regular file. Each archive has a
-companion .sha256 file.
+Windows CI tests the packaged executable with a system-only PATH, checks all
+non-system imports exist in the extracted archive, and inspects the live RPC
+process to ensure loaded CRT/DirectML DLLs come from the extraction directory.
+Linux materializes the SONAME alias as a regular file. Each archive has a
+companion .sha256 file and a BUILD-INFO file (commit SHA, workflow run ID, ORT version).
 
 Download both CI artifacts into a directory and run
 `python tools/semantic-sidecar/release_sidecar.py <artifacts> --dry-run`
-to verify checksums and print Java pin rows. Update SidecarStore with the
-release tag and pins. With an explicit commit SHA, `--dry-run --target <sha>`
-checks pins at that commit. An authorized release operator can use
-`--create-draft --target <sha>` to create a draft (not Latest), and
-`--verify-published --target <sha>` after publication to check the assets.
+to verify checksums and print build provenance and Java pin rows. Update
+SidecarStore with the release tag, build SHA (`SIDECAR_BUILD_COMMIT`), and asset
+pins, then commit the pins. The pins commit necessarily follows the artifact
+build commit since archive hashes include BUILD-INFO. With
+`--dry-run --target <build-sha> --pins-commit <pins-sha>`, the guard checks both
+archive provenance and the pinned values (the pins commit defaults to HEAD).
+An authorized release operator can use
+`--create-draft --target <build-sha> --pins-commit <pins-sha>` to create a draft
+(not Latest), and `--verify-published --target <build-sha> --pins-commit <pins-sha>`
+after publication to check the assets and release target commit.
 Sidecar and model tags never trigger product update-site deployment.
 
 After publishing a product release, manually dispatch the

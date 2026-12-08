@@ -37,6 +37,15 @@ final class SidecarProtocol {
         return result;
     }
 
+    static final class RemoteError extends IOException {
+        private final String code;
+        RemoteError(String code, String message) {
+            super(error(code) + (message.isEmpty() ? "" : ": " + message));
+            this.code = code;
+        }
+        String code() { return code; }
+    }
+
     static JsonObject response(String line, long id) throws IOException {
         try {
             var object = JsonParser.parseString(line).getAsJsonObject();
@@ -57,7 +66,7 @@ final class SidecarProtocol {
             if (message.codePointCount(0, message.length()) > 300) {
                 message = message.substring(0, message.offsetByCodePoints(0, 300)) + "...";
             }
-            throw new IOException(error(failure.get("code").getAsString()) + (message.isEmpty() ? "" : ": " + message));
+            throw new RemoteError(failure.get("code").getAsString(), message);
         } catch (RuntimeException e) { throw new IOException("Invalid sidecar protocol response", e); }
     }
 

@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import io
+import tarfile
+import zipfile
 import unittest
 from unittest.mock import patch, Mock
 
@@ -17,21 +20,75 @@ class ReleaseSidecarTests(unittest.TestCase):
         self.root = Path(temp.name)
         for name in release.ASSETS:
             file = self.root / name
-            file.write_bytes(name.encode("ascii"))
+            self.make_archive(file, "a" * 40)
             file.with_name(name + ".sha256").write_text(
                 f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {name}\n", encoding="ascii")
+
+    def make_archive(self, file, commit):
+        content = f"commit={commit}\nworkflow_run_id=12345\nort_version=1.24.2\n".encode("ascii")
+        if file.suffix == ".zip":
+            with zipfile.ZipFile(file, "w") as out:
+                out.writestr("BUILD-INFO", content)
+        else:
+            with tarfile.open(file, "w:gz") as out:
+                entry = tarfile.TarInfo("BUILD-INFO")
+                entry.size = len(content)
+                out.addfile(entry, io.BytesIO(content))
+        file.with_name(file.name + ".sha256").write_text(
+            f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n", encoding="ascii")
+
+    def test_draft_rejects_archive_built_from_another_commit(self):
+        self.make_archive(self.root / release.ASSETS[1], "b" * 40)
+        with patch.object(sys, "argv", ["release_sidecar.py", str(self.root), "--create-draft", "--target", "a" * 40]), patch.object(release, "check_java"), patch.object(release.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                release.main()
+            run.assert_not_called()
+
+    def test_published_check_rejects_wrong_target(self):
+        rows, _ = release.stage(self.root)
+        tag = "semantic-sidecar-rcore-0.1.0"
+        model = {"tag_name": tag, "draft": False, "target_commitish": "b" * 40, "assets": [
+            {"name": name, "size": size, "digest": "sha256:" + sha} for name, size, sha in rows]}
+        with patch.object(release.subprocess, "run", side_effect=[Mock(stdout=json.dumps(model)), Mock(stdout='{"tag_name":"v1.0.0"}')]):
+            with self.assertRaises(ValueError):
+                release.verify_published(tag, rows, "a" * 40)
+
+    def test_missing_or_malformed_build_info_is_rejected(self):
+        path = self.root / release.ASSETS[0]
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("rcore-sidecar.exe", b"binary")
+        path.with_name(path.name + ".sha256").write_text(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "BUILD-INFO"):
+            release.stage(self.root)
+        self.make_archive(path, "bad")
+        with self.assertRaisesRegex(ValueError, "BUILD-INFO"):
+            release.stage(self.root)
+
+    def test_dry_run_reports_provenance_without_release(self):
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["release_sidecar.py", str(self.root), "--dry-run"]), patch.object(release.subprocess, "run") as run, redirect_stdout(output):
+            release.main()
+            run.assert_not_called()
+        self.assertEqual(2, output.getvalue().count("BUILD-INFO:"))
+        self.assertIn("a" * 40, output.getvalue())
+        self.assertIn("workflow_run_id", output.getvalue())
+        self.assertIn("1.24.2", output.getvalue())
 
     def test_checksums_and_exact_pins(self):
         rows, paths = release.stage(self.root)
         self.assertEqual(len(paths), 4)
-        text = 'static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";\nstatic final String VERSION = "0.1.0";\nASSETS = List.of(\n' + release.java_rows(rows) + ");"
+        text = 'static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";\nstatic final String VERSION = "0.1.0";\nstatic final String SIDECAR_BUILD_COMMIT = "' + "a" * 40 + '";\nASSETS = List.of(\n' + release.java_rows(rows) + ");"
         with patch.object(release.subprocess, "run", return_value=Mock(stdout=text)) as run:
-            release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "a" * 40)
-            self.assertEqual(run.call_args.args[0], ["git", "show", "a" * 40 + ":" + release.STORE])
+            release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
+            self.assertEqual(run.call_args.args[0], ["git", "show", "b" * 40 + ":" + release.STORE])
             with self.assertRaises(ValueError):
-                release.check_java(rows, "unpublished", "a" * 40)
+                release.check_java(rows, "unpublished", "b" * 40, "a" * 40)
             with self.assertRaises(ValueError):
-                release.check_java(rows[::-1], "semantic-sidecar-rcore-0.1.0", "a" * 40)
+                release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "c" * 40)
+            with self.assertRaises(ValueError):
+                release.check_java(rows[::-1], "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
 
     def test_mismatch(self):
         (self.root / release.ASSETS[0]).write_bytes(b"changed")
@@ -56,22 +113,22 @@ class ReleaseSidecarTests(unittest.TestCase):
     def test_published_check_rejects_draft_latest_or_wrong_digest(self):
         rows, _ = release.stage(self.root)
         tag = "semantic-sidecar-rcore-0.1.0"
-        model = {"tag_name": tag, "draft": False, "assets": [
+        model = {"tag_name": tag, "draft": False, "target_commitish": "a" * 40, "assets": [
             {"name": name, "size": size, "digest": "sha256:" + sha} for name, size, sha in rows]}
         with patch.object(release.subprocess, "run", side_effect=[Mock(stdout=json.dumps(model)), Mock(stdout='{"tag_name":"v1.0.0"}')]):
-            release.verify_published(tag, rows)
+            release.verify_published(tag, rows, "a" * 40)
         with patch.object(release.subprocess, "run", side_effect=[Mock(stdout=json.dumps(model)), Mock(stdout=json.dumps({"tag_name": tag}))]):
             with self.assertRaises(ValueError):
-                release.verify_published(tag, rows)
+                release.verify_published(tag, rows, "a" * 40)
         model["draft"] = True
         with patch.object(release.subprocess, "run", return_value=Mock(stdout=json.dumps(model))):
             with self.assertRaises(ValueError):
-                release.verify_published(tag, rows)
+                release.verify_published(tag, rows, "a" * 40)
         model["draft"] = False
         model["assets"][0]["digest"] = "bad"
         with patch.object(release.subprocess, "run", return_value=Mock(stdout=json.dumps(model))):
             with self.assertRaises(ValueError):
-                release.verify_published(tag, rows)
+                release.verify_published(tag, rows, "a" * 40)
 
 
 if __name__ == "__main__":

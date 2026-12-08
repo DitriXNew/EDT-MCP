@@ -89,14 +89,20 @@ jobs:
             $dlls | ForEach-Object { "${_}: $((Get-Item "$dir/$_").VersionInfo.FileVersion)" }
           ) | Set-Content -Encoding utf8 "$dir/VC-RUNTIME-NOTICE"
           Copy-Item -LiteralPath LICENSE -Destination "$dir/LICENSE"
-          $files = @('rcore-sidecar.exe', 'DirectML.dll', 'LICENSE', 'VC-RUNTIME-NOTICE', 'THIRD-PARTY-NOTICES', 'onnxruntime-licenses', 'directml-licenses') + $dlls
+          @(
+            "commit=$env:GITHUB_SHA"
+            "workflow_run_id=$env:GITHUB_RUN_ID"
+            'ort_version=1.24.2'
+          ) | Set-Content -Encoding ascii "$dir/BUILD-INFO"
+          $files = @('BUILD-INFO', 'rcore-sidecar.exe', 'DirectML.dll', 'LICENSE', 'VC-RUNTIME-NOTICE', 'THIRD-PARTY-NOTICES', 'onnxruntime-licenses', 'directml-licenses') + $dlls
           Compress-Archive -LiteralPath ($files | ForEach-Object { "$dir/$_" }) -DestinationPath $archive
           Expand-Archive -LiteralPath $archive -DestinationPath sidecar-smoke
+          ./native/embed-sidecar/tools/check-windows-deps.ps1 -Executable sidecar-smoke/rcore-sidecar.exe -ArchiveDirectory sidecar-smoke -RequiredLocalImportsFile sidecar-imports.txt
           $python = (Get-Command python).Source
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
-          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture --device cpu
+          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture --device cpu --windows-imports sidecar-imports.txt
           if ($LASTEXITCODE) { throw 'Packaged CPU smoke failed' }
-          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --model-dir sidecar-fixture --model-file model.onnx --device auto
+          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --model-dir sidecar-fixture --model-file model.onnx --device auto --windows-imports sidecar-imports.txt
           if ($LASTEXITCODE) { throw 'Packaged smoke failed' }
           Get-ChildItem sidecar-smoke -Recurse -File | Get-FileHash -Algorithm SHA256 | Format-List
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
@@ -169,8 +175,9 @@ jobs:
           unlink "$dir/libonnxruntime.so.1"
           cp "$dir/libonnxruntime.so.1.24.2" "$dir/libonnxruntime.so.1"
           cp LICENSE "$dir/LICENSE"
+          printf 'commit=%s\nworkflow_run_id=%s\nort_version=1.24.2\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$dir/BUILD-INFO"
           tar -czf "$archive" -C "$dir" \
-            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses LICENSE THIRD-PARTY-NOTICES
+            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses LICENSE THIRD-PARTY-NOTICES BUILD-INFO
           mkdir sidecar-smoke
           tar -xzf "$archive" -C sidecar-smoke
           test -f sidecar-smoke/libonnxruntime.so.1

@@ -23,12 +23,24 @@ public class SidecarStoreTest {
             zip.putNextEntry(new ZipEntry(name));
             zip.write("sidecar".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
+            if (name.equals("rcore-sidecar.exe")) {
+                zip.putNextEntry(new ZipEntry("DirectML.dll"));
+                zip.write("runtime".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
         }
         return bytes.toByteArray();
     }
 
     private void download(String name, boolean mismatch, boolean resume) throws Exception {
-        Path dest = temp.newFolder().toPath().resolve("win32-x86_64");
+        Path root = temp.newFolder().toPath();
+        Path dest = Files.createDirectory(root.resolve("0.1.0")).resolve("win32-x86_64");
+        Path stale = Files.createDirectory(dest.getParent().resolve(".sidecar-stale"));
+        Path invalid = Files.createDirectory(dest.resolveSibling("win32-x86_64.invalid-stale"));
+        Path rootStale = Files.createDirectory(root.resolve(".invalid-stale"));
+        Path retained = Files.createDirectory(dest.getParent().resolve("linux-x86_64"));
+        Path old = Files.createDirectory(root.resolve("0.0.9"));
+        Files.writeString(old.resolve("old"), "old");
         var content = zip(name);
         Path fixture = temp.newFile().toPath();
         Files.write(fixture, content);
@@ -70,12 +82,40 @@ public class SidecarStoreTest {
                 var progress = new ArrayList<String>();
                 store.ensure(true, () -> false, progress::add);
                 assertTrue(store.present());
+                if (resume) {
+                    assertFalse(Files.exists(stale));
+                    assertFalse(Files.exists(invalid));
+                    assertFalse(Files.exists(old));
+                    assertFalse(Files.exists(rootStale));
+                    assertTrue(Files.isDirectory(retained));
+                }
                 assertEquals("sidecar", Files.readString(store.executable()));
                 assertTrue(progress.stream().anyMatch(s -> s.contains("extracting verified sidecar")));
                 store.ensure(true, () -> false, s -> {});
                 assertEquals(1, requests.get());
-                Files.writeString(store.executable(), "changed");
+                Files.delete(store.archives().resolve("sidecar.zip"));
+                Files.delete(store.archives());
+                var reopened = new SidecarStore(dest, false, true, "test", asset,
+                    "http://127.0.0.1:" + server.getAddress().getPort(), HttpClient.newHttpClient());
+                assertTrue("Receipt must suffice without archive", reopened.present());
+                reopened.ensure(true, () -> false, s -> {});
+                assertEquals(1, requests.get());
+                Path runtime = dest.resolve("DirectML.dll");
+                assertEquals("runtime", Files.readString(runtime));
+                Files.writeString(runtime, "changed!");
+                assertFalse(reopened.present());
                 assertFalse(store.present());
+                Files.writeString(runtime, "runtime");
+                assertTrue(reopened.present());
+                Path receipt = dest.resolve(".verified");
+                String good = Files.readString(receipt);
+                Files.writeString(receipt, good.lines().filter(line -> !line.endsWith("DirectML.dll"))
+                    .collect(java.util.stream.Collectors.joining("\n", "", "\n")));
+                assertFalse("Receipt cannot omit an installed file", reopened.present());
+                Files.writeString(receipt, good);
+                assertTrue(reopened.present());
+                Files.writeString(store.executable(), "changed");
+                assertFalse(reopened.present());
             }
             if (resume) { assertEquals("bytes=5-", requestedRange.get()); }
         } finally { server.stop(0); }
@@ -85,6 +125,26 @@ public class SidecarStoreTest {
     @Test public void resumes() throws Exception { download("rcore-sidecar.exe", false, true); }
     @Test public void mismatchFailsClosed() throws Exception { download("rcore-sidecar.exe", true, false); }
     @Test public void traversalRejected() throws Exception { download("../outside", false, false); }
+
+    @Test public void publishMoveRetriesTransientFilesystemFailures() throws Exception {
+        var calls = new AtomicInteger();
+        SidecarStore.retryMove(() -> {
+            if (calls.incrementAndGet() < 3) { throw new AccessDeniedException("AV scan"); }
+        });
+        assertEquals(3, calls.get());
+        calls.set(0);
+        assertThrows(FileSystemException.class, () -> SidecarStore.retryMove(() -> {
+            calls.incrementAndGet();
+            throw new FileSystemException("busy");
+        }));
+        assertEquals(5, calls.get());
+        calls.set(0);
+        assertThrows(IOException.class, () -> SidecarStore.retryMove(() -> {
+            calls.incrementAndGet();
+            throw new IOException("non-filesystem error");
+        }));
+        assertEquals(1, calls.get());
+    }
 
     @Test public void zipSymlinkModeRejected() throws Exception {
         byte[] bytes = zip("rcore-sidecar.exe");

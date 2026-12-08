@@ -83,6 +83,7 @@ public class SidecarProviderTest {
                     Files.writeString(Path.of(args[1] + ".launches"), ProcessHandle.current().pid() + System.lineSeparator(),
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                     var in = new BufferedReader(new InputStreamReader(System.in));
+                    boolean gpu = false;
                     for (String line; (line = in.readLine()) != null;) {
                         var m = java.util.regex.Pattern.compile("\\"id\\":([0-9]+)").matcher(line);
                         if (!m.find()) { throw new IllegalArgumentException(line); }
@@ -100,6 +101,14 @@ public class SidecarProviderTest {
                             var sessions = java.util.regex.Pattern.compile("\\"sessions\\":([0-9]+)").matcher(line);
                             sessions.find();
                             String cfg = Files.readString(Path.of(args[0]));
+                            gpu = !line.contains("\\"device\\":\\"cpu\\"");
+                            if (gpu) {
+                                var batch = java.util.regex.Pattern.compile("\\"micro_batch\\":([0-9]+)").matcher(line);
+                                batch.find();
+                                cfg = cfg.replace("\\"device\\":\\"cpu\\"", "\\"device\\":\\"dml\\"")
+                                    .replace("\\"inference_batch_size\\":1", "\\"inference_batch_size\\":" + batch.group(1));
+                                cfg = cfg.substring(0, cfg.length()-1) + ",\\"adapter_name\\":\\"Fake GPU\\",\\"dedicated_vram\\":1073741824}";
+                            }
                             System.out.println(prefix + cfg.substring(0, cfg.length()-1) + ",\\"sessions\\":" + sessions.group(1) + "}}");
                         } else {
                             Path delay = Path.of(args[1] + ".delay");
@@ -115,6 +124,10 @@ public class SidecarProviderTest {
                                 Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
                                 Thread.sleep(60000);
                             }
+                            if (gpu && line.contains("DML_FAIL")) {
+                                System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"embed_failed\\",\\"message\\":\\"device removed\\"}}");
+                                continue;
+                            }
                             String vector = line.contains("DISCARD") ? "AAAAAAAAgD8=" : "AACAPwAAAAA=";
                             System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"" + vector + "\\"]}}");
                             if (line.contains("CRASH")) { System.exit(42); }
@@ -125,6 +138,75 @@ public class SidecarProviderTest {
             """);
         String java = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         return List.of(Path.of(System.getProperty("java.home"), "bin", java).toString(), source.toString(), config.toString(), marker.toString());
+    }
+
+    private SidecarEmbeddingProvider deviceProvider(ModelStore store, List<String> command, String device, int batch) throws Exception {
+        return new SidecarEmbeddingProvider(command, true, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
+            s -> {}, System::currentTimeMillis, System::nanoTime, null, device, batch);
+    }
+
+    @Test public void deviceIndependentIdentityAndCache() throws Exception {
+        var store = fixture();
+        var cache = new VectorCache(temp.newFolder().toPath());
+        try (var cpu = deviceProvider(store, List.of(), "cpu", 1)) {
+            String identity = cpu.descriptor().identity();
+            assertEquals("mean+normalize;max_length=512;micro_batch=1", cpu.descriptor().chain());
+            cache.observe(identity, cache.header(identity), List.of(new float[]{1, 0}, new float[]{0, 1}));
+            cache.put(identity, 0, Map.of("a".repeat(64), new float[]{1, 0}));
+            for (String device : List.of("cpu", "auto", "dml")) {
+                for (int batch : List.of(1, 4, 16)) {
+                    try (var switched = deviceProvider(store, List.of(), device, batch)) {
+                        assertEquals(identity, switched.descriptor().identity());
+                        assertArrayEquals(new float[]{1, 0},
+                            cache.get(switched.descriptor().identity(), 0, "a".repeat(64), 2), 0);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void queryAlwaysCpu() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            provider.embed(List.of("query"), EmbeddingProvider.Role.QUERY);
+            assertTrue(provider.status(), provider.status().contains("bulk device GPU (DirectML)"));
+            assertTrue(provider.status(), provider.status().contains("query device CPU"));
+        }
+    }
+
+    @Test public void autoRuntimeFailureFallsBackWithoutBreaker() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertThrows(IOException.class, () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+            provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+            assertTrue(provider.status(), provider.status().contains("device removed"));
+            Runnable end = provider.beginRun(() -> false);
+            try { provider.prepareModel(s -> {}); } finally { end.run(); }
+            provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT);
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void explicitGpuRuntimeFailureRemainsVisible() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "dml", 4)) {
+            for (int i = 0; i < 3; i++) {
+                assertTrue(assertThrows(IOException.class, () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT))
+                    .getMessage().contains("device removed"));
+            }
+            assertEquals(3, provider.recentFailureCount());
+            assertTrue(provider.status().contains("breaker open"));
+        }
     }
 
     private static void awaitMarker(Path marker) throws Exception {

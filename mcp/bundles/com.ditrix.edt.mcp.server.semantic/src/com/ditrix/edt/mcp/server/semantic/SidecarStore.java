@@ -14,6 +14,8 @@ final class SidecarStore {
     static final String UNPUBLISHED_SIDECAR_RELEASE_TAG = "UNPUBLISHED";
     static final String SIDECAR_RELEASE_TAG = UNPUBLISHED_SIDECAR_RELEASE_TAG;
     static final String VERSION = "0.1.0";
+    // BUILD-INFO commit of the pinned artifacts (distinct from the later pins commit).
+    static final String SIDECAR_BUILD_COMMIT = "UNPUBLISHED";
     static final List<ModelStore.Asset> ASSETS = List.of();
     private final Path directory;
     private final boolean supplied, windows;
@@ -38,8 +40,9 @@ final class SidecarStore {
     private static boolean same(java.nio.file.attribute.BasicFileAttributes a, java.nio.file.attribute.BasicFileAttributes b) {
         return a.size() == b.size() && a.lastModifiedTime().equals(b.lastModifiedTime()) && Objects.equals(a.fileKey(), b.fileKey());
     }
-    // A receipt is not a trust root. Verify the executable and its app-local
-    // runtime files against the archive, whose bytes are themselves pinned.
+    // Derive the receipt only from the size/SHA-pinned archive, never from
+    // unverified extracted bytes. The receipt is local integrity metadata,
+    // not independent authentication against a writer who can change both it and the install.
     private String verifiedArchiveHash;
     private Map<String, String> expectedFiles = Map.of();
     private synchronized Map<String, String> archiveHashes() throws IOException {
@@ -62,11 +65,21 @@ final class SidecarStore {
         return expectedFiles;
     }
     private void checkFiles(Path root, Map<String, String> hashes) throws IOException {
-        for (var file : hashes.entrySet()) {
-            if (!fingerprint(entry(root, file.getKey())).equals(file.getValue())) {
-                throw new IOException("Extracted sidecar differs from pinned archive: " + file.getKey());
+        var remaining = new HashSet<>(hashes.keySet());
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.toList()) {
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) { continue; }
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Not a regular sidecar file: " + path);
+                }
+                if (path.equals(root.resolve(RECEIPT))) { continue; }
+                String name = root.relativize(path).toString().replace(File.separatorChar, '/');
+                if (!remaining.remove(name) || !fingerprint(path).equals(hashes.get(name))) {
+                    throw new IOException("Extracted sidecar differs from pinned archive: " + name);
+                }
             }
         }
+        if (!remaining.isEmpty()) { throw new IOException("Missing sidecar files: " + remaining); }
     }
     private static String digest(InputStream input, long size) throws IOException {
         if (size < 0 || size > 1024L * 1024 * 1024) { throw new IOException("Invalid executable size"); }
@@ -82,6 +95,31 @@ final class SidecarStore {
         } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
     private static final String RECEIPT = ".verified";
+
+    private String receipt(Map<String, String> hashes) {
+        var result = new StringBuilder(asset.sha256()).append('\n');
+        new TreeMap<>(hashes).forEach((name, sha) -> result.append(sha).append("  ").append(name).append('\n'));
+        return result.toString();
+    }
+
+    private Map<String, String> receiptHashes() throws IOException {
+        var file = directory.resolve(RECEIPT);
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Missing sidecar receipt"); }
+        var lines = Files.readAllLines(file);
+        if (lines.size() < 2 || !asset.sha256().equals(lines.get(0))) { throw new IOException("Invalid sidecar receipt"); }
+        var hashes = new TreeMap<String, String>();
+        var paths = new HashSet<Path>();
+        for (String line : lines.subList(1, lines.size())) {
+            if (!line.matches("[0-9a-f]{64}  .+")) { throw new IOException("Invalid sidecar receipt entry"); }
+            String name = line.substring(66);
+            if (name.endsWith("/") || !paths.add(entry(directory, name))
+                || hashes.putIfAbsent(name, line.substring(0, 64)) != null) {
+                throw new IOException("Duplicate or invalid sidecar receipt file: " + name);
+            }
+        }
+        if (!hashes.containsKey(executable().getFileName().toString())) { throw new IOException("Missing executable hash"); }
+        return hashes;
+    }
 
     static boolean supported(String os, String arch) {
         return Set.of("win32", "linux").contains(os) && "x86_64".equals(arch);
@@ -115,9 +153,7 @@ final class SidecarStore {
         if (supplied) { return true; }
         if (!published()) { return false; }
         try {
-            var lines = Files.readAllLines(directory.resolve(RECEIPT));
-            if (lines.size() != 1 || !asset.sha256().equals(lines.get(0))) { return false; }
-            checkFiles(directory, archiveHashes());
+            checkFiles(directory, receiptHashes());
             return true;
         } catch (IOException | RuntimeException e) { return false; }
     }
@@ -132,8 +168,11 @@ final class SidecarStore {
         if (present()) { return; }
         if (supplied || !published() || !download) { throw new IOException(missingReason()); }
         try {
-            downloader.locked(archives(), cancelled, progress, () -> {
+            // One lock across all platforms and versions: cleanup cannot race
+            // another downloader's extraction or publication.
+            downloader.locked(directory.getParent().getParent(), cancelled, progress, () -> {
                 if (present()) { return; }
+                cleanup(progress);
                 var archive = archives().resolve(asset.name());
                 if (!Files.isRegularFile(archive) || Files.size(archive) != asset.size()
                     || !ModelStore.sha256(archive).equals(asset.sha256())) {
@@ -146,22 +185,73 @@ final class SidecarStore {
                     var exe = stage.resolve(executable().getFileName());
                     if (!Files.isRegularFile(exe, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Archive lacks " + exe.getFileName()); }
                     if (!windows && !exe.toFile().setExecutable(true, true)) { throw new IOException("Cannot make sidecar executable"); }
-                    checkFiles(stage, archiveHashes());
+                    var hashes = archiveHashes();
+                    checkFiles(stage, hashes);
                     synchronized (this) { verified.keySet().removeIf(path -> path.startsWith(stage)); }
-                    Files.writeString(stage.resolve(RECEIPT), asset.sha256() + "\n",
-                        StandardOpenOption.CREATE_NEW);
+                    Files.writeString(stage.resolve(RECEIPT), receipt(hashes), StandardOpenOption.CREATE_NEW);
                     // Never publish a partly extracted directory. Move a corrupt old installation out of the way.
                     if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
                         Path retired = directory.resolveSibling(directory.getFileName() + ".invalid-" + UUID.randomUUID());
-                        Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE);
-                        try { Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE); }
-                        catch (IOException e) { Files.move(retired, directory, StandardCopyOption.ATOMIC_MOVE); throw e; }
-                        try { deleteTree(retired); } catch (IOException e) { progress.accept("Old sidecar directory still in use: " + retired); }
-                    } else { Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE); }
-                } finally { deleteTree(stage); }
+                        retryMove(() -> Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE));
+                        try { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
+                        catch (IOException e) {
+                            try { retryMove(() -> Files.move(retired, directory, StandardCopyOption.ATOMIC_MOVE)); }
+                            catch (IOException rollback) { e.addSuppressed(rollback); }
+                            throw e;
+                        }
+                        bestEffortDelete(retired, progress);
+                    } else { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
+                } finally { bestEffortDelete(stage, progress); }
             });
             failure = null;
         } catch (IOException | RuntimeException e) { failure = String.valueOf(e.getMessage()); throw new IOException(missingReason(), e); }
+    }
+
+    static void retryMove(PinnedDownload.Action move) throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            try { move.run(); return; }
+            catch (FileSystemException e) {
+                if (attempt == 5 || e instanceof AtomicMoveNotSupportedException) { throw e; }
+                try { Thread.sleep(200); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Sidecar publication interrupted", interrupted);
+                }
+            }
+        }
+    }
+
+    private void cleanup(Consumer<String> progress) {
+        Path version = directory.getParent(), root = version.getParent();
+        cleanChildren(version, false, progress);
+        cleanChildren(root, version.getFileName().toString().matches("[0-9]+\\.[0-9]+\\.[0-9]+"), progress);
+    }
+
+    private void cleanChildren(Path parent, boolean oldVersions, Consumer<String> progress) {
+        try (var paths = Files.list(parent)) {
+            for (Path child : paths.toList()) {
+                if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) { continue; }
+                String name = child.getFileName().toString();
+                if (name.startsWith(".sidecar-") || name.startsWith(".invalid-")
+                    || name.matches("(win32|linux)-x86_64\\.invalid-.+")) {
+                    bestEffortDelete(child, progress);
+                } else if (oldVersions && !child.equals(directory.getParent())
+                    && name.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) {
+                    // Retire the whole directory first. On Windows a live exe
+                    // can prevent the rename: do not partially delete its DLLs.
+                    Path retired = child.resolveSibling(".invalid-" + UUID.randomUUID());
+                    try {
+                        Files.move(child, retired, StandardCopyOption.ATOMIC_MOVE);
+                        bestEffortDelete(retired, progress);
+                    } catch (IOException | RuntimeException e) { progress.accept("Old sidecar directory retained: " + child); }
+                }
+            }
+        } catch (IOException | RuntimeException e) { progress.accept("Sidecar cleanup skipped: " + parent); }
+    }
+
+    private static void bestEffortDelete(Path path, Consumer<String> progress) {
+        try { deleteTree(path); }
+        catch (IOException | RuntimeException e) { progress.accept("Old sidecar directory still in use: " + path); }
     }
 
     private static void deleteTree(Path path) throws IOException {

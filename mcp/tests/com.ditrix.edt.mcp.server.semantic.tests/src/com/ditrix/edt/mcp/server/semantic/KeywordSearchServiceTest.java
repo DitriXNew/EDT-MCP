@@ -1636,7 +1636,8 @@ public class KeywordSearchServiceTest
     @Test public void leaseExpiryStopsAtCheckpoint() throws Exception
     {
         var host = new Host(true);
-        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -1656,6 +1657,14 @@ public class KeywordSearchServiceTest
             assertSame(host.leaseOwner, host.leaseCloser);
             assertEquals(17, service.search(request()).total());
             assertTrue(service.status("base").coverage().message().contains("Maximum run time reached"));
+        }
+        try (var service = new KeywordSearchService(new Host(false), root,
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
+            var coverage = service.status("base").coverage();
+            assertEquals(Readiness.stopped, coverage.readiness());
+            assertTrue(coverage.message(), coverage.message().contains("Maximum run time reached"));
+            assertTrue(coverage.message(), coverage.message().contains("reindex to apply it"));
+            assertFalse(coverage.message(), coverage.message().contains("resume with"));
         }
     }
 
@@ -1829,6 +1838,40 @@ public class KeywordSearchServiceTest
                 true, Set.of(Source.methods), 50, 0)).total());
             assertEquals(4, service.search(new SearchRequest("base", "product", Set.of(ModuleKind.form), Visibility.all,
                 true, Set.of(Source.methods), 50, 0)).total());
+        }
+    }
+
+    @Test public void stoppedScopeChangeHeaderRequiresReindex() throws Exception {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        try (var service = new KeywordSearchService(new Host(false), root,
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
+            var before = service.status("base").coverage();
+            assertEquals(Readiness.stopped, before.readiness());
+            assertTrue(before.message(), before.message().contains("reindex to apply"));
+            assertFalse(before.message(), before.message().contains("resume with"));
+        }
+    }
+
+    @Test public void scopeChangeReadinessDuringReindex() throws Exception {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(false);
+        host.blockEnumeration = true;
+        try (var service = new KeywordSearchService(host, root,
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
+            String job = service.reindex("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var running = service.status("base").coverage();
+                assertEquals(Readiness.indexing, running.readiness());
+                assertFalse(running.message(), running.message().contains("resume with"));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(job, 30000).state());
         }
     }
 
@@ -2070,7 +2113,7 @@ public class KeywordSearchServiceTest
             var job = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
-                assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+                assertEquals(Readiness.indexing, service.status("base").coverage().readiness());
                 assertEquals(40, service.search(request()).total());
                 service.cancel(job);
             } finally { host.resume.countDown(); }
@@ -2103,7 +2146,11 @@ public class KeywordSearchServiceTest
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
                 queued = service.start("base");
                 service.cancel(queued);
-                assertEquals(Readiness.ready, service.status("base").coverage().readiness());
+                // Until the worker acknowledges cancellation, the queued job
+                // is still RUNNING, but the previous snapshot remains searchable.
+                assertEquals(State.RUNNING, service.await(queued, 0).state());
+                assertEquals(Readiness.indexing, service.status("base").coverage().readiness());
+                assertEquals(40, service.search(request()).total());
             } finally { host.resume.countDown(); }
             assertEquals(State.DONE, service.await(other, 30000).state());
             assertEquals(State.CANCELLED, service.await(queued, 30000).state());

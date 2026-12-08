@@ -2,6 +2,7 @@
 """Smoke the actual extracted release binary, not a cargo test executable."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import math
 import uuid
+import tempfile
 
 
 def make_fixture(directory):
@@ -42,6 +44,78 @@ def make_fixture(directory):
         path.write_text(json.dumps(data), encoding="utf-8")
 
 
+APP_LOCAL = frozenset(("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll",
+                       "msvcp140_1.dll", "directml.dll"))
+
+
+def verify_windows_modules(directory, imports, modules):
+    directory = directory.resolve()
+    files = {file.name.lower() for file in directory.iterdir() if file.is_file()}
+    required = {name.lower() for name in imports}
+    if not required or not required <= APP_LOCAL:
+        raise ValueError(f"Unexpected app-local dependency list: {required}")
+    if missing := required - files:
+        raise ValueError(f"Missing app-local imports in archive: {missing}")
+    loaded = set()
+    for module in modules:
+        module = Path(module)
+        name = module.name.lower()
+        if name in APP_LOCAL:
+            print(f"Loaded {name}: {module}")
+            if module.resolve().parent != directory:
+                raise ValueError(f"Loaded {name} outside extracted archive: {module}")
+            loaded.add(name)
+    if missing := required - loaded - {"directml.dll"}:
+        raise ValueError(f"Imported CRT not loaded: {missing}")
+
+
+def windows_modules(pid):
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+         "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+         f"(Get-Process -Id {pid}).Modules | ForEach-Object {{ $_.FileName }}"],
+        capture_output=True, encoding="utf-8", timeout=30, check=True)
+    modules = result.stdout.splitlines()
+    if not modules:
+        raise ValueError(f"No loaded modules found for live sidecar {pid}")
+    return modules
+
+
+def rpc_session(binary, requests, local_imports):
+    # Drain stderr to a file so a verbose ORT cannot deadlock the RPC pipe.
+    with tempfile.TemporaryFile() as stderr, subprocess.Popen(
+            [str(binary), "--parent-pid", str(os.getpid())],
+            encoding="utf-8", cwd=binary.parent, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=stderr) as process:
+        def exchange():
+            replies = []
+            for request in requests:
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                reply = json.loads(process.stdout.readline())
+                replies.append(reply)
+                if local_imports is not None and request["id"] == 3:
+                    assert reply["ok"] is True, reply
+                    # The next request (including shutdown) has not been sent.
+                    verify_windows_modules(binary.parent, local_imports, windows_modules(process.pid))
+            process.stdin.close()
+            assert not process.stdout.read(), "Unexpected extra stdout"
+            assert process.wait() == 0, "Sidecar exited abnormally"
+            return replies
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(exchange)
+            try:
+                return future.result(timeout=120)
+            except BaseException:
+                process.kill()
+                process.wait()
+                stderr.seek(0)
+                print(stderr.read().decode("utf-8", errors="replace"))
+                raise
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("binary", type=Path)
@@ -50,6 +124,7 @@ def main():
     model.add_argument("--fixture-dir", type=Path)
     p.add_argument("--model-file", default="model-int8.onnx")
     p.add_argument("--device", choices=("auto", "cpu", "dml"), default="auto")
+    p.add_argument("--windows-imports", type=Path, help="app-local dependency list from dumpbin")
     a = p.parse_args()
     if a.fixture_dir:
         make_fixture(a.fixture_dir)
@@ -67,14 +142,11 @@ def main():
     requests.append({"id": 4, "method": "configure", "params": {
         "model_path": str(missing), "intra_threads": 1}})
     requests.append({"id": 5, "method": "shutdown"})
-    out = subprocess.run(
-        [str(binary), "--parent-pid", str(os.getpid())],
-        input="".join(json.dumps(r) + "\n" for r in requests),
-        encoding="utf-8", cwd=binary.parent, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, timeout=120, check=True,
-    )
-    replies = [json.loads(line) for line in out.stdout.splitlines()]
-    assert len(replies) == len(requests), out
+    local_imports = a.windows_imports.read_text(encoding="ascii").splitlines() if a.windows_imports else None
+    if local_imports is not None and (os.name != "nt" or not a.model_dir):
+        p.error("--windows-imports requires Windows and a model/fixture")
+    replies = rpc_session(binary, requests, local_imports)
+    assert len(replies) == len(requests), replies
     for request, reply in zip(requests, replies):
         assert reply["id"] == request["id"], reply
         if request["id"] == 4:

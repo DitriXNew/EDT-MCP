@@ -110,8 +110,8 @@ fn available_threads() -> usize {
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum Device {
-    #[default]
     Auto,
+    #[default]
     Cpu,
     Dml,
 }
@@ -838,6 +838,12 @@ fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn omitted_device_defaults_to_cpu() {
+        let config: Configure = serde_json::from_str(r#"{"model_path":"model"}"#).unwrap();
+        assert_eq!(config.device, Device::Cpu);
+    }
+
     use super::*;
 
     #[test]

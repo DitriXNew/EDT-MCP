@@ -1308,9 +1308,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long total = Long.parseLong(data.getOrDefault("total", "0"));
         long processed = Long.parseLong(data.getOrDefault("processed", "0"));
         long skipped = Long.parseLong(data.getOrDefault("skipped", "0"));
-        var readiness = !settings.enabled() ? Readiness.stopped
+        var readiness = job != null && job.state == State.RUNNING ? Readiness.indexing
+            : !settings.enabled() ? Readiness.stopped
             : Boolean.parseBoolean(data.get("complete")) ? Readiness.ready
-            : job != null && job.state == State.RUNNING ? Readiness.indexing
             : manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
         String scope = data.getOrDefault("scope", settings.scope().name());
         String detail = "Snapshot of configuration and open extensions; method coverage counts methods indexed and modules pending/skipped; folder coverage counts chunks and files.";
@@ -1325,7 +1325,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             detail += " Configuration membership changed; reindex. Not indexed: " + missing + "; no longer included: " + removed + ".";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
-        if (!scope.equals(settings.scope().name())) {
+        boolean scopeChanged = !scope.equals(settings.scope().name());
+        if (scopeChanged) {
             detail += " Configured scope changed; reindex to apply it.";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
@@ -1347,8 +1348,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
         if (job != null && job.stopping()) { reason += " Latest job " + job.id + ": " + job.stopReason; }
         else if (job != null && job.state == State.FAILED) { reason += " Latest job " + job.id + ": " + job.error; }
-        if (readiness == Readiness.stopped && reason.isEmpty()) {
-            reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
+        if (readiness == Readiness.stopped) {
+            if (scopeChanged) {
+                // A checkpoint from an expired run may already carry the old
+                // resume instruction. Preserve its cause, not the obsolete action.
+                reason = reason.replace("; resume with semantic_index action=start", "");
+                reason = "Configured scope changed; reindex to apply it." + (reason.isBlank() ? "" : " " + reason);
+            } else if (reason.isEmpty()) {
+                reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
+            }
         }
         String providerUnavailable = vectors == null || route != null ? null : vectors.provider.unavailableReason();
         String vectorReason = providerUnavailable != null ? providerUnavailable
