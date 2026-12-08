@@ -1190,8 +1190,10 @@ _STATE_VALUES = ("moduleExtensionState: switchedToExtended", "moduleExtensionSta
 # The base common module the reporter's flow adopts: not adopted in the committed fixture.
 _DRY_SIGNAL_MODULE = "CommonModules/DrySignal/Module.bsl"
 _DRY_SIGNAL_MDO = "src/CommonModules/DrySignal/DrySignal.mdo"
-# An interceptor of the base DrySignal.Test (the reporter's shape).
-_INTERCEPTOR = '&Before("Test")\nProcedure tests_TestBefore()\nEndProcedure\n'
+# An interceptor of the base DrySignal.Test (the reporter's shape), inside a standard region and not empty,
+# so a desktop EDT's v8codestyle checks add no markers for it.
+_INTERCEPTOR = ('#Region Private\n\n&Before("Test")\nProcedure tests_TestBefore()\n\tReturn;\n'
+                'EndProcedure\n\n#EndRegion\n')
 # Stable substring of export_configuration_to_xml's not-installed sentinel (CLI API absent).
 _DUMP_API_ABSENT = "IExportConfigurationFilesApi is not available"
 # How long the owner's .mdo is polled for its state line after a write: the stand pin's window. On the
