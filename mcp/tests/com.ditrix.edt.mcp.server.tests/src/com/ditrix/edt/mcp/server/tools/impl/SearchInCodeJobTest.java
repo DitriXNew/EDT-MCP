@@ -232,7 +232,7 @@ public class SearchInCodeJobTest
     }
 
     @Test
-    public void searchInCode_noFreeWorker_runsInline() throws Exception
+    public void searchInCode_noFreeWorker_queuesAndReturnsPendingWithinWait() throws Exception
     {
         BackgroundJobs busy = registry(1);
         CountDownLatch hold = new CountDownLatch(1);
@@ -242,15 +242,90 @@ public class SearchInCodeJobTest
         });
         try
         {
-            String result = search(new SearchInCodeTool(busy), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(result, result.contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
-            assertFalse(result, result.contains("Pending")); //$NON-NLS-1$
-            assertEquals(1, busy.running().size());
+            long started = System.nanoTime();
+            String result = search(new SearchInCodeTool(busy), "waitSeconds", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) < 5);
+            assertTrue(result, result.startsWith("**Pending:**")); //$NON-NLS-1$
+            String zero = search(new SearchInCodeTool(busy), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(zero, zero.startsWith("**Pending:**")); //$NON-NLS-1$
+            assertEquals(3, busy.running().size());
+            hold.countDown();
+            JobSnapshot done = busy.await(jobId(result), TimeUnit.SECONDS.toMillis(10));
+            assertEquals(Status.DONE, done.getStatus());
+            assertTrue(((String)done.getResult()).contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
         }
         finally
         {
             hold.countDown();
         }
+    }
+
+    @Test
+    public void searchInCode_stoppedRegistry_runsInline()
+    {
+        BackgroundJobs stopped = registry(1);
+        stopped.close();
+        String result = search(new SearchInCodeTool(stopped), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void searchInCode_fastSearch_leavesNoRecordInRegistry() throws Exception
+    {
+        BackgroundJobs small = new BackgroundJobs(3, 2);
+        registries.add(small);
+        JobSnapshot other = small.start("other_tool", 60_000L, "done", progress -> "unread"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        small.await(other.getId(), TimeUnit.SECONDS.toMillis(10));
+        SearchInCodeTool tool = new SearchInCodeTool(small);
+        for (int i = 0; i < 6; i++)
+        {
+            assertTrue(search(tool).contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+        }
+        assertNotNull("another tool's unread result must survive fast searches", //$NON-NLS-1$
+            small.get(other.getId()));
+        assertEquals(Status.DONE, small.get(other.getId()).getStatus());
+    }
+
+    @Test
+    public void searchInCode_timedOutScan_failsWithNarrowItMessageAndNoResult() throws Exception
+    {
+        gate = new CountDownLatch(1);
+        SearchInCodeTool tool = new SearchInCodeTool(jobs, 1000L);
+        String pending = search(tool, "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        String id = jobId(pending);
+        JobSnapshot failed = jobs.await(id, TimeUnit.SECONDS.toMillis(10));
+        assertEquals(Status.FAILED, failed.getStatus());
+        assertEquals(null, failed.getResult());
+        assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("Narrow it with fileMask")); //$NON-NLS-1$
+        // A caller that is still waiting when the budget runs out is told the same, inline.
+        String inline = search(tool, "waitSeconds", "5"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(inline, inline.contains("Narrow it with fileMask")); //$NON-NLS-1$
+        assertTrue(inline, inline.contains("\"success\":false")); //$NON-NLS-1$
+        assertFalse(inline, inline.contains("Total:")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void searchInCode_pollingAndCancelToolsFindJobsOfTheSearchRegistry() throws Exception
+    {
+        BackgroundJobs others = registry(1);
+        BackgroundJobs searches = registry(2);
+        gate = new CountDownLatch(1);
+        String pending = search(new SearchInCodeTool(searches), "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        String id = jobId(pending);
+        String status = new GetJobStatusTool(others, null, searches)
+            .execute(Map.of("jobId", id, "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(status, status.contains(id));
+        assertTrue(status, status.contains("running")); //$NON-NLS-1$
+        CancelJobTool cancel = new CancelJobTool(others, null, searches);
+        String preview = cancel.execute(Map.of("jobId", id)); //$NON-NLS-1$
+        assertTrue(preview, preview.contains("search_in_code")); //$NON-NLS-1$
+        assertTrue(entered.await(10, TimeUnit.SECONDS));
+        String cancelled = cancel.execute(Map.of("jobId", id, "confirm", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(cancelled, cancelled.toLowerCase().contains("cancel")); //$NON-NLS-1$
+        gate.countDown();
+        assertEquals(Status.CANCELLED, searches.await(id, TimeUnit.SECONDS.toMillis(5)).getStatus());
+        assertTrue(new GetJobStatusTool(others, null, searches).execute(Map.of("jobId", id)) //$NON-NLS-1$
+            .contains("cancelled")); //$NON-NLS-1$
     }
 
     @Test
@@ -270,29 +345,18 @@ public class SearchInCodeJobTest
     }
 
     @Test
-    public void searchInCode_interruptedWalk_isReportedIncomplete() throws Exception
+    public void searchInCode_interruptedInlineWalk_isReportedIncomplete() throws Exception
     {
-        BackgroundJobs busy = registry(1);
-        CountDownLatch hold = new CountDownLatch(1);
-        busy.start("other_tool", 60_000L, "busy", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
-            hold.await();
-            return "x"; //$NON-NLS-1$
-        });
+        BackgroundJobs stopped = registry(1); // a stopping host is the one case that scans inline
+        stopped.close();
         gate = new CountDownLatch(1);
         AtomicReference<String> out = new AtomicReference<>();
-        Thread caller = new Thread(() -> out.set(search(new SearchInCodeTool(busy))));
+        Thread caller = new Thread(() -> out.set(search(new SearchInCodeTool(stopped))));
         caller.start();
-        try
-        {
-            assertTrue(entered.await(10, TimeUnit.SECONDS));
-            caller.interrupt();
-            caller.join(10_000);
-            assertFalse(caller.isAlive());
-        }
-        finally
-        {
-            hold.countDown();
-        }
+        assertTrue(entered.await(10, TimeUnit.SECONDS));
+        caller.interrupt();
+        caller.join(10_000);
+        assertFalse(caller.isAlive());
         assertTrue(out.get(), out.get().contains("results may be incomplete")); //$NON-NLS-1$
     }
 }

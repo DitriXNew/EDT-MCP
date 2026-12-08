@@ -135,7 +135,10 @@ public class Activator extends AbstractUIPlugin
             com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop,
             this::closeHeadlessLifetime,
             this::unregisterBridge,
-            BackgroundJobs::shutdownShared,
+            () -> {
+                com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.shutdownShared();
+                BackgroundJobs.shutdownShared();
+            },
             () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); } },
             McpCallHistoryFileLog::shutdown,
             com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll,
