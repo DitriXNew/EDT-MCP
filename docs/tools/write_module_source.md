@@ -1,6 +1,6 @@
 # write_module_source
 
-Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source').
+Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. If semantic_search is available, search for an existing implementation before writing a new method. Parameters and examples: get_tool_guide('write_module_source').
 
 ## Parameters
 | Parameter | Required | Type | Description |

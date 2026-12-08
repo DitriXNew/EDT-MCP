@@ -175,7 +175,9 @@ public class WriteModuleSourceTool implements IMcpTool
     public String getDescription()
     {
         return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
-            + "markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
+            + "markers and newMarkers. " //$NON-NLS-1$
+            + "If semantic_search is available, search for an existing implementation before writing a new method. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }
 
     @Override

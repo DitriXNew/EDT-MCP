@@ -71,7 +71,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`semantic_index`](semantic_index.md) | Start, inspect, rebuild or clear the semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index'). |
 | [`semantic_search`](semantic_search.md) | Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in the configuration's code language (named in every result). |
 | [`validate_query`](validate_query.md) | Check a 1C query or stored BSL query literals for syntax and metadata-reference errors. Parameters and examples: get_tool_guide('validate_query'). |
-| [`write_module_source`](write_module_source.md) | Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Parameters and examples: get_tool_guide(… |
+| [`write_module_source`](write_module_source.md) | Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. If semantic_search is available, search… |
 
 ## Debug
 
