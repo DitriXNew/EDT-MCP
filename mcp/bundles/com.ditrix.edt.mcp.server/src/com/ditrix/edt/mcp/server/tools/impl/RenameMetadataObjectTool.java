@@ -57,6 +57,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.google.gson.JsonParser;
 
@@ -292,9 +293,27 @@ public class RenameMetadataObjectTool implements IMcpTool
      */
     static CascadeSettler productionSettler()
     {
-        return indexedThenSettled(BuildUtils::awaitWorkspaceBuild,
-            (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
-                timeoutMs, NAME, "Nothing was renamed.")); //$NON-NLS-1$
+        return lifecycleFirst(projectName -> ProjectLifecycle.writeRefusalOrNull(projectName, NAME),
+            indexedThenSettled(BuildUtils::awaitWorkspaceBuild,
+                (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
+                    timeoutMs, NAME, "Nothing was renamed."))); //$NON-NLS-1$
+    }
+
+    /**
+     * Puts the lifecycle pre-gate (#1106) in front of a settle: a project EDT is known to be restarting or
+     * starting is refused at once, without the build wait and the cascade settle that would otherwise spend
+     * the whole pre-flight budget on it.
+     *
+     * @param lifecycle the refusal for a project, or {@code null} to go on
+     * @param next the settle to run otherwise
+     * @return the composed settler
+     */
+    static CascadeSettler lifecycleFirst(java.util.function.Function<String, String> lifecycle, CascadeSettler next)
+    {
+        return (projectName, timeoutMs) -> {
+            String refusal = lifecycle.apply(projectName);
+            return refusal != null ? refusal : next.settle(projectName, timeoutMs);
+        };
     }
 
     /**
@@ -595,9 +614,13 @@ public class RenameMetadataObjectTool implements IMcpTool
 
         // Resolve the workbench only INSIDE the bounded action. Preview settling, the hand-off and
         // the unchanged EDT pipeline all belong to the registry worker, never the HTTP caller.
-        IRenameAction hosted = hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch,
-            (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
-                objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor));
+        RenameWork rename = (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
+            objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor);
+        // #1106: the confirm's rename is dispatched to the UI thread and may wait there while a restart begins, so
+        // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
+        AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
+        IRenameAction hosted = hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm ? rename
+            : recheckedWork(() -> uiThreadLifecycleRefusalOrNull(projectName, registeredAtLateCheck.get()), rename));
         IRenameAction action = (progress, monitor) -> {
             String renamed = hosted.rename(progress, monitor);
             if (HostKind.current() == HostKind.HEADLESS && progress.getPhase() == RenameProgress.Phase.APPLIED)
@@ -624,6 +647,14 @@ public class RenameMetadataObjectTool implements IMcpTool
             }
             return withAutoBuildNote(renamed, BuildUtils.isAutoBuilding());
         };
+        // #1106: a project EDT is known to be restarting or starting is refused here, before a preview job is
+        // started (which would first answer "accepted") and before the confirm's build wait and settle. The
+        // settler asks again inside the job/pre-flight, and the confirm once more right before the rename.
+        String lifecycle = lifecycleRefusalOrNull(projectName);
+        if (lifecycle != null)
+        {
+            return ToolResult.error(lifecycle).toJson();
+        }
         if (!confirm)
         {
             return startOrAttachJob(projectName, objectFqn, newName, excludeText, maxResults,
@@ -652,6 +683,15 @@ public class RenameMetadataObjectTool implements IMcpTool
         try
         {
             IRenameAction withBaseline = (progress, monitor) -> {
+                // After the settle, off the UI thread, right before the rename: a restart that began during the
+                // pre-flight refuses here instead of running into the restarting project (#1106). Registration is
+                // read first: one lost while the rename waits for the UI thread is refused there.
+                registeredAtLateCheck.set(Boolean.TRUE.equals(registeredBeforeHandOffOrNull(projectName)));
+                String late = lifecycleRefusalOrNull(projectName);
+                if (late != null)
+                {
+                    return ToolResult.error(late).toJson();
+                }
                 try
                 {
                     markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
@@ -677,6 +717,46 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             observation.creatorHold().run();
         }
+    }
+
+    /**
+     * The lifecycle pre-gate (#1106), see {@link ProjectLifecycle#writeRefusalOrNull(String, String)}. Package-visible
+     * test seam.
+     *
+     * @param projectName the project named in the call
+     * @return the refusal, or {@code null} to go on
+     */
+    String lifecycleRefusalOrNull(String projectName)
+    {
+        return ProjectLifecycle.writeRefusalOrNull(projectName, NAME);
+    }
+
+    /** Whether EDT holds the project, read off the UI thread before the late re-check. Package-visible test seam. */
+    Boolean registeredBeforeHandOffOrNull(String projectName)
+    {
+        return ProjectLifecycle.dtProjectRegisteredOrNull(projectName);
+    }
+
+    /**
+     * The cheap lifecycle re-check made ON the UI thread right before the confirm's rename (#1106), the same one
+     * the shared metadata writers make ({@link ProjectLifecycle#uiThreadWriteRefusalOrNull(String, String,
+     * boolean)}). Package-visible test seam.
+     */
+    String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+    {
+        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, NAME, registeredBefore);
+    }
+
+    /**
+     * {@code work} behind a refusal asked first, in the same thread: a refusal answers as error JSON and the work
+     * never runs. Package-visible for tests.
+     */
+    static RenameWork recheckedWork(java.util.function.Supplier<String> refusal, RenameWork work)
+    {
+        return (progress, monitor) -> {
+            String refused = refusal.get();
+            return refused != null ? ToolResult.error(refused).toJson() : work.run(progress, monitor);
+        };
     }
 
     /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */

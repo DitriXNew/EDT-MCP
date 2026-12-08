@@ -18,8 +18,8 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
 
 /**
- * Resolves a project's BM model and reports the transient state where EDT has a project but has not
- * registered its model.
+ * Resolves a project's BM model and reports the state where EDT has a project but has not registered its
+ * model (or its model service is unavailable), without claiming why or for how long.
  * <p>
  * A non-null {@link IBmModelManager} does not imply that {@link IBmModelManager#getModel(IProject)}
  * returns a model. This happens while a project is initializing or its model is being recreated. BM
@@ -56,7 +56,7 @@ public final class BmModelResolver
     {
         if (project == null || modelManager == null)
         {
-            return Resolution.unavailable(projectName(project));
+            return Resolution.unavailable(projectName(project), modelManager == null);
         }
         IBmModel model = modelManager.getModel(project);
         return model == null ? Resolution.unavailable(project.getName()) : Resolution.available(model);
@@ -67,7 +67,8 @@ public final class BmModelResolver
     {
         if (project == null || modelManager == null)
         {
-            return Resolution.unavailable(projectName(project == null ? null : project.getWorkspaceProject()));
+            return Resolution.unavailable(projectName(project == null ? null : project.getWorkspaceProject()),
+                modelManager == null);
         }
         IBmModel model = modelManager.getModel(project);
         return model == null ? Resolution.unavailable(projectName(project.getWorkspaceProject()))
@@ -95,7 +96,7 @@ public final class BmModelResolver
         IV8ProjectManager projectManager = Activator.getDefault().getV8ProjectManager();
         if (projectManager == null)
         {
-            return Resolution.unavailable(projectName(project));
+            return Resolution.unavailable(projectName(project), true);
         }
 
         try
@@ -108,7 +109,7 @@ public final class BmModelResolver
         {
             Activator.logError("Could not verify BM models required by a refactoring for project '" //$NON-NLS-1$
                 + projectName(project) + "'", e); //$NON-NLS-1$
-            return Resolution.unavailable(projectName(project));
+            return Resolution.unavailable(projectName(project), true);
         }
     }
 
@@ -152,21 +153,38 @@ public final class BmModelResolver
     {
         private final IBmModel model;
         private final String unavailableProjectName;
+        private final boolean registrationUnknown;
 
-        private Resolution(IBmModel model, String unavailableProjectName)
+        private Resolution(IBmModel model, String unavailableProjectName, boolean registrationUnknown)
         {
             this.model = model;
             this.unavailableProjectName = unavailableProjectName;
+            this.registrationUnknown = registrationUnknown;
         }
 
         private static Resolution available(IBmModel model)
         {
-            return new Resolution(model, null);
+            return new Resolution(model, null, false);
         }
 
         private static Resolution unavailable(String projectName)
         {
-            return new Resolution(null, projectName);
+            return new Resolution(null, projectName, false);
+        }
+
+        /** @param registrationUnknown the service that answers registration was missing or failed */
+        private static Resolution unavailable(String projectName, boolean registrationUnknown)
+        {
+            return new Resolution(null, projectName, registrationUnknown);
+        }
+
+        /**
+         * @return whether the EDT service that registers models was unavailable or failed, so whether the model
+         *     is registered is unknown (as opposed to "EDT answered: not registered")
+         */
+        public boolean isRegistrationUnknown()
+        {
+            return registrationUnknown;
         }
 
         /** @return whether a non-null model is available for every checked project */
@@ -194,14 +212,20 @@ public final class BmModelResolver
          *
          * @param operationName the MCP tool the caller may retry
          * @param stateStatement what is known about the refused mutation, including punctuation
-         * @return a value-naming message with a transient-state explanation and retry action
+         * @return a value-naming message that says what is known (not registered, or unknown), that the cause
+         *     and duration are unknown, and what the agent can check before retrying
          */
         public String actionableError(String operationName, String stateStatement)
         {
-            return "BM model is not available for project '" + unavailableProjectName + "'. " //$NON-NLS-1$ //$NON-NLS-2$
-                + stateStatement + " This is a transient window while EDT reopens the project's " //$NON-NLS-1$
-                + "storage; list_projects does not expose BM-model registration and will still " //$NON-NLS-1$
-                + "report the project as ready. Wait a few seconds, then retry " + operationName + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            String what = registrationUnknown
+                ? "EDT's model service is unavailable, so whether the model is registered is unknown." //$NON-NLS-1$
+                : "EDT has no BM model registered for it."; //$NON-NLS-1$
+            return "BM model is not available for project '" + unavailableProjectName + "': " + what + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + stateStatement + " The cause and how long it lasts are unknown: it is normal for a few seconds " //$NON-NLS-1$
+                + "while EDT starts or restarts the project, but it may also persist. Call list_projects: its " //$NON-NLS-1$
+                + "lifecycle shows contextStarted, restartPending and bmModelRegistered for the project. Retry " //$NON-NLS-1$
+                + operationName + " once it reads 'ready'; if the model stays unregistered, run clean_project " //$NON-NLS-1$
+                + "on it or close and reopen the project in EDT."; //$NON-NLS-1$
         }
     }
 }

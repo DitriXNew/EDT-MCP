@@ -117,4 +117,20 @@ public class ListProjectsToolReasonTest
             + "Project is building: stage SYNC. EDT is starting it |\n",
             ListProjectsTool.tableRow("Demo", result, "/Demo", true, "Yes", "Nature"));
     }
+
+    /** #1106 review: the Markdown and JSON rows read the lifecycle before the derived-data state. */
+    @Test
+    public void theLifecycleIsReadBeforeTheStateVerdict()
+    {
+        java.util.List<String> order = new java.util.ArrayList<>();
+        ListProjectsTool.ListingState row = ListProjectsTool.listingState(null, project -> {
+            order.add("lifecycle");
+            return com.ditrix.edt.mcp.server.utils.ProjectLifecycle.read((org.eclipse.core.resources.IProject) null);
+        }, project -> {
+            order.add("state");
+            return new ProjectStateResult(ProjectState.READY, "Project is ready");
+        });
+        assertEquals(java.util.List.of("lifecycle", "state"), order);
+        assertEquals("ready", row.state.getStateValue());
+    }
 }

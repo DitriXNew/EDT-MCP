@@ -73,6 +73,77 @@ public class WriteGateCheckoutReloadTest
         }
         assertTrue("AbstractMetadataWriteTool.java not found", source != null); //$NON-NLS-1$
         String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(text.contains("recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName)")); //$NON-NLS-1$
+        String flat = text.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore), " //$NON-NLS-1$
+            + "() -> invocation.execute(params, call))")); //$NON-NLS-1$
+    }
+
+    /** A write tool whose gates are seams; the full lifecycle snapshot must never be asked by the UI re-check. */
+    private static final class Gates extends com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool
+    {
+        String reload;
+        String cheap;
+        int cheapCalls;
+        boolean lastRegisteredBefore;
+
+        @Override
+        protected String lifecycleRefusalOrNull(String projectName)
+        {
+            throw new AssertionError("the full lifecycle snapshot was read on the UI thread"); //$NON-NLS-1$
+        }
+
+        @Override
+        protected String checkoutReloadOnUiThreadOrNull(String projectName)
+        {
+            return reload;
+        }
+
+        @Override
+        protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+        {
+            cheapCalls++;
+            lastRegisteredBefore = registeredBefore;
+            assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
+            return cheap;
+        }
+    }
+
+    /**
+     * #1106 review: EDT's restart jobs need the UI thread, so the UI-thread re-check asks only the cheap lifecycle
+     * read (own restart-queue entry, isStarted) - after the reload, and never the full snapshot.
+     */
+    @Test
+    public void theUiThreadReCheckAsksOnlyTheCheapLifecycleRead()
+    {
+        Gates gates = new Gates();
+        assertEquals(null, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", true)); //$NON-NLS-1$
+        assertEquals(1, gates.cheapCalls);
+        assertTrue("the off-UI registration fact reaches the cheap re-check", gates.lastRegisteredBefore); //$NON-NLS-1$
+
+        gates.cheap = "restarting"; //$NON-NLS-1$
+        assertEquals("restarting", ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            false));
+
+        gates.reload = RELOAD;
+        assertEquals(RELOAD, ((AbstractMetadataWriteTool) gates).uiThreadRefusalOrNull("TestConfiguration", false)); //$NON-NLS-1$
+        assertEquals("not asked after a reload refusal", 2, gates.cheapCalls); //$NON-NLS-1$
+    }
+
+    /**
+     * #1106: the lifecycle is asked again on the UI thread, after the reload: a restart that began during the
+     * pre-flight refuses the write instead of running into a restarting project.
+     */
+    @Test
+    public void aRestartThatBeganDuringThePreflightRefusesTheWriteOnTheUiThread() throws Exception
+    {
+        String refused = AbstractMetadataWriteTool.recheckedOnUiThread(
+            () -> AbstractMetadataWriteTool.firstRefusal(null, () -> "restarting"), () -> { //$NON-NLS-1$
+                throw new AssertionError("written into a restarting project"); //$NON-NLS-1$
+            });
+        assertTrue(refused, refused.contains("restarting") && refused.contains("\"success\":false")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(RELOAD, AbstractMetadataWriteTool.firstRefusal(RELOAD, () -> {
+            throw new AssertionError("asked after a reload refusal"); //$NON-NLS-1$
+        }));
+        assertEquals(null, AbstractMetadataWriteTool.firstRefusal(null, () -> null));
     }
 }

@@ -35,6 +35,7 @@ import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -252,6 +253,14 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return validationError;
         }
+        String projectName = params.get("projectName"); //$NON-NLS-1$
+        // #1106: a project EDT is known to be restarting or starting is refused at once - before the tool's own
+        // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction.
+        String lifecycle = lifecycleRefusalOrNull(projectName);
+        if (lifecycle != null)
+        {
+            return preMutationRefusal(lifecycle);
+        }
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
@@ -264,7 +273,6 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // lookup. Only the transient BUILDING state is refused here; a missing/closed
         // project falls through to resolveProjectAndConfig's value-naming error. Checked
         // on the calling thread before marshalling onto the UI thread.
-        String projectName = params.get("projectName"); //$NON-NLS-1$
         String building = writeGateError(requiresFullDerivedData(),
             () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
             () -> ProjectStateChecker.buildingErrorOrNull(projectName),
@@ -289,6 +297,17 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     {
         try
         {
+            // #1106: the full lifecycle snapshot again, OFF the UI thread and right before the hand-off - a
+            // restart may have begun during the pre-flight. Its reads (base lookup, job scan, BM model manager)
+            // must not run on the UI thread, which EDT's restart jobs need; the UI thread re-checks only the
+            // cheap facts (uiThreadRefusalOrNull). Registration is read FIRST: a project EDT held here and drops
+            // while the write waits for the UI thread (a restart) is refused there, not let through as not held.
+            boolean registeredBefore = Boolean.TRUE.equals(registeredBeforeHandOffOrNull(projectName));
+            String lateLifecycle = lifecycleRefusalOrNull(projectName);
+            if (lateLifecycle != null)
+            {
+                return preMutationRefusal(lateLifecycle);
+            }
             var display = ReadToolExecution.workbenchExecutor();
             Runnable uiThreadWork = () -> WriteScope.runWithScope(scope, () -> {
                 // Bound around the tool's own work so that submitting an export IS declaring one:
@@ -296,7 +315,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 // whatever scope is bound.
                 try
                 {
-                    resultRef.set(recheckedOnUiThread(() -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
+                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore),
                         () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
@@ -825,6 +844,75 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected String preMutationRefusal(String message)
     {
         return ToolResult.isErrorPayload(message) ? message : ToolResult.error(message).toJson();
+    }
+
+    /**
+     * The lifecycle pre-gate (#1106): a refusal when EDT is known to be restarting the project or has not started
+     * its registered context, else {@code null}. Asked before the pre-flight and again right before the UI-thread
+     * hand-off, never on the UI thread. Reads only snapshots (no wait, no transaction, no SWT);
+     * unknown facts, missing/closed/non-EDT projects and a started context whose model is momentarily missing
+     * return {@code null}, leaving their specific errors and the bounded settle in charge. Overridable as a
+     * test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return the refusal, or {@code null} to go on
+     */
+    protected String lifecycleRefusalOrNull(String projectName)
+    {
+        return ProjectLifecycle.writeRefusalOrNull(projectName, getName());
+    }
+
+    /**
+     * The re-check made ON the UI thread right before the tool's own work: a checkout reload, then the cheap
+     * lifecycle re-check (#1106) - never the full snapshot ({@link #lifecycleRefusalOrNull}), whose reads may
+     * wait on what an EDT restart job holds while that job waits for this thread.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @param registeredBefore whether EDT held the project off the UI thread right before the hand-off
+     * @return the refusal, or {@code null} to write
+     */
+    final String uiThreadRefusalOrNull(String projectName, boolean registeredBefore)
+    {
+        return firstRefusal(checkoutReloadOnUiThreadOrNull(projectName),
+            () -> uiThreadLifecycleRefusalOrNull(projectName, registeredBefore));
+    }
+
+    /**
+     * Whether EDT holds the project, read off the UI thread right before the full late lifecycle re-check
+     * ({@link ProjectLifecycle#dtProjectRegisteredOrNull}). Overridable as a test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @return {@code TRUE}/{@code FALSE}, or {@code null} when it cannot be told
+     */
+    protected Boolean registeredBeforeHandOffOrNull(String projectName)
+    {
+        return ProjectLifecycle.dtProjectRegisteredOrNull(projectName);
+    }
+
+    /** The checkout-reload refusal asked on the UI thread; overridable as a test seam. */
+    protected String checkoutReloadOnUiThreadOrNull(String projectName)
+    {
+        return ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
+    }
+
+    /**
+     * The UI-thread lifecycle re-check (#1106): only the project's own restart-queue entry and the plain
+     * registration/{@code isStarted} lookups ({@link ProjectLifecycle#readOnUiThread}); a registration held before
+     * the hand-off and lost since is refused. Overridable as a test seam.
+     *
+     * @param projectName the project named in the call, may be {@code null}
+     * @param registeredBefore whether EDT held the project off the UI thread right before the hand-off
+     * @return the refusal, or {@code null} to go on
+     */
+    protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+    {
+        return ProjectLifecycle.uiThreadWriteRefusalOrNull(projectName, getName(), registeredBefore);
+    }
+
+    /** The first non-null refusal: {@code first}, else the lazily asked {@code second}. */
+    static String firstRefusal(String first, java.util.function.Supplier<String> second)
+    {
+        return first != null ? first : second.get();
     }
 
     /**
