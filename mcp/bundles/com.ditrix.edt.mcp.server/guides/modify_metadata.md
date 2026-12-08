@@ -1,4 +1,4 @@
-Sets assignable scalar, boolean, integer, enum, many-valued enum, field-list and localized-string `properties` on a metadata object, member or managed-form root; exports its `.mdo` or `Form.form`. Echoes and write refusals use English structural FQN tokens, preserving Names. Dedicated surfaces replace `properties` for [role rights](#setting-role-access-rights) (`Role.<Name>`: `rights`/`templates`/`roleProperties`), [Editing a membership list (content)](#editing-a-membership-list-content) (`content`), and [section command interfaces](#editing-a-sections-command-interface-commands) (`Subsystem.<Name>.CommandInterface` or `Configuration.MainSectionCommandInterface`: `commands`, controlling panel commands, placement and order).
+Sets assignable scalar, boolean, integer, enum, many-valued enum, field-list and localized-string `properties` on a metadata object, member or managed-form root; exports its `.mdo` or `Form.form`. Echoes and write refusals use English structural FQN tokens, preserving Names. Dedicated surfaces replace `properties` for [role rights](#setting-role-access-rights) (`Role.<Name>`: `rights`/`templates`/`roleProperties`), [Editing a membership list (content)](#editing-a-membership-list-content) (`content`), and [section command interfaces](#editing-a-sections-command-interface-commands) (`Subsystem.<Name>.CommandInterface` or `Configuration.MainSectionCommandInterface`: `commands`, controlling panel commands, placement and order). These topics are fetched with `section=`; they are not in the default answer.
 
 To read or author DCS schemas, settings variants, or form dynamic lists, use the dedicated `dcs` tool.
 
@@ -13,14 +13,6 @@ Before setting a ScheduledJob's `methodName` or an EventSubscription's `handler`
 - Checks run in order, failing fast on the first that does not hold: the value parses (a module part + a method name); the CommonModule exists (`get_metadata_objects` lists the available ones); the method exists in that module's source (create it first with `write_module_source` - an `Export`ed SERVER procedure/function - then set `methodName` / `handler`); the method is marked `Export` (`Экспорт`); the module has the Server property.
 - An EMPTY value is NOT validated by this guard (it falls through to the standard "a property needs a non-empty value" rejection - modify_metadata never clears a property on an empty value).
 - This guard applies only to `ScheduledJob.methodName` and `EventSubscription.handler`.
-
-## Setting a ScheduledJob schedule (schedule)
-`{name: 'schedule', value: {...}}` on `ScheduledJob.<Name>` sets the job's schedule (`src/ScheduledJobs/<Name>/Schedule.schedule`, created when absent, exported with the job) in the call's transaction.
-- The value REPLACES the schedule: EDT's default (all weekdays and months, `weeksPeriod` 1, the rest empty/0) plus the given keys; `{}` resets. Keys are case-insensitive.
-- Dates `YYYY-MM-DD`; times `H:MM[:SS]` (`beginTime`, `endTime`, `completionTime`); seconds >= 0 (`completionInterval`, `repeatPeriodInDay`, `repeatPause`); `daysRepeatPeriod`, `weeksPeriod` >= 0; `dayInMonth` -31..31, `weekDayInMonth` -7..7 (negative = from the end).
-- `weekDays` 1..7 (1 = Monday) or names (`Mon`, `Пн`); `months` 1..12 or names (`Jan`, `Янв`); omitted = all, `[]` stays empty. `dailySchedules`: objects with the time keys above.
-- No `periodicity` key: daily = `daysRepeatPeriod: 1`, weekly = `weeksPeriod` + `weekDays`, monthly = `months` + `dayInMonth`/`weekDayInMonth`. Example: `{daysRepeatPeriod: 1, beginTime: '08:00', weekDays: [1,2,3,4,5]}`.
-- `get_metadata_details` `assignable: true` shows the schedule in this grammar (non-default keys); feeding it back changes nothing. Errors name the key; nothing is written. Adopted jobs are refused.
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
@@ -63,12 +55,6 @@ For the following two properties, pass only the additions. The extension project
 
 A property with no state in the extension block is written to the extension's `.mdo` as given, but EDT's property editor offers few of those on an adopted object (`comment` is one), and such a value may not reach the infobase. Every property of an object the extension owns is written as usual.
 
-## Excluding a form table's standard commands
-
-`excludedCommands` (a table, field or form root) takes a JSON array of standard command names, e.g. `["Copy"]`: it replaces the whole set, `[]` clears it. Use English or Russian names from the item's inferred commands (`get_metadata_details` with `assignable:true`); the response echoes English. Change `dataPath` / `type` / `changeRowSet` in a separate, earlier call.
-
-Set an exchange plan's `thisNode` to any fresh UUID in 8-4-4-4-12 hexadecimal form.
-
 ## Setting an object reference
 A reference property to another metadata object is set by FQN: a SINGLE reference (e.g. `chartOfAccounts` on an AccountingRegister, or a command's `group`) takes `value:'Type.Name'`; a LIST reference (e.g. a Subsystem's `content`) takes `value:['Type.Name', ...]` and REPLACES the whole list (an empty array `[]` clears it). Most targets are a top-level object whose type matches; get_metadata_details(assignable:true) shows the allowed target type. Two kinds of reference are member-addressed rather than top-level:
 - A **default/auxiliary FORM reference** (e.g. a DataProcessor's / Catalog's `defaultForm`) takes the member FQN `Type.Name.Form.FormName` - the same shape create_metadata uses to create the form - or, when the form is owned by the SAME object being modified, just its bare Name (e.g. `value:'ItemForm'` on `Catalog.Products`).
@@ -82,6 +68,97 @@ A structured membership list (a common attribute's owners with a per-owner flag,
 A `MANY_ENUM` property takes a JSON ARRAY of enum literal strings and is FULL-REPLACE: the supplied array becomes the EXACT list, and an empty array `[]` clears it. Each literal is resolved case-insensitively through the same enum vocabulary as a scalar `ENUM`; an unknown literal is rejected with that offending element and the allowed values. `get_metadata_details(assignable:true)` lists the allowed literals. For example, replace a common form's use purposes with two values: `{projectName:'P', fqn:'CommonForm.Main', properties:[{name:'usePurposes', value:['PersonalComputer', 'MobileDevice']}]}`.
 
 A bare scalar literal is accepted as shorthand for a ONE-ELEMENT replacement: `{projectName:'P', fqn:'CommonForm.Main', properties:[{name:'usePurposes', value:'PersonalComputer'}]}` leaves ONLY `PersonalComputer`; it does not append to the current list.
+
+## Metadata member values (fillValue / choiceParameters / choiceParameterLinks)
+Reuse `get_metadata_details(assignable:true)` Current JSON. ValueSpec: `{kind:'string'|'number'|'boolean'|'date',value}` (date `2026-01-02T03:04:05`), `{kind:'null'|'undefined'}`, `{kind:'ref',ref}` (`Enum.X.EnumValue.Y`, `Catalog.X.<Predefined>` / `.EmptyRef`), `{kind:'fixedArray',values:[ValueSpec]}`.
+- `fillValue`: non-array ValueSpec; type mismatch refused. Absent on database tabular-section attributes, accumulation-register members and constants.
+- `choiceParameters`: `[{name,value}]`; free names.
+- `choiceParameterLinks`: `[{name,field,changeMode:'Clear'|'DontChange'}]`; input fields use `dataPath`, e.g. `Object.Company`.
+
+Lists replace whole; `[]` clears; also on `...Form.X.Field.Y` input fields. Metadata `type` runs first; form `type`: separate call. Adopted members/forms: change the base.
+
+## Examples
+- Move a field into a group: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'parent', value:'PriceGroup'}]}`
+- Move a button into the command bar: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Button.Print', properties:[{name:'parent', value:'AutoCommandBar'}]}`
+- Reorder a field to the top of its container: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'position', value:'first'}]}`
+- Move a field back to the form root, after another item: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'parent', value:'ItemForm'}, {name:'position', value:'after:Description'}]}`
+- Set a comment: `{projectName:'P', fqn:'Catalog.Products', properties:[{name:'comment', value:'Goods'}]}`
+- Set a synonym: `{projectName:'P', fqn:'Catalog.Products', properties:[{name:'synonym', value:'Goods', language:'en'}]}`
+- Set an enum on an attribute: `{projectName:'P', fqn:'Catalog.Products.Attribute.Weight', properties:[{name:'indexing', value:'Index'}]}`
+- Bind a scheduled job to an existing Exported server method (validated): `{projectName:'P', fqn:'ScheduledJob.NightlyRecalc', properties:[{name:'methodName', value:'CommonModule.Calc.Add'}]}`
+- Bind an event-subscription handler (validated, `CommonModule.` prefix form): `{projectName:'P', fqn:'EventSubscription.OnWrite', properties:[{name:'handler', value:'CommonModule.Calc.Add'}]}`
+- Set a type: `{projectName:'P', fqn:'Catalog.Products.Attribute.Weight', properties:[{name:'type', value:{types:[{kind:'Number', precision:10, scale:2}]}}]}`
+- Set a list reference: `{projectName:'P', fqn:'Subsystem.Sales', properties:[{name:'content', value:['Catalog.Products', 'Document.Order']}]}`
+- Set a DataProcessor's default form by the full member FQN: `{projectName:'P', fqn:'DataProcessor.Invoices', properties:[{name:'defaultForm', value:'DataProcessor.Invoices.Form.ItemForm'}]}`
+- Set a default form by its bare Name (shorthand for a form owned by the same object): `{projectName:'P', fqn:'DataProcessor.Invoices', properties:[{name:'defaultForm', value:'ItemForm'}]}`
+- Set a command's group: `{projectName:'P', fqn:'DataProcessor.Invoices.Command.Print', properties:[{name:'group', value:'CommandGroup.PrintCommands'}]}`
+- Disable the automatic title on a managed-form root: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm', properties:[{name:'autoTitle', value:false}]}`
+- Hide a form item: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'visible', value:false}]}`
+- Set a form attribute's type: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Attribute.Total', properties:[{name:'type', value:{types:[{kind:'Number', precision:10, scale:2}]}}]}`
+- Give a list form a custom dynamic-list query: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'queryText', value:'SELECT Ref, Description AS Description FROM Catalog.Products'}, {name:'customQuery', value:true}]}`
+- Set the dynamic list's main table: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'mainTable', value:'Catalog.Products'}]}`
+- Switch a dynamic list back to its automatic query: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'customQuery', value:false}]}`
+- Rebind an item-level handler's procedure: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange', properties:[{name:'procedure', value:'PriceOnChange'}]}`
+- Rebind a form command's action: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Command.Refresh.Handler.Action', properties:[{name:'procedure', value:'RefreshData'}]}`
+- Re-point a button at another command: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Button.Go', properties:[{name:'command', value:'Refresh'}]}`
+- Set a style item to a red color: `{projectName:'P', fqn:'StyleItem.MyColor', properties:[{name:'value', value:{color:{red:255, green:0, blue:0}}}]}`
+- Set a style item to the automatic color: `{projectName:'P', fqn:'StyleItem.MyColor', properties:[{name:'value', value:{color:'auto'}}]}`
+- Set a style item to a font: `{projectName:'P', fqn:'StyleItem.MyFont', properties:[{name:'value', value:{font:{faceName:'Arial', height:12, bold:true}}}]}`
+- Color a form field's title with a style item and make it bold: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'titleTextColor', value:{color:{style:'BrandColor'}}}, {name:'titleFont', value:{font:{style:'NormalTextFont', bold:true}}}]}`
+- Grant a role a right on an object: `{projectName:'P', fqn:'Role.FullAccess', rights:[{object:'Catalog.Products', right:'Read', value:'set'}]}`
+- Deny a right (bilingual right name): `{projectName:'P', fqn:'Role.FullAccess', rights:[{object:'Справочник.Товары', right:'Изменение', value:'unset'}]}`
+- Add a whole-object RLS restriction: `{projectName:'P', fqn:'Role.Sales', rights:[{object:'Catalog.Products', right:'Read', value:'set', rls:'WHERE Ref.Company = &Company'}]}`
+- Add a per-field RLS restriction: `{projectName:'P', fqn:'Role.Sales', rights:[{object:'Catalog.Products', right:'Read', value:'set', rls:'WHERE Ref.Company = &Company', rlsFields:['Price', 'Cost']}]}`
+- Add an RLS restriction template: `{projectName:'P', fqn:'Role.Sales', templates:[{op:'add', name:'ByCompany', condition:'WHERE Company = &Company'}]}`
+- Set the role-wide flags: `{projectName:'P', fqn:'Role.Sales', roleProperties:{setForNewObjects:true, setForAttributesByDefault:false}}`
+- Attach an owner to a common attribute: `{projectName:'P', fqn:'CommonAttribute.Author', content:[{metadata:'Catalog.Products', use:'Use'}]}`
+- Attach several owners (bilingual FQN): `{projectName:'P', fqn:'CommonAttribute.Author', content:[{op:'add', metadata:'Document.Order'}, {op:'add', metadata:'Справочник.Товары', use:'Auto'}]}`
+- Detach an owner: `{projectName:'P', fqn:'CommonAttribute.Author', content:[{op:'remove', metadata:'Catalog.Products'}]}`
+- Add an object to an exchange plan's content with auto-record allowed: `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{metadata:'Catalog.Products', autoRecord:'Allow'}]}`
+- Add an exchange plan content object, denying auto-record (bilingual FQN): `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{op:'add', metadata:'Документ.Заказ', autoRecord:'Deny'}]}`
+- Detach an exchange plan content object: `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{op:'remove', metadata:'Catalog.Products'}]}`
+- Add an owner to a subordinate catalog: `{projectName:'P', fqn:'Catalog.Contacts', content:[{metadata:'Catalog.Partners'}]}`
+- Detach a catalog owner: `{projectName:'P', fqn:'Catalog.Contacts', content:[{op:'remove', metadata:'Catalog.Partners'}]}`
+- Add a register record / движение to a document: `{projectName:'P', fqn:'Document.Order', content:[{metadata:'AccumulationRegister.Goods'}]}`
+- Detach a document register record: `{projectName:'P', fqn:'Document.Order', content:[{op:'remove', metadata:'AccumulationRegister.Goods'}]}`
+- Add an object to a subsystem's content: `{projectName:'P', fqn:'Subsystem.Sales', content:[{metadata:'Constant.CompanyName'}]}`
+- Add several objects to a nested subsystem (bilingual FQN): `{projectName:'P', fqn:'Subsystem.Sales.Subsystem.Orders', content:[{op:'add', metadata:'Catalog.Products'}, {op:'add', metadata:'Документ.Заказ'}]}`
+- Detach an object from a subsystem's content: `{projectName:'P', fqn:'Subsystem.Sales', content:[{op:'remove', metadata:'Constant.CompanyName'}]}`
+- Hide a report from everyone but one role and put it first in its group: `{projectName:'P', fqn:'Subsystem.Sales.CommandInterface', commands:[{command:'Report.Sales.StandardCommand.Open', visible:false, roles:[{role:'Role.Manager', visible:true}]}, {command:'Report.Sales.StandardCommand.Open', before:'Report.Margin.StandardCommand.Open'}]}`
+- Move a catalog's list command into the important group of the navigation panel: `{projectName:'P', fqn:'Subsystem.Sales.CommandInterface', commands:[{command:'Catalog.Products.StandardCommand.OpenList', group:'NavigationPanelImportant'}]}`
+- Set a predefined account's type and off-balance flag: `{projectName:'P', fqn:'ChartOfAccounts.Main.Predefined.Cash', properties:[{name:'accountType', value:'Active'}, {name:'offBalance', value:false}]}`
+- Full-replace a calc type's base list (empty array clears it): `{projectName:'P', fqn:'ChartOfCalculationTypes.Accruals.Predefined.Bonus', properties:[{name:'base', value:['Salary', 'Overtime']}]}`
+- Replace a predefined account's ext-dimension rows as a whole: `{projectName:'P', fqn:'ChartOfAccounts.Main.Predefined.Settlements', properties:[{name:'extDimensionTypes', value:[{characteristicType:'Counterparties', turnover:false}]}]}`
+
+## Result
+JSON with `action='modified'`, the normalized `fqn`, the `applied` property names, `persisted`, and (when the ё->е normalization rewrote anything) the list of `normalized` properties. A move additionally returns `destination` (where the moved item ended up, e.g. `group 'Main' at index 1`). For a ROLE rights change `applied` is instead a counts object `{rights, templates, roleProperties}` (how many of each were applied). For a membership `content` change the result carries a `content` counts object: `{added, updated, removed}` for a CommonAttribute / ExchangePlan change (members attached / had their `use` / `autoRecord` flag updated / detached) and `{added, removed}` for a Catalog owners / Document register records / Subsystem content change (a plain reference list has no per-entry flag, so nothing is "updated"). For a `commands` change the result carries a `commands` counts object `{visibility, placement, order}` (commands whose visibility or group changed, groups given an explicit order), `stored` - what the section now stores for every command an entry named, including one that was only reordered or already had what it asked for (`visible`: `default` or `{common, roles}`; `group`: `default` or the group) and for the ordered groups (`order`) - and `unchanged`; `action` is `unchanged` when nothing needed writing.
+
+**Validation markers of the written objects.** A success that exported a top object also carries `markersIncomplete`, `markerCount` and `markers`: the EDT validation markers of the top objects this call wrote (the object, the owner of a written member, a written form's content; `Configuration` only when it is the target or the only object written). `markers` holds at most 20 rows `{object, severity, checkId, message, location, hasQuickFix}`, most severe first; a `markerCount` above its length means the list was truncated (the `message` says "Showing 20 of N"). The tool waits up to 10 s for EDT to confirm the validation of those objects. `markersIncomplete:false` means EDT confirmed it and the list is EDT's current view of them. `markersIncomplete:true`, with `markersIncompleteReason` `validationPending` / `validationUnobservable` / `objectUnresolved` / `readFailed` / `checksDisabled`, means the list may be stale or incomplete - an empty list is then NOT clean: re-check with `get_project_errors` `objectFqns`. Either way the list leaves out BSL module markers and the markers a write causes on OTHER objects (referrers, adopting extensions); `get_project_errors` answers those. A call that wrote nothing (e.g. `action='unchanged'`) carries none of these fields.
+
+## Reverting (no undo)
+There is no automatic undo: to revert a change, call modify_metadata again with the previous value (read the current value first with get_metadata_details). There is no confirm-preview step, but a data type change (`type`, a predefined item's `valueType`) passes the destructive-consent gate: EDT may ask the user, the call waits for the answer, and a timeout changes nothing. A configuration-root property that was empty before a change cannot be reverted to empty: an empty value is refused there (see [Configuration root](#configuration-root)).
+
+## Vendor support
+A configuration on vendor support can lock objects. Modifying an object or a member whose nearest object (for a form member, the form) is locked by its support rule is refused before anything is changed. Changing an XDTO package's namespace also rewrites the other packages that reference the old namespace; when any of them is locked, the whole change is refused and the error lists them. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy, as far as an extension can - see [Adopted objects in an extension](#adopted-objects-in-an-extension)) or the user allowing changes in EDT's support settings; this server never changes support settings. A change to the configuration root (`Configuration`) is judged on the root itself, and for a locked root only the support settings help: an extension's root is its own, so what is set on it describes the extension, not the configuration it extends. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support: EDT applies support only to a configuration's own (native) root, never inside an extension, which is why an extension is the way to change a supported configuration.
+
+## Topics on request
+The sections below are not part of the default get_tool_guide('modify_metadata') answer. Fetch one with
+section=<title|#anchor> (the default answer lists them in a table), search all of them with query=<text>, or read the
+whole guide from the resource guide://modify_metadata.
+
+## Setting a ScheduledJob schedule (schedule)
+`{name: 'schedule', value: {...}}` on `ScheduledJob.<Name>` sets the job's schedule (`src/ScheduledJobs/<Name>/Schedule.schedule`, created when absent, exported with the job) in the call's transaction.
+- The value REPLACES the schedule: EDT's default (all weekdays and months, `weeksPeriod` 1, the rest empty/0) plus the given keys; `{}` resets. Keys are case-insensitive.
+- Dates `YYYY-MM-DD`; times `H:MM[:SS]` (`beginTime`, `endTime`, `completionTime`); seconds >= 0 (`completionInterval`, `repeatPeriodInDay`, `repeatPause`); `daysRepeatPeriod`, `weeksPeriod` >= 0; `dayInMonth` -31..31, `weekDayInMonth` -7..7 (negative = from the end).
+- `weekDays` 1..7 (1 = Monday) or names (`Mon`, `Пн`); `months` 1..12 or names (`Jan`, `Янв`); omitted = all, `[]` stays empty. `dailySchedules`: objects with the time keys above.
+- No `periodicity` key: daily = `daysRepeatPeriod: 1`, weekly = `weeksPeriod` + `weekDays`, monthly = `months` + `dayInMonth`/`weekDayInMonth`. Example: `{daysRepeatPeriod: 1, beginTime: '08:00', weekDays: [1,2,3,4,5]}`.
+- `get_metadata_details` `assignable: true` shows the schedule in this grammar (non-default keys); feeding it back changes nothing. Errors name the key; nothing is written. Adopted jobs are refused.
+
+## Excluding a form table's standard commands
+
+`excludedCommands` (a table, field or form root) takes a JSON array of standard command names, e.g. `["Copy"]`: it replaces the whole set, `[]` clears it. Use English or Russian names from the item's inferred commands (`get_metadata_details` with `assignable:true`); the response echoes English. Change `dataPath` / `type` / `changeRowSet` in a separate, earlier call.
+
+Set an exchange plan's `thisNode` to any fresh UUID in 8-4-4-4-12 hexadecimal form.
 
 ## Setting a field list (inputByString / dataLockFields)
 
@@ -100,14 +177,6 @@ Only the fields EDT OFFERS for that list are accepted; get_metadata_details(assi
 What is offered is judged on the object AS IT STANDS before the call: change an attribute's `indexing` / `type` in an EARLIER call. Whether EDT offers a standard attribute is decided by properties of the same object - `codeLength` / `descriptionLength` / `numberLength` for `Code` / `Description` / `Number` in either list (an exchange plan offers its `Code` and `Description` for input by string whatever the length), and for `dataLockFields` also `hierarchical` for `Parent` and `IsFolder`, `hierarchyType` for a catalog's `IsFolder`, `owners` for a catalog's `Owner`, `actionPeriodUse` for a chart of calculation types' `ActionPeriodIsBasic`. A field list is refused only when the call changes whether EDT offers a field the list names ("cannot be set in the same call as"): when the call brings the attribute back, set that property first and the list in a separate call; when it takes the attribute away ("would no longer offer it once this call has changed"), leave the attribute out of the list or do not change the property. An exchange plan's data-lock `Code` / `Description` are decided by EDT's validator alone - its editor offers them whatever the length - so their refusals speak of the validator ("would reject it once this call has changed"). A property change that keeps the offer as it is shares the call with the list - `codeLength` from 9 to 10 with a list naming `Code`, another non-empty `owners` list with a list naming `Owner` - and so does a list that leaves the attribute out: `properties:[{name:'codeLength', value:0}, {name:'inputByString', value:['Catalog.Products.StandardAttribute.Description']}]` drops the code and its input in one call. EDT does not re-check a standard field stored in input by string - a list still holding `Code` after `codeLength` went to 0 gets no marker - so take it out yourself. An entry of Current that EDT no longer offers ("is in the current list, but EDT no longer offers it"), that EDT's validator rejects ("is in the current list, but EDT's validator rejects it") or that names a field the object no longer has ("no longer has that field") is refused when it is sent back: drop it from the array.
 
 Every refusal names what it refused, and a refused address (malformed, another object's, unknown or not offered) also lists what IS offered; nothing is written unless every entry resolves. On an object a configuration EXTENSION adopted, both lists are refused - an extension cannot change them (EDT keeps no extension state for them, and its own editor hides both lists): change it in the base configuration. Example: `{projectName:'P', fqn:'Catalog.Products', properties:[{name:'inputByString', value:['Catalog.Products.StandardAttribute.Description', 'Catalog.Products.StandardAttribute.Code']}]}`.
-
-## Metadata member values (fillValue / choiceParameters / choiceParameterLinks)
-Reuse `get_metadata_details(assignable:true)` Current JSON. ValueSpec: `{kind:'string'|'number'|'boolean'|'date',value}` (date `2026-01-02T03:04:05`), `{kind:'null'|'undefined'}`, `{kind:'ref',ref}` (`Enum.X.EnumValue.Y`, `Catalog.X.<Predefined>` / `.EmptyRef`), `{kind:'fixedArray',values:[ValueSpec]}`.
-- `fillValue`: non-array ValueSpec; type mismatch refused. Absent on database tabular-section attributes, accumulation-register members and constants.
-- `choiceParameters`: `[{name,value}]`; free names.
-- `choiceParameterLinks`: `[{name,field,changeMode:'Clear'|'DontChange'}]`; input fields use `dataPath`, e.g. `Object.Company`.
-
-Lists replace whole; `[]` clears; also on `...Form.X.Field.Y` input fields. Metadata `type` runs first; form `type`: separate call. Adopted members/forms: change the base.
 
 ## Setting a StyleItem value (Color / Font)
 A StyleItem (created generically with create_metadata) has no value yet; set its `value` property to a STRUCTURED object with EITHER a `color` OR a `font` member (not both). The style item's `type` (Color / Font) is set automatically to match the value.
@@ -211,6 +280,7 @@ A few form flags are stored NOT as a plain boolean but as a nested object: a `co
 
 ### Use always (`useAlways`, form attribute)
 The attribute tree's "Use always" checkbox, per data path: `{name:'useAlways', value:{'Object.Code':false, 'Object.Comment':true}}` on `...Form.F.Attribute.Object`. Each key is the path from the attribute itself (`<Attribute>.<field>[.<field>]`, field names in English or Russian), each value the checkbox state; paths you do not name keep theirs. EDT stores only the paths that differ from their default, and the default differs per path, so every path is resolved in EDT's form data tree and written through EDT's own Use-always service - never reason about the stored `notDefaultUseAlwaysAttributes` list yourself. Refused before anything is written: a path the data tree does not resolve (the error names the missing segment and the fields there; a dynamic-list query field resolves only once the query is set), a path EDT gives no checkbox (through a reference, an aggregate, a field folder, a Gantt chart), a path not starting with the attribute's name, and - on a dynamic list - unchecking a field a form item shows, in either language (the error names the item). `useAlways` cannot be combined with a `type` change in one call. `get_metadata_details(assignable:true)` shows each stored path with the state EDT reports: `true`/`false`, `"unresolved"` when the path no longer resolves, `"noCheckbox"` when EDT gives it none.
+
 ## Rebinding a form event handler / a button's command
 Two form links are not ordinary assignable properties and have their own rebind paths (both force-export the `Form.form`):
 - REBIND a handler's procedure: address the EXISTING handler by its FQN `Catalog.X.Form.F.Handler.<Event>` (form-level), `Catalog.X.Form.F.<ItemKind>.<ItemName>.Handler.<Event>` (item-level) or `Catalog.X.Form.F.Command.<Name>.Handler.Action` (a command's Action) and pass a `procedure` property with the new BSL procedure name. This only re-points an existing handler; to BIND a new event use create_metadata, to remove it delete_metadata. A handler FQN accepts no other property.
@@ -325,71 +395,6 @@ exports of both owner `.mdo` and `.cmi`; even a section no-op needs that state-o
 only `.mdo` exported), since the platform ignores settings until Extended. Every non-refusal answer includes
 `extensionState:'Extended'` and `stateSwitched`, including unchanged and post-commit read-back failure paths.
 An external-objects project is refused.
-
-## Examples
-- Move a field into a group: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'parent', value:'PriceGroup'}]}`
-- Move a button into the command bar: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Button.Print', properties:[{name:'parent', value:'AutoCommandBar'}]}`
-- Reorder a field to the top of its container: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'position', value:'first'}]}`
-- Move a field back to the form root, after another item: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'parent', value:'ItemForm'}, {name:'position', value:'after:Description'}]}`
-- Set a comment: `{projectName:'P', fqn:'Catalog.Products', properties:[{name:'comment', value:'Goods'}]}`
-- Set a synonym: `{projectName:'P', fqn:'Catalog.Products', properties:[{name:'synonym', value:'Goods', language:'en'}]}`
-- Set an enum on an attribute: `{projectName:'P', fqn:'Catalog.Products.Attribute.Weight', properties:[{name:'indexing', value:'Index'}]}`
-- Bind a scheduled job to an existing Exported server method (validated): `{projectName:'P', fqn:'ScheduledJob.NightlyRecalc', properties:[{name:'methodName', value:'CommonModule.Calc.Add'}]}`
-- Bind an event-subscription handler (validated, `CommonModule.` prefix form): `{projectName:'P', fqn:'EventSubscription.OnWrite', properties:[{name:'handler', value:'CommonModule.Calc.Add'}]}`
-- Set a type: `{projectName:'P', fqn:'Catalog.Products.Attribute.Weight', properties:[{name:'type', value:{types:[{kind:'Number', precision:10, scale:2}]}}]}`
-- Set a list reference: `{projectName:'P', fqn:'Subsystem.Sales', properties:[{name:'content', value:['Catalog.Products', 'Document.Order']}]}`
-- Set a DataProcessor's default form by the full member FQN: `{projectName:'P', fqn:'DataProcessor.Invoices', properties:[{name:'defaultForm', value:'DataProcessor.Invoices.Form.ItemForm'}]}`
-- Set a default form by its bare Name (shorthand for a form owned by the same object): `{projectName:'P', fqn:'DataProcessor.Invoices', properties:[{name:'defaultForm', value:'ItemForm'}]}`
-- Set a command's group: `{projectName:'P', fqn:'DataProcessor.Invoices.Command.Print', properties:[{name:'group', value:'CommandGroup.PrintCommands'}]}`
-- Disable the automatic title on a managed-form root: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm', properties:[{name:'autoTitle', value:false}]}`
-- Hide a form item: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'visible', value:false}]}`
-- Set a form attribute's type: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Attribute.Total', properties:[{name:'type', value:{types:[{kind:'Number', precision:10, scale:2}]}}]}`
-- Give a list form a custom dynamic-list query: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'queryText', value:'SELECT Ref, Description AS Description FROM Catalog.Products'}, {name:'customQuery', value:true}]}`
-- Set the dynamic list's main table: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'mainTable', value:'Catalog.Products'}]}`
-- Switch a dynamic list back to its automatic query: `{projectName:'P', fqn:'Catalog.Products.Form.ListForm.Attribute.List', properties:[{name:'customQuery', value:false}]}`
-- Rebind an item-level handler's procedure: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange', properties:[{name:'procedure', value:'PriceOnChange'}]}`
-- Rebind a form command's action: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Command.Refresh.Handler.Action', properties:[{name:'procedure', value:'RefreshData'}]}`
-- Re-point a button at another command: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Button.Go', properties:[{name:'command', value:'Refresh'}]}`
-- Set a style item to a red color: `{projectName:'P', fqn:'StyleItem.MyColor', properties:[{name:'value', value:{color:{red:255, green:0, blue:0}}}]}`
-- Set a style item to the automatic color: `{projectName:'P', fqn:'StyleItem.MyColor', properties:[{name:'value', value:{color:'auto'}}]}`
-- Set a style item to a font: `{projectName:'P', fqn:'StyleItem.MyFont', properties:[{name:'value', value:{font:{faceName:'Arial', height:12, bold:true}}}]}`
-- Color a form field's title with a style item and make it bold: `{projectName:'P', fqn:'Catalog.Products.Form.ItemForm.Field.Price', properties:[{name:'titleTextColor', value:{color:{style:'BrandColor'}}}, {name:'titleFont', value:{font:{style:'NormalTextFont', bold:true}}}]}`
-- Grant a role a right on an object: `{projectName:'P', fqn:'Role.FullAccess', rights:[{object:'Catalog.Products', right:'Read', value:'set'}]}`
-- Deny a right (bilingual right name): `{projectName:'P', fqn:'Role.FullAccess', rights:[{object:'Справочник.Товары', right:'Изменение', value:'unset'}]}`
-- Add a whole-object RLS restriction: `{projectName:'P', fqn:'Role.Sales', rights:[{object:'Catalog.Products', right:'Read', value:'set', rls:'WHERE Ref.Company = &Company'}]}`
-- Add a per-field RLS restriction: `{projectName:'P', fqn:'Role.Sales', rights:[{object:'Catalog.Products', right:'Read', value:'set', rls:'WHERE Ref.Company = &Company', rlsFields:['Price', 'Cost']}]}`
-- Add an RLS restriction template: `{projectName:'P', fqn:'Role.Sales', templates:[{op:'add', name:'ByCompany', condition:'WHERE Company = &Company'}]}`
-- Set the role-wide flags: `{projectName:'P', fqn:'Role.Sales', roleProperties:{setForNewObjects:true, setForAttributesByDefault:false}}`
-- Attach an owner to a common attribute: `{projectName:'P', fqn:'CommonAttribute.Author', content:[{metadata:'Catalog.Products', use:'Use'}]}`
-- Attach several owners (bilingual FQN): `{projectName:'P', fqn:'CommonAttribute.Author', content:[{op:'add', metadata:'Document.Order'}, {op:'add', metadata:'Справочник.Товары', use:'Auto'}]}`
-- Detach an owner: `{projectName:'P', fqn:'CommonAttribute.Author', content:[{op:'remove', metadata:'Catalog.Products'}]}`
-- Add an object to an exchange plan's content with auto-record allowed: `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{metadata:'Catalog.Products', autoRecord:'Allow'}]}`
-- Add an exchange plan content object, denying auto-record (bilingual FQN): `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{op:'add', metadata:'Документ.Заказ', autoRecord:'Deny'}]}`
-- Detach an exchange plan content object: `{projectName:'P', fqn:'ExchangePlan.Branches', content:[{op:'remove', metadata:'Catalog.Products'}]}`
-- Add an owner to a subordinate catalog: `{projectName:'P', fqn:'Catalog.Contacts', content:[{metadata:'Catalog.Partners'}]}`
-- Detach a catalog owner: `{projectName:'P', fqn:'Catalog.Contacts', content:[{op:'remove', metadata:'Catalog.Partners'}]}`
-- Add a register record / движение to a document: `{projectName:'P', fqn:'Document.Order', content:[{metadata:'AccumulationRegister.Goods'}]}`
-- Detach a document register record: `{projectName:'P', fqn:'Document.Order', content:[{op:'remove', metadata:'AccumulationRegister.Goods'}]}`
-- Add an object to a subsystem's content: `{projectName:'P', fqn:'Subsystem.Sales', content:[{metadata:'Constant.CompanyName'}]}`
-- Add several objects to a nested subsystem (bilingual FQN): `{projectName:'P', fqn:'Subsystem.Sales.Subsystem.Orders', content:[{op:'add', metadata:'Catalog.Products'}, {op:'add', metadata:'Документ.Заказ'}]}`
-- Detach an object from a subsystem's content: `{projectName:'P', fqn:'Subsystem.Sales', content:[{op:'remove', metadata:'Constant.CompanyName'}]}`
-- Hide a report from everyone but one role and put it first in its group: `{projectName:'P', fqn:'Subsystem.Sales.CommandInterface', commands:[{command:'Report.Sales.StandardCommand.Open', visible:false, roles:[{role:'Role.Manager', visible:true}]}, {command:'Report.Sales.StandardCommand.Open', before:'Report.Margin.StandardCommand.Open'}]}`
-- Move a catalog's list command into the important group of the navigation panel: `{projectName:'P', fqn:'Subsystem.Sales.CommandInterface', commands:[{command:'Catalog.Products.StandardCommand.OpenList', group:'NavigationPanelImportant'}]}`
-- Set a predefined account's type and off-balance flag: `{projectName:'P', fqn:'ChartOfAccounts.Main.Predefined.Cash', properties:[{name:'accountType', value:'Active'}, {name:'offBalance', value:false}]}`
-- Full-replace a calc type's base list (empty array clears it): `{projectName:'P', fqn:'ChartOfCalculationTypes.Accruals.Predefined.Bonus', properties:[{name:'base', value:['Salary', 'Overtime']}]}`
-- Replace a predefined account's ext-dimension rows as a whole: `{projectName:'P', fqn:'ChartOfAccounts.Main.Predefined.Settlements', properties:[{name:'extDimensionTypes', value:[{characteristicType:'Counterparties', turnover:false}]}]}`
-
-## Result
-JSON with `action='modified'`, the normalized `fqn`, the `applied` property names, `persisted`, and (when the ё->е normalization rewrote anything) the list of `normalized` properties. A move additionally returns `destination` (where the moved item ended up, e.g. `group 'Main' at index 1`). For a ROLE rights change `applied` is instead a counts object `{rights, templates, roleProperties}` (how many of each were applied). For a membership `content` change the result carries a `content` counts object: `{added, updated, removed}` for a CommonAttribute / ExchangePlan change (members attached / had their `use` / `autoRecord` flag updated / detached) and `{added, removed}` for a Catalog owners / Document register records / Subsystem content change (a plain reference list has no per-entry flag, so nothing is "updated"). For a `commands` change the result carries a `commands` counts object `{visibility, placement, order}` (commands whose visibility or group changed, groups given an explicit order), `stored` - what the section now stores for every command an entry named, including one that was only reordered or already had what it asked for (`visible`: `default` or `{common, roles}`; `group`: `default` or the group) and for the ordered groups (`order`) - and `unchanged`; `action` is `unchanged` when nothing needed writing.
-
-**Validation markers of the written objects.** A success that exported a top object also carries `markersIncomplete`, `markerCount` and `markers`: the EDT validation markers of the top objects this call wrote (the object, the owner of a written member, a written form's content; `Configuration` only when it is the target or the only object written). `markers` holds at most 20 rows `{object, severity, checkId, message, location, hasQuickFix}`, most severe first; a `markerCount` above its length means the list was truncated (the `message` says "Showing 20 of N"). The tool waits up to 10 s for EDT to confirm the validation of those objects. `markersIncomplete:false` means EDT confirmed it and the list is EDT's current view of them. `markersIncomplete:true`, with `markersIncompleteReason` `validationPending` / `validationUnobservable` / `objectUnresolved` / `readFailed` / `checksDisabled`, means the list may be stale or incomplete - an empty list is then NOT clean: re-check with `get_project_errors` `objectFqns`. Either way the list leaves out BSL module markers and the markers a write causes on OTHER objects (referrers, adopting extensions); `get_project_errors` answers those. A call that wrote nothing (e.g. `action='unchanged'`) carries none of these fields.
-
-## Reverting (no undo)
-There is no automatic undo: to revert a change, call modify_metadata again with the previous value (read the current value first with get_metadata_details). There is no confirm-preview step, but a data type change (`type`, a predefined item's `valueType`) passes the destructive-consent gate: EDT may ask the user, the call waits for the answer, and a timeout changes nothing.
-
-## Vendor support
-A configuration on vendor support can lock objects. Modifying an object or a member whose nearest object (for a form member, the form) is locked by its support rule is refused before anything is changed. Changing an XDTO package's namespace also rewrites the other packages that reference the old namespace; when any of them is locked, the whole change is refused and the error lists them. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy, as far as an extension can - see [Adopted objects in an extension](#adopted-objects-in-an-extension)) or the user allowing changes in EDT's support settings; this server never changes support settings. A change to the configuration root (`Configuration`) is judged on the root itself, and for a locked root only the support settings help: an extension's root is its own, so what is set on it describes the extension, not the configuration it extends. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support: EDT applies support only to a configuration's own (native) root, never inside an extension, which is why an extension is the way to change a supported configuration.
-
 
 ## Rebind a form Field or Table
 Set `properties:[{name:'dataPath', value:'K.Settings.Filter.RightValue'}]` on the item's Field/Table FQN. Creation and modification use the same path validation, including EDT's own data tree for nested platform properties. Nested platform paths supplied in English/Russian use the platform's English stored spelling, and requested row indices such as `[0]` are preserved. An unresolved path is refused before any property in the batch is written.
