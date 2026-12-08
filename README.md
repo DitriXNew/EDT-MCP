@@ -69,7 +69,8 @@ Exact-name matches come first. With embeddings available, same-script queries us
 search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
 Write the query in the configuration's code language (named in every result).
 On Windows and Linux x86_64, the optional built-in embeddings engine uses a separate native
-feature and a local model. See [built-in embeddings setup](docs/semantic-embeddings.md).
+feature and a local model. See [how semantic search works](docs/semantic-search.md) and
+[built-in embeddings setup](docs/semantic-embeddings.md).
 Indexing covers the configuration and open extensions, and serves committed partial results during
 the first run. A rebuild preserves the complete searchable index until its replacement is committed.
 Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
@@ -266,6 +267,7 @@ Preview/confirm steps and tool preconditions still apply. See the [security and 
 |---|---|
 | [Features](docs/features.md) | Full feature list, compatibility and business-project guidance |
 | [Installation](docs/installation.md) | Update site, Windows command, JVM flag, HTTP startup and preferences |
+| [Semantic search](docs/semantic-search.md) | Index scope, search modes, IDE and agent usage |
 | [Status bar](docs/status-bar.md) | Server status, execution controls and user signals |
 | [Clients](docs/clients.md) | Every client's full setup, HTTP bridge and Multi-EDT proxy |
 | [stdio](docs/stdio.md) | Bundled bootstrap, local transport, startup modes and limits |

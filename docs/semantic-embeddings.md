@@ -1,5 +1,8 @@
 # Built-in semantic embeddings
 
+For an overview of the index, search modes and workflows, see
+[How semantic search works](semantic-search.md).
+
 The semantic search feature is optional and requires EDT 2026.2+. Its keyword
 index and OpenAI-compatible provider do not require native code. The built-in
 engine additionally requires the optional native feature for Windows x86_64

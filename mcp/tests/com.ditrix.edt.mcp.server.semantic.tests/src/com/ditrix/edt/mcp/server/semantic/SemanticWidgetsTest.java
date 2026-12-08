@@ -22,6 +22,9 @@ public class SemanticWidgetsTest {
         System.setProperty(property, "1");
         try {
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "old-key", secureWrites::add, "");
+            assertTrue(root.getChildren()[0] instanceof Link);
+            assertEquals("<a>" + UiMessages.text("documentationLink") + "</a>",
+                ((Link) root.getChildren()[0]).getText());
             var key = java.util.Arrays.stream(root.getChildren()).filter(c -> c instanceof Text && (c.getStyle() & SWT.PASSWORD) != 0)
                 .map(c -> (Text)c).findFirst().orElseThrow();
             var children = root.getChildren();
@@ -162,7 +165,9 @@ public class SemanticWidgetsTest {
     }
 
     private static void selectProvider(Composite root, String id) {
-        var group = (Group)root.getChildren()[0];
+        var group = java.util.Arrays.stream(root.getChildren())
+            .filter(c -> c instanceof Group g && g.getText().equals(UiMessages.text("provider")))
+            .map(c -> (Group)c).findFirst().orElseThrow();
         for (var child : group.getChildren()) {
             if (child instanceof Button button) { button.setSelection(button.getText().equals(UiMessages.text(id))); }
         }

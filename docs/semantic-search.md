@@ -1,0 +1,257 @@
+# How semantic search works
+
+Find an existing BSL method by meaning before writing a new one, even if
+you do not know its name. Read the actual method before reusing it.
+**Method bodies are not indexed.** Use [search_in_code](tools/search_in_code.md)
+for exact text inside code. Use [get_method_call_hierarchy](tools/get_method_call_hierarchy.md)
+for static callers, or [find_references](tools/find_references.md) for metadata-object usages.
+Semantic search is optional in EDT 2026.2+; its keyword index does not require native code.
+
+## What is indexed
+
+### BSL methods
+
+Saved functions and procedures are indexed across a configuration and its open
+extensions. Selecting an extension searches the same configuration family.
+
+Choose the indexing scope in **Preferences > MCP Server > Semantic search**:
+
+| Scope | Methods included |
+| --- | --- |
+| Exported methods except forms (default) | Exported methods in common, manager, object and other modules |
+| All exported methods | Also exported methods in form modules |
+| All methods | Both exported and non-exported methods in all module kinds |
+
+Object modules include object, record set and value manager modules.
+Other modules are the remaining module types. Coverage reports skipped declarations.
+
+Each method has a locator (project, module path, declaration lines and name)
+and searchable text:
+
+- Call path, such as `CommonModule.Method` or
+  `Справочники.Номенклатура.ПолучитьРеквизиты`.
+- Method name split into words, so a descriptive identifier is useful even
+  without a comment.
+- BSL signature, including parameters and the export marker.
+- The documentation comment immediately before the declaration:
+  description, parameter and return-value sections for the keyword index.
+  The vector text uses the call path, signature, split name and description
+  (the description may be shortened to fit the text budget).
+
+Visibility is recorded separately: `publicApi` and `internalApi` identify
+methods in API regions; otherwise visibility is `exported` or private.
+Export itself is a separate flag. Deprecated methods (marked by documentation
+or a deprecated region) are included by default, but can be filtered out.
+
+### Documentation and tests (opt-in)
+
+Set **Documentation folders** and **Test folders** in the preferences.
+The index can include Markdown sections and Gherkin scenarios alongside
+methods. Results identify the file, line range, heading or scenario and
+an excerpt; test hits also report tags.
+
+Enter one folder per line (relative to each project root, or shared absolute paths).
+Only user configuration can supply folders, not an MCP request. See the
+[folder rules](semantic-embeddings.md#ide-setup-and-search) for exclusions,
+chunking and refresh behavior. The Gherkin step catalogue is out of scope.
+
+## How a query becomes results
+
+```text
+Saved BSL declarations / configured documentation and tests
+                 |
+                 +--> Keyword index (BM25)
+                 +--> Embeddings --> Vector index (when available)
+                                          |
+Query --> exact-name matching + keyword / vector ranking --> Hits
+```
+
+Keyword indexing is always part of an indexing run. BM25 ranks matching
+words from the name, signature and documentation (or folder text).
+When an embedding provider is usable, the index also stores numerical
+representations (vectors) of documents. The provider converts a query
+into a vector so search can rank related descriptions, even when the
+words differ.
+
+Exact method names and call paths found in the query are pinned before
+other ranked results, case-insensitively, within the selected filters.
+With usable vectors, the remaining method results are routed according to
+the query script and the base configuration's BSL script variant:
+
+- **Hybrid (RRF)**: matching scripts combine keyword and vector rankings
+  using reciprocal rank fusion.
+- **Dense (KNN)**: different scripts use vector similarity for ranking
+  rather than mixing unrelated keyword rankings.
+- **Keyword-only (BM25)**: if vectors or the provider are unavailable,
+  keyword search remains usable on the indexed snapshot.
+
+For folders, hybrid eligibility depends on each chunk's stored language,
+so a mixed-source search can report hybrid even when method scripts differ.
+
+Write a natural-language query like the first line of the desired
+method's documentation, in the configuration's code language, for example
+“Returns the value of an object's attribute by reference” or
+“Возвращает значение реквизита объекта по ссылке”. Matching scripts allow both keyword and vector evidence; different scripts
+can still work with usable vectors. For folders, use the documents’ own language.
+
+### Read the response header
+
+Before trusting an empty result or assuming the whole configuration was
+searched, read **Coverage** in the MCP response (or the IDE status):
+
+- Readiness: `notIndexed`, `indexing`, `stopped` or `ready`.
+  A ready keyword snapshot does not imply that vectors are ready.
+- Code language for each project, based on the BSL script variant.
+- Actual search mode and any reason for falling back to keyword-only.
+- Per-source scope and indexed, pending and skipped counts: methods
+  indexed versus modules pending/skipped; folder chunks indexed versus
+  files pending/skipped.
+- Snapshot and vector coverage, including how many indexed documents have
+  vectors. Check warnings about incomplete coverage, changed configuration
+  membership or requests outside the indexed scope.
+
+## Choose an embedding provider
+
+Open **Preferences > MCP Server > Semantic search**:
+
+- **Built-in** (default): local CPU engine using USER2-1C-code. Requires
+  the optional native feature for Windows or Linux x86_64. On the first
+  explicit indexing request, the managed model is downloaded from the
+  pinned model release if missing. Alternatively, choose a self-provided
+  model folder; the plugin does not download into or modify it.
+- **OpenAI-compatible**: use an embeddings server, either local or remote.
+  Configure its endpoint, model and any required API key. No native
+  feature is needed.
+- **Keyword only**: disable embeddings and use the keyword index.
+
+If the built-in native fragment or binary is absent or unsupported on
+your platform, the service falls back to keyword-only and reports why.
+It does not attempt a model download. Install the native feature on a
+supported platform or choose an embeddings server if you want vectors.
+
+Restart EDT after changing settings. See
+[built-in embeddings and settings](semantic-embeddings.md) for model
+layout, download details, credentials and configuration precedence.
+
+## Indexing and maintenance
+
+Nothing needs to be downloaded merely to open the IDE or issue a search.
+Start indexing explicitly using the status indicator or
+`semantic_index action=start`. With a missing managed model, the keyword
+generation is published before the potentially long download.
+
+Indexing runs as a background job. Inspect progress and the job ID
+with `semantic_index action=status`, poll with `get_job_status`, or
+stop with `cancel_job`. A subsequent start can resume a matching
+checkpoint. Keyword and vector coverage may be partial while work runs.
+
+After an index exists, saved project changes can trigger incremental
+refresh. Configured documentation/test folders are also checked periodically
+(the normal walk interval is ten minutes, with a per-configuration automatic
+folder-job limit). Explicit start reconciles changes without waiting.
+
+Use `reindex` (Full reindex) to rebuild rather than resume a checkpoint.
+Use `clearIndex` to remove the configuration's index and manifest, not the
+shared vector cache; start again to restore search.
+
+### Resource use and the shared cache
+
+Reusable embeddings are cached across workspaces, so unchanged text
+with a compatible model can avoid repeated embedding work. Preferences
+provide cache size/workspace information, Export, Import and Clear shared
+cache. Clearing this cache requires confirmation and affects all registered
+workspaces; it is distinct from clearing the project index.
+
+The built-in engine uses separate bulk and query sidecars. Bulk sessions
+control the number of loaded model instances; intra threads control inference
+parallelism. Reduce them if indexing competes with EDT for memory or CPU;
+see the [settings table](semantic-embeddings.md#model-and-settings).
+
+The sidecars unload after the configured idle interval (ten minutes by
+default), freeing model memory while the index stays on disk. Repeated
+sidecar failures can open a breaker for five minutes; the reason is
+reported and keyword search remains available.
+
+## Search from EDT
+
+- **Status indicator**: next to MCP in the status bar. Hover for project
+  coverage and progress; click for Start indexing, Stop indexing, Full
+  reindex, Clear project index and Open Semantic search.
+- **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux.
+  Select a project, type a query and filter by sources, module kinds and
+  deprecated status. Methods are selected initially. Select a result for
+  a preview; double-click to navigate. Enable **Follow selection** to use
+  selected text in a BSL editor as the query.
+- **Quick Access** (Ctrl+3): type a query of at least three characters
+  for a small result list; if the project needs an index, a start action
+  can be offered.
+- **Find similar methods** in the BSL editor context menu: select a
+  comment for a natural-language search; otherwise place the caret or
+  select code inside a saved method. The enclosing method's description and signature
+  (not the selected code fragment) are used for similarity.
+  Save any unsaved method edits first. The method itself is excluded.
+
+## Search from an MCP agent
+
+The two tools are [semantic_index](tools/semantic_index.md) and
+[semantic_search](tools/semantic_search.md). A typical pre-write workflow:
+
+1. Call `semantic_index` with `projectName` and `action: "status"`.
+2. If necessary, call it with `action: "start"`. Poll the returned job
+   with [get_job_status](tools/get_job_status.md), using the same project
+   name for routing. To stop, preview [cancel_job](tools/cancel_job.md)
+   and repeat with `confirm: true`.
+3. Search in the reported code language. For example, in an English-script
+   configuration:
+
+   ```json
+   {
+     "projectName": "MyConfiguration",
+     "query": "Returns the value of an object's attribute by reference",
+     "sources": ["methods"],
+     "moduleKinds": ["common", "manager"],
+     "visibility": "exported",
+     "includeDeprecated": false,
+     "limit": 10
+   }
+   ```
+
+4. Read coverage and inspect promising hits with
+   [read_method_source](tools/read_method_source.md) or
+   [read_module_source](tools/read_module_source.md) for the indicated line
+   range if the method name is duplicated. Reuse suitable methods.
+
+By default MCP search includes all three sources and exported methods. Method filters
+(`moduleKinds`, `visibility`, `includeDeprecated`) do not filter folder
+hits. Use `visibility: "all"` to include non-exported methods if they were
+indexed, or `publicApi` / `internalApi` to select API regions.
+Use `limit` (10 by default, maximum 50) and `offset` to page through hits.
+
+The [write_module_source](tools/write_module_source.md) tool reminds agents:
+“If semantic_search is available, search for an existing implementation
+before writing a new method.” Search is a recommendation, not a prerequisite
+enforced by the write tool.
+
+## Privacy
+
+The keyword index, vector cache and built-in inference stay on the user's
+machine. Model downloads fetch model assets, not project source.
+A remote OpenAI-compatible provider receives its embedding inputs:
+method descriptions/signatures, folder text and search queries.
+Configure only trusted folders and endpoints.
+
+## Troubleshooting
+
+| Status or message | What to do |
+| --- | --- |
+| Semantic search is not installed | Install the optional semantic-search feature in EDT 2026.2+. |
+| Built-in provider unavailable / Built-in sidecar not installed | Install the native feature on a supported platform, or use OpenAI-compatible or Keyword only. |
+| Not indexed / Model missing; start indexing | Start indexing explicitly; monitor keyword and vector progress separately. |
+| Model download failed / Model release or asset missing | Check the Eclipse proxy, JVM truststore and pinned mirror; retry to resume or configure a complete local model folder. |
+| Cannot configure embedding provider / Embedding endpoint unavailable | Check the endpoint, model, credentials, dimensions and connectivity. |
+| Keyword-only (BM25) | Read the accompanying reason. Keyword search works, but semantic similarity is not available for this query; repair the provider and start/reindex if needed. |
+| Sidecar breaker open | Check the sidecar failure reason; allow the breaker cooldown before retrying. |
+| Stopped / Configured scope changed / Configuration membership changed | Resume with start, or reindex to apply changed scope or membership. |
+| Cannot read semantic index | Run clearIndex, then start. |
+
+See the [embedding configuration reference](semantic-embeddings.md) for more details.

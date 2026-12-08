@@ -12,6 +12,8 @@ import org.eclipse.ui.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticPreferencePage extends PreferencePage implements IWorkbenchPreferencePage {
+    static final String DOCUMENTATION_URL = "https://github.com/DitriXNew/EDT-MCP/blob/master/docs/semantic-search.md";
+
     private final Map<String, Text> fields = new LinkedHashMap<>();
     private Button builtin, openai, none, local;
     private Combo scope;
@@ -48,6 +50,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         keyWriter = writer;
         root = new Composite(parent, SWT.NONE);
         root.setLayout(new GridLayout(2, false));
+        var documentation = new Link(root, SWT.NONE);
+        documentation.setText("<a>" + text("documentationLink") + "</a>");
+        documentation.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        documentation.addListener(SWT.Selection, e -> openDocumentation());
         stored = SemanticPreferences.load(prefs);
         var settings = SemanticSettings.from(env, SemanticPreferences.explicit(stored));
         inherited = SemanticSettings.from(env);
@@ -111,6 +117,15 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         new Label(root, SWT.WRAP).setText(text("restart"));
         refresh();
         return root;
+    }
+    private static void openDocumentation() {
+        try {
+            PlatformUI.getWorkbench().getBrowserSupport().getExternalBrowser()
+                .openURL(java.net.URI.create(DOCUMENTATION_URL).toURL());
+        } catch (Exception e) {
+            org.eclipse.core.runtime.Platform.getLog(org.osgi.framework.FrameworkUtil.getBundle(SemanticPreferencePage.class))
+                .warn("Cannot open semantic search documentation", e);
+        }
     }
     private void refreshSources(SemanticSettings settings) {
         boolean secure = !key.getText().isBlank();
