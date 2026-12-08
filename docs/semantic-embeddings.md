@@ -112,6 +112,7 @@ checks for incompatible vectors.
 | --- | --- |
 | `EDT_MCP_SEMANTIC_PROVIDER` | `builtin`; use `openai` for an embeddings server, `none` for keyword only |
 | `EDT_MCP_SEMANTIC_SIDECAR_DIR` | Self-provided directory containing the executable and adjacent runtime files; overrides downloads |
+| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | Base URL of the pinned release semantic-sidecar-rcore-0.1.0 |
 | `EDT_MCP_SEMANTIC_DEVICE` | `auto` (default), `cpu`, or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | 16, integer 1–32; document micro-batch on DirectML |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | Self-provided model directory; never downloaded or modified by the plugin |
@@ -139,8 +140,13 @@ uses the same flat layout:
     modules.json
     1_Pooling/config.json
 
-The mirror serves each file as a separate asset (the pooling config is named
-`1_Pooling-config.json`). Each managed asset has a pinned size and SHA-256.
+The model mirror serves each file as a separate asset (the pooling config is named
+`1_Pooling-config.json`). The sidecar mirror serves the pinned archive for each
+supported platform under its original asset name. Both mirrors accept HTTP(S)
+base URLs without credentials, query strings or fragments; the JVM properties
+`-Dedt.mcp.semantic.modelMirror` and `-Dedt.mcp.semantic.sidecarMirror` override
+the corresponding environment variables. Neither has an IDE preference.
+Each managed asset has a pinned size and SHA-256, unchanged by the mirror.
 The first explicit indexing request downloads the sidecar archive and missing model files under a
 cross-process lock; partial files ending in `.part` are resumed via HTTP
 Range, verified and atomically renamed. The indexing job and status vector-progress
@@ -185,9 +191,9 @@ glibc 2.28 or newer.
 The plugin and product p2 repository contain no native payload. The sidecar
 is an independent versioned GitHub release, installed to
 `<user>/.edt-mcp/sidecar/<version>/<os>-x86_64/` (`win32` or `linux`).
-Until the first release is published and pinned, status reports
-"Sidecar release not yet published"; use a self-provided directory to run
-the built-in engine. Both managed assets use pinned sizes and SHA-256,
+The pinned release is `semantic-sidecar-rcore-0.1.0`; a build whose pins are
+missing reports "Sidecar release not yet published" (use a self-provided
+directory then). Both managed assets use pinned sizes and SHA-256,
 resumable downloads and verified, atomic extraction (no symlinks or traversal).
 The verified archive is retained beside the installation for reuse. A receipt records
 the archive SHA-256 and per-file SHA-256 values derived from that archive, so file

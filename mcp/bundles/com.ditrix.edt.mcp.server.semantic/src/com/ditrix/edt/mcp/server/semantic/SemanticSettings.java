@@ -15,7 +15,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     private static final String PREFIX = "EDT_MCP_SEMANTIC_";
     private static final String PROPERTY_PREFIX = "edt.mcp.semantic.";
     private static final List<String> NAMES = List.of("ENABLED", "SCOPES", "MAX_RUN_MINUTES", "PROVIDER",
-        "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "SIDECAR_DIR", "DEVICE", "GPU_BATCH", "MODEL_MIRROR", "REMOTE_DIRTY_CAP",
+        "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "SIDECAR_DIR", "DEVICE", "GPU_BATCH", "MODEL_MIRROR", "SIDECAR_MIRROR", "REMOTE_DIRTY_CAP",
         "BATCH_SIZE", "QUERY_TIMEOUT_SECONDS", "TIMEOUT_SECONDS", "MODEL", "CACHE_DIR", "URL",
         "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "DOC_DIRS", "TEST_DIRS");
 
@@ -160,11 +160,13 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         validate(values, sources, problems, "GPU_BATCH", "integer 1..32", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 32);
         validate(values, sources, problems, "SIDECAR_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
         validate(values, sources, problems, "MODEL_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
-        validate(values, sources, problems, "MODEL_MIRROR", "HTTP(S) URL without credentials, query or fragment", v -> {
-            var uri = java.net.URI.create(v);
-            return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
-                && Set.of("http", "https").contains(uri.getScheme());
-        });
+        for (String mirror : List.of("MODEL_MIRROR", "SIDECAR_MIRROR")) {
+            validate(values, sources, problems, mirror, "HTTP(S) URL without credentials, query or fragment", v -> {
+                var uri = java.net.URI.create(v);
+                return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
+                    && Set.of("http", "https").contains(uri.getScheme());
+            });
+        }
         validate(values, sources, problems, "REMOTE_DIRTY_CAP", "non-negative integer", v -> Integer.parseInt(v) >= 0);
         validate(values, sources, problems, "BATCH_SIZE", "integer 1..256", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 256);
         validate(values, sources, problems, "QUERY_TIMEOUT_SECONDS", "integer 1..30", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 30);
@@ -198,7 +200,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         try { if (valid.test(value)) { return; } }
         catch (RuntimeException e) { /* Report invalid value, not the parsing exception. */ }
         // URLs may contain credentials even when invalid; never echo them or the API key.
-        String display = (suffix.equals("URL") || suffix.equals("MODEL_MIRROR")) ? "<redacted>" : value;
+        String display = (suffix.equals("URL") || suffix.equals("MODEL_MIRROR") || suffix.equals("SIDECAR_MIRROR")) ? "<redacted>" : value;
         String source = sources.remove(key);
         problems.add(new Problem(key + " (" + source + ") value '" + display + "' is invalid; expected " + accepted + "; using default",
             preferenceSource(source)));

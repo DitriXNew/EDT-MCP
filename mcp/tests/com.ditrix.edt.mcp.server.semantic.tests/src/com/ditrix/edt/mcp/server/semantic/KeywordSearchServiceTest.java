@@ -1213,21 +1213,84 @@ public class KeywordSearchServiceTest
         } finally { release.countDown(); server.stop(0); executor.shutdownNow(); }
     }
 
-    @Test public void defaultBuiltinUnpublishedUsesKeywordOnly() throws Exception {
-        org.junit.Assume.assumeTrue(SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG.equals(SidecarStore.SIDECAR_RELEASE_TAG));
+    @Test public void testJvmUsesIsolatedHome() {
+        assertTrue("Semantic tests must use target/test-home, never the real ~/.edt-mcp caches or downloads",
+            java.nio.file.Path.of(System.getProperty("user.home")).endsWith("test-home"));
+    }
+
+    @Test public void defaultBuiltinAutomaticRefreshAndSearchDoNotDownload() throws Exception {
+        defaultBuiltinUsesLocalMirror(false);
+    }
+
+    @Test public void defaultBuiltinExplicitStartRequestsPinnedArchiveAndRejectsWrongSha() throws Exception {
+        defaultBuiltinUsesLocalMirror(true);
+    }
+
+    private void defaultBuiltinUsesLocalMirror(boolean explicit) throws Exception {
+        testJvmUsesIsolatedHome();
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
-        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
-        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings)) {
-            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
-            var result = service.search(request());
-            assertEquals(1, result.total());
-            String message = result.coverage().message();
-            assertTrue(message, message.contains("Keyword-only"));
-            assertTrue(message, message.contains("not yet published"));
-            assertFalse(message, message.contains("not installed"));
+        var root = temp.newFolder().toPath();
+        if (!explicit) {
+            // Automatic refresh is intentionally limited to already indexed projects.
+            try (var initial = new KeywordSearchService(host, root, keywordSettings())) {
+                assertEquals(State.DONE, initial.await(initial.start("base"), 30000).state());
+            }
         }
+        String assetName = "win32".equals(org.eclipse.core.runtime.Platform.getOS())
+            ? "rcore-sidecar-windows-x86_64.zip" : "rcore-sidecar-linux-x86_64.tar.gz";
+        var asset = SidecarStore.ASSETS.stream().filter(a -> a.name().equals(assetName)).findFirst().orElseThrow();
+        var requests = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                String path = exchange.getRequestURI().getPath();
+                requests.add(path);
+                if (!path.equals("/sidecar/" + assetName)) {
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                // Synthetic bytes of the pinned length, never the real archive.
+                // Reaching the SHA check proves the pin still applies to mirrors.
+                exchange.sendResponseHeaders(200, asset.size());
+                byte[] zeros = new byte[65536];
+                for (long remaining = asset.size(); remaining > 0; remaining -= zeros.length) {
+                    exchange.getResponseBody().write(zeros, 0, (int)Math.min(remaining, zeros.length));
+                }
+            } finally { exchange.close(); }
+        });
+        server.start();
+        try {
+            String mirror = "http://127.0.0.1:" + server.getAddress().getPort();
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
+                "EDT_MCP_SEMANTIC_SIDECAR_MIRROR", mirror + "/sidecar/",
+                "EDT_MCP_SEMANTIC_MODEL_MIRROR", mirror + "/model/"));
+            assertEquals("builtin", settings.providerKind());
+            // A fresh managed home for each case, even on repeated Maven runs.
+            // Both stores capture their paths during service construction.
+            String home = System.getProperty("user.home");
+            KeywordSearchService builtin;
+            try {
+                System.setProperty("user.home", temp.newFolder("builtin-home").toString());
+                builtin = new KeywordSearchService(host, root, settings);
+            } finally { System.setProperty("user.home", home); }
+            try (var service = builtin) {
+                var job = service.await(explicit ? service.start("base") : service.autoRefresh("base"), 30000);
+                assertEquals(job.errorMessage(), State.DONE, job.state());
+                var result = service.search(request());
+                assertEquals(1, result.total());
+                String message = result.coverage().message();
+                assertTrue(message, message.contains("Keyword-only"));
+                if (explicit) {
+                    assertEquals(List.of("/sidecar/" + assetName), requests);
+                    assertTrue(message, message.contains("Sidecar SHA-256 mismatch; check mirror"));
+                } else {
+                    assertTrue(message, message.contains("Built-in engine not downloaded yet: start indexing to download it"));
+                    assertTrue("Automatic refresh and search must not contact either mirror: " + requests, requests.isEmpty());
+                }
+            }
+        } finally { server.stop(0); }
     }
 
     @Test public void carryOverMatchingEmbedHashNeverReembedsAfterCacheClear() throws Exception {
@@ -2225,7 +2288,9 @@ public class KeywordSearchServiceTest
     {
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_ENABLED", "maybe",
             "EDT_MCP_SEMANTIC_MAX_RUN_MINUTES", "-1", "EDT_MCP_SEMANTIC_SCOPES", "invalid",
-            "EDT_MCP_SEMANTIC_BATCH_SIZE", "999", "EDT_MCP_SEMANTIC_PROVIDER", "unknown"));
+            "EDT_MCP_SEMANTIC_BATCH_SIZE", "999", "EDT_MCP_SEMANTIC_PROVIDER", "unknown",
+            "EDT_MCP_SEMANTIC_SIDECAR_MIRROR", "http://127.0.0.1:1",
+            "EDT_MCP_SEMANTIC_MODEL_MIRROR", "http://127.0.0.1:1"));
         assertTrue(settings.enabled());
         assertEquals(Duration.ofHours(6), settings.maximumRun());
         assertEquals(64, settings.embeddingBatchSize());

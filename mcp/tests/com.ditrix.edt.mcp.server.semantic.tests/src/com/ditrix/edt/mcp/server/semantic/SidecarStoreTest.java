@@ -242,6 +242,31 @@ public class SidecarStoreTest {
         assertFalse(SidecarStore.supported("macosx", "x86_64"));
     }
 
+    @Test public void sidecarMirrorPrecedenceAndValidation() {
+        String key = "EDT_MCP_SEMANTIC_SIDECAR_MIRROR";
+        String property = "edt.mcp.semantic.sidecarMirror";
+        var env = Map.of(key, "http://127.0.0.1:1234/sidecar/");
+        var settings = SemanticSettings.from(env, k -> null, Map.of(), 8);
+        assertEquals(env.get(key), settings.environment().get(key));
+        assertEquals("environment variable " + key, settings.sources().get(key));
+        String override = "https://localhost/sidecar";
+        settings = SemanticSettings.from(env, Map.of(property, override)::get, Map.of(), 8);
+        assertEquals(override, settings.environment().get(key));
+        assertEquals("system property " + property, settings.sources().get(key));
+        assertFalse(SemanticPreferences.KEYS.contains("SIDECAR_MIRROR"));
+        for (String invalid : List.of("bad-mirror-value", "file:///sidecar", "https://user:secret@localhost/sidecar",
+            "https://localhost/sidecar?secret=1", "https://localhost/sidecar#secret")) {
+            settings = SemanticSettings.from(env, Map.of(property, invalid)::get, Map.of(), 8);
+            assertFalse(settings.environment().containsKey(key));
+            assertEquals(1, settings.problems().size());
+            String problem = settings.problems().get(0);
+            assertTrue(problem, problem.contains(key));
+            assertTrue(problem, problem.contains("<redacted>"));
+            assertFalse(problem, problem.contains(invalid));
+            assertFalse(problem, problem.contains("secret"));
+        }
+    }
+
     @Test public void devicePrecedenceAndValidation() throws Exception {
         var env = Map.of("EDT_MCP_SEMANTIC_DEVICE", "cpu", "EDT_MCP_SEMANTIC_GPU_BATCH", "8");
         var settings = SemanticSettings.from(env, key -> key.endsWith(".device") ? "gpu" : null, Map.of("device", "auto"), 8);

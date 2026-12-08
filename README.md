@@ -95,6 +95,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
 | `EDT_MCP_SEMANTIC_SIDECAR_DIR` | `-Dedt.mcp.semantic.sidecarDir` | Self-provided sidecar directory, otherwise pinned download |
+| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | `-Dedt.mcp.semantic.sidecarMirror` | Pinned sidecar release URL (semantic-sidecar-rcore-0.1.0) |
 | `EDT_MCP_SEMANTIC_DEVICE` | `-Dedt.mcp.semantic.device` | `auto`; `cpu` or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |

@@ -10,7 +10,7 @@
     <configuration>
       <useUIHarness>false</useUIHarness><useUIThread>false</useUIThread>
       <includes><include>**/*Test.java</include></includes>
-      <argLine>${tycho.testArgLine} -Duser.language=en -Duser.country=US -Dedt.mcp.semantic.benchmark=${edt.mcp.semantic.benchmark}</argLine>
+      <argLine>${tycho.testArgLine} -Duser.language=en -Duser.country=US "-Duser.home=${project.build.directory}/test-home" -Dedt.mcp.semantic.benchmark=${edt.mcp.semantic.benchmark}</argLine>
     </configuration>
     </plugin>
   <plugin>

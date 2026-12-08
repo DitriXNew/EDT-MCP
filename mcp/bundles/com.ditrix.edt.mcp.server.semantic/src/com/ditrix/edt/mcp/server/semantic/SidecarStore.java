@@ -14,11 +14,13 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
 
 final class SidecarStore {
     static final String UNPUBLISHED_SIDECAR_RELEASE_TAG = "UNPUBLISHED";
-    static final String SIDECAR_RELEASE_TAG = UNPUBLISHED_SIDECAR_RELEASE_TAG;
+    static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";
     static final String VERSION = "0.1.0";
     // BUILD-INFO commit of the pinned artifacts (distinct from the later pins commit).
-    static final String SIDECAR_BUILD_COMMIT = "UNPUBLISHED";
-    static final List<ModelStore.Asset> ASSETS = List.of();
+    static final String SIDECAR_BUILD_COMMIT = "e52d9ae113b5b32b020d39111e7aeddb988643f0";
+    static final List<ModelStore.Asset> ASSETS = List.of(
+        new ModelStore.Asset("rcore-sidecar-windows-x86_64.zip", 18028871, "43374cfb484560360d1bc778606f3fd56f81963a89039aced453489d6eb6a82c"),
+        new ModelStore.Asset("rcore-sidecar-linux-x86_64.tar.gz", 17705134, "e6b957fd148163499d77875805febc93bd37f50b5a11a69d6752bf338eb10f20"));
     private final Path directory;
     private final boolean supplied, windows;
     private final String tag;
@@ -135,13 +137,14 @@ final class SidecarStore {
         var asset = ASSETS.stream().filter(a -> name.equals(a.name())).findFirst().orElse(null);
         return new SidecarStore(path == null ? Path.of(System.getProperty("user.home"), ".edt-mcp", "sidecar",
             VERSION, os + "-x86_64") : Path.of(path), path != null, windows, SIDECAR_RELEASE_TAG,
-            asset, "https://github.com/DitriXNew/EDT-MCP/releases/download/" + SIDECAR_RELEASE_TAG, http);
+            asset, settings.environment().getOrDefault("EDT_MCP_SEMANTIC_SIDECAR_MIRROR",
+                "https://github.com/DitriXNew/EDT-MCP/releases/download/" + SIDECAR_RELEASE_TAG), http);
     }
 
     SidecarStore(Path directory, boolean supplied, boolean windows, String tag, ModelStore.Asset asset, String mirror, HttpClient http) {
         this.directory = directory.toAbsolutePath(); this.supplied = supplied; this.windows = windows;
         this.tag = tag; this.asset = asset;
-        downloader = new PinnedDownload(mirror, http, "Sidecar", "EDT_MCP_SEMANTIC_SIDECAR_DIR");
+        downloader = new PinnedDownload(mirror, http, "Sidecar", "EDT_MCP_SEMANTIC_SIDECAR_DIR or EDT_MCP_SEMANTIC_SIDECAR_MIRROR");
     }
 
     // Keep lock files beside (not inside) version directories. Their inode
