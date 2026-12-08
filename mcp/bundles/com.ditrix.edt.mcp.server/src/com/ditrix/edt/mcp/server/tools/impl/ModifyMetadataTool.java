@@ -2812,6 +2812,15 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
                     exportFqns.add(cascadedFqn);
                 }
             }
+            // An external top object a change wrote (a ScheduledJob's schedule, issue #1145).
+            for (PreparedChange change : changes)
+            {
+                String written = change.exportFqn();
+                if (written != null && !exportFqns.contains(written))
+                {
+                    exportFqns.add(written);
+                }
+            }
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, exportFqns);
 
             List<String> adoptedNotes = new ArrayList<>(routing.notes());

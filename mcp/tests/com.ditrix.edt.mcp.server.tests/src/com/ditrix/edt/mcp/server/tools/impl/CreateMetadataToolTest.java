@@ -1820,4 +1820,13 @@ public class CreateMetadataToolTest
             com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.PALETTE_COLOR, config));
     }
 
+
+    @Test
+    public void testScheduledJobFqnIsRecognizedInBothLanguages()
+    {
+        assertTrue(CreateMetadataTool.isScheduledJobFqn("ScheduledJob.Nightly"));
+        assertTrue(CreateMetadataTool.isScheduledJobFqn("РегламентноеЗадание.Nightly"));
+        assertFalse(CreateMetadataTool.isScheduledJobFqn("Catalog.Nightly"));
+        assertFalse(CreateMetadataTool.isScheduledJobFqn("ScheduledJob.Nightly.Attribute.X"));
+    }
 }

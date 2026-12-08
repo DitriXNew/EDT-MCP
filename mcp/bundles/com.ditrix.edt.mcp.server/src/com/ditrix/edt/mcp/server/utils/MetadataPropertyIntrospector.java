@@ -24,6 +24,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.dt.mcore.BinaryQualifiers;
 import com._1c.g5.v8.dt.mcore.ColorValue;
@@ -48,6 +49,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
+import com._1c.g5.v8.dt.schedule.model.Schedule;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -188,7 +190,12 @@ public final class MetadataPropertyIntrospector
         /** A metadata member fill value or whole choice-parameter/link list (ValueSpec grammar). */
         MEMBER_VALUES,
         /** An input field's wrapped ValueSpecs or form data-path links. */
-        FORM_CHOICE_VALUES
+        FORM_CHOICE_VALUES,
+        /**
+         * A ScheduledJob's {@code schedule}: an external-property top object, set by the structured
+         * object of {@link ScheduledJobScheduleSupport} (issue #1145). Opened for that one feature only.
+         */
+        SCHEDULE
     }
 
     /** One collection element's display name and complete comparison identity. */
@@ -650,12 +657,18 @@ public final class MetadataPropertyIntrospector
     {
         // Only the EMF mutability gates here; classify() returns null to exclude the rest
         // (child-collection containment refs and object references are not simple values).
-        return feature != null && !feature.isDerived() && !feature.isTransient()
+        // The one transient feature opened is a ScheduledJob's schedule (issue #1145).
+        return feature != null && !feature.isDerived()
+            && (!feature.isTransient() || ScheduledJobScheduleSupport.isFeature(feature))
             && !feature.isVolatile() && feature.isChangeable();
     }
 
     private static ValueKind classify(EStructuralFeature feature)
     {
+        if (ScheduledJobScheduleSupport.isFeature(feature))
+        {
+            return ValueKind.SCHEDULE;
+        }
         // A StyleItem's `value` is a single-valued containment ref to an mcore Value (Color / Font).
         // It is assignable (the style item's whole point), but it is a containment ref so the generic
         // filter below would drop it - classify it explicitly as STYLE_VALUE.
@@ -993,6 +1006,10 @@ public final class MetadataPropertyIntrospector
             String target = referenceTargetTypeName(feature);
             return target != null ? Collections.singletonList(target) : null;
         }
+        if (kind == ValueKind.SCHEDULE)
+        {
+            return Collections.singletonList(ScheduledJobScheduleSupport.SHAPE);
+        }
         if (kind == ValueKind.COLOR || kind == ValueKind.FONT)
         {
             // The value shape, shown where the property is discovered (issue #660).
@@ -1103,6 +1120,10 @@ public final class MetadataPropertyIntrospector
         // unset property, which is the one thing a side-by-side comparison must never do.
         try
         {
+            if (kind == ValueKind.SCHEDULE)
+            {
+                return renderSchedule(obj, feature);
+            }
             Object value = obj.eGet(feature);
             if (value == null)
             {
@@ -1178,6 +1199,26 @@ public final class MetadataPropertyIntrospector
         {
             return Rendered.READ_FAILED;
         }
+    }
+
+    /**
+     * A ScheduledJob's schedule in the input grammar. Read with {@code resolve=false} first and resolved
+     * only when a proxy: an absent external top object stays ABSENT, and nothing is ever attached on a
+     * read (issue #1145).
+     */
+    private static Rendered renderSchedule(EObject obj, EStructuralFeature feature)
+    {
+        Object raw = obj.eGet(feature, false);
+        if (raw instanceof InternalEObject proxy && proxy.eIsProxy())
+        {
+            raw = EcoreUtil.resolve(proxy, obj);
+        }
+        if (!(raw instanceof Schedule) || ((Schedule)raw).eIsProxy())
+        {
+            return Rendered.ABSENT;
+        }
+        ScheduledJobScheduleSupport.Plan plan = ScheduledJobScheduleSupport.fromModel((Schedule)raw);
+        return Rendered.of(ScheduledJobScheduleSupport.render(plan), ScheduledJobScheduleSupport.identity(plan));
     }
 
     /**

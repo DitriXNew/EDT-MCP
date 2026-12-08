@@ -580,8 +580,9 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         props.templateTarget = isTemplateFqn(normFqn);
         // A subsystem - top-level or nested, either language - takes modify_metadata's properties at
         // creation (issue #930); every other kind refuses them by name.
+        // A top-level ScheduledJob takes them too (issue #1145).
         String propErr = parseProperties(properties, props, normReport,
-            SubsystemUtils.parseSubsystemPath(normFqn) != null);
+            SubsystemUtils.parseSubsystemPath(normFqn) != null || isScheduledJobFqn(normFqn));
         if (propErr != null)
         {
             return propErr;
@@ -602,7 +603,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // A subsystem's properties beyond synonym / comment are validated by modify_metadata's rules
             // before anything is created, and written in the creating transaction (issue #930).
             String writerErr = prepareWriterChanges(project, ctx.scope, config, projectVersion(project),
-                MdClassPackage.Literals.SUBSYSTEM, props, normReport, ExtensionOriginUtils.isExtensionProject(project));
+                isScheduledJobFqn(normFqn) ? MdClassPackage.Literals.SCHEDULED_JOB : MdClassPackage.Literals.SUBSYSTEM,
+                props, normReport, ExtensionOriginUtils.isExtensionProject(project));
             if (writerErr != null)
             {
                 return () -> writerErr;
@@ -1540,6 +1542,14 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             if (templateContentFqnHolder[0] != null)
             {
                 exportFqns.add(templateContentFqnHolder[0]);
+            }
+            for (MetadataPropertyApplier.PreparedChange change : req.props.writerChanges)
+            {
+                String written = change.exportFqn();
+                if (written != null && !exportFqns.contains(written))
+                {
+                    exportFqns.add(written);
+                }
             }
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return success(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
@@ -3869,6 +3879,18 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         String ownerFqn = normFqn.substring(0, normFqn.lastIndexOf('.', normFqn.lastIndexOf('.') - 1));
         return AdoptedPropertyRouter.refusalIfDropped((MdObject)owner, DcsMainSchemaOwner.feature(owner),
             MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn), project, version);
+    }
+
+    /** Whether {@code fqn} addresses a top-level ScheduledJob, in either language. */
+    static boolean isScheduledJobFqn(String fqn)
+    {
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        if (canonical == null)
+        {
+            return false;
+        }
+        String[] parts = canonical.split("\\."); //$NON-NLS-1$
+        return parts.length == 2 && "ScheduledJob".equals(parts[0]); //$NON-NLS-1$
     }
 
     /** The project's platform version best-effort, or {@code null} when EDT cannot tell yet. */
