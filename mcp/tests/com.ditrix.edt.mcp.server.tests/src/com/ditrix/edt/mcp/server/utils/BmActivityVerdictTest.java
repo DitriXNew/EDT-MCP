@@ -194,6 +194,50 @@ public class BmActivityVerdictTest
     }
 
     @Test
+    public void aUiStalledInAHandlerUnderTheEventLoopIsNotAlive()
+    {
+        ThreadFacts stalledInHandler = thread(1, "main", "WAITING", 0L, false, "java.lang.Object.wait",
+            "a.app.Handler.execute:50", "org.eclipse.swt.widgets.Display.readAndDispatch:3500",
+            "org.eclipse.jface.window.Window.runEventLoop:800");
+        assertEquals(BmActivityVerdict.LIKELY_STUCK,
+            classifyOnUi(ownerInSyncExec(Boolean.FALSE), stalledInHandler, 600_000L));
+        assertEquals("not a minute yet", BmActivityVerdict.WAITING,
+            classifyOnUi(ownerInSyncExec(Boolean.FALSE), stalledInHandler, 3_000L));
+        ThreadFacts stalledInAsync = thread(1, "main", "WAITING", 0L, false, "java.lang.Object.wait",
+            "a.app.Job.run:50", "org.eclipse.swt.widgets.Synchronizer.runAsyncMessages:40",
+            "org.eclipse.swt.widgets.Display.runAsyncMessages:3000");
+        assertEquals(BmActivityVerdict.LIKELY_STUCK,
+            classifyOnUi(ownerInSyncExec(Boolean.FALSE), stalledInAsync, 600_000L));
+    }
+
+    @Test
+    public void aUiIdleInDisplaySleepIsAliveOnEveryPlatform()
+    {
+        for (String nativeWait : List.of("org.eclipse.swt.internal.gtk.OS.g_main_context_iteration:10",
+            "org.eclipse.swt.internal.cocoa.OS.objc_msgSend:5", "org.eclipse.swt.internal.win32.OS.WaitMessage:3"))
+        {
+            ThreadFacts idle = thread(1, "main", "TIMED_WAITING", 0L, false, nativeWait,
+                "org.eclipse.swt.widgets.Display.sleep:4000", "org.eclipse.swt.widgets.Display.readAndDispatch:3500");
+            assertEquals(nativeWait, BmActivityVerdict.WAITING,
+                classifyOnUi(ownerInSyncExec(Boolean.FALSE), idle, 600_000L));
+        }
+        assertTrue(BmActivityVerdict.isIdleInEventLoop(List.of("org.eclipse.swt.widgets.Display.readAndDispatch:1")));
+        assertFalse(BmActivityVerdict.isIdleInEventLoop(
+            List.of("a.B.c:1", "org.eclipse.swt.widgets.Display.readAndDispatch:1")));
+    }
+
+    @Test
+    public void aJvmDeadlockThroughOnlyTheServiceRunnerIsDeadlocked()
+    {
+        ThreadFacts runner = thread(30, "Worker-30", "BLOCKED", 0L, false, "a.B.c");
+        Snapshot snapshot = new Snapshot(gate(0, true, 0), runner, List.of(), List.of(), List.of(), null,
+            List.of(Long.valueOf(30)), List.of(), Map.of());
+        BmActivityVerdict.Verdict verdict = BmActivityVerdict.classify(snapshot);
+        assertEquals(BmActivityVerdict.DEADLOCKED, verdict.verdict());
+        assertTrue(verdict.reason(), verdict.reason().contains("Worker-30"));
+    }
+
+    @Test
     public void aSyncExecOwnerBehindAStalledUiThreadIsStillLikelyStuck()
     {
         // The UI thread is parked on something else than the gate, so no cycle is proven, only the stall.

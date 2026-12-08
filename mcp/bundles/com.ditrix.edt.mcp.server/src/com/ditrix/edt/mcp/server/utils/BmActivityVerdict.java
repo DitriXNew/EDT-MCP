@@ -54,6 +54,9 @@ public final class BmActivityVerdict
     private static final String[] EVENT_LOOP = { "Display.readAndDispatch", "Display.sleep", "runEventLoop", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "Display.runAsyncMessages" }; //$NON-NLS-1$
 
+    private static final String[] EVENT_LOOP_TOP = { "Display.readAndDispatch", "Display.sleep", //$NON-NLS-1$ //$NON-NLS-2$
+        "Display.runAsyncMessages" }; //$NON-NLS-1$
+
     private static final String ADVICE_RESTART = "Stop retrying: nothing in the BM platform will move. Save what " //$NON-NLS-1$
         + "you can in EDT and restart it."; //$NON-NLS-1$
 
@@ -236,6 +239,10 @@ public final class BmActivityVerdict
         {
             names.add(describe(snapshot.ui()));
         }
+        if (snapshot.runner() != null && ids.contains(Long.valueOf(snapshot.runner().id())))
+        {
+            names.add(describe(snapshot.runner()));
+        }
         if (names.isEmpty())
         {
             return null;
@@ -306,13 +313,40 @@ public final class BmActivityVerdict
 
     /**
      * Whether the thread is not running, showed the same stack, state and lock over the sample and for at least
-     * {@link #STUCK_AFTER_MS} across calls, and is not in the SWT event loop (a thread idling there is alive).
+     * {@link #STUCK_AFTER_MS} across calls, and is not idle in the SWT event loop (a thread waiting for events is alive; one stalled in a handler is not).
      */
     private static boolean isStalled(ThreadFacts thread, Snapshot snapshot)
     {
         Long unchanged = snapshot.threadUnchangedForMs().get(Long.valueOf(thread.id()));
         return isNotRunning(thread) && isStable(thread) && unchanged != null && unchanged.longValue() >= STUCK_AFTER_MS
-            && !isInEventLoop(thread.frames());
+            && !isIdleInEventLoop(thread.frames());
+    }
+
+    /**
+     * Whether the thread is idle in or pumping the SWT event loop itself: after the leading platform natives
+     * ({@code org.eclipse.swt.internal.*}: OS.g_main_context_iteration, poll, NSApplication nextEvent,
+     * WaitMessage, GetMessage and so on) the top frame is {@code Display.sleep}, {@code Display.readAndDispatch}
+     * or {@code Display.runAsyncMessages}. An event-loop frame further down, under application code, means a
+     * handler or an async runnable is running (or stalled) and is no evidence of progress.
+     */
+    public static boolean isIdleInEventLoop(List<String> frames)
+    {
+        for (String frame : frames)
+        {
+            if (frame.startsWith("org.eclipse.swt.internal.")) //$NON-NLS-1$
+            {
+                continue;
+            }
+            for (String fragment : EVENT_LOOP_TOP)
+            {
+                if (frame.contains(fragment))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
     }
 
     /** Whether the stack shows the SWT event loop (also a modal dialog's loop): the UI thread is alive. */
