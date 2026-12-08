@@ -239,7 +239,7 @@ public final class LifecycleWaiter
                 }
                 if (deadline - now <= 0)
                 {
-                    Activator.logInfo("Timeout waiting for the EDT restart jobs to stay idle"); //$NON-NLS-1$
+                    Activator.logInfo("Timeout waiting for the project to become ready (restart or build still pending)"); //$NON-NLS-1$
                     return false;
                 }
                 Thread.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));

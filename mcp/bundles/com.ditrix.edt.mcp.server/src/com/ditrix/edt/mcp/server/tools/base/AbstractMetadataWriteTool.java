@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -266,23 +267,40 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return answer;
     }
 
-    private String executeGated(Map<String, String> params)
+    private String executeGated(Map<String, String> requested)
     {
-        String validationError = validateRequest(params);
+        String validationError = validateRequest(requested);
         if (validationError != null)
         {
             return validationError;
         }
-        String projectName = params.get("projectName"); //$NON-NLS-1$
+        String projectName = requested.get("projectName"); //$NON-NLS-1$
         // #1106: a project EDT is known to be restarting or starting is refused at once - before the tool's own
         // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction. Every
         // project the call writes is gated (#1154: a cross-project clone's destination too).
-        List<String> gated = lifecycleGatedProjects(params);
-        String notReady = awaitReadyOrRefusal(params, projectName, gated);
-        if (notReady != null)
+        List<String> gated = lifecycleGatedProjects(requested);
+        long waitMs = waitForReadyMs(requested);
+        Map<String, String> params = requested;
+        if (waitMs > 0L && !onUiThreadForWait())
         {
-            return notReady;
+            long started = System.nanoTime();
+            String notReady = awaitReadyOrRefusal(waitMs, projectName, gated);
+            if (notReady != null)
+            {
+                return preMutationRefusal(notReady);
+            }
+            // The wait comes out of the same call budget as the delete bound and the consent budget (both built
+            // below): charge the time actually waited - whole seconds, rounded up, never more than asked.
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+            params = new java.util.HashMap<>(requested);
+            params.put(WriteReadinessWait.KEY,
+                Long.toString(Math.min(waitMs / 1000L, (elapsedMs + 999L) / 1000L)));
         }
+        return executeAfterWait(params, projectName, gated);
+    }
+
+    private String executeAfterWait(Map<String, String> params, String projectName, List<String> gated)
+    {
         String lifecycle = lifecycleRefusalOrNull(gated);
         if (lifecycle != null)
         {
@@ -356,15 +374,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * Returns {@code null} to go on (no wait asked, the SWT thread, or ready); the ordinary gates that follow then
      * decide as always. Otherwise the refusal those gates would give, naming the wait.
      */
-    private String awaitReadyOrRefusal(Map<String, String> params, String projectName, List<String> gated)
+    private String awaitReadyOrRefusal(long waitMs, String projectName, List<String> gated)
     {
-        long waitMs = waitForReadyMs(params);
-        if (waitMs <= 0L || onUiThreadForWait())
-        {
-            return null;
-        }
         AtomicReference<String> last = new AtomicReference<>();
-        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(() -> {
+        Supplier<String> gate = () -> {
             String refusal = lifecycleRefusalOrNull(gated);
             if (refusal == null)
             {
@@ -372,9 +385,17 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             }
             last.set(refusal);
             return refusal;
-        }, waitMs, waitForReadyQuietMs());
-        return outcome == WriteReadinessWait.Outcome.READY ? null
-            : WriteReadinessWait.refusal(last.get(), outcome, (int)(waitMs / 1000L));
+        };
+        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(gate, waitMs, waitForReadyQuietMs());
+        if (outcome == WriteReadinessWait.Outcome.READY)
+        {
+            return null;
+        }
+        if (outcome == WriteReadinessWait.Outcome.TIMED_OUT && gate.get() == null)
+        {
+            return null; // opened at the last moment: carry on, the ordinary gates decide
+        }
+        return WriteReadinessWait.refusal(last.get(), outcome, (int)(waitMs / 1000L));
     }
 
     private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,

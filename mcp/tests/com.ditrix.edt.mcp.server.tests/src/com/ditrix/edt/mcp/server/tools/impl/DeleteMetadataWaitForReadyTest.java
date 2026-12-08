@@ -31,6 +31,24 @@ public class DeleteMetadataWaitForReadyTest
     private final AtomicInteger settles = new AtomicInteger();
     private final AtomicInteger gateCalls = new AtomicInteger();
     private final AtomicInteger uiWork = new AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong boundSeen = new java.util.concurrent.atomic.AtomicLong(-1L);
+    private final AtomicInteger outsideWaitReads = new AtomicInteger();
+    private volatile boolean stackAware;
+    private volatile String outsideRefusal = REFUSAL;
+    private volatile boolean outsideOpen;
+    private volatile boolean closedThroughoutWait;
+
+    private static boolean inWait()
+    {
+        for (StackTraceElement frame : Thread.currentThread().getStackTrace())
+        {
+            if (frame.getClassName().endsWith("WriteReadinessWait")) //$NON-NLS-1$
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /** A delete whose lifecycle refuses the first {@code closedReads} reads, then opens ({@code -1}: never). */
     private DeleteMetadataTool delete(int closedReads, boolean onUiThread)
@@ -46,6 +64,15 @@ public class DeleteMetadataWaitForReadyTest
             protected String lifecycleRefusalOrNull(String projectName)
             {
                 int read = gateCalls.incrementAndGet();
+                if (stackAware)
+                {
+                    if (inWait())
+                    {
+                        return read == 1 || closedThroughoutWait ? REFUSAL : null; // closed once, then open for the whole quiet period
+                    }
+                    outsideWaitReads.incrementAndGet();
+                    return outsideOpen ? null : outsideRefusal;
+                }
                 return closedReads < 0 || read <= closedReads ? REFUSAL : null;
             }
 
@@ -53,6 +80,13 @@ public class DeleteMetadataWaitForReadyTest
             protected String buildingRefusalOrNull(String projectName)
             {
                 return null; // no workspace in a unit test; the build gate is the lifecycle's sibling
+            }
+
+            @Override
+            protected String beforeUiThreadOrError(Map<String, String> params)
+            {
+                boundSeen.set(DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+                return super.beforeUiThreadOrError(params);
             }
 
             @Override
@@ -143,6 +177,7 @@ public class DeleteMetadataWaitForReadyTest
             String message = error(delete(-1, false).execute(params("30"))); //$NON-NLS-1$
             assertTrue(message, message.contains("interrupted") && message.contains("Nothing ran.")); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals(0, settles.get() + uiWork.get());
+            assertTrue("the cancellation flag survives the refused wait", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
         }
         finally
         {
@@ -196,5 +231,58 @@ public class DeleteMetadataWaitForReadyTest
             Math.min(plain, shortened));
         assertTrue(shortened <= plain);
         assertNull(WriteReadinessWait.invalidMessage(params("100"), MetadataCascadeBudget.MAX_READY_WAIT_SECONDS)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aWaitThatWasNotNeededDoesNotLowerTheDeleteBound()
+    {
+        long plain = DeleteMetadataTool.resolveDeleteTimeoutMs(params(null));
+        String requested = String.valueOf(MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        error(delete(0, false).execute(params(requested)));
+        assertTrue("bound seen " + boundSeen.get() + " vs " + plain,
+            boundSeen.get() >= plain - 1000L && boundSeen.get() <= plain);
+    }
+
+    @Test
+    public void theBoundIsLoweredByTheTimeActuallyWaited()
+    {
+        long plain = DeleteMetadataTool.resolveDeleteTimeoutMs(params(null));
+        error(delete(4, false).execute(params(String.valueOf(MetadataCascadeBudget.MAX_READY_WAIT_SECONDS))));
+        assertTrue("bound seen " + boundSeen.get() + " vs " + plain,
+            boundSeen.get() >= plain - 2000L && boundSeen.get() <= plain);
+    }
+
+    @Test
+    public void theOrdinaryGatesStillRunAfterASuccessfulWait()
+    {
+        stackAware = true;
+        String message = error(delete(0, false).execute(params("5"))); //$NON-NLS-1$
+        assertEquals("the plain refusal of the gate that closed again", REFUSAL, message); //$NON-NLS-1$
+        assertTrue("the gate was read after the wait", outsideWaitReads.get() >= 1); //$NON-NLS-1$
+        assertEquals("no preflight", 0, settles.get()); //$NON-NLS-1$
+        assertEquals("no UI work", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aGateThatOpensAtTheLastMomentLetsTheCallGoOn()
+    {
+        stackAware = true;
+        closedThroughoutWait = true;
+        outsideOpen = true; // the one more read after the timeout (and the ordinary gates) find it open
+        String message = error(delete(0, false).execute(params("1"))); //$NON-NLS-1$
+        assertEquals("the call went on to the preflight", "settled-refusal", message); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, settles.get());
+    }
+
+    @Test
+    public void aTimedOutWaitRefusesWithTheTextOfTheLastRead()
+    {
+        stackAware = true;
+        closedThroughoutWait = true;
+        outsideRefusal = "EDT is rebuilding project 'TestConfiguration'. Nothing ran."; //$NON-NLS-1$
+        String message = error(delete(0, false).execute(params("1"))); //$NON-NLS-1$
+        assertTrue(message, message.startsWith(outsideRefusal));
+        assertTrue(message, message.contains("Waited 1 s")); //$NON-NLS-1$
+        assertEquals(0, settles.get() + uiWork.get());
     }
 }
