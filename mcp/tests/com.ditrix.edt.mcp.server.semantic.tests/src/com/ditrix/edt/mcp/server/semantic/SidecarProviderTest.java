@@ -90,7 +90,7 @@ public class SidecarProviderTest {
                             if (Files.exists(gate)) {
                                 Files.writeString(Path.of(args[1] + ".starting"), ProcessHandle.current().pid() + System.lineSeparator(),
                                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-                                long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                                long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
                                 while (Files.exists(gate) && System.nanoTime() < end) { Thread.sleep(20); }
                             }
                             System.err.write(new byte[256 * 1024]);
@@ -100,6 +100,10 @@ public class SidecarProviderTest {
                             String cfg = Files.readString(Path.of(args[0]));
                             System.out.println(prefix + cfg.substring(0, cfg.length()-1) + ",\\"sessions\\":" + sessions.group(1) + "}}");
                         } else {
+                            Path delay = Path.of(args[1] + ".delay");
+                            Files.writeString(Path.of(args[1] + ".calls"), ProcessHandle.current().pid() + System.lineSeparator(),
+                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                            if (Files.exists(delay)) { Thread.sleep(Long.parseLong(Files.readString(delay))); }
                             if (line.contains("CANCEL_TEST")) {
                                 Path gate = Path.of(args[1] + ".query-gate");
                                 Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
@@ -109,7 +113,8 @@ public class SidecarProviderTest {
                                 Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
                                 Thread.sleep(60000);
                             }
-                            System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"AACAPwAAAAA=\\"]}}");
+                            String vector = line.contains("DISCARD") ? "AAAAAAAAgD8=" : "AACAPwAAAAA=";
+                            System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"" + vector + "\\"]}}");
                             if (line.contains("CRASH")) { System.exit(42); }
                         }
                     }
@@ -132,6 +137,12 @@ public class SidecarProviderTest {
         return ((java.util.Collection<?>) field.get(provider)).size();
     }
 
+    private static void awaitFailures(SidecarEmbeddingProvider provider, int expected) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (failures(provider) < expected && System.nanoTime() < until) { Thread.sleep(20); }
+        assertEquals(expected, failures(provider));
+    }
+
     private static long pid(Path marker) throws Exception {
         return Long.parseLong(Files.readString(marker).trim());
     }
@@ -147,10 +158,97 @@ public class SidecarProviderTest {
     }
 
     private static Runnable warmLease(SidecarEmbeddingProvider provider) throws Exception {
-        try { return provider.beginQuery(Duration.ofSeconds(15)); }
-        catch (EmbeddingProvider.QueryNotReady e) { return provider.beginQuery(Duration.ofSeconds(15)); }
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+        while (true) {
+            try { return provider.beginQuery(Duration.ofSeconds(15)); }
+            catch (EmbeddingProvider.QueryNotReady e) {
+                if (System.nanoTime() >= until) { throw e; }
+            }
+        }
     }
 
+    private static void awaitQueued(SidecarEmbeddingProvider provider, Thread thread) throws Exception {
+        var query = SidecarEmbeddingProvider.class.getDeclaredField("query");
+        query.setAccessible(true);
+        var slot = query.get(provider);
+        var field = slot.getClass().getDeclaredField("lock");
+        field.setAccessible(true);
+        var lock = (java.util.concurrent.locks.ReentrantLock) field.get(slot);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!lock.hasQueuedThread(thread) && System.nanoTime() < until) { Thread.sleep(10); }
+        assertTrue("Query did not queue on the resident lock", lock.hasQueuedThread(thread));
+    }
+
+    private static void awaitStartup(SidecarEmbeddingProvider provider) throws Exception {
+        var field = SidecarEmbeddingProvider.class.getDeclaredField("queryStartup");
+        field.setAccessible(true);
+        var future = (CompletableFuture<?>) field.get(provider);
+        assertNotNull(future);
+        try { future.get(30, TimeUnit.SECONDS); }
+        catch (ExecutionException e) { /* Caller asserts the resulting status / failure count. */ }
+    }
+
+    @Test public void slowQueriesKeepResidentAndDiscardOldReply() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("slow-query");
+        Path delay = Path.of(marker + ".delay");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            var release = warmLease(provider);
+            try { provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY); }
+            finally { release.run(); }
+            long child = pid(marker), generation = provider.queryGeneration();
+            Files.writeString(delay, "4500");
+            for (int i = 0; i < 2; i++) {
+                release = provider.beginQuery(Duration.ofSeconds(3));
+                try { assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.embed(List.of("DISCARD"), EmbeddingProvider.Role.QUERY)); }
+                finally { release.run(); }
+                assertAlive(child);
+                assertEquals(generation, provider.queryGeneration());
+                assertEquals(0, failures(provider));
+            }
+            assertTrue(provider.status(), provider.status().contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
+            Files.delete(delay);
+            release = provider.beginQuery(Duration.ofSeconds(15));
+            try { assertArrayEquals(new float[]{1, 0}, provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY).get(0), 0); }
+            finally { release.run(); }
+            assertEquals(child, pid(marker));
+            assertEquals(generation, provider.queryGeneration());
+            assertEquals(0, failures(provider));
+            assertFalse(provider.status(), provider.status().contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
+        }
+    }
+
+    @Test public void fourSecondCallsFitTenSecondBudget() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("four-seconds");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            var release = warmLease(provider); release.run();
+            Files.writeString(Path.of(marker + ".delay"), "4000");
+            for (int i = 0; i < 3; i++) {
+                release = provider.beginQuery(Duration.ofSeconds(10));
+                try { assertArrayEquals(new float[]{1,0}, provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY).get(0), 0); }
+                finally { release.run(); }
+                assertEquals(0, failures(provider));
+            }
+        }
+    }
+
+    @Test public void coldStartupOnlyPolls() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("poll-start");
+        Path gate = Path.of(marker + ".slow-start");
+        var executor = Executors.newSingleThreadExecutor();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            Files.createFile(gate);
+            var call = executor.submit(() -> assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(15))));
+            assertTrue(call.get(5, TimeUnit.SECONDS).getMessage().contains("starting"));
+            awaitMarker(Path.of(marker + ".starting"));
+            assertTrue(Files.exists(gate));
+        } finally { Files.deleteIfExists(gate); executor.shutdownNow(); }
+    }
     @Test public void coldStartupDoesNotSpendLeftoverBudget() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("late");
@@ -159,19 +257,13 @@ public class SidecarProviderTest {
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
             Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
             Files.createFile(gate);
-            var begin = new AtomicLong();
-            var startup = executor.submit(() -> {
-                begin.set(System.nanoTime());
-                return assertThrows(EmbeddingProvider.QueryNotReady.class, () -> {
-                    var release = provider.beginQuery(Duration.ofSeconds(8));
-                    release.run();
-                });
-            });
+            var startup = executor.submit(() -> assertThrows(EmbeddingProvider.QueryNotReady.class,
+                () -> provider.beginQuery(Duration.ofSeconds(8))));
             awaitMarker(starting);
-            long until = begin.get() + TimeUnit.MILLISECONDS.toNanos(7200);
-            while (System.nanoTime() < until) { Thread.sleep(20); }
+            // Startup is still gated. The old caller must have returned before configure completes.
+            assertTrue(startup.get(5, TimeUnit.SECONDS).getMessage().contains("starting"));
             Files.delete(gate);
-            assertTrue(startup.get(5, TimeUnit.SECONDS).getMessage().contains("ready"));
+            awaitStartup(provider);
             long child = pid(starting);
             assertAlive(child);
             assertEquals(0, failures(provider));
@@ -188,21 +280,34 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("interrupt");
         Path slow = Path.of(marker + ".slow-start"), starting = Path.of(marker + ".starting");
         var executor = Executors.newSingleThreadExecutor();
+        var thread = new AtomicReference<Thread>();
+        var entered = new CountDownLatch(1);
+        var interruptGate = new CountDownLatch(1);
+        var pause = new AtomicBoolean(true);
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, () -> {
+                if (Thread.currentThread() == thread.get() && pause.compareAndSet(true, false)) {
+                    entered.countDown();
+                    try { interruptGate.await(); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                }
+                return System.nanoTime();
+            })) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(15));
             session.check();
             String id = session.generationIdentity(), canaries = session.canaryHeader();
-            var thread = new AtomicReference<Thread>();
             Files.createFile(slow);
+            assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(15)));
+            awaitMarker(starting);
             var waiting = executor.submit(() -> {
                 thread.set(Thread.currentThread());
                 assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("CANCEL_TEST", id, canaries));
                 assertTrue(Thread.interrupted());
             });
-            awaitMarker(starting);
+            assertTrue(entered.await(15, TimeUnit.SECONDS));
             long child = pid(starting);
             thread.get().interrupt();
+            interruptGate.countDown();
             waiting.get(5, TimeUnit.SECONDS);
             Files.delete(slow);
             var release = warmLease(provider);
@@ -212,29 +317,30 @@ public class SidecarProviderTest {
             assertEquals(child, pid(marker));
             assertEquals(generation, provider.queryGeneration());
             assertEquals(0, failures(provider));
-        } finally { Files.deleteIfExists(slow); executor.shutdownNow(); }
+        } finally { interruptGate.countDown(); Files.deleteIfExists(slow); executor.shutdownNow(); }
     }
 
     @Test public void lateContendedLeaseIsNotAdmitted() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("late-lock");
         var executor = Executors.newSingleThreadExecutor();
+        var nano = new AtomicLong();
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
             var release = warmLease(provider);
             try {
                 var entered = new CountDownLatch(1);
-                var begin = new AtomicLong();
+                var thread = new AtomicReference<Thread>();
                 var waiter = executor.submit(() -> {
-                    begin.set(System.nanoTime());
+                    thread.set(Thread.currentThread());
                     entered.countDown();
                     return assertThrows(EmbeddingProvider.QueryNotReady.class, () -> {
                         var end = provider.beginQuery(Duration.ofSeconds(2)); end.run();
                     });
                 });
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                long until = begin.get() + TimeUnit.MILLISECONDS.toNanos(1650);
-                while (System.nanoTime() < until) { Thread.sleep(20); }
+                awaitQueued(provider, thread.get());
+                nano.set(TimeUnit.MILLISECONDS.toNanos(1650));
                 release.run(); release = null;
                 assertTrue(waiter.get(5, TimeUnit.SECONDS).getMessage().contains("budget"));
                 assertEquals(0, failures(provider));
@@ -270,7 +376,7 @@ public class SidecarProviderTest {
                     finally { assertTrue(Thread.interrupted()); }
                 });
                 assertTrue(started.await(5, TimeUnit.SECONDS));
-                if (holdingLock) { Thread.sleep(100); } else { awaitMarker(marker); }
+                if (holdingLock) { awaitQueued(provider, thread.get()); } else { awaitMarker(marker); }
                 thread.get().interrupt();
                 if (!holdingLock) { Files.delete(gate); }
                 task.get(5, TimeUnit.SECONDS);
@@ -285,42 +391,71 @@ public class SidecarProviderTest {
     @Test public void shortCallerBudgetDoesNotStartVectorCooldown() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("short-budget");
+        Path gate = Path.of(marker + ".query-gate");
+        var nano = new AtomicLong();
+        var executor = Executors.newSingleThreadExecutor();
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(1));
             session.check();
             var release = warmLease(provider); release.run();
             String id = session.generationIdentity(), canaries = session.canaryHeader();
-            assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("BLOCK", id, canaries));
-            assertDead(pid(marker));
+            assertArrayEquals(new float[]{1,0}, session.query("warm", id, canaries), 0);
+            Files.createFile(gate);
+            var task = executor.submit(() -> assertThrows(EmbeddingProvider.QueryNotReady.class,
+                () -> session.query("CANCEL_TEST DISCARD", id, canaries)));
+            awaitMarker(marker);
+            long child = pid(marker);
+            nano.addAndGet(TimeUnit.SECONDS.toNanos(1));
+            assertTrue(task.get(15, TimeUnit.SECONDS).getMessage().contains("budget exhausted"));
+            assertAlive(child);
             assertEquals(0, failures(provider));
-            release = warmLease(provider); release.run();
+            Files.delete(gate);
             assertArrayEquals(new float[]{1,0}, session.query("CANCEL_TEST", id, canaries), 0);
-        }
+            assertEquals(child, pid(marker));
+        } finally { Files.deleteIfExists(gate); executor.shutdownNow(); }
     }
 
-    @Test public void shortBudgetTimeoutRetiresWithoutFailureButFixedStallCountsOnce() throws Exception {
+    @Test public void onlySendTimeStallCountsOnceAtDefaultAndRaisedBudgets() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("stall");
+        var nano = new AtomicLong();
+        var executor = Executors.newSingleThreadExecutor();
         try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
-            var release = warmLease(provider);
-            release.run();
-            release = provider.beginQuery(Duration.ofSeconds(1));
-            try { assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.embed(List.of("BLOCK"), EmbeddingProvider.Role.QUERY)); }
-            finally { release.run(); }
-            assertDead(pid(marker));
-            assertEquals(0, failures(provider));
-            release = warmLease(provider);
-            release.run();
-            release = provider.beginQuery(Duration.ofSeconds(8));
-            try {
-                assertTrue(assertThrows(IOException.class, () -> provider.embed(List.of("BLOCK"), EmbeddingProvider.Role.QUERY))
-                    .getMessage().contains("timed out"));
-            } finally { release.run(); }
-            assertDead(pid(marker));
-            assertEquals(1, failures(provider));
-        }
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
+            int count = 0;
+            for (int seconds : new int[]{3, 30}) {
+                var release = warmLease(provider); release.run();
+                Files.deleteIfExists(marker);
+                var task = executor.submit(() -> {
+                    var end = provider.beginQuery(Duration.ofSeconds(seconds));
+                    try { return assertThrows(EmbeddingProvider.QueryNotReady.class,
+                        () -> provider.embed(List.of("BLOCK"), EmbeddingProvider.Role.QUERY)); }
+                    finally { end.run(); }
+                });
+                awaitMarker(marker);
+                long child = pid(marker);
+                nano.addAndGet(TimeUnit.SECONDS.toNanos(seconds));
+                assertTrue(task.get(15, TimeUnit.SECONDS).getMessage().contains("budget exhausted"));
+                provider.unloadIdle();
+                assertAlive(child);
+                assertEquals(count, failures(provider));
+                int bound = Math.max(30, 3 * seconds);
+                nano.addAndGet(TimeUnit.SECONDS.toNanos(bound - seconds - 1));
+                provider.unloadIdle();
+                assertAlive(child);
+                assertEquals(count, failures(provider));
+                assertTrue(provider.status(), provider.status().contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
+                nano.addAndGet(TimeUnit.SECONDS.toNanos(1));
+                // The background idle task may take the slot first; either path counts exactly once.
+                provider.unloadIdle();
+                assertDead(child);
+                awaitFailures(provider, ++count);
+                provider.unloadIdle();
+                assertEquals(count, failures(provider));
+                assertFalse(provider.status(), provider.status().contains("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
+            }
+        } finally { executor.shutdownNow(); }
     }
 
     @Test public void startupErrorCompletesFutureAndNextQueryStartsAgain() throws Exception {
@@ -344,13 +479,45 @@ public class SidecarProviderTest {
             String id = session.generationIdentity(), canaries = session.canaryHeader();
             explode.set(true);
             var error = assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("CANCEL_TEST", id, canaries));
-            assertTrue(error.getCause() instanceof AssertionError);
+            awaitStartup(provider);
+            assertTrue(provider.status(), provider.status().contains("synthetic startup fatal"));
+            assertEquals(1, failures(provider));
             // No query cooldown: startup may be immediately retried.
             assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("CANCEL_TEST", id, canaries));
             var release = warmLease(provider); release.run();
             assertArrayEquals(new float[]{1,0}, session.query("CANCEL_TEST", id, canaries), 0);
             assertAlive(pid(marker));
-            assertEquals(0, failures(provider));
+            assertEquals(1, failures(provider));
+        }
+    }
+
+    @Test public void deterministicStartupErrorOpensBreaker() throws Exception {
+        var real = fixture();
+        var explode = new AtomicBoolean();
+        var attempts = new AtomicInteger();
+        Path path = (Path) java.lang.reflect.Proxy.newProxyInstance(Path.class.getClassLoader(), new Class<?>[]{Path.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("toAbsolutePath")) { return proxy; }
+                if (method.getName().equals("resolve") && explode.get()) {
+                    attempts.incrementAndGet();
+                    throw new AssertionError("deterministic startup fatal");
+                }
+                try { return method.invoke(real.directory, args); }
+                catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+            });
+        var store = new ModelStore(path, true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
+        try (var provider = new SidecarEmbeddingProvider(fake(real, temp.getRoot().toPath().resolve("fatal")), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            explode.set(true);
+            for (int i = 1; i <= 3; i++) {
+                assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(10)));
+                awaitStartup(provider);
+                assertEquals(i, failures(provider));
+                assertFalse(provider.status(), provider.status().contains("sidecar starting query"));
+            }
+            assertTrue(provider.status(), provider.status().contains("breaker open"));
+            assertTrue(assertThrows(IOException.class, () -> provider.beginQuery(Duration.ofSeconds(10))).getMessage().contains("breaker open"));
+            assertEquals(3, attempts.get());
         }
     }
 

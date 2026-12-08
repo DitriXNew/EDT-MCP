@@ -129,14 +129,18 @@ set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated v
 above 1024 dimensions are refused; truncate only if the model supports it.
 `EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
 (1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
-failures have bounded retries. Built-in searches use one query budget for slot acquisition, startup waiting,
-canaries and embedding. A cold start continues in the background; the next query
+failures have bounded retries. Built-in searches use one query budget for slot acquisition, canaries and embedding. A cold start continues in the background; searches
+poll startup for at most 200 ms and return keyword-only results. The next query
 uses a fresh budget. OpenAI-compatible searches use separate validation and
 embedding budgets (validation is once per generation).
 The budget is configured by `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` (1–30 seconds,
 default 3). Waiting for startup or a busy slot, cancellation and a short-budget
-expiry do not trigger the 60-second keyword-only cooldown. Actual sidecar stalls
-are bounded by a fixed three-second limit per leased inference request. A failed vector refresh still publishes keywords and
+expiry do not trigger the 60-second keyword-only cooldown. An expired query leaves
+its request in flight; the reply is checked by request ID and discarded before a new
+request is sent. Only a real stall (from send time, at least 30 seconds or three times
+the configured query budget, whichever is greater) terminates the hung query sidecar
+and counts toward the breaker. Status reports slow query embeddings until a query
+embedding succeeds; raise the query timeout if needed. A failed vector refresh still publishes keywords and
 keeps matching vectors from the preceding compatible generation. The coverage reports the reason
 for an incomplete vector refresh. Queries cannot confirm model drift; two worker observations
 at least five seconds apart are required to change the model epoch.

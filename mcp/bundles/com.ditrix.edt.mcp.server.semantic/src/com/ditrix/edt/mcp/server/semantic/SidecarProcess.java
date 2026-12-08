@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import com.google.gson.JsonObject;
 
 final class SidecarProcess implements AutoCloseable {
@@ -93,79 +94,88 @@ final class SidecarProcess implements AutoCloseable {
 
     boolean alive() { return !closed && process.isAlive(); }
 
-    JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled) throws IOException {
-        return call(method, params, timeout, cancelled, false);
-    }
-
     static final class RequestTimeout extends IOException {
         RequestTimeout() { super("Sidecar request timed out"); }
     }
 
-    JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled,
-        boolean drainInterrupted) throws IOException {
-        if (drainInterrupted && Thread.currentThread().isInterrupted()) {
-            throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
+    // Exactly one request may be outstanding on a slot. The async reader owns its
+    // request id even if the original query caller has already left.
+    static final class Request {
+        final long id;
+        final CompletableFuture<JsonObject> reply = new CompletableFuture<>();
+        final LongSupplier nanoClock;
+        final long stallNanos;
+        volatile Long sentAt, completedAt;
+
+        Request(long id, Duration stall, LongSupplier nanoClock) {
+            this.id = id; this.stallNanos = stall.toNanos(); this.nanoClock = nanoClock;
         }
-        long deadline = System.nanoTime() + timeout.toNanos();
-        var future = requests.submit(() -> {
-            long requestId = ++id;
-            byte[] bytes = SidecarProtocol.request(requestId, method, params);
-            if (bytes.length > SidecarProtocol.MAX_LINE) { throw new IOException("Sidecar request too large"); }
-            var out = process.getOutputStream();
-            try { out.write(bytes); out.write('\n'); out.flush(); }
-            catch (IOException e) {
-                if (!process.isAlive()) { throw new IOException(exitReason(), e); }
-                throw e;
+
+        boolean stalled() {
+            Long sent = sentAt, completed = completedAt;
+            return sent != null && (completed == null ? nanoClock.getAsLong() : completed) - sent >= stallNanos;
+        }
+
+        JsonObject await(long deadline, BooleanSupplier cancelled) throws IOException {
+            try {
+                while (true) {
+                    ModelStore.checkCancelled(cancelled);
+                    if (stalled()) { throw new RequestTimeout(); }
+                    long remaining = deadline - nanoClock.getAsLong();
+                    if (remaining <= 0) { throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later"); }
+                    try {
+                        var result = reply.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
+                        if (stalled()) { throw new RequestTimeout(); }
+                        if (completedAt - deadline > 0) {
+                            throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later");
+                        }
+                        return result;
+                    } catch (TimeoutException e) { /* Recheck caller and send-time deadlines. */ }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt(); throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof IOException io) { throw io; }
+                throw new IOException("Sidecar request failed", e.getCause());
             }
-            Object response = replies.take();
-            if (response == EOF) { throw new IOException(exitReason()); }
-            return SidecarProtocol.response((String)response, requestId);
-        });
-        try {
-            while (true) {
-                ModelStore.checkCancelled(cancelled);
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) { throw new RequestTimeout(); }
-                try { return future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS); }
-                catch (TimeoutException e) { /* Check stop signal. */ }
-            }
-        } catch (InterruptedException e) {
-            if (drainInterrupted) {
-                try { drain(future, deadline, cancelled); }
-                finally { Thread.currentThread().interrupt(); }
-                throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
-            }
-            Thread.currentThread().interrupt(); throw new IOException("Embedding stopped");
-        } catch (IOException e) {
-            // checkCancelled can see the interrupt before Future.get does.
-            if (drainInterrupted && Thread.currentThread().isInterrupted() && !(e instanceof RequestTimeout)) {
-                Thread.interrupted();
-                try { drain(future, deadline, cancelled); }
-                finally { Thread.currentThread().interrupt(); }
-                throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
-            }
-            throw e;
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException io) { throw io; }
-            throw new IOException("Sidecar request failed", e.getCause());
-        } finally {
-            if (!future.isDone()) { future.cancel(true); close(); }
         }
     }
 
-    // Keep the slot leased until the outstanding reply is validated by request id.
-    // If draining cannot complete within the original deadline, close in call's finally.
-    private void drain(Future<JsonObject> future, long deadline, BooleanSupplier cancelled) {
-        while (!cancelled.getAsBoolean()) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0 && !future.isDone()) { return; }
-            remaining = Math.max(0, remaining);
+    Request send(String method, Map<String, ?> params, Duration stall, LongSupplier nanoClock) throws IOException {
+        var request = new Request(++id, stall, nanoClock);
+        byte[] bytes = SidecarProtocol.request(request.id, method, params);
+        if (bytes.length > SidecarProtocol.MAX_LINE) { throw new IOException("Sidecar request too large"); }
+        requests.execute(() -> {
             try {
-                future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
-                return;
-            } catch (InterruptedException | TimeoutException e) { /* Preserve the lease and remaining deadline. */ }
-            catch (ExecutionException e) { close(); return; }
-        }
+                var out = process.getOutputStream();
+                request.sentAt = nanoClock.getAsLong();
+                try { out.write(bytes); out.write('\n'); out.flush(); }
+                catch (IOException e) {
+                    if (!process.isAlive()) { throw new IOException(exitReason(), e); }
+                    throw e;
+                }
+                Object response = replies.take();
+                if (response == EOF) { throw new IOException(exitReason()); }
+                var result = SidecarProtocol.response((String)response, request.id);
+                request.completedAt = nanoClock.getAsLong();
+                request.reply.complete(result);
+            } catch (Throwable e) {
+                request.completedAt = nanoClock.getAsLong();
+                request.reply.completeExceptionally(e);
+                if (e instanceof Error fatal) { throw fatal; }
+            }
+        });
+        return request;
+    }
+
+    JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled) throws IOException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        var request = send(method, params, timeout, System::nanoTime);
+        try { return request.await(deadline, cancelled); }
+        catch (EmbeddingProvider.QueryNotReady e) {
+            if (Thread.currentThread().isInterrupted()) { throw new IOException("Embedding stopped", e); }
+            throw new RequestTimeout();
+        } finally { if (!request.reply.isDone()) { close(); } }
     }
 
     private String exitReason() throws InterruptedException {

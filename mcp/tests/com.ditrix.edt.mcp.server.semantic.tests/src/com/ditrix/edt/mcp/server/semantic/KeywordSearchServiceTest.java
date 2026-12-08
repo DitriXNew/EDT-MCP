@@ -970,7 +970,7 @@ public class KeywordSearchServiceTest
             host.family = List.of("base");
             host.methodModules = 1;
             var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
-                "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "1"));
+                "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "3"));
             var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
                 Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
             try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
@@ -1003,16 +1003,40 @@ public class KeywordSearchServiceTest
                 var release = provider.beginQuery(Duration.ofSeconds(10));
                 var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
                 try {
-                    var busy = executor.submit(() -> assertBudgetFallback(service, request())).get(5, TimeUnit.SECONDS);
+                    var busy = executor.submit(() -> assertBudgetFallback(service, request())).get(15, TimeUnit.SECONDS);
                     assertTrue(busy.coverage().message(), busy.coverage().message().contains("busy"));
                 } finally { release.run(); executor.shutdownNow(); }
                 assertTrue(service.search(request()).coverage().message().contains("Hybrid (RRF)"));
+
+                // Every new query takes 1.5x the configured budget. It remains the same
+                // resident despite repeated fallbacks, and recovery needs no model reload.
+                long child = Long.parseLong(starts.get(0));
+                long generation = provider.queryGeneration();
+                var delay = java.nio.file.Path.of(marker + ".delay");
+                java.nio.file.Files.writeString(delay, "4500");
+                for (int i = 0; i < 2; i++) {
+                    assertBudgetFallback(service, request());
+                    assertTrue(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false));
+                    assertEquals(generation, provider.queryGeneration());
+                    assertEquals(0, provider.recentFailureCount());
+                }
+                assertTrue(provider.status(), provider.status().contains("Query embedding slower than the 3 s budget"));
+                java.nio.file.Files.delete(delay);
+                until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                do { later = service.search(request()); }
+                while (!later.coverage().message().contains("Hybrid (RRF)") && System.nanoTime() < until);
+                assertTrue(later.coverage().message(), later.coverage().message().contains("Hybrid (RRF)"));
+                assertEquals(generation, provider.queryGeneration());
+                assertEquals(0, provider.recentFailureCount());
+                assertFalse(provider.status(), provider.status().contains("Query embedding slower"));
 
                 var stalled = new SearchRequest("base", "FindProduct BLOCK", Set.of(), Visibility.exported,
                     true, Set.of(Source.methods), 50, 0);
                 var result = assertBudgetFallback(service, stalled);
                 assertTrue(java.nio.file.Files.exists(marker));
                 assertTrue(result.coverage().message(), result.coverage().message().contains("query budget exhausted"));
+                assertTrue(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false));
+                assertEquals(0, provider.recentFailureCount());
             } finally { java.nio.file.Files.deleteIfExists(gate); }
         } finally { fake.temp.delete(); }
     }
@@ -1022,7 +1046,7 @@ public class KeywordSearchServiceTest
         var result = service.search(request);
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
         System.out.println("Budget fallback: " + elapsed + " ms");
-        assertTrue("Query took " + elapsed + " ms", elapsed < 2500);
+        assertTrue("Query took " + elapsed + " ms", elapsed < 6000);
         assertTrue(result.coverage().message(), result.coverage().message().contains("Keyword-only (BM25)"));
         return result;
     }

@@ -93,9 +93,16 @@ that the model was modified by conversion to ONNX int8.
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
 interval. The query process has one session and at most two threads. A query
-waiting for a cold start falls back to BM25 while the sidecar starts; a fresh
-query can lease it. Short caller budgets and interruptions are not sidecar
-failures. Three genuine sidecar failures within five minutes open the breaker
+waiting for a cold start polls startup for at most 200 ms and falls back to BM25
+while the sidecar starts; a fresh query can lease it. The `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`
+(or `-Dedt.mcp.semantic.queryTimeoutSeconds`) budget defaults to 3 seconds (1–30 seconds).
+Short caller budgets and interruptions are not sidecar failures: an outstanding
+request continues in the same process, and its reply is discarded after matching
+its request ID before a new request is sent. A query request is considered stalled
+only after max(30 seconds, 3 × configured query budget) from send time. A stalled
+sidecar is terminated and counted as a failure. Status shows a slow-query hint
+until a query embedding succeeds. Fatal startup errors also count toward the breaker.
+Three genuine sidecar failures within five minutes open the breaker
 for five minutes, after which requests can retry. Windows requires the VC++ x64 redistributable and DirectML.dll;
 corporate AV or AppLocker/WDAC can block unsigned binaries. Linux requires
 glibc 2.28 or newer.
