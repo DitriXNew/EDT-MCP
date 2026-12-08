@@ -140,7 +140,7 @@ public final class ToolWaitBudget
         if (result.getOutcome() == BoundedJob.Outcome.COMPLETED || !entered)
         {
             // The Job's done() wakes this caller before it runs the same callback: wait for that run, within the budget.
-            ended.runAndAwait(deadline.remainingMs());
+            ended.runAndAwait(deadline.untilEndMs());
         }
         return classify(name, timeoutMs, result, answer.get(), entered, mutating, priorMutation);
     }

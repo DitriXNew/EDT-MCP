@@ -1450,7 +1450,7 @@ public class RenameMetadataObjectTool implements IMcpTool
             if (ended != null && conclusive)
             {
                 // The Job's done() may be running the same callback: wait for it, within what is left of the budget.
-                ended.runAndAwait(effective.deadline().remainingMs());
+                ended.runAndAwait(effective.deadline().untilEndMs());
             }
         }
 

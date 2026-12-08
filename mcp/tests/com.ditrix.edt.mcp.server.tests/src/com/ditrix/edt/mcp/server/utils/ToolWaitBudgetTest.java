@@ -212,6 +212,36 @@ public class ToolWaitBudgetTest
         }
     }
 
+    /** #1173: a work that fails closes admission, not the time its release may still take. */
+    @Test
+    public void aFailedWorkStillWaitsForAReleaseTheJobThreadStarted()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            Thread caller = Thread.currentThread();
+            AtomicInteger ended = new AtomicInteger();
+            Runnable workEnded = () -> {
+                if (Thread.currentThread() != caller)
+                {
+                    try
+                    {
+                        Thread.sleep(200);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                ended.incrementAndGet();
+            };
+            String answer = ToolWaitBudget.call("phase", 10_000L, () -> { //$NON-NLS-1$
+                throw new IllegalStateException("work failed"); //$NON-NLS-1$
+            }, false, workEnded);
+            assertTrue(answer, ToolResult.isErrorPayload(answer));
+            assertEquals("run " + i, 1, ended.get()); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void serializationIsInsideTheBudgetAndCannotPublishALateSuccess()
     {
