@@ -156,7 +156,9 @@ final class VectorSession {
             } finally { release.run(); }
         } catch (IOException e) {
             if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
-            if (!(e instanceof EmbeddingProvider.QueryNotReady) && !Thread.currentThread().isInterrupted()) {
+            if (!(e instanceof EmbeddingProvider.QueryNotReady)
+                && !(e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code()))
+                && !Thread.currentThread().isInterrupted()) {
                 queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
             throw e;
@@ -198,15 +200,29 @@ final class VectorSession {
         }
         var fresh = new LinkedHashMap<String, float[]>();
         if (!missing.isEmpty()) {
-            var values = provider.embed(List.copyOf(missing.values()), EmbeddingProvider.Role.DOCUMENT);
-            int i = 0;
-            for (String key : missing.keySet()) { fresh.put(key, values.get(i++)); }
+            embedDocuments(List.copyOf(missing.keySet()), List.copyOf(missing.values()), fresh);
             requireCurrentEpoch(identity + ":" + epoch);
-            cache.put(identity, epoch, fresh);
+            if (!fresh.isEmpty()) { cache.put(identity, epoch, fresh); }
         }
         requireCurrentEpoch(identity + ":" + epoch);
         stored.putAll(fresh);
-        return new Batch(keys.stream().map(stored::get).toList(), keys, keys.size() - fresh.size(), fresh.size());
+        int hits = (int) keys.stream().filter(stored::containsKey).count() - fresh.size();
+        return new Batch(keys.stream().map(stored::get).toList(), keys, hits, fresh.size());
+    }
+
+    // A tokenizer rejection identifies a bad input, not a failed provider.
+    // Bisect only that error; retain batching for all successful subgroups.
+    private void embedDocuments(List<String> keys, List<String> texts, java.util.Map<String, float[]> fresh) throws IOException {
+        try {
+            var values = provider.embed(texts, EmbeddingProvider.Role.DOCUMENT);
+            for (int i = 0; i < keys.size(); i++) { fresh.put(keys.get(i), values.get(i)); }
+        } catch (SidecarProtocol.RemoteError e) {
+            if (!"tokenize_failed".equals(e.code())) { throw e; }
+            if (texts.size() == 1) { return; }
+            int middle = texts.size() / 2;
+            embedDocuments(keys.subList(0, middle), texts.subList(0, middle), fresh);
+            embedDocuments(keys.subList(middle, keys.size()), texts.subList(middle, texts.size()), fresh);
+        }
     }
 
     List<Boolean> cached(List<String> texts) throws IOException {

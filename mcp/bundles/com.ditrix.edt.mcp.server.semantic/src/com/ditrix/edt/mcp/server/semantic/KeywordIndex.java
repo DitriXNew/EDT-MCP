@@ -150,7 +150,7 @@ final class KeywordIndex
             }
         }
         if (details) { data.remove("detailsBytes"); }
-        for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits")) {
+        for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits", "tokenizerRejected")) {
             if (data.containsKey(key)) {
                 try {
                     if (Long.parseLong(data.get(key)) < 0) { throw new NumberFormatException(); }
@@ -312,7 +312,12 @@ final class KeywordIndex
         }
 
         void add(IndexedDocument method, float[] vector, String vectorKey, String moduleFingerprint) throws IOException {
+            add(method, vector, vectorKey, moduleFingerprint, false);
+        }
+
+        void add(IndexedDocument method, float[] vector, String vectorKey, String moduleFingerprint, boolean tokenizerRejected) throws IOException {
             Document doc = method instanceof MethodDocument m ? document(m, moduleFingerprint) : document((TextDocument) method);
+            if (tokenizerRejected) { indexed(doc, "tokenizerRejected", "true", true); }
             if (vector != null) {
                 doc.add(new BinaryDocValuesField("halfVector", new BytesRef(HalfVector.encode(vector))));
                 stored(doc, "vectorKey", vectorKey);
@@ -369,9 +374,16 @@ final class KeywordIndex
                             doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
                             stored(doc, "vectorKey", old.get("vectorKey"));
                         }
+                        if (retainVectors && "true".equals(old.get("tokenizerRejected"))) { indexed(doc, "tokenizerRejected", "true", true); }
                         writer.addDocument(doc);
                     }
                 }
+            }
+        }
+
+        long tokenizerRejectedCount() throws IOException {
+            try (var reader = DirectoryReader.open(writer)) {
+                return new IndexSearcher(reader).count(new TermQuery(new Term("tokenizerRejected", "true")));
             }
         }
 

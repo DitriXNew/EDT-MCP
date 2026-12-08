@@ -1876,6 +1876,117 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void automaticMembershipChangeReportsIndexing() throws Exception {
+        var host = new Host(false);
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            host.family = List.of("base");
+            host.blockEnumeration = true;
+            String id = service.autoRefresh("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var coverage = service.status("base").coverage();
+                assertEquals(Readiness.indexing, coverage.readiness());
+                assertFalse(coverage.message(), coverage.message().contains("resume with"));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+        }
+    }
+
+    @Test public void automaticScopeChangeReportsIndexing() throws Exception {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+        }
+        var host = new Host(false);
+        host.blockEnumeration = true;
+        try (var service = new KeywordSearchService(host, root,
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
+            String id = service.autoRefresh("base");
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var coverage = service.status("base").coverage();
+                assertEquals(Readiness.indexing, coverage.readiness());
+                assertFalse(coverage.message(), coverage.message().contains("resume with"));
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+        }
+    }
+
+    @Test public void explicitReindexDuringAutomaticRefreshForcesFollowUp() throws Exception {
+        var host = new Host(true);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.fingerprints = true;
+        host.blockAt = Integer.MAX_VALUE;
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        host.onLoad = n -> clock.addAndGet(31_000);
+        var modes = new java.util.concurrent.CopyOnWriteArrayList<Boolean>();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) {
+                modes.add(explicit);
+                return () -> {};
+            }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            clock::get, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            int before = host.modules.get();
+            host.blockAt = before + 2;
+            String automatic = service.autoRefresh("base");
+            String explicit;
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                explicit = service.start("base");
+                assertNotEquals("Explicit request needs a follow-up job", automatic, explicit);
+                assertEquals(explicit, service.reindex("base"));
+                assertEquals(Readiness.indexing, service.status("base").coverage().readiness());
+                service.cancel(automatic);
+            } finally { host.resume.countDown(); }
+            assertEquals(State.CANCELLED, service.await(automatic, 30000).state());
+            assertEquals(State.DONE, service.await(explicit, 30000).state());
+            assertEquals("Force must not resume the first staged module", before + 4, host.modules.get());
+            assertEquals(List.of(true, false, true), modes);
+        }
+    }
+
+    @Test public void tokenizerRejectionSkipsOnlyBadDocument() throws Exception {
+        var fake = new SidecarProviderTest();
+        fake.temp = temp;
+        var store = fake.fixture();
+        var marker = temp.getRoot().toPath().resolve("tokenizer");
+        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), true, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
+            s -> {}, System::currentTimeMillis, System::nanoTime, null, "auto", 4);
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 3;
+        host.sourceOverrides.put("base/CommonModules/M1/Module.bsl", "Procedure BAD_TOKEN() Export\nEndProcedure\n");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var done = service.await(service.start("base"), 30000);
+            assertEquals(State.DONE, done.state());
+            var coverage = service.status("base").coverage();
+            assertTrue(coverage.message(), coverage.message().contains("2/3 methods have vectors"));
+            assertTrue(coverage.message(), coverage.message().contains("1 documents without vectors: tokenizer rejected the text"));
+            assertTrue(done.result(), done.result().contains("1 documents without vectors: tokenizer rejected the text"));
+            assertTrue(done.progress().stream().anyMatch(p -> p.message().contains("Tokenizer rejected document")
+                && p.message().contains("BAD_TOKEN")));
+            for (int i = 0; i < 3; i++) {
+                assertEquals(State.DONE, service.await(service.autoRefresh("base"), 30000).state());
+                assertTrue(service.status("base").coverage().message().contains("2/3 methods have vectors"));
+                assertTrue(service.status("base").coverage().message().contains("1 documents without vectors: tokenizer rejected the text"));
+            }
+            assertEquals(2, java.nio.file.Files.readAllLines(java.nio.file.Path.of(marker + ".launches")).size());
+            assertEquals(0, provider.recentFailureCount());
+            var hits = service.search(new SearchRequest("base", "BAD_TOKEN", Set.of(), Visibility.exported,
+                true, Set.of(Source.methods), 50, 0)).hits();
+            assertTrue(hits.stream().anyMatch(hit -> hit instanceof MethodHit method && "BAD_TOKEN".equals(method.methodName())));
+        }
+    }
+
     @Test public void jobStartCanaryRetriesAfterDmlFallback() throws Exception {
         org.junit.Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var fake = new SidecarProviderTest();

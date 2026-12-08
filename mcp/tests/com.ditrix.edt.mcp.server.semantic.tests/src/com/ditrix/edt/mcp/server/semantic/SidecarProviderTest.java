@@ -90,7 +90,8 @@ public class SidecarProviderTest {
                         String prefix = "{\\"id\\":" + m.group(1) + ",\\"ok\\":true,\\"result\\":";
                         if (line.contains("\\"method\\":\\"configure\\"")) {
                             Path gate = Path.of(args[1] + ".slow-start");
-                            if (Files.exists(gate)) {
+                            if (Files.exists(gate) || line.contains("\\"device\\":\\"cpu\\"") && Files.exists(Path.of(args[1] + ".slow-cpu"))) {
+                                if (!Files.exists(gate)) { gate = Path.of(args[1] + ".slow-cpu"); }
                                 Files.writeString(Path.of(args[1] + ".starting"), ProcessHandle.current().pid() + System.lineSeparator(),
                                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                                 long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
@@ -141,7 +142,17 @@ public class SidecarProviderTest {
                             String vector = line.contains("DISCARD") ? "AAAAAAAAgD8=" : "AACAPwAAAAA=";
                             if (gpu && Files.exists(Path.of(args[1] + ".strong"))) { vector = "AAAAAAAAgD8="; }
                             if (gpu && Files.exists(Path.of(args[1] + ".slight"))) { vector = "AACAPwrXIzw="; }
-                            System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"" + vector + "\\"]}}");
+                            int count = 0;
+                            boolean inText = false, escape = false;
+                            for (int k = line.indexOf('[', line.indexOf("texts")) + 1; k < line.length(); k++) {
+                                char c = line.charAt(k);
+                                if (escape) { escape = false; continue; }
+                                if (inText && c == 92) { escape = true; continue; }
+                                if (c == 34) { inText = !inText; if (inText) { count++; } }
+                                if (!inText && c == ']') { break; }
+                            }
+                            if (gpu && count == 4 && line.contains("\\"role\\":\\"document\\"") && Files.exists(Path.of(args[1] + ".batch-deviation"))) { vector = "AAAAAAAAgD8="; }
+                            System.out.println(prefix + "{\\"dim\\":2,\\"encoding\\":\\"base64-f32le\\",\\"vectors\\":[\\"" + String.join("\\",\\"", java.util.Collections.nCopies(count, vector)) + "\\"]}}");
                             if (line.contains("CRASH")) { System.exit(42); }
                         }
                     }
@@ -256,6 +267,54 @@ public class SidecarProviderTest {
         }
     }
 
+    @Test public void batchedDmlCanaryMismatchFallsBack() throws Exception {
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("batch");
+        Files.createFile(Path.of(marker + ".batch-deviation"));
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
+            provider.embed(List.of("document"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk fallback to CPU"));
+        }
+    }
+
+    @Test public void explicitGpuRefusalIsStickyAndDoesNotBlockQueries() throws Exception {
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("sticky");
+        Files.createFile(Path.of(marker + ".strong"));
+        try (var provider = deviceProvider(store, fake(store, marker), "dml", 4)) {
+            for (int i = 0; i < 4; i++) {
+                var e = assertThrows(IOException.class, () -> provider.embed(List.of("document"), EmbeddingProvider.Role.DOCUMENT));
+                assertTrue(e.getMessage(), e.getMessage().contains("DirectML vectors deviate from CPU"));
+                assertTrue(e.getMessage(), e.getMessage().contains("set device=auto or cpu"));
+            }
+            assertEquals(0, provider.recentFailureCount());
+            assertEquals(2, Files.readAllLines(Path.of(marker + ".launches")).size());
+            Runnable lease = warmLease(provider);
+            try {
+                assertArrayEquals(new float[]{1, 0}, provider.embed(List.of("query"), EmbeddingProvider.Role.QUERY).get(0), 0);
+            } finally { lease.run(); }
+        }
+    }
+
+    @Test public void cpuCanaryStartupIsVisibleToConcurrentQuery() throws Exception {
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("cpu-start");
+        var gate = Path.of(marker + ".slow-cpu");
+        Files.createFile(gate);
+        var worker = Executors.newSingleThreadExecutor();
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
+            var bulk = worker.submit(() -> provider.embed(List.of("document"), EmbeddingProvider.Role.DOCUMENT));
+            try {
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                while (!Files.exists(Path.of(marker + ".starting")) && System.nanoTime() < until) { Thread.sleep(20); }
+                assertTrue(Files.exists(Path.of(marker + ".starting")));
+                var e = assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(3)));
+                assertTrue(e.getMessage(), e.getMessage().contains("still starting; retry later"));
+            } finally { Files.deleteIfExists(gate); }
+            bulk.get(30, TimeUnit.SECONDS);
+        } finally { worker.shutdownNow(); }
+    }
+
     @Test public void autoCrashFallsBackWithoutBreaker() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
@@ -304,12 +363,15 @@ public class SidecarProviderTest {
     @Test public void tokenizerErrorDoesNotFallback() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
-        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+        var marker = temp.getRoot().toPath().resolve("gpu");
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             var failed = assertThrows(IOException.class, () -> provider.embed(List.of("BAD_TOKEN"), EmbeddingProvider.Role.DOCUMENT));
             assertTrue(failed.getMessage(), failed.getMessage().contains("could not tokenize input"));
+            assertEquals(0, provider.recentFailureCount());
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertTrue(provider.status(), provider.status().contains("bulk device GPU"));
+            assertEquals(2, Files.readAllLines(Path.of(marker + ".launches")).size());
         }
     }
 

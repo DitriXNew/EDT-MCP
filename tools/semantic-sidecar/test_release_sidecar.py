@@ -111,7 +111,9 @@ class ReleaseSidecarTests(unittest.TestCase):
                 + release.java_rows(rows) + ");")
         def git(args, **kwargs):
             if args[1] == "merge-base":
-                return Mock(returncode=0 if ancestor else 1)
+                return Mock(returncode=0 if ancestor else 1, stderr="")
+            if args[1] == "rev-parse":
+                return Mock(returncode=0, stdout="false\n")
             if args[1] == "for-each-ref":
                 return Mock(returncode=0, stdout=branches)
             if args[1] == "show":
@@ -124,8 +126,31 @@ class ReleaseSidecarTests(unittest.TestCase):
         with patch.object(release.subprocess, "run", side_effect=git) as run:
             with self.assertRaisesRegex(ValueError, "ancestor"):
                 release.check_java(rows, "semantic-sidecar-rcore-0.1.0", "b" * 40, "a" * 40)
-            run.assert_called_once()
-            self.assertEqual(run.call_args.args[0], ["git", "merge-base", "--is-ancestor", "a" * 40, "b" * 40])
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].args[0], ["git", "merge-base", "--is-ancestor", "a" * 40, "b" * 40])
+            self.assertEqual(run.call_args_list[1].args[0], ["git", "rev-parse", "--is-shallow-repository"])
+
+    def test_missing_commit_in_shallow_clone_reports_git_error(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+                Mock(returncode=128, stderr="fatal: Not a valid commit name"),
+                Mock(returncode=0, stdout="true\n")]):
+            with self.assertRaisesRegex(ValueError, "128.*Not a valid commit name.*git fetch --unshallow"):
+                release.check_java([], "tag", "b" * 40, "a" * 40)
+
+    def test_unproven_ancestry_in_shallow_clone_hints_unshallow(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+                Mock(returncode=1, stderr=""),
+                Mock(returncode=0, stdout="true\n")]):
+            with self.assertRaisesRegex(ValueError, "shallow.*git fetch --unshallow"):
+                release.check_java([], "tag", "b" * 40, "a" * 40)
+
+    def test_git_error_in_full_clone_is_not_non_ancestor(self):
+        with patch.object(release.subprocess, "run", side_effect=[
+                Mock(returncode=128, stderr="fatal: bad revision"),
+                Mock(returncode=0, stdout="false\n")]):
+            with self.assertRaisesRegex(ValueError, "128.*bad revision") as err:
+                release.check_java([], "tag", "b" * 40, "a" * 40)
+            self.assertNotIn("unshallow", str(err.exception))
 
     def test_synthetic_pull_request_commit_is_rejected(self):
         rows, git = self.ancestry_fixture(True, "")

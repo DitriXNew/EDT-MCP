@@ -71,8 +71,20 @@ def check_java(rows, tag, pins, target):
     ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", target.lower(), pins],
                               cwd=ROOT, capture_output=True, encoding="utf-8")
     if ancestry.returncode != 0:
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"],
+                                 cwd=ROOT, capture_output=True, encoding="utf-8")
+        hint = "; shallow clone: run git fetch --unshallow and retry" if (
+            shallow.returncode == 0 and shallow.stdout.strip() == "true") else ""
+        stderr = ancestry.stderr.strip()
+        if ancestry.returncode != 1:
+            raise ValueError(f"git merge-base --is-ancestor failed (exit {ancestry.returncode}): "
+                             f"{stderr}{hint}")
+        if hint:
+            raise ValueError(f"Cannot establish ancestry of {target} and {pins}{hint}"
+                             + (f"; git stderr: {stderr}" if stderr else ""))
         raise ValueError(f"Build commit {target} must be an ancestor of pins commit {pins}; "
-                         "use artifacts from a push or workflow_dispatch run")
+                         "use artifacts from a push or workflow_dispatch run"
+                         + (f"; git stderr: {stderr}" if stderr else ""))
     branches = subprocess.run(["git", "for-each-ref", "--contains", target.lower(), "--format=%(refname)",
                                "refs/heads", "refs/remotes"], cwd=ROOT, capture_output=True,
                               encoding="utf-8", check=True)
