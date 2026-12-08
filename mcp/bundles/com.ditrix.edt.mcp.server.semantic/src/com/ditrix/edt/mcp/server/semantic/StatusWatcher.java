@@ -71,6 +71,9 @@ final class StatusWatcher implements AutoCloseable {
                         if (pending) { pending = false; refresh(); }
                         else if (retry || rows.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
                             display.timerExec(1000, timer);
+                        } else if (rows.stream().anyMatch(r -> r.status() == null)) {
+                            // A project not ready at startup emits no event when it becomes ready.
+                            display.timerExec(5000, timer);
                         }
                     }
                 }); }

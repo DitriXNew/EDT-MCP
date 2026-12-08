@@ -24,16 +24,25 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         var canvas = new Canvas(container, SWT.NONE);
         var data = new GridData(SWT.FILL, SWT.FILL, false, true);
         data.widthHint = 220;
-        // An empty Canvas prefers 64x64; the status trim then grows past the window and the
-        // centred text lands below the visible strip. Ask for one text line instead.
+        // The MCP indicator's font: the shared toolbar row is only as tall as its text.
+        var fontData = canvas.getFont().getFontData()[0];
+        fontData.setHeight(Math.max(1, (int)(fontData.getHeight() * 0.9)));
+        var font = new org.eclipse.swt.graphics.Font(canvas.getDisplay(), fontData);
+        canvas.setFont(font);
+        canvas.addDisposeListener(e -> font.dispose());
+        // An empty Canvas prefers 64x64; ask for one text line instead.
         var measure = new org.eclipse.swt.graphics.GC(canvas);
         try { data.heightHint = measure.getFontMetrics().getHeight(); } finally { measure.dispose(); }
         canvas.setLayoutData(data);
         canvas.addPaintListener(e -> {
             var summary = summary();
+            int height = canvas.getClientArea().height;
+            int icon = Math.max(6, Math.min(height - 2, e.gc.getFontMetrics().getHeight() - 4));
+            e.gc.setAntialias(SWT.ON);
+            drawIcon(e.gc, kind(selected()), 2, (height - icon) / 2, icon);
             e.gc.setForeground(canvas.getForeground());
             var extent = e.gc.textExtent(summary);
-            e.gc.drawText(summary, 2, Math.max(0, (canvas.getClientArea().height - extent.y) / 2), true);
+            e.gc.drawText(summary, 2 + icon + 4, Math.max(0, (height - extent.y) / 2), true);
         });
         if (!workbench) { return container; }
         canvas.addListener(SWT.MouseDown, e -> {
@@ -78,20 +87,83 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         }
         watcher = new StatusWatcher(canvas, result -> {
             rows = result;
-            canvas.setToolTipText(rows.stream().map(r -> r.project() + ": " +
-                (r.status() == null ? r.error() : UiState.detail(r.status().coverage())))
-                .collect(java.util.stream.Collectors.joining("\n\n")));
+            canvas.setToolTipText(tooltip(rows));
             canvas.redraw();
         });
         return container;
     }
+    // One short line per project; the full detail lives in the Semantic search view.
+    static String tooltip(List<StatusWatcher.Row> rows) {
+        return rows.stream().map(r -> r.project() + ": " + (r.status() == null ? r.error() : UiState.shortState(r.status().coverage())))
+            .collect(java.util.stream.Collectors.joining("\n"));
+    }
+    private StatusWatcher.Row selected() { return select(rows, windowProject); }
+    // The window's project, else a running job, else the first project with a status.
+    static StatusWatcher.Row select(List<StatusWatcher.Row> rows, String windowProject) {
+        if (rows.isEmpty()) { return null; }
+        return rows.stream().filter(r -> r.project().equals(windowProject)).findFirst()
+            .or(() -> rows.stream().filter(r -> r.status() != null && r.status().jobId() != null).findFirst())
+            .or(() -> rows.stream().filter(r -> r.status() != null).findFirst())
+            .orElse(rows.get(0));
+    }
     private String summary() {
-        if (rows.isEmpty()) { return text("title"); }
-        var active = rows.stream().filter(r -> r.status() != null && r.status().jobId() != null).findFirst();
-        var row = rows.stream().filter(r -> r.project().equals(windowProject)).findFirst()
-            .orElseGet(() -> active.orElse(rows.get(0)));
+        var row = selected();
+        if (row == null) { return text("title"); }
         if (row.status() == null) { return text("indicator", text("unknown")); }
         return text("indicator", UiState.shortState(row.status().coverage()));
+    }
+    enum Kind { IDLE, READY, RUNNING, REFRESHING, STOPPED, ERROR }
+    static Kind kind(StatusWatcher.Row row) {
+        if (row == null) { return Kind.IDLE; }
+        if (row.status() == null) { return Kind.ERROR; }
+        var coverage = row.status().coverage();
+        String message = coverage.message();
+        if (message.contains("breaker open") || message.contains("preparation failed") || message.contains("Vector indexing stopped:")) {
+            return Kind.ERROR;
+        }
+        if (row.status().jobId() != null) {
+            var keyword = coverage.keywordProgress();
+            return keyword != null && keyword.state().startsWith("Automatic refresh") ? Kind.REFRESHING : Kind.RUNNING;
+        }
+        return switch (coverage.readiness()) {
+            case ready -> Kind.READY;
+            case stopped -> Kind.STOPPED;
+            case indexing -> Kind.RUNNING;
+            case notIndexed -> Kind.IDLE;
+        };
+    }
+    // Play = indexing, two bars = stopped, circular arrow = automatic refresh, cross = error.
+    static void drawIcon(org.eclipse.swt.graphics.GC gc, Kind kind, int x, int y, int size) {
+        var display = gc.getDevice();
+        int color = switch (kind) {
+            case RUNNING, READY -> SWT.COLOR_DARK_GREEN;
+            case REFRESHING -> SWT.COLOR_DARK_BLUE;
+            case STOPPED -> SWT.COLOR_DARK_YELLOW;
+            case ERROR -> SWT.COLOR_RED;
+            case IDLE -> SWT.COLOR_DARK_GRAY;
+        };
+        var paint = ((org.eclipse.swt.widgets.Display) display).getSystemColor(color);
+        gc.setBackground(paint); gc.setForeground(paint);
+        gc.setLineWidth(Math.max(1, size / 6));
+        switch (kind) {
+            case RUNNING -> gc.fillPolygon(new int[] { x, y, x + size, y + size / 2, x, y + size });
+            case STOPPED -> {
+                int bar = Math.max(1, size / 3);
+                gc.fillRectangle(x, y, bar, size);
+                gc.fillRectangle(x + size - bar, y, bar, size);
+            }
+            case REFRESHING -> {
+                gc.drawArc(x + 1, y + 1, size - 2, size - 2, 30, 280);
+                int head = Math.max(2, size / 3);
+                gc.fillPolygon(new int[] { x + size - head, y, x + size, y + head, x + size - head - 1, y + head });
+            }
+            case ERROR -> {
+                gc.drawLine(x + 1, y + 1, x + size - 1, y + size - 1);
+                gc.drawLine(x + size - 1, y + 1, x + 1, y + size - 1);
+            }
+            case READY, IDLE -> gc.fillOval(x + 1, y + 1, size - 2, size - 2);
+        }
+        gc.setLineWidth(1);
     }
     private Menu popup(Control owner) {
         var menu = new Menu(owner);

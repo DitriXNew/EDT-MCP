@@ -337,6 +337,59 @@ public class SemanticWidgetsTest {
         } finally { shell.dispose(); if (own) { display.dispose(); } }
     }
 
+    @Test public void statusWatcherRetriesAProjectThatIsNotReadyYet() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var rows = new java.util.ArrayList<java.util.List<StatusWatcher.Row>>();
+        var ready = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(
+            com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of()), null);
+        try (var watcher = new StatusWatcher(shell, rows::add, () -> java.util.List.of("base"), name -> {
+            if (attempts.incrementAndGet() == 1) { throw new IllegalStateException("Cannot determine configuration"); }
+            return ready;
+        }, Runnable::run)) {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (rows.size() < 2 && System.nanoTime() < deadline) { if (!display.readAndDispatch()) { display.sleep(); } }
+            assertEquals(2, rows.size());
+            assertNull(rows.get(0).get(0).status());
+            assertSame(ready, rows.get(1).get(0).status());
+        } finally { shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void indicatorKindAndRowSelection() {
+        var coverage = (java.util.function.BiFunction<com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness, String, com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage>)
+            (readiness, message) -> new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(readiness, java.util.List.of(), message, java.util.Map.of());
+        var failed = new StatusWatcher.Row("broken", null, "Cannot determine configuration");
+        var running = new StatusWatcher.Row("run", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(
+            coverage.apply(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.indexing, "Indexing"), "job-1"), "");
+        var refreshing = new StatusWatcher.Row("auto", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(
+            com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of(),
+            new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress("Automatic refresh: Indexing", null, null, null), null), "job-2"), "");
+        var stopped = new StatusWatcher.Row("stop", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(
+            coverage.apply(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.stopped, "Stopped"), null), "");
+        var ready = new StatusWatcher.Row("ok", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(
+            coverage.apply(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, "Vector generation available"), null), "");
+        var breaker = new StatusWatcher.Row("bad", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(
+            coverage.apply(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, "Keyword-only (BM25): Sidecar breaker open: crash"), null), "");
+        assertEquals(SemanticStatusContribution.Kind.ERROR, SemanticStatusContribution.kind(failed));
+        assertEquals(SemanticStatusContribution.Kind.ERROR, SemanticStatusContribution.kind(breaker));
+        assertEquals(SemanticStatusContribution.Kind.RUNNING, SemanticStatusContribution.kind(running));
+        assertEquals(SemanticStatusContribution.Kind.REFRESHING, SemanticStatusContribution.kind(refreshing));
+        assertEquals(SemanticStatusContribution.Kind.STOPPED, SemanticStatusContribution.kind(stopped));
+        assertEquals(SemanticStatusContribution.Kind.READY, SemanticStatusContribution.kind(ready));
+        assertEquals(SemanticStatusContribution.Kind.IDLE, SemanticStatusContribution.kind(null));
+        var all = java.util.List.of(failed, ready, running);
+        assertSame("The window's project wins", failed, SemanticStatusContribution.select(all, "broken"));
+        assertSame("Then a running job", running, SemanticStatusContribution.select(all, null));
+        assertSame("Then a project with a status, not an error row",
+            ready, SemanticStatusContribution.select(java.util.List.of(failed, ready), null));
+        assertEquals("broken: Cannot determine configuration\nok: " + UiMessages.text("ready"),
+            SemanticStatusContribution.tooltip(java.util.List.of(failed, ready)));
+    }
+
     @Test public void formEditorUsesAdaptedBslEditorAndSelection() {
         assumeDisplay();
         Display display = Display.getCurrent();

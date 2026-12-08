@@ -19,10 +19,9 @@
     <key commandId="com.ditrix.edt.mcp.server.semantic.show" contextId="org.eclipse.ui.contexts.window" sequence="M1+M2+M3+K" schemeId="org.eclipse.ui.defaultAcceleratorConfiguration"/>
   </extension>
   <extension point="org.eclipse.ui.menus">
-    <menuContribution locationURI="toolbar:org.eclipse.ui.trim.status?before=com.ditrix.edt.mcp.server.statusBar">
-      <toolbar id="com.ditrix.edt.mcp.server.semantic.statusBar">
-        <control class="com.ditrix.edt.mcp.server.semantic.SemanticStatusContribution" id="com.ditrix.edt.mcp.server.semantic.status"/>
-      </toolbar>
+    <!-- Inside the MCP status toolbar: a toolbar of its own gets a 4 px item height and clips the text. -->
+    <menuContribution locationURI="toolbar:com.ditrix.edt.mcp.server.statusBar?before=com.ditrix.edt.mcp.server.status">
+      <control class="com.ditrix.edt.mcp.server.semantic.SemanticStatusContribution" id="com.ditrix.edt.mcp.server.semantic.status"/>
     </menuContribution>
     <menuContribution locationURI="popup:#BslEditorContext?after=additions">
       <command commandId="com.ditrix.edt.mcp.server.semantic.similar" label="%similar" style="push"/>
