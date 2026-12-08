@@ -12,6 +12,12 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 /** Enumerate fully before publication. No paths originate in a tool request. */
 final class FolderCorpus {
     static final int MAX_BYTES = 2 * 1024 * 1024;
+    // Only Windows reports cloud/dedup reparse files as "other"; elsewhere that is a FIFO, socket or device.
+    static final boolean OTHER_FILES = java.io.File.separatorChar == '\\';
+    static boolean readable(BasicFileAttributes attrs) { return readable(attrs, OTHER_FILES); }
+    static boolean readable(BasicFileAttributes attrs, boolean otherFiles) {
+        return attrs.isRegularFile() || otherFiles && attrs.isOther() && !attrs.isDirectory();
+    }
     record FileEntry(Source source, String project, Path folder, Path file, long size, java.nio.file.attribute.FileTime mtime, boolean other) {
         String relative() { return folder.relativize(file).toString().replace('\\', '/'); }
         String address() { return source + ":" + file; }
@@ -106,12 +112,12 @@ final class FolderCorpus {
                             : name.endsWith(".feature");
                         try {
                             if (linked(file, attrs)) { missing.add(file + " (linked entry)"); }
-                            else if (allowed && (attrs.isRegularFile() || attrs.isOther())) {
+                            else if (allowed && readable(attrs)) {
                                 // Windows directory enumeration can return stale hard-link size/mtime.
                                 // Use the same path-based attributes as all later checks.
                                 var current = attributes(file);
                                 if (linked(file, current)) { missing.add(file + " (linked entry)"); }
-                                else if (current.isRegularFile() || current.isOther()) {
+                                else if (readable(current)) {
                                     files.putIfAbsent(file, new FileEntry(source, entry.getValue(), folder, file,
                                         current.size(), current.lastModifiedTime(), attrs.isOther() || current.isOther()));
                                 }
@@ -189,7 +195,7 @@ final class FolderCorpus {
             if (!problem.isEmpty()) { return problem; }
             try {
                 var actual = attrs.read(entry.file());
-                if (linked(entry.file(), actual) || !(actual.isRegularFile() || actual.isOther())) {
+                if (linked(entry.file(), actual) || !readable(actual)) {
                     return "entry changed to excluded or linked path";
                 }
                 if (actual.size() != entry.size() || !actual.lastModifiedTime().equals(entry.mtime())) {

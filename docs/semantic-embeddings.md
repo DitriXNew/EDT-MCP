@@ -45,6 +45,10 @@ Windows reparse points are excluded only if they redirect to another real path (
 non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliases are expanded for the comparison.
 Accepted non-redirecting reparse files are opened normally so Windows cloud/dedup filters can hydrate them;
 ordinary files use a no-follow open. Nonempty all-NUL content is rejected as an unreadable placeholder.
+On other systems only regular files are read: a FIFO, socket or device named like a document is skipped.
+Link checks run before and after each read, which keeps an accidental link out of the index but cannot
+stop a concurrent writer that swaps a parent folder for a link mid-read: configure only folders that
+other OS users cannot write to.
 A changed or vanished file gets at most one automatic retry for the same changed-file set; subsequent
 observed changes or an explicit start can initiate a new run. Stable read failures (including access denied,
 persistent sharing violations, oversize, and invalid UTF-8) do not trigger automatic jobs; they are retried

@@ -42,7 +42,29 @@ public class FolderCorpusTest {
         assertTrue(scan.missing().toString(), scan.missing().stream().anyMatch(s -> s.contains("node_modules")));
     }
 
+    @Test public void otherEntriesAreReadOnlyWhereTheyAreReparseFiles() throws Exception {
+        Path file = Files.writeString(temp.newFile("pipe.md").toPath(), "content");
+        var actual = Files.readAttributes(file, BasicFileAttributes.class);
+        // A Linux FIFO/socket/device named *.md reports isOther; opening it can block forever.
+        var other = (BasicFileAttributes) java.lang.reflect.Proxy.newProxyInstance(BasicFileAttributes.class.getClassLoader(),
+            new Class<?>[] {BasicFileAttributes.class}, (object, method, args) -> {
+                if ("isOther".equals(method.getName())) { return true; }
+                if ("isRegularFile".equals(method.getName())) { return false; }
+                return method.invoke(actual, args);
+            });
+        assertFalse(FolderCorpus.readable(other, false));
+        assertTrue(FolderCorpus.readable(other, true));
+        assertTrue(FolderCorpus.readable(actual, false));
+        assertEquals(java.io.File.separatorChar == '\\', FolderCorpus.OTHER_FILES);
+        if (!FolderCorpus.OTHER_FILES) {
+            var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation,
+                List.of(file.getParent().toString()), () -> false, (root, visitor) -> visitor.visitFile(file, other));
+            assertEquals("a non-Windows special file is never enumerated", 0, scan.files().size());
+        }
+    }
+
     @Test public void nonRedirectingOtherAttributeIsNotALink() throws Exception {
+        org.junit.Assume.assumeTrue("Reparse files exist only on Windows", FolderCorpus.OTHER_FILES);
         Path file = Files.writeString(temp.newFile("a.md").toPath(), "content");
         var actual = Files.readAttributes(file, BasicFileAttributes.class);
         var attrs = (BasicFileAttributes) java.lang.reflect.Proxy.newProxyInstance(BasicFileAttributes.class.getClassLoader(),
