@@ -75,7 +75,10 @@ interface DesignerProcessLauncher
         {
             // The parent exited normally, but a child may outlive it with its streams closed or redirected: the
             // result would read as a success while Designer still works on the repository.
-            if (!result.timedOut() && watch.stopChildren())
+            // On time-out too: the awaiter stopped only the parent's current descendants, so a child orphaned
+            // earlier is reachable only through the collected handles.
+            boolean childStopped = watch.stopChildren();
+            if (!result.timedOut() && childStopped)
             {
                 throw new StartedButUnreadException(new IllegalStateException(
                     "a Designer child process was still running when the main process exited")); //$NON-NLS-1$

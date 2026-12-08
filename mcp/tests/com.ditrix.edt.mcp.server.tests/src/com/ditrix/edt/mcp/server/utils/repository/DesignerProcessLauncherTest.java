@@ -83,6 +83,28 @@ public class DesignerProcessLauncherTest
     }
 
     @Test
+    public void childOrphanedBeforeTheTimeoutIsStoppedOnTimeout() throws Exception
+    {
+        Assume.assumeTrue(Files.isExecutable(Path.of("/bin/sh"))); //$NON-NLS-1$
+        Path pidFile = temp.getRoot().toPath().resolve("child.pid"); //$NON-NLS-1$
+        // An intermediate shell starts a redirected child, lives long enough to be seen and exits (orphaning the child), while the main process
+        // stays alive past the time limit.
+        List<String> argv = List.of("/bin/sh", "-c", //$NON-NLS-1$ //$NON-NLS-2$
+            "(sleep 60 >/dev/null 2>&1 </dev/null & echo $! > '" + pidFile + "'; sleep 0.5); sleep 30"); //$NON-NLS-1$ //$NON-NLS-2$
+        ExternalProcess.Result result = DesignerProcessLauncher.PROCESS.run(argv, 1500);
+        assertTrue(result.timedOut());
+        long pid = Long.parseLong(Files.readString(pidFile).strip());
+        Optional<ProcessHandle> child = ProcessHandle.of(pid);
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (child.isPresent() && child.get().isAlive() && System.nanoTime() < deadline)
+        {
+            Thread.sleep(50);
+        }
+        assertFalse("the orphaned child was left running after the time-out", //$NON-NLS-1$
+            child.isPresent() && child.get().isAlive());
+    }
+
+    @Test
     public void normalExitReturnsTheResult() throws Exception
     {
         Assume.assumeTrue(Files.isExecutable(Path.of("/bin/sh"))); //$NON-NLS-1$

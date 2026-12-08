@@ -92,8 +92,8 @@ final class DesignerOutputParser
         if (timedOut)
         {
             status = DesignerOutcome.Status.UNKNOWN;
-            reason = "Designer ran past its time limit and was stopped; the repository may have been changed in " //$NON-NLS-1$
-                + "part."; //$NON-NLS-1$
+            reason = "Designer ran past its time limit and was stopped, together with any Designer child process that " //$NON-NLS-1$
+                + "may have been running; the repository may have been changed in part."; //$NON-NLS-1$
         }
         else if (log == null)
         {
