@@ -8,7 +8,8 @@ WHAT THE TOOL DOES
   (MetadataNodeResolver), reads its content SpreadsheetDocument from the BM model, and
   rasterizes it off-screen via a standalone moxel control - NO editor is opened - so it
   works for BOTH a common template (CommonTemplate.<Name>) AND an object-owned template
-  (<Type>.<Owner>.Template.<Name>).
+  (<Type>.<Owner>.Template.<Name>), and in an external-objects project an external data
+  processor / report template (ExternalDataProcessor.<Name>.Template.<Name>).
   Source: GetTemplateScreenshotTool.java + utils/TemplateScreenshotHelper.java.
 
 WIRE SHAPE (why this file reads r.raw, not r.text/r.structured)
@@ -48,6 +49,11 @@ FIXTURE TRUTH (TestConfiguration, English Names)
   - Owned template "Invoice" on Catalog "Catalog" at
     src/Catalogs/Catalog/Templates/Invoice/Template.mxlx (cell "Owned Invoice Template")
     -> FQN "Catalog.Catalog.Template.Invoice".
+  - ExternalObjects project (external-objects nature, issue #1134): external data processor
+    "ExtProc" and external report "ExtReport" (no templates in the fixture - the render test
+    creates one per owner) -> FQN "ExternalDataProcessor.ExtProc.Template.<T>" /
+    "ExternalReport.ExtReport.Template.<T>". "CommonTemplate.X" there is refused as an
+    external-objects project.
   - "Catalog.Catalog" itself is a Catalog (a real object of the WRONG kind for a template
     FQN). "Document"/non-existent names exercise the resolution errors.
 
@@ -289,6 +295,18 @@ def test_non_template_object_rejected_with_guidance():
     assert_error_quality(err, names=[bad, "is not a template"], suggests=["CommonTemplate."],
                          ctx="wrong-kind object names the value and the accepted shape")
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_template_screenshot", kind="read")
+def test_common_template_in_external_objects_project_is_refused():
+    """Issue #1134: a configuration-only address in an external-objects project is refused with
+    the external-objects explanation (it holds only ExternalDataProcessor / ExternalReport)."""
+    bad = "CommonTemplate.PrintForm"
+    r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": bad})
+    err = assert_error(r, "common template in an external-objects project")
+    assert_error_quality(err, names=[bad, "EXTERNAL-OBJECTS"], suggests=["ExternalDataProcessor"],
+                         ctx="a configuration-only address in an external-objects project says so")
+    assert_no_diff_rel(EXT_OBJECTS_REL, "an invalid call must not touch the external-objects project")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

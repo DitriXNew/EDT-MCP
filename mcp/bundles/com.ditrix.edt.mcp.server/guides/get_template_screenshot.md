@@ -16,7 +16,7 @@ A `SpreadsheetDocument` is the "moxel" model in EDT. This tool resolves the temp
 A **common template**, an **object-owned template**, or - in an external-objects project - a template of an **external data processor / report**. Type / kind tokens are bilingual (English or Russian).
 - Common template: `CommonTemplate.<Name>` (Russian token `ОбщийМакет` accepted), e.g. `CommonTemplate.PrintForm`, `ОбщийМакет.ПечатнаяФорма`.
 - Object-owned template: `<Type>.<Owner>.Template.<Name>` (the `Template` token may be Russian `Макет`), e.g. `DataProcessor.Invoices.Template.Printout`, `Обработка.ПечатныеФормы.Макет.УПД`, `Catalog.Products.Template.Label`.
-- External-objects project: `ExternalDataProcessor.<Name>.Template.<Template>` / `ExternalReport.<Name>.Template.<Template>` (Russian `ВнешняяОбработка` / `ВнешнийОтчет`, `Макет`), e.g. `ExternalDataProcessor.ExtProc.Template.Printout`, `ВнешнийОтчет.Отчет.Макет.Форма`. The address resolves exactly as in `template_content`.
+- External-objects project: `ExternalDataProcessor.<Name>.Template.<Template>` / `ExternalReport.<Name>.Template.<Template>` (Russian `ВнешняяОбработка` / `ВнешнийОтчет`, `Макет`), e.g. `ExternalDataProcessor.ExtProc.Template.Printout`, `ВнешнийОтчет.Отчет.Макет.Форма`. The address resolves exactly as in `template_content`; a `ё` typed where the stored name has `е` is tolerated (yo fallback), so `ё`/`е` mismatches do not fail the lookup.
 
 ## Examples
 - `{projectName: "MyProj", templatePath: "CommonTemplate.PrintForm"}`

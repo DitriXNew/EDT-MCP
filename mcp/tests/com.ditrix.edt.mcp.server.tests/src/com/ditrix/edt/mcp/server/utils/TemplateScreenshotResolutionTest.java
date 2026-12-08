@@ -6,8 +6,13 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
@@ -86,5 +91,66 @@ public class TemplateScreenshotResolutionTest
         assertSame(label, TemplateScreenshotHelper.resolveOnce(scope, "Catalog.Products.Template.Label")); //$NON-NLS-1$
         assertSame(label, TemplateScreenshotHelper.resolveOnce(scope, "Справочник.Products.Макет.Label")); //$NON-NLS-1$
         assertNull(TemplateScreenshotHelper.resolveOnce(scope, "CommonTemplate.Nope")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testYoFallbackResolvesTemplateWithOtherLetter()
+    {
+        var common = FACTORY.createCommonTemplate();
+        common.setName("Печать\u0435"); //$NON-NLS-1$
+        var config = FACTORY.createConfiguration();
+        config.getCommonTemplates().add(common);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        assertSame(common, TemplateScreenshotHelper.resolveOnce(scope, "CommonTemplate.Печать\u0451")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRetryReturnsLastErrorWhenEveryAttemptFails()
+    {
+        MetadataScope scope = MetadataScopeTestFixtures.failingExternalObjects();
+        AtomicInteger pauses = new AtomicInteger();
+
+        TemplateScreenshotHelper.Resolution resolution = TemplateScreenshotHelper.resolveWithRetry(
+            () -> TemplateScreenshotHelper
+                .describe(TemplateScreenshotHelper.resolveOnce(scope, "ExternalDataProcessor.ExtProc.Template.Body")), //$NON-NLS-1$
+            3, pauses::incrementAndGet);
+
+        assertNull(resolution.ref());
+        assertNotNull(resolution.error());
+        assertEquals(3, pauses.get());
+        assertFalse(resolution.error().isEmpty());
+    }
+
+    @Test
+    public void testRetryReportsNotFoundWhenNothingFailed()
+    {
+        var config = FACTORY.createConfiguration();
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        TemplateScreenshotHelper.Resolution resolution = TemplateScreenshotHelper.resolveWithRetry(
+            () -> TemplateScreenshotHelper.describe(TemplateScreenshotHelper.resolveOnce(scope, "CommonTemplate.Nope")), //$NON-NLS-1$
+            2, () -> {
+            });
+
+        assertNull(resolution.ref());
+        assertNull(resolution.error());
+    }
+
+    @Test
+    public void testRetryRecoversAfterTransientFailure()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        TemplateScreenshotHelper.Resolution resolution = TemplateScreenshotHelper.resolveWithRetry(() -> {
+            if (calls.incrementAndGet() < 3)
+            {
+                throw new IllegalStateException("starting"); //$NON-NLS-1$
+            }
+            return new TemplateScreenshotHelper.TemplateRef(7L, true, "Template"); //$NON-NLS-1$
+        }, 5, () -> {
+        });
+
+        assertEquals(7L, resolution.ref().bmId());
+        assertNull(resolution.error());
     }
 }
