@@ -38,11 +38,31 @@ public class BmModelResolverTest
 
         assertFalse(result.isAvailable());
         assertEquals("TestConfiguration", result.getUnavailableProjectName()); //$NON-NLS-1$
-        assertEquals("BM model is not available for project 'TestConfiguration'. Nothing was " //$NON-NLS-1$
-            + "deleted. This is a transient window while EDT reopens the project's storage; " //$NON-NLS-1$
-            + "list_projects does not expose BM-model registration and will still report the " //$NON-NLS-1$
-            + "project as ready. Wait a few seconds, then retry delete_metadata.", //$NON-NLS-1$
+        assertFalse(result.isRegistrationUnknown());
+        assertEquals("BM model is not available for project 'TestConfiguration': EDT has no BM model " //$NON-NLS-1$
+            + "registered for it. Nothing was deleted. " //$NON-NLS-1$
+            + "The cause and how long it lasts are unknown: it is normal for a few seconds while EDT starts or " //$NON-NLS-1$
+            + "restarts the project, but it may also persist. Call list_projects: its lifecycle shows " //$NON-NLS-1$
+            + "contextStarted, restartPending and bmModelRegistered for the project. Retry delete_metadata once it " //$NON-NLS-1$
+            + "reads 'ready'; if the model stays unregistered, run clean_project on it or close and reopen " //$NON-NLS-1$
+            + "the project in EDT.", //$NON-NLS-1$
             result.actionableError("delete_metadata", "Nothing was deleted.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a lookup does not prove the window is transient", //$NON-NLS-1$
+            result.actionableError("delete_metadata", "Nothing was deleted.").contains("transient")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testMissingModelManagerSaysRegistrationIsUnknown()
+    {
+        IProject project = project("TestConfiguration"); //$NON-NLS-1$
+
+        BmModelResolver.Resolution result = BmModelResolver.resolve(project, null);
+
+        assertFalse(result.isAvailable());
+        assertTrue(result.isRegistrationUnknown());
+        String error = result.actionableError("delete_metadata", "Nothing was deleted."); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.contains("whether the model is registered is unknown")); //$NON-NLS-1$
+        assertFalse(error, error.contains("has no BM model registered")); //$NON-NLS-1$
     }
 
     @Test

@@ -85,10 +85,14 @@ public class MetadataRenameServiceTest
 
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertEquals("BM model is not available for project 'DependentConfiguration'. Nothing was " //$NON-NLS-1$
-            + "renamed. This is a transient window while EDT reopens the project's storage; " //$NON-NLS-1$
-            + "list_projects does not expose BM-model registration and will still report the " //$NON-NLS-1$
-            + "project as ready. Wait a few seconds, then retry rename_metadata_object. " //$NON-NLS-1$
+        assertEquals("BM model is not available for project 'DependentConfiguration': EDT has no BM model " //$NON-NLS-1$
+            + "registered for it. Nothing was renamed. " //$NON-NLS-1$
+            + "The cause and how long it lasts are unknown: it is normal for a few seconds while EDT starts or " //$NON-NLS-1$
+            + "restarts the project, but it may also persist. Call list_projects: its lifecycle shows " //$NON-NLS-1$
+            + "contextStarted, restartPending and bmModelRegistered for the project. Retry " //$NON-NLS-1$
+            + "rename_metadata_object once it reads 'ready'; if the model stays unregistered, " //$NON-NLS-1$
+            + "run clean_project on it or close and reopen " //$NON-NLS-1$
+            + "the project in EDT. " //$NON-NLS-1$
             + "If verification still fails, check get_server_status.", //$NON-NLS-1$
             result.get("error").getAsString()); //$NON-NLS-1$
         verify(refactoringService, never()).createMdObjectRenameRefactoring(

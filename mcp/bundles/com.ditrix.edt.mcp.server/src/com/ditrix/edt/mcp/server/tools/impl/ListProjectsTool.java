@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
@@ -22,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.Log;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
@@ -54,6 +56,7 @@ public class ListProjectsTool implements IMcpTool
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
     private static final String KEY_EDT_PROJECT = "edtProject"; //$NON-NLS-1$
     private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
+    private static final String KEY_LIFECYCLE = "lifecycle"; //$NON-NLS-1$
 
 
     @Override
@@ -75,8 +78,8 @@ public class ListProjectsTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .enumProperty(PARAM_FORMAT,
                 "Output format: 'md' (default) renders the human Markdown table; 'json' returns " //$NON-NLS-1$
-                + "{projects:[{name, state, reason?, path, open, edtProject, natures}]} in structuredContent " //$NON-NLS-1$
-                + "for a programmatic consumer.", //$NON-NLS-1$
+                + "{projects:[{name, state, reason?, path, open, edtProject, natures, lifecycle}]} in " //$NON-NLS-1$
+                + "structuredContent for a programmatic consumer.", //$NON-NLS-1$
                 FORMAT_MD, FORMAT_JSON)
             .build();
     }
@@ -102,7 +105,9 @@ public class ListProjectsTool implements IMcpTool
 
     /**
      * The machine-readable project list ({@code format=json}): the SAME rows the Markdown table
-     * renders, as {@code {projects:[{name, state, reason?, path, open, edtProject, natures}]}}.
+     * renders, as {@code {projects:[{name, state, reason?, path, open, edtProject, natures, lifecycle}]}}.
+     * {@code lifecycle} is {@link ProjectLifecycle.Snapshot#toMap()}: {@code phase} and, for an EDT project,
+     * each lifecycle fact as {@code true}/{@code false}/{@code "unknown"} (#1106).
      * {@code edtProject} is a boolean ONLY when the EDT nature was actually determined (an open
      * project whose read succeeded); a closed project, or one whose nature read failed, OMITS it -
      * mirroring the table's Yes/No/- tri-state, so a consumer can tell "not an EDT project" from
@@ -115,11 +120,15 @@ public class ListProjectsTool implements IMcpTool
         try
         {
             List<Map<String, Object>> rows = new ArrayList<>();
+            Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader = ProjectLifecycle.listingReader();
             for (IProject project : ProjectContext.allProjects())
             {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put(KEY_NAME, project.getName());
-                ProjectStateResult stateResult = ProjectStateChecker.checkProjectState(project);
+                ListingState listing = listingState(project, lifecycleReader,
+                    ProjectStateChecker::checkProjectState);
+                ProjectLifecycle.Snapshot lifecycle = listing.lifecycle;
+                ProjectStateResult stateResult = listing.state;
                 row.put(KEY_STATE, stateResult.getStateValue());
                 putReason(row, stateResult);
                 row.put(KEY_PATH, project.getLocation() != null
@@ -143,6 +152,7 @@ public class ListProjectsTool implements IMcpTool
                     row.put(KEY_EDT_PROJECT, Boolean.FALSE);
                 }
                 row.put(KEY_NATURES, naturesStr);
+                row.put(KEY_LIFECYCLE, lifecycle.toMap());
                 rows.add(row);
             }
             return ToolResult.success().put(KEY_PROJECTS, rows)
@@ -180,9 +190,11 @@ public class ListProjectsTool implements IMcpTool
                 md.append(TABLE_HEADER).append('\n');
                 md.append(TABLE_SEPARATOR).append('\n');
                 
+                Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader = ProjectLifecycle.listingReader();
                 for (IProject project : projects)
                 {
-                    ProjectStateResult stateResult = ProjectStateChecker.checkProjectState(project);
+                    ProjectStateResult stateResult = listingState(project, lifecycleReader,
+                        ProjectStateChecker::checkProjectState).state;
 
                     // EDT project check and natures
                     String edtStatus = "-"; //$NON-NLS-1$
@@ -218,6 +230,32 @@ public class ListProjectsTool implements IMcpTool
             + " | " + MarkdownUtils.escapeForTable(path) + " | " + (open ? "Yes" : "No") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + " | " + edtStatus + " | " + MarkdownUtils.escapeForTable(natures) //$NON-NLS-1$ //$NON-NLS-2$
             + " | " + reasonCell(state) + " |\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A row's lifecycle snapshot and the state verdict derived from it. */
+    static final class ListingState
+    {
+        final ProjectLifecycle.Snapshot lifecycle;
+        final ProjectStateResult state;
+
+        ListingState(ProjectLifecycle.Snapshot lifecycle, ProjectStateResult state)
+        {
+            this.lifecycle = lifecycle;
+            this.state = state;
+        }
+    }
+
+    /**
+     * Reads the lifecycle FIRST and the derived-data state second, in both output formats: the split-read
+     * diagnostic of {@link ProjectStateChecker#listingState} assumes that order (a registration seen only by the
+     * later read means EDT just started the project).
+     */
+    static ListingState listingState(IProject project, Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader,
+        Function<IProject, ProjectStateResult> stateReader)
+    {
+        ProjectLifecycle.Snapshot lifecycle = lifecycleReader.apply(project);
+        ProjectStateResult verdict = stateReader.apply(project);
+        return new ListingState(lifecycle, ProjectStateChecker.listingState(verdict, lifecycle));
     }
 
     /** JSON keeps the raw explanation, and ready rows omit the optional field. */

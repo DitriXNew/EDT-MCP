@@ -227,7 +227,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             {
                 return com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(target);
             }
-            // The shared write gate asks about projectName only; the destination is the project written.
+            // The shared derived-data gate asks about projectName only; the destination is the project written
+            // (its lifecycle is gated with the source's, AbstractMetadataCloneTool.lifecycleGatedProjects).
             String gate = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.modelBuildingErrorOrNull(target);
             if (gate != null)
             {
