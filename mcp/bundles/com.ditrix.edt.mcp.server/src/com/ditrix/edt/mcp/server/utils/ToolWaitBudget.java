@@ -99,7 +99,7 @@ public final class ToolWaitBudget
         BoundedJob.Deadline deadline, Runnable workEnded)
     {
         Phase phase = new Phase(deadline);
-        Runnable ended = workEnded == null ? () -> { } : Runnables.once(workEnded);
+        Runnables.Once ended = Runnables.onceAwaitable(workEnded == null ? () -> { } : workEnded);
         AtomicReference<String> answer = new AtomicReference<>();
         BoundedJob.Result result;
         try
@@ -139,7 +139,8 @@ public final class ToolWaitBudget
         }
         if (result.getOutcome() == BoundedJob.Outcome.COMPLETED || !entered)
         {
-            ended.run();
+            // The Job's done() wakes this caller before it runs the same callback: wait for that run, within the budget.
+            ended.runAndAwait(deadline.remainingMs());
         }
         return classify(name, timeoutMs, result, answer.get(), entered, mutating, priorMutation);
     }

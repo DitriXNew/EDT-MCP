@@ -1421,7 +1421,7 @@ public class RenameMetadataObjectTool implements IMcpTool
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        Runnable ended = workEnded == null ? null : Runnables.once(workEnded);
+        Runnables.Once ended = workEnded == null ? null : Runnables.onceAwaitable(workEnded);
         BoundedJob.Result result = null;
         try
         {
@@ -1446,7 +1446,8 @@ public class RenameMetadataObjectTool implements IMcpTool
                 || result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START;
             if (ended != null && conclusive)
             {
-                ended.run();
+                // The Job's done() may be running the same callback: wait for it, within what is left of the budget.
+                ended.runAndAwait(budget != null ? budget.deadline().remainingMs() : timeoutMs);
             }
         }
 

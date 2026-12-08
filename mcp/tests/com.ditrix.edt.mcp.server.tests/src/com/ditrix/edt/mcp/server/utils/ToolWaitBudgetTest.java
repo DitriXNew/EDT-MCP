@@ -182,6 +182,36 @@ public class ToolWaitBudgetTest
         assertEquals(1, ended.get());
     }
 
+    /**
+     * #1173: the Job's done() wakes the caller and then runs the same release. When that thread gets the release
+     * first and is slow in it, the caller still returns only after the release has ended.
+     */
+    @Test
+    public void successWaitsForAReleaseTheJobThreadStarted()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            Thread caller = Thread.currentThread();
+            AtomicInteger ended = new AtomicInteger();
+            Runnable workEnded = () -> {
+                if (Thread.currentThread() != caller)
+                {
+                    try
+                    {
+                        Thread.sleep(200);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                ended.incrementAndGet();
+            };
+            assertEquals("ok", ToolWaitBudget.call("phase", 10_000L, () -> "ok", false, workEnded)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals("run " + i, 1, ended.get()); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void serializationIsInsideTheBudgetAndCannotPublishALateSuccess()
     {
