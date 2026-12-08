@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.io.*;
+import java.net.http.HttpClient;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.*;
+import java.util.zip.GZIPInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.zip.ZipFile;
+
+final class SidecarStore {
+    static final String UNPUBLISHED_SIDECAR_RELEASE_TAG = "UNPUBLISHED";
+    static final String SIDECAR_RELEASE_TAG = UNPUBLISHED_SIDECAR_RELEASE_TAG;
+    static final String VERSION = "0.1.0";
+    static final List<ModelStore.Asset> ASSETS = List.of();
+    private final Path directory;
+    private final boolean supplied, windows;
+    private final String tag;
+    private final ModelStore.Asset asset;
+    private final PinnedDownload downloader;
+    private volatile String failure;
+    private record VerifiedFile(java.nio.file.attribute.BasicFileAttributes attrs, String sha) {}
+    private final Map<Path, VerifiedFile> verified = new HashMap<>();
+
+    private synchronized String fingerprint(Path file) throws IOException {
+        var before = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!before.isRegularFile()) { throw new IOException("Not a regular sidecar file: " + file); }
+        var cached = verified.get(file);
+        if (cached != null && same(before, cached.attrs())) { return cached.sha(); }
+        String sha = ModelStore.sha256(file);
+        var after = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!same(before, after)) { throw new IOException("Sidecar file changed while hashing: " + file); }
+        verified.put(file, new VerifiedFile(after, sha));
+        return sha;
+    }
+    private static boolean same(java.nio.file.attribute.BasicFileAttributes a, java.nio.file.attribute.BasicFileAttributes b) {
+        return a.size() == b.size() && a.lastModifiedTime().equals(b.lastModifiedTime()) && Objects.equals(a.fileKey(), b.fileKey());
+    }
+    // A receipt is not a trust root. Verify the executable and its app-local
+    // runtime files against the archive, whose bytes are themselves pinned.
+    private String verifiedArchiveHash;
+    private Map<String, String> expectedFiles = Map.of();
+    private synchronized Map<String, String> archiveHashes() throws IOException {
+        Path archive = archives().resolve(asset.name());
+        if (Files.size(archive) != asset.size() || !fingerprint(archive).equals(asset.sha256())) {
+            throw new IOException("Sidecar archive SHA-256/size mismatch");
+        }
+        if (asset.sha256().equals(verifiedArchiveHash)) { return expectedFiles; }
+        var hashes = new TreeMap<String, String>();
+        walkArchive(archive, windows, (name, directory, input, size) -> {
+            entry(this.directory, name);
+            if (!directory && hashes.putIfAbsent(name, digest(input, size)) != null) {
+                throw new IOException("Duplicate sidecar archive entry: " + name);
+            }
+        });
+        if (!hashes.containsKey(executable().getFileName().toString())) {
+            throw new IOException("No sidecar executable in pinned archive");
+        }
+        verifiedArchiveHash = asset.sha256(); expectedFiles = Map.copyOf(hashes);
+        return expectedFiles;
+    }
+    private void checkFiles(Path root, Map<String, String> hashes) throws IOException {
+        for (var file : hashes.entrySet()) {
+            if (!fingerprint(entry(root, file.getKey())).equals(file.getValue())) {
+                throw new IOException("Extracted sidecar differs from pinned archive: " + file.getKey());
+            }
+        }
+    }
+    private static String digest(InputStream input, long size) throws IOException {
+        if (size < 0 || size > 1024L * 1024 * 1024) { throw new IOException("Invalid executable size"); }
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            while (size > 0) {
+                int n = input.read(buf, 0, (int)Math.min(size, buf.length));
+                if (n < 0) { throw new EOFException("Truncated executable in archive"); }
+                sha.update(buf, 0, n); size -= n;
+            }
+            return HexFormat.of().formatHex(sha.digest());
+        } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
+    }
+    private static final String RECEIPT = ".verified";
+
+    static boolean supported(String os, String arch) {
+        return Set.of("win32", "linux").contains(os) && "x86_64".equals(arch);
+    }
+
+    static SidecarStore create(SemanticSettings settings, String os, String arch, HttpClient http) throws IOException {
+        if (!supported(os, arch)) { throw new IOException("Built-in engine not available on " + os + "/" + arch); }
+        boolean windows = "win32".equals(os);
+        String name = windows ? "rcore-sidecar-windows-x86_64.zip" : "rcore-sidecar-linux-x86_64.tar.gz";
+        String path = settings.environment().get("EDT_MCP_SEMANTIC_SIDECAR_DIR");
+        var asset = ASSETS.stream().filter(a -> name.equals(a.name())).findFirst().orElse(null);
+        return new SidecarStore(path == null ? Path.of(System.getProperty("user.home"), ".edt-mcp", "sidecar",
+            VERSION, os + "-x86_64") : Path.of(path), path != null, windows, SIDECAR_RELEASE_TAG,
+            asset, "https://github.com/DitriXNew/EDT-MCP/releases/download/" + SIDECAR_RELEASE_TAG, http);
+    }
+
+    SidecarStore(Path directory, boolean supplied, boolean windows, String tag, ModelStore.Asset asset, String mirror, HttpClient http) {
+        this.directory = directory.toAbsolutePath(); this.supplied = supplied; this.windows = windows;
+        this.tag = tag; this.asset = asset;
+        downloader = new PinnedDownload(mirror, http, "Sidecar", "EDT_MCP_SEMANTIC_SIDECAR_DIR");
+    }
+
+    Path executable() { return directory.resolve(windows ? "rcore-sidecar.exe" : "rcore-sidecar"); }
+    Path archives() { return directory.resolveSibling(directory.getFileName() + ".download"); }
+    boolean published() {
+        return !UNPUBLISHED_SIDECAR_RELEASE_TAG.equals(tag) && asset != null && asset.size() > 0
+            && asset.sha256().matches("[0-9a-f]{64}");
+    }
+    boolean present() {
+        if (!Files.isRegularFile(executable(), LinkOption.NOFOLLOW_LINKS) || (!windows && !Files.isExecutable(executable()))) { return false; }
+        if (supplied) { return true; }
+        if (!published()) { return false; }
+        try {
+            var lines = Files.readAllLines(directory.resolve(RECEIPT));
+            if (lines.size() != 1 || !asset.sha256().equals(lines.get(0))) { return false; }
+            checkFiles(directory, archiveHashes());
+            return true;
+        } catch (IOException | RuntimeException e) { return false; }
+    }
+    String missingReason() {
+        if (supplied) { return "Self-provided sidecar missing or not executable; correct EDT_MCP_SEMANTIC_SIDECAR_DIR"; }
+        if (!published()) { return "Sidecar release not yet published; set EDT_MCP_SEMANTIC_SIDECAR_DIR"; }
+        if (failure != null) { return "Sidecar download failed: " + failure; }
+        return "Built-in engine not downloaded yet: start indexing to download it";
+    }
+
+    void ensure(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        if (present()) { return; }
+        if (supplied || !published() || !download) { throw new IOException(missingReason()); }
+        try {
+            downloader.locked(archives(), cancelled, progress, () -> {
+                if (present()) { return; }
+                var archive = archives().resolve(asset.name());
+                if (!Files.isRegularFile(archive) || Files.size(archive) != asset.size()
+                    || !ModelStore.sha256(archive).equals(asset.sha256())) {
+                    downloader.download(asset, archive, cancelled, progress);
+                }
+                progress.accept("extracting verified sidecar " + asset.name());
+                var stage = Files.createTempDirectory(directory.getParent(), ".sidecar-");
+                try {
+                    extract(archive, stage, windows, cancelled);
+                    var exe = stage.resolve(executable().getFileName());
+                    if (!Files.isRegularFile(exe, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Archive lacks " + exe.getFileName()); }
+                    if (!windows && !exe.toFile().setExecutable(true, true)) { throw new IOException("Cannot make sidecar executable"); }
+                    checkFiles(stage, archiveHashes());
+                    synchronized (this) { verified.keySet().removeIf(path -> path.startsWith(stage)); }
+                    Files.writeString(stage.resolve(RECEIPT), asset.sha256() + "\n",
+                        StandardOpenOption.CREATE_NEW);
+                    // Never publish a partly extracted directory. Move a corrupt old installation out of the way.
+                    if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                        Path retired = directory.resolveSibling(directory.getFileName() + ".invalid-" + UUID.randomUUID());
+                        Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE);
+                        try { Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE); }
+                        catch (IOException e) { Files.move(retired, directory, StandardCopyOption.ATOMIC_MOVE); throw e; }
+                        try { deleteTree(retired); } catch (IOException e) { progress.accept("Old sidecar directory still in use: " + retired); }
+                    } else { Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE); }
+                } finally { deleteTree(stage); }
+            });
+            failure = null;
+        } catch (IOException | RuntimeException e) { failure = String.valueOf(e.getMessage()); throw new IOException(missingReason(), e); }
+    }
+
+    private static void deleteTree(Path path) throws IOException {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) { return; }
+        try (var paths = Files.walk(path)) {
+            for (var child : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(child); }
+        }
+    }
+
+    private static Path entry(Path root, String name) throws IOException {
+        // Disallow aliases (including Windows drive paths, ADS, backslashes and trailing spaces/dots).
+        if (name.endsWith("/")) { name = name.substring(0, name.length()-1); }
+        if (name.isEmpty() || !name.matches("[A-Za-z0-9._/-]+")) { throw new IOException("Unsafe archive entry: " + name); }
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.endsWith(".") || part.equalsIgnoreCase(RECEIPT)
+                || part.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?")) {
+                throw new IOException("Unsafe archive entry: " + name);
+            }
+        }
+        Path result = root.resolve(name).normalize();
+        if (!result.startsWith(root)) { throw new IOException("Unsafe archive entry: " + name); }
+        return result;
+    }
+
+    @FunctionalInterface
+    private interface ArchiveVisitor {
+        void visit(String name, boolean directory, InputStream data, long size) throws IOException;
+    }
+
+    // Use the archive reader from the EDT target platform, including Unix mode
+    // bits for ZIP and link/type/checksum information for TAR. Never materialize
+    // links, devices or special entries.
+    private static void walkArchive(Path archive, boolean windows, ArchiveVisitor visitor) throws IOException {
+        if (windows) {
+            try (var zip = ZipFile.builder().setPath(archive).get()) {
+                var entries = zip.getEntries();
+                while (entries.hasMoreElements()) {
+                    var e = entries.nextElement();
+                    int mode = e.getUnixMode() & 0170000;
+                    if (e.isUnixSymlink() || (mode != 0 && mode != 0100000 && mode != 0040000)
+                        || !zip.canReadEntryData(e)) {
+                        throw new IOException("Unsupported ZIP entry (links are forbidden): " + e.getName());
+                    }
+                    try (var input = zip.getInputStream(e)) {
+                        visitor.visit(e.getName(), e.isDirectory(), input, e.getSize());
+                    }
+                }
+            }
+        } else {
+            try (var tar = new TarArchiveInputStream(new GZIPInputStream(Files.newInputStream(archive)))) {
+                for (var e = tar.getNextEntry(); e != null; e = tar.getNextEntry()) {
+                    if (!e.isCheckSumOK() || e.isLink() || e.isSymbolicLink() || e.isSparse()
+                        || !(e.isFile() || e.isDirectory()) || !tar.canReadEntryData(e)) {
+                        throw new IOException("Unsupported TAR entry (links are forbidden): " + e.getName());
+                    }
+                    visitor.visit(e.getName(), e.isDirectory(), tar, e.getSize());
+                }
+            }
+        }
+    }
+
+    static void extract(Path archive, Path root, boolean windows, BooleanSupplier cancelled) throws IOException {
+        Set<String> seen = new HashSet<>();
+        walkArchive(archive, windows, (name, directory, input, size) -> {
+            ModelStore.checkCancelled(cancelled);
+            var path = entry(root, name);
+            if (!seen.add(windows ? path.toString().toLowerCase(Locale.ROOT) : path.toString())) {
+                throw new IOException("Duplicate archive entry: " + name);
+            }
+            if (directory) {
+                if (size != 0) { throw new IOException("Nonempty archive directory: " + name); }
+                Files.createDirectories(path);
+            } else {
+                if (size < 0 || size > 1024L * 1024 * 1024) { throw new IOException("Invalid archive entry size"); }
+                Files.createDirectories(path.getParent());
+                try (var out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
+                    byte[] buffer = new byte[65536];
+                    for (long remaining = size; remaining > 0;) {
+                        ModelStore.checkCancelled(cancelled);
+                        int n = input.read(buffer, 0, (int)Math.min(remaining, buffer.length));
+                        if (n < 0) { throw new EOFException("Truncated archive entry: " + name); }
+                        out.write(buffer, 0, n);
+                        remaining -= n;
+                    }
+                }
+            }
+        });
+    }
+}

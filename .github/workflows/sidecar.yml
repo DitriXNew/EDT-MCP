@@ -7,11 +7,13 @@ on:
     paths:
       - 'native/embed-sidecar/**'
       - 'tools/semantic-model/**'
+      - 'tools/semantic-sidecar/**'
       - '.github/workflows/sidecar.yml'
   pull_request:
     paths:
       - 'native/embed-sidecar/**'
       - 'tools/semantic-model/**'
+      - 'tools/semantic-sidecar/**'
       - '.github/workflows/sidecar.yml'
   workflow_dispatch:
   workflow_call:
@@ -43,6 +45,8 @@ jobs:
         run: cargo test --locked --no-default-features
       - name: Test model release guard
         run: python -B -m unittest discover -s tools/semantic-model -p 'test_release_model.py' -v
+      - name: Test sidecar release guard
+        run: python -B -m unittest discover -s tools/semantic-sidecar -v
       - name: Check Windows dependencies
         shell: pwsh
         run: ./native/embed-sidecar/tools/check-windows-deps.ps1 -Executable native/embed-sidecar/target/x86_64-pc-windows-msvc/release/rcore-sidecar.exe
@@ -69,9 +73,30 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dir = 'native/embed-sidecar/target/x86_64-pc-windows-msvc/release'
           $archive = 'rcore-sidecar-windows-x86_64.zip'
-          Compress-Archive -LiteralPath "$dir/rcore-sidecar.exe", "$dir/DirectML.dll", "$dir/THIRD-PARTY-NOTICES", "$dir/onnxruntime-licenses", "$dir/directml-licenses" -DestinationPath $archive
+          $redist = $env:VCToolsRedistDir
+          if (-not $redist) {
+            $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $redist = (Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Where-Object Name -Match '^\d+(\.\d+)+$' | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).FullName
+          }
+          $crt = Get-ChildItem "$redist/x64" -Directory -Filter 'Microsoft.VC14*.CRT'
+          if (@($crt).Count -ne 1) { throw "Expected one x64 Visual C++ CRT directory in $redist" }
+          $dlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+          foreach ($dll in $dlls) { Copy-Item -LiteralPath "$($crt.FullName)/$dll" -Destination "$dir/$dll" }
+          @(
+            'Microsoft Visual C++ x64 runtime (app-local Visual Studio redistributable files).'
+            'Copyright Microsoft Corporation.'
+            $dlls | ForEach-Object { "${_}: $((Get-Item "$dir/$_").VersionInfo.FileVersion)" }
+          ) | Set-Content -Encoding utf8 "$dir/VC-RUNTIME-NOTICE"
+          Copy-Item -LiteralPath LICENSE -Destination "$dir/LICENSE"
+          $files = @('rcore-sidecar.exe', 'DirectML.dll', 'LICENSE', 'VC-RUNTIME-NOTICE', 'THIRD-PARTY-NOTICES', 'onnxruntime-licenses', 'directml-licenses') + $dlls
+          Compress-Archive -LiteralPath ($files | ForEach-Object { "$dir/$_" }) -DestinationPath $archive
           Expand-Archive -LiteralPath $archive -DestinationPath sidecar-smoke
-          python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture
+          $python = (Get-Command python).Source
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --fixture-dir sidecar-fixture --device cpu
+          if ($LASTEXITCODE) { throw 'Packaged CPU smoke failed' }
+          & $python -B native/embed-sidecar/tools/smoke_sidecar.py sidecar-smoke/rcore-sidecar.exe --model-dir sidecar-fixture --model-file model.onnx --device auto
           if ($LASTEXITCODE) { throw 'Packaged smoke failed' }
           Get-ChildItem sidecar-smoke -Recurse -File | Get-FileHash -Algorithm SHA256 | Format-List
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
@@ -138,13 +163,14 @@ jobs:
         run: |
           set -euo pipefail
           archive=rcore-sidecar-linux-x86_64.tar.gz
-          # p2 directory bundles must not depend on symlink preservation.
+          # Runtime extraction permits regular files only.
           dir=native/embed-sidecar/target/release
           test "$(readlink "$dir/libonnxruntime.so.1")" = libonnxruntime.so.1.24.2
           unlink "$dir/libonnxruntime.so.1"
           cp "$dir/libonnxruntime.so.1.24.2" "$dir/libonnxruntime.so.1"
+          cp LICENSE "$dir/LICENSE"
           tar -czf "$archive" -C "$dir" \
-            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses THIRD-PARTY-NOTICES
+            rcore-sidecar libonnxruntime.so.1.24.2 libonnxruntime.so.1 onnxruntime-licenses LICENSE THIRD-PARTY-NOTICES
           mkdir sidecar-smoke
           tar -xzf "$archive" -C sidecar-smoke
           test -f sidecar-smoke/libonnxruntime.so.1

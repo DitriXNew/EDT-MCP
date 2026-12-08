@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<feature id="com.ditrix.edt.mcp.server.semantic.native" label="EDT MCP Built-in Embeddings (optional)" version="1.0.0.qualifier" provider-name="DitriX">
-    <description>Optional native embedding engine. Windows and Linux x86_64 only.</description>
-    <license url="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License v3.0 or later</license>
-    <requires><import feature="com.ditrix.edt.mcp.server.semantic.feature" version="1.0.0" match="compatible"/></requires>
-    <plugin id="com.ditrix.edt.mcp.server.semantic.native.win32.x86_64" os="win32" arch="x86_64" version="0.0.0" fragment="true" unpack="true"/>
-    <plugin id="com.ditrix.edt.mcp.server.semantic.native.linux.x86_64" os="linux" arch="x86_64" version="0.0.0" fragment="true" unpack="true"/>
-</feature>

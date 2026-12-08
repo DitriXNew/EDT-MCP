@@ -228,7 +228,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 if (vectors != null && vectors.provider instanceof SidecarEmbeddingProvider sidecar
                                     && !job.automatic && sidecar.needsModelPreparation()) {
                                     // Publish the keyword generation before any potentially long download.
-                                    job.vectorError = "Model preparation pending";
+                                    job.vectorError = "Sidecar/model preparation pending";
                                     rebuild(job);
                                     if (!job.stopping()) {
                                         try {
@@ -1354,9 +1354,6 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (vectors == null && "builtin".equals(settings.providerKind())) {
             providerStatus = "builtin; model " + ProviderDescriptor.USER2.model() + "; revision " + ModelStore.REVISION
                 + "; fingerprint not loaded";
-        }
-        if (message.contains(SidecarEmbeddingProvider.HINT)) {
-            providerStatus = providerStatus.replace(SidecarEmbeddingProvider.HINT, "");
         }
         message += " Provider: " + providerStatus + ".";
         if (request == null) { message += " " + settings.status() + "."; }

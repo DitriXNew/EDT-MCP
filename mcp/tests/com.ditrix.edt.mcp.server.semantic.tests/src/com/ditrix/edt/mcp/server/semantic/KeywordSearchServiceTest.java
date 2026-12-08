@@ -1127,7 +1127,7 @@ public class KeywordSearchServiceTest
             assertFalse(provider.status(), provider.status().contains("breaker open"));
             assertTrue(provider.status(), provider.status().contains("Incomplete model download"));
             String message = service.status("base").coverage().message();
-            assertEquals(message, 1, message.split("EDT_MCP_SEMANTIC_PROVIDER=openai", -1).length - 1);
+            assertFalse(message, message.contains("not installed"));
         } finally { server.stop(0); }
     }
 
@@ -1213,7 +1213,8 @@ public class KeywordSearchServiceTest
         } finally { release.countDown(); server.stop(0); executor.shutdownNow(); }
     }
 
-    @Test public void defaultBuiltinMissingFragmentUsesKeywordOnlyWithOneHint() throws Exception {
+    @Test public void defaultBuiltinUnpublishedUsesKeywordOnly() throws Exception {
+        org.junit.Assume.assumeTrue(SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG.equals(SidecarStore.SIDECAR_RELEASE_TAG));
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
@@ -1224,8 +1225,8 @@ public class KeywordSearchServiceTest
             assertEquals(1, result.total());
             String message = result.coverage().message();
             assertTrue(message, message.contains("Keyword-only"));
-            assertTrue(message, message.contains("not installed"));
-            assertEquals(message, 1, message.split("EDT_MCP_SEMANTIC_PROVIDER=openai", -1).length - 1);
+            assertTrue(message, message.contains("not yet published"));
+            assertFalse(message, message.contains("not installed"));
         }
     }
 
@@ -1343,7 +1344,7 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 1;
         host.customSource = "Procedure FindProduct() Export\nEndProcedure\nProcedure Deleted() Export\nEndProcedure\n";
-        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             host.customSource = "Procedure FindProduct() Export\nEndProcedure\nProcedure Broken(";
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
@@ -1351,7 +1352,7 @@ public class KeywordSearchServiceTest
             assertEquals(1, service.status("base").coverage().sources().get(0).skipped());
             assertTrue(service.status("base").coverage().sources().get(0).detail().contains("Partial extraction"));
         }
-        try (var fresh = new KeywordSearchService(host, temp.newFolder().toPath(), SemanticSettings.from(Map.of()))) {
+        try (var fresh = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
             assertEquals(State.DONE, fresh.await(fresh.start("base"), 30000).state());
             assertEquals(1, fresh.status("base").coverage().sources().get(0).indexed());
             assertTrue(fresh.status("base").coverage().sources().get(0).detail().contains("Partial extraction"));
@@ -1363,7 +1364,7 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 1;
         var root = temp.newFolder().toPath();
-        try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()))) {
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             var dir = root.resolve(MethodExtractor.hash("base"));
             try (var files = java.nio.file.Files.list(dir)) {
@@ -1593,7 +1594,7 @@ public class KeywordSearchServiceTest
         var root = temp.getRoot().toPath();
         var clock = new java.util.concurrent.atomic.AtomicLong();
         try (var service = new KeywordSearchService(host, root, SemanticSettings.from(Map.of()), clock::get,
-            new ProviderFactory.Selection(null, "Built-in sidecar not installed"))) {
+            new ProviderFactory.Selection(null, "Built-in engine not downloaded yet"))) {
             String id = service.start("base");
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
@@ -1602,7 +1603,7 @@ public class KeywordSearchServiceTest
                 assertEquals(Readiness.indexing, service.status("base").coverage().readiness());
                 assertEquals(16, service.search(request()).total());
                 assertEquals("Warming up", service.status("base").coverage().keywordProgress().state());
-                assertTrue(service.status("base").coverage().vectorProgress().state().contains("not installed"));
+                assertTrue(service.status("base").coverage().vectorProgress().state().contains("not downloaded yet"));
                 String providerStatus = service.status("base").coverage().message();
                 assertTrue(providerStatus, providerStatus.contains("Provider: builtin; model " + ProviderDescriptor.USER2.model()));
                 assertTrue(providerStatus, providerStatus.contains(ModelStore.REVISION));

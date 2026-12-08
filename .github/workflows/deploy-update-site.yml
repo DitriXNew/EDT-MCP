@@ -53,27 +53,6 @@ jobs:
             --pattern "MCP-EDT.v*.zip" --output release.zip
           unzip -q release.zip -d _site/
 
-      # Deployment is driven by the immutable release assets, not today's opt-in
-      # variable. Any declared but missing/corrupt channel stops Pages publication.
-      - name: Verify and deploy native metadata
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          mkdir native-release
-          ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-            --jq '.assets[].name')
-          if grep -Fxq native-p2-metadata.zip <<< "$ASSETS"; then
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --pattern native-p2-metadata.zip \
-              --pattern 'com.ditrix.edt.mcp.server.semantic.native_*.jar' \
-              --pattern 'com.ditrix.edt.mcp.server.semantic.native.*.jar' \
-              --dir native-release
-            test -s native-release/native-p2-metadata.zip
-          fi
-          python3 source/semantic-native-site.py deploy "$TAG" native-release _site
-
       - name: Create index.html
         env:
           VERSION: ${{ steps.version.outputs.version }}

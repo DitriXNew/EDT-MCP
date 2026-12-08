@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import static org.junit.Assert.*;
+import java.io.*;
+import java.net.*;
+import java.net.http.HttpClient;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import java.util.zip.*;
+import com.google.gson.JsonObject;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+
+public class SidecarStoreTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    private byte[] zip(String name) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry(name));
+            zip.write("sidecar".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
+    }
+
+    private void download(String name, boolean mismatch, boolean resume) throws Exception {
+        Path dest = temp.newFolder().toPath().resolve("win32-x86_64");
+        var content = zip(name);
+        Path fixture = temp.newFile().toPath();
+        Files.write(fixture, content);
+        var sha = mismatch ? "0".repeat(64) : ModelStore.sha256(fixture);
+        var asset = new ModelStore.Asset("sidecar.zip", content.length, sha);
+        var requestedRange = new AtomicReference<String>();
+        var requests = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/sidecar.zip", exchange -> {
+            try {
+                requests.incrementAndGet();
+                String range = exchange.getRequestHeaders().getFirst("Range");
+                requestedRange.set(range);
+                int offset = range == null ? 0 : Integer.parseInt(range.substring(6, range.length()-1));
+                if (range != null) { exchange.getResponseHeaders().set("Content-Range",
+                    "bytes " + offset + "-" + (content.length-1) + "/" + content.length); }
+                exchange.sendResponseHeaders(range == null ? 200 : 206, content.length-offset);
+                exchange.getResponseBody().write(content, offset, content.length-offset);
+            } finally { exchange.close(); }
+        });
+        server.start();
+        try {
+            var store = new SidecarStore(dest, false, true, "test", asset,
+                "http://127.0.0.1:" + server.getAddress().getPort(), HttpClient.newHttpClient());
+            assertFalse(store.present());
+            assertThrows(IOException.class, () -> store.ensure(false, () -> false, s -> {}));
+            assertEquals(0, requests.get());
+            if (resume) {
+                Files.createDirectories(store.archives());
+                Files.write(store.archives().resolve("sidecar.zip.part"), Arrays.copyOf(content, 5));
+            }
+            if (mismatch || !name.equals("rcore-sidecar.exe")) {
+                var error = assertThrows(IOException.class, () -> store.ensure(true, () -> false, s -> {}));
+                assertTrue(error.getMessage(), error.getMessage().contains(mismatch ? "SHA-256 mismatch" : "Unsafe archive entry"));
+                assertFalse(store.present());
+                assertFalse(Files.exists(dest));
+                assertFalse(Files.exists(dest.getParent().resolve("outside")));
+            } else {
+                var progress = new ArrayList<String>();
+                store.ensure(true, () -> false, progress::add);
+                assertTrue(store.present());
+                assertEquals("sidecar", Files.readString(store.executable()));
+                assertTrue(progress.stream().anyMatch(s -> s.contains("extracting verified sidecar")));
+                store.ensure(true, () -> false, s -> {});
+                assertEquals(1, requests.get());
+                Files.writeString(store.executable(), "changed");
+                assertFalse(store.present());
+            }
+            if (resume) { assertEquals("bytes=5-", requestedRange.get()); }
+        } finally { server.stop(0); }
+    }
+
+    @Test public void downloadsAndExtracts() throws Exception { download("rcore-sidecar.exe", false, false); }
+    @Test public void resumes() throws Exception { download("rcore-sidecar.exe", false, true); }
+    @Test public void mismatchFailsClosed() throws Exception { download("rcore-sidecar.exe", true, false); }
+    @Test public void traversalRejected() throws Exception { download("../outside", false, false); }
+
+    @Test public void zipSymlinkModeRejected() throws Exception {
+        byte[] bytes = zip("rcore-sidecar.exe");
+        // Mark the central directory entry as a Unix symlink.
+        for (int i = 0; i < bytes.length - 46; i++) {
+            if (bytes[i] == 0x50 && bytes[i+1] == 0x4b && bytes[i+2] == 1 && bytes[i+3] == 2) {
+                bytes[i+5] = 3;
+                bytes[i+40] = (byte)0xff; bytes[i+41] = (byte)0xa1;
+                break;
+            }
+        }
+        Path archive = temp.newFile().toPath();
+        Files.write(archive, bytes);
+        Path output = temp.newFolder().toPath();
+        assertThrows(IOException.class, () -> SidecarStore.extract(archive, output, true, () -> false));
+        assertFalse(Files.exists(output.resolve("rcore-sidecar.exe")));
+    }
+
+    private Path tar(String name, byte type) throws IOException {
+        byte[] header = new byte[512];
+        putAscii(header, 0, name);
+        putAscii(header, 124, "00000000003");
+        header[156] = type;
+        Arrays.fill(header, 148, 156, (byte)32);
+        int sum = 0;
+        for (byte b : header) { sum += Byte.toUnsignedInt(b); }
+        putAscii(header, 148, String.format(Locale.ROOT, "%06o", sum));
+        header[154] = 0;
+        Path archive = temp.newFile().toPath();
+        try (var out = new GZIPOutputStream(Files.newOutputStream(archive))) {
+            out.write(header);
+            out.write(new byte[]{1, 2, 3});
+            out.write(new byte[509 + 1024]);
+        }
+        return archive;
+    }
+    private static void putAscii(byte[] bytes, int offset, String text) {
+        byte[] value = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        System.arraycopy(value, 0, bytes, offset, value.length);
+    }
+    @Test public void linuxTarRegularFilesOnly() throws Exception {
+        Path root = temp.newFolder().toPath();
+        SidecarStore.extract(tar("rcore-sidecar", (byte)'0'), root, false, () -> false);
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(root.resolve("rcore-sidecar")));
+        assertThrows(IOException.class, () -> SidecarStore.extract(tar("link", (byte)'2'), root, false, () -> false));
+        assertThrows(IOException.class, () -> SidecarStore.extract(tar("../outside", (byte)'0'), root, false, () -> false));
+        assertFalse(Files.exists(root.resolve("link")));
+    }
+
+    @Test public void unpublishedOrSuppliedPrecedence() throws Exception {
+        var absent = new SidecarStore(temp.newFolder().toPath(), false, true, SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG,
+            null, "http://127.0.0.1:1", HttpClient.newHttpClient());
+        assertFalse(absent.present());
+        assertTrue(assertThrows(IOException.class, () -> absent.ensure(true, () -> false, s -> {}))
+            .getMessage().contains("not yet published"));
+        Path supplied = temp.newFolder().toPath();
+        Files.writeString(supplied.resolve("rcore-sidecar.exe"), "supplied");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SIDECAR_DIR", supplied.toString()));
+        var store = SidecarStore.create(settings, "win32", "x86_64", HttpClient.newHttpClient());
+        assertTrue(store.present());
+        assertEquals(supplied.resolve("rcore-sidecar.exe"), store.executable());
+        var inherited = Map.of("EDT_MCP_SEMANTIC_SIDECAR_DIR", temp.newFolder().toString());
+        var property = temp.newFolder().toPath();
+        settings = SemanticSettings.from(inherited, key -> key.endsWith(".sidecarDir") ? property.toString() : null,
+            Map.of("sidecarDir", supplied.toString()), 8);
+        assertEquals(supplied.resolve("rcore-sidecar.exe"), SidecarStore.create(settings, "win32", "x86_64", HttpClient.newHttpClient()).executable());
+        settings = SemanticSettings.from(inherited, key -> key.endsWith(".sidecarDir") ? property.toString() : null, Map.of(), 8);
+        assertEquals(property.resolve("rcore-sidecar.exe"), SidecarStore.create(settings, "win32", "x86_64", HttpClient.newHttpClient()).executable());
+        assertFalse(SidecarStore.supported("macosx", "x86_64"));
+    }
+
+    @Test public void devicePrecedenceAndValidation() throws Exception {
+        var env = Map.of("EDT_MCP_SEMANTIC_DEVICE", "cpu", "EDT_MCP_SEMANTIC_GPU_BATCH", "8");
+        var settings = SemanticSettings.from(env, key -> key.endsWith(".device") ? "gpu" : null, Map.of("device", "auto"), 8);
+        assertEquals("auto", settings.device());
+        assertEquals(8, settings.gpuBatch());
+        assertEquals("gpu", SemanticSettings.from(env, key -> key.endsWith(".device") ? "gpu" : null, Map.of(), 8).device());
+        assertEquals("cpu", SemanticSettings.from(env, key -> null, Map.of(), 8).device());
+        settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DEVICE", "bad", "EDT_MCP_SEMANTIC_GPU_BATCH", "33"), key -> null, Map.of(), 8);
+        assertEquals("auto", settings.device());
+        assertEquals(16, settings.gpuBatch());
+        assertEquals(2, settings.problems().size());
+        assertThrows(IOException.class, () -> ProviderFactory.sidecarDevice("gpu", false));
+        assertEquals("dml", ProviderFactory.sidecarDevice("gpu", true));
+        assertEquals("auto", ProviderFactory.sidecarDevice("auto", false));
+    }
+
+    @Test public void configureDeviceValidation() throws Exception {
+        var info = new JsonObject();
+        info.addProperty("device", "cpu"); info.addProperty("sessions", 4);
+        info.addProperty("intra_threads", 2); info.addProperty("inference_batch_size", 1); info.addProperty("query_batch_size", 1);
+        assertEquals("CPU, 2 threads", SidecarEmbeddingProvider.validateDevice(info, "cpu", 4, 2, 1));
+        assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16));
+        info.addProperty("fallback_reason", "No hardware");
+        assertTrue(SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16).contains("No hardware"));
+        assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "dml", 4, 2, 16));
+        info.remove("fallback_reason"); info.addProperty("device", "dml");
+        info.addProperty("sessions", 1); info.addProperty("inference_batch_size", 16);
+        info.addProperty("adapter_name", "NVIDIA"); info.addProperty("dedicated_vram", 12L * 1073741824);
+        info.addProperty("sessions_reason", "DirectML uses one session");
+        assertTrue(SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16).contains("GPU (DirectML): NVIDIA, 12.0 GB"));
+        assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "cpu", 4, 2, 1));
+    }
+}

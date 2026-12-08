@@ -49,12 +49,12 @@ dependencies use `cargo test --locked --no-default-features`.
 The model is not bundled; Java owns model download, process supervision,
 indexing and vector cache.
 
-Runtime layout (all files adjacent in the native fragment's `bin/`):
+Runtime layout (all files adjacent in the extracted archive directory):
 
 | Platform | Files | Host prerequisites |
 |---|---|---|
-| Windows x86_64 | rcore-sidecar.exe, DirectML.dll, THIRD-PARTY-NOTICES, onnxruntime-licenses/, directml-licenses/ | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
-| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (physical copy of libonnxruntime.so.1.24.2 in the archive/fragment), THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
+| Windows x86_64 | rcore-sidecar.exe, DirectML.dll, msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll, LICENSE, VC-RUNTIME-NOTICE, THIRD-PARTY-NOTICES, onnxruntime-licenses/, directml-licenses/ | Microsoft Visual C++ x64 2015–2022 Redistributable (dynamic CRT /MD) |
+| Linux x86_64 | rcore-sidecar, libonnxruntime.so.1.24.2, libonnxruntime.so.1 (physical copy of libonnxruntime.so.1.24.2 in the archive), LICENSE, THIRD-PARTY-NOTICES, onnxruntime-licenses/ | glibc >= 2.28, GCC 8-era ABI (GLIBCXX_3.4.25, CXXABI_1.3.11, GCC_7.0.0) |
 
 ONNX Runtime 1.24.2 is statically linked on Windows; no onnxruntime.dll
 is shipped. Linux dynamically links the official CPU-only shared library.
@@ -74,13 +74,13 @@ packages. Windows also includes `directml-licenses/LICENSE.txt`,
 CI checks that the official package contains the exact shipped DLL.
 The `THIRD-PARTY-NOTICES` file is generated with pinned cargo-about 0.9.3
 from the locked dependency graphs of both platforms, failing on unknown
-or unaccepted licenses. Preserve all these files in native fragments.
-For local fragment packaging, generate notices with
+or unaccepted licenses. Preserve all these files in the release archives.
+For local packaging, generate notices with
 `cargo about generate --locked --fail -o <release-dir>/THIRD-PARTY-NOTICES about.hbs`
 using cargo-about 0.9.3; on Windows also run
 `tools/stage-windows-licenses.ps1 -ReleaseDir <release-dir>`.
-See [native build instructions](../../docs/semantic-embeddings.md#native-build-and-optional-ci-release)
-for the Maven input tree.
+See [native build instructions](../../docs/semantic-embeddings.md#native-build-and-sidecar-release)
+for the archive layout and release guard.
 Rust is pinned in rust-toolchain.toml; CI pins the Linux image by digest
 and runs transport-only tests on both platforms in addition to release tests.
 
@@ -152,10 +152,11 @@ violations return `invalid_config` with the applicable limit.
 Tokenizer-internal parallelism is disabled in the sidecar; ONNX sessions
 provide the parallelism instead. `sessions` defaults to
 1 (conservative fixed RAM budget), range 1–4. `micro_batch` defaults to 1,
-range 1–32; opt-in only for documents. `device` defaults to `cpu`;
-`dml` explicitly requests Windows DirectML, with an error on registration
-failure (ORT may partition unsupported graph operations onto CPU). No
-automatic model/provider selection or mock fallback. `truncate_dim`, if
+range 1–32; opt-in only for documents. `device` defaults to `auto` (Windows hardware D3D12 adapter with the most dedicated VRAM, otherwise CPU).
+`dml` explicitly requests Windows DirectML; initialization failure stops explicit GPU mode
+while auto falls back to CPU with the reason (ORT may partition unsupported graph operations onto CPU).
+DirectML uses one session and disables memory pattern and parallel execution.
+Explicit `cpu` preserves requested micro-batching; auto CPU fallback uses singleton inference. `truncate_dim`, if
 omitted, uses the full model dimension. Both prefixes default to empty: Java
 can apply its own templates exactly once. For USER2, use `search_query: `
 and `search_document: ` either in Java or configure, never both.
@@ -166,7 +167,7 @@ The success result contains:
   bytes), `file_sha256` (filename-to-SHA-256 map for every loaded file);
 - `max_length` (effective tokenizer truncation), `model_dim`, `dim` (default
   output dimension), `module_chain:["mean_pooling","l2_normalize"]`;
-- `device`, `intra_threads`, `sessions`, `inference_batch_size` (document
+- `device`, `adapter_name`, `dedicated_vram` (bytes), `fallback_reason`, `sessions_reason`, `intra_threads`, `sessions`, `inference_batch_size` (document
   micro-batch size), `query_batch_size:1`,
   `query_prefix`, `document_prefix`.
 

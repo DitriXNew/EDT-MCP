@@ -5,9 +5,9 @@ For an overview of the index, search modes and workflows, see
 
 The semantic search feature is optional and requires EDT 2026.2+. Its keyword
 index and OpenAI-compatible provider do not require native code. The built-in
-engine additionally requires the optional native feature for Windows x86_64
-or Linux x86_64. On macOS and when that fragment is absent, search stays
-keyword-only unless an embeddings server is configured.
+engine runs a separately downloaded sidecar on Windows x86_64 or Linux x86_64.
+On macOS or when the sidecar/model is unavailable, search stays keyword-only
+unless an embeddings server is configured.
 
 ## IDE setup and search
 
@@ -93,11 +93,17 @@ In headless mode use the `EDT_MCP_SEMANTIC_DOC_DIRS` and
 The default model is PruhaNLP/USER2-1C-code, upstream revision
 `b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4`, rowwise int8 ONNX and 256 output
 components. Java applies the document/query templates. The CPU engine uses
-512 tokens and singleton inference.
+512 tokens and singleton inference. Windows auto mode selects a hardware DirectX 12 adapter
+with the most dedicated VRAM, using DirectML; if unavailable or initialization fails, it
+falls back to CPU and reports the reason. Explicit GPU mode fails instead of falling back.
+Linux is CPU-only. Status reports the effective device and adapter/VRAM when applicable.
 
 | Environment variable | Default / meaning |
 | --- | --- |
 | `EDT_MCP_SEMANTIC_PROVIDER` | `builtin`; use `openai` for an embeddings server, `none` for keyword only |
+| `EDT_MCP_SEMANTIC_SIDECAR_DIR` | Self-provided directory containing the executable and adjacent runtime files; overrides downloads |
+| `EDT_MCP_SEMANTIC_DEVICE` | `auto` (default), `cpu`, or `gpu` (Windows only) |
+| `EDT_MCP_SEMANTIC_GPU_BATCH` | 16, integer 1–32; document micro-batch on DirectML |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | Self-provided model directory; never downloaded or modified by the plugin |
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned release semantic-model-user2-1c-onnx-int8-1.0.0 |
 | `EDT_MCP_SEMANTIC_BULK_SESSIONS` | min(4, max(1, CPU logical cores / 2)) |
@@ -107,8 +113,9 @@ components. Java applies the document/query templates. The CPU engine uses
 
 Settings also accept JVM properties after `-vmargs` in `1cedt.ini`; see the
 [complete settings table](../README.md) for spellings and precedence. Each bulk
-session loads its own model instance; higher concurrency increases memory usage
-and may slow EDT during indexing. Reduce sessions or threads if needed.
+CPU session loads its own model instance; higher concurrency increases memory usage
+and may slow EDT during indexing. Reduce sessions or threads if needed. DirectML clamps
+bulk sessions to one and uses micro-batching; queries remain singleton.
 
 The managed model directory is
 `<user>/.edt-mcp/models/user2-1c-onnx/<revision>/`. A self-provided directory
@@ -124,7 +131,7 @@ uses the same flat layout:
 
 The mirror serves each file as a separate asset (the pooling config is named
 `1_Pooling-config.json`). Each managed asset has a pinned size and SHA-256.
-The first explicit indexing request downloads missing files under a
+The first explicit indexing request downloads the sidecar archive and missing model files under a
 cross-process lock; partial files ending in `.part` are resumed via HTTP
 Range, verified and atomically renamed. Status reports download progress
 and the failure reason. No implicit download occurs on incremental indexing
@@ -152,69 +159,67 @@ only after max(30 seconds, 3 × configured query budget) from send time. A stall
 sidecar is terminated and counted as a failure. Status shows a slow-query hint
 until a query embedding succeeds. Fatal startup errors also count toward the breaker.
 Three genuine sidecar failures within five minutes open the breaker
-for five minutes, after which requests can retry. Windows requires the VC++ x64 redistributable and DirectML.dll;
+for five minutes, after which requests can retry. Windows 10/11 GPU mode requires a DirectX 12 GPU and current drivers. The packaged
+sidecar includes app-local VC++ runtime DLLs and DirectML.dll; no separate VC++
+redistributable install is required;
 corporate AV or AppLocker/WDAC can block unsigned binaries. Linux requires
 glibc 2.28 or newer.
 
-## Native build and optional CI release
+## Native build and sidecar release
 
-The ordinary build and release ZIP contain no native payload. To build the
-native feature and its separate p2 repository, provide unpacked inputs:
+The plugin and product p2 repository contain no native payload. The sidecar
+is an independent versioned GitHub release, installed to
+`<user>/.edt-mcp/sidecar/<version>/<os>-x86_64/` (`win32` or `linux`).
+Until the first release is published and pinned, status reports
+"Sidecar release not yet published"; use a self-provided directory to run
+the built-in engine. Both managed assets use pinned sizes and SHA-256,
+resumable downloads and verified, atomic extraction (no symlinks or traversal).
+The verified archive is retained beside the installation for runtime-file hash checks.
+A self-provided directory is never modified.
 
-    <native-root>/win32.x86_64/
+Archive layouts (all runtime files adjacent):
+
+    rcore-sidecar-windows-x86_64.zip
         rcore-sidecar.exe
         DirectML.dll
+        msvcp140.dll
+        msvcp140_1.dll
+        vcruntime140.dll
+        vcruntime140_1.dll
+        VC-RUNTIME-NOTICE
+        LICENSE
         THIRD-PARTY-NOTICES
         onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
         directml-licenses/{LICENSE.txt,LICENSE-CODE.txt,ThirdPartyNotices.txt}
-    <native-root>/linux.x86_64/
+
+    rcore-sidecar-linux-x86_64.tar.gz
         rcore-sidecar
         libonnxruntime.so.1.24.2
         libonnxruntime.so.1
+        LICENSE
         THIRD-PARTY-NOTICES
         onnxruntime-licenses/{LICENSE,ThirdPartyNotices.txt}
 
-Use the extracted archives from the in-repository sidecar workflow, or copy
-the listed files and directories from a local build of
-[native/embed-sidecar](../native/embed-sidecar/README.md) including the
-generated notices and licenses. The Linux fragment materializes the SONAME
-alias from the versioned library as a regular file; unrelated Cargo files
-are not included.
+Build locally via [native/embed-sidecar](../native/embed-sidecar/README.md),
+or use the extracted binaries from the sidecar CI workflow.
+Windows CI tests the packaged executable with a system-only PATH. Linux
+materializes the SONAME alias as a regular file. Each archive has a
+companion .sha256 file.
 
-Run from `mcp/`: `mvn clean verify -Dsemantic.native=<native-root>`.
-For a local Windows-only fragment build, use
-`mvn clean verify -Dsemantic.native.win=<windows-release-directory>`
-(e.g. the absolute path to the staged `target/x86_64-pc-windows-msvc/release`).
-
-To reproduce release packaging, download the two workflow artifacts into
-`native-artifacts/sidecar-windows/` and `native-artifacts/sidecar-linux/`
-and run `bash source/semantic-native-release.sh native-artifacts`. Both
-archives are SHA-256 verified before either is extracted.
-
-The native feature and repository are separate from the main site. The
-release gate is off unless the repository variable
-`SEMANTIC_NATIVE_RELEASE` is set to `true`. When enabled, the release calls
-the sidecar workflow at the same ref and publishes the native metadata and
-JARs only after a successful native build. The ordinary release ZIP never
-contains a native repository reference. At Pages deployment, the presence
-of native metadata for the selected product release (not the current
-variable value) controls the channel. Deployment verifies the metadata and
-the size/SHA-256 of every referenced native JAR before writing
-`_site/native/` and adding the p2 references to the main site. Missing or
-corrupt declared native assets stop deployment; releases without native
-metadata deploy an ordinary site without native references plus a valid,
-empty p2 repository at `native/`. This keeps the URL readable for EDT
-installations that discovered it in an earlier release. Already-installed
-native fragments stay installed: their Fragment-Host version range
-`[1.0.0,2.0.0)` still matches the updated semantic host. The empty repository
-does not offer new native installs or updates.
-Model release tags never trigger product update-site deployment.
+Download both CI artifacts into a directory and run
+`python tools/semantic-sidecar/release_sidecar.py <artifacts> --dry-run`
+to verify checksums and print Java pin rows. Update SidecarStore with the
+release tag and pins. With an explicit commit SHA, `--dry-run --target <sha>`
+checks pins at that commit. An authorized release operator can use
+`--create-draft --target <sha>` to create a draft (not Latest), and
+`--verify-published --target <sha>` after publication to check the assets.
+Sidecar and model tags never trigger product update-site deployment.
 
 After publishing a product release, manually dispatch the
 [`deploy-update-site.yml` workflow](../.github/workflows/deploy-update-site.yml)
 to deploy the update site. The release workflow publishes using
 `GITHUB_TOKEN`, so its release event does not trigger the deployment workflow.
-Manual dispatch selects the highest stable product version, ignoring model
+Manual dispatch selects the highest stable product version, ignoring model and sidecar
 releases, drafts and prereleases.
 
 Before releasing any product that pins a new model tag, publish and verify

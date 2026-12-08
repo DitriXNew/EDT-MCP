@@ -49,6 +49,7 @@ def main():
     model.add_argument("--model-dir", type=Path)
     model.add_argument("--fixture-dir", type=Path)
     p.add_argument("--model-file", default="model-int8.onnx")
+    p.add_argument("--device", choices=("auto", "cpu", "dml"), default="auto")
     a = p.parse_args()
     if a.fixture_dir:
         make_fixture(a.fixture_dir)
@@ -58,7 +59,7 @@ def main():
         requests.extend([
             {"id": 2, "method": "configure", "params": {
                 "model_path": str(a.model_dir.resolve()), "model_file": a.model_file,
-                "intra_threads": 1, "truncate_dim": 2}},
+                "intra_threads": 1, "truncate_dim": 2, "device": a.device}},
             {"id": 3, "method": "embed", "params": {"texts": ["probe"], "role": "query"}},
         ])
     binary = a.binary.resolve()
@@ -85,6 +86,13 @@ def main():
     assert info["protocol"] == 1 and info["fastembed"] is True and info["model"] is None, info
     assert info["directml"] == (os.name == "nt"), info
     if a.model_dir:
+        configured = replies[1]["result"]
+        assert configured["device"] in ("dml", "cpu"), configured
+        if a.device != "auto":
+            assert configured["device"] == a.device, configured
+        elif configured["device"] == "cpu":
+            assert configured["fallback_reason"], configured
+        print("Effective configuration:", configured)
         result = replies[2]["result"]
         assert result["dim"] == 2 and result["encoding"] == "base64-f32le", result
         assert len(result["vectors"]) == 1, result

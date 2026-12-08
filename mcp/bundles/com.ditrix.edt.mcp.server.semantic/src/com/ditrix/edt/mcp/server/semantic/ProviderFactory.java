@@ -61,28 +61,42 @@ final class ProviderFactory {
             if (settings.problems().stream().anyMatch(p -> p.startsWith("EDT_MCP_SEMANTIC_MODEL_DIR "))) {
                 return new Selection(null, "Invalid self-provided model directory; correct EDT_MCP_SEMANTIC_MODEL_DIR");
             }
-            var nativePath = SidecarEmbeddingProvider.nativeExecutable();
             var env = settings.environment();
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL);
             builder.proxy(jvmProxySelector());
             try { installEclipseProxy(builder); } catch (LinkageError e) { /* Optional proxy service. */ }
+            String os = org.eclipse.core.runtime.Platform.getOS();
+            boolean windows = "win32".equals(os);
+            String device = sidecarDevice(settings.device(), windows);
+            if (settings.problems().stream().anyMatch(p -> p.startsWith("EDT_MCP_SEMANTIC_SIDECAR_DIR "))) {
+                return new Selection(null, "Invalid self-provided sidecar directory; correct EDT_MCP_SEMANTIC_SIDECAR_DIR");
+            }
+            var http = builder.build();
+            var sidecar = SidecarStore.create(settings, os, org.eclipse.core.runtime.Platform.getOSArch(), http);
             boolean supplied = env.containsKey("EDT_MCP_SEMANTIC_MODEL_DIR");
             var path = java.nio.file.Path.of(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_DIR",
                 java.nio.file.Path.of(System.getProperty("user.home"), ".edt-mcp", "models", "user2-1c-onnx", ModelStore.REVISION).toString()));
             var store = new ModelStore(path, supplied, env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR", ModelStore.MIRROR),
-                builder.build(), ModelStore.ASSETS);
+                http, ModelStore.ASSETS);
             if (!ProviderDescriptor.USER2.model().equals(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL", ProviderDescriptor.USER2.model()))) {
-                return new Selection(null, "Built-in engine supports only USER2-1C-code" + SidecarEmbeddingProvider.HINT);
+                return new Selection(null, "Built-in engine supports only USER2-1C-code");
             }
-            return new Selection(new SidecarEmbeddingProvider(List.of(nativePath.toString()),
-                "win32".equals(org.eclipse.core.runtime.Platform.getOS()), store,
+            return new Selection(new SidecarEmbeddingProvider(List.of(sidecar.executable().toString()),
+                windows, store,
                 Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "256")), settings.bulkSessions(),
                 settings.intraThreads(), settings.idleTimeout(),
                 message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
-                    .warn("Embedding sidecar: " + message), System::currentTimeMillis), "");
+                    .warn("Embedding sidecar: " + message), System::currentTimeMillis, System::nanoTime, sidecar,
+                    device, settings.gpuBatch()), "");
         } catch (Exception | LinkageError e) {
-            return new Selection(null, "Built-in provider unavailable: " + SidecarEmbeddingProvider.withHint(e.getMessage()));
+            return new Selection(null, "Built-in provider unavailable: " + e.getMessage());
         }
+    }
+    static String sidecarDevice(String device, boolean windows) throws java.io.IOException {
+        if ("gpu".equals(device) && !windows) {
+            throw new java.io.IOException("GPU is supported only on Windows (DirectML); set EDT_MCP_SEMANTIC_DEVICE=cpu or auto");
+        }
+        return "gpu".equals(device) ? "dml" : device;
     }
     static void storeApiKey(String key) throws org.eclipse.equinox.security.storage.StorageException, java.io.IOException {
         storeApiKey(SecurePreferencesFactory.getDefault().node(SemanticPreferences.ID), key);

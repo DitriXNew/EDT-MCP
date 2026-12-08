@@ -68,16 +68,16 @@ Select `sources` to restrict the search to methods, documentation or tests; by d
 Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
 search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
 Write the query in the configuration's code language (named in every result).
-On Windows and Linux x86_64, the optional built-in embeddings engine uses a separate native
-feature and a local model. See [how semantic search works](docs/semantic-search.md) and
-[built-in embeddings setup](docs/semantic-embeddings.md).
+On Windows and Linux x86_64, the optional built-in embeddings engine uses a separately downloaded
+sidecar and a local model (DirectML GPU acceleration on Windows, CPU on Linux). See
+[how semantic search works](docs/semantic-search.md) and [built-in embeddings setup](docs/semantic-embeddings.md).
 Indexing covers the configuration and open extensions, and serves committed partial results during
 the first run. A rebuild preserves the complete searchable index until its replacement is committed.
 Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
 Unavailable modules are counted as skipped; a finished scan is ready even with skipped modules.
 EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser
 when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
-The built-in provider reports a keyword-only fallback if the native fragment or model is unavailable.
+The built-in provider reports a keyword-only fallback if the sidecar or model is unavailable.
 
 Semantic settings can be set in the environment or in `1cedt.ini` after
 `-vmargs` (one JVM option per line). The precedence is an explicitly set IDE
@@ -94,6 +94,9 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_BULK_SESSIONS` | `-Dedt.mcp.semantic.bulkSessions` | max(1, min(4, logical cores / 2)), integer 1–4 |
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
+| `EDT_MCP_SEMANTIC_SIDECAR_DIR` | `-Dedt.mcp.semantic.sidecarDir` | Self-provided sidecar directory, otherwise pinned download |
+| `EDT_MCP_SEMANTIC_DEVICE` | `-Dedt.mcp.semantic.device` | `auto`; `cpu` or `gpu` (Windows only) |
+| `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
@@ -302,7 +305,9 @@ The output is a p2 update-site archive for installation through EDT.
 
 The standalone Rust embedding sidecar is built in this repository. See
 [sidecar build and protocol](native/embed-sidecar/README.md) for the local
-Windows/Linux build and runtime layout, and
+Windows/Linux build and runtime layout,
+[sidecar release tooling](tools/semantic-sidecar/release_sidecar.py) for staging
+the independently versioned sidecar archives, and
 [model release tooling](tools/semantic-model/README.md) for reproducing and
 staging the separately versioned USER2-1C rowwise int8 model.
 

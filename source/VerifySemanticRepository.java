@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.ZipFile;
@@ -22,6 +23,16 @@ class VerifySemanticRepository {
         try (var zip = new ZipFile(Path.of(args[0], "content.jar").toFile());
             var input = zip.getInputStream(zip.getEntry("content.xml"))) {
             var doc = factory.newDocumentBuilder().parse(input);
+            var references = doc.getElementsByTagName("repository");
+            for (int i = 0; i < references.getLength(); i++) {
+                var ref = (Element) references.item(i);
+                for (String attribute : java.util.List.of("uri", "url")) {
+                    String location = ref.getAttribute(attribute).replaceAll("/+$", "");
+                    require(!java.util.Set.of("native", "./native", "https://ditrixnew.github.io/EDT-MCP/native").contains(location),
+                        "Retired native p2 repository reference");
+                }
+            }
+            require(!Files.exists(Path.of(args[0], "native")), "Native payload in repository");
             var elements = doc.getElementsByTagName("unit");
             for (int i = 0; i < elements.getLength(); i++) {
                 var unit = (Element) elements.item(i);

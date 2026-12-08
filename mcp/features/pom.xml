@@ -26,7 +26,6 @@
       <activation><property><name>!semantic.coreOnly</name></property></activation>
       <modules><module>com.ditrix.edt.mcp.server.semantic.feature</module></modules>
     </profile>
-    <profile><id>semantic-native</id><activation><property><name>semantic.native</name></property></activation><modules><module>com.ditrix.edt.mcp.server.semantic.native</module></modules></profile>
   </profiles>
 
 </project>

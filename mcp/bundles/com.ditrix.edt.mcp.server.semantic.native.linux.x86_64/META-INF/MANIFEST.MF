@@ -1,9 +1,0 @@
-Manifest-Version: 1.0
-Bundle-ManifestVersion: 2
-Bundle-Name: EDT MCP Semantic Native (linux x86_64)
-Bundle-SymbolicName: com.ditrix.edt.mcp.server.semantic.native.linux.x86_64
-Bundle-Version: 1.0.0.qualifier
-Bundle-Vendor: DitriX
-Fragment-Host: com.ditrix.edt.mcp.server.semantic;bundle-version="[1.0.0,2.0.0)"
-Eclipse-PlatformFilter: (&(osgi.os=linux)(osgi.arch=x86_64))
-Eclipse-BundleShape: dir

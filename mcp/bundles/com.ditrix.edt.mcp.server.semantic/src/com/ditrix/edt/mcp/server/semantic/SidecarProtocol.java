@@ -68,9 +68,9 @@ final class SidecarProtocol {
             case "not_configured" -> "Sidecar model is not configured";
             case "embed_failed" -> "Sidecar inference failed; check model and memory";
             case "text_too_large", "request_too_large" -> "Sidecar request exceeds protocol limits";
-            case "bad_payload", "unknown_method" -> "Sidecar rejected the protocol request; check native feature version";
-            case "internal" -> "Sidecar internal error; check native feature and EDT log";
-            default -> "Unknown sidecar error code; check native feature version";
+            case "bad_payload", "unknown_method" -> "Sidecar rejected the protocol request; check sidecar version";
+            case "internal" -> "Sidecar internal error; check sidecar and EDT log";
+            default -> "Unknown sidecar error code; check sidecar version";
         };
     }
 

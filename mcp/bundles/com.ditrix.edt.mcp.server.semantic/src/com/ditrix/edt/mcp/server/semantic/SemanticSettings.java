@@ -15,7 +15,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     private static final String PREFIX = "EDT_MCP_SEMANTIC_";
     private static final String PROPERTY_PREFIX = "edt.mcp.semantic.";
     private static final List<String> NAMES = List.of("ENABLED", "SCOPES", "MAX_RUN_MINUTES", "PROVIDER",
-        "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "MODEL_MIRROR", "REMOTE_DIRTY_CAP",
+        "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "SIDECAR_DIR", "DEVICE", "GPU_BATCH", "MODEL_MIRROR", "REMOTE_DIRTY_CAP",
         "BATCH_SIZE", "QUERY_TIMEOUT_SECONDS", "TIMEOUT_SECONDS", "MODEL", "CACHE_DIR", "URL",
         "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "DOC_DIRS", "TEST_DIRS");
 
@@ -41,7 +41,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
 
     String status() {
         var overrides = new java.util.TreeMap<>(sources);
-        return "Bulk sessions x intra threads: " + bulkSessions() + " x " + intraThreads()
+        return "Device: " + device() + " (" + source("DEVICE") + "); GPU batch: " + gpuBatch() + " (" + source("GPU_BATCH") + "); Bulk sessions x intra threads: " + bulkSessions() + " x " + intraThreads()
             + " (" + source("BULK_SESSIONS") + ", " + source("INTRA_THREADS") + ")"
             + (overrides.isEmpty() ? "" : "; non-default setting sources: "
                 + String.join(", ", overrides.entrySet().stream()
@@ -56,6 +56,8 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             .map(String::strip).filter(v -> !v.isEmpty()).toList();
     }
     String providerKind() { return environment.getOrDefault(PREFIX + "PROVIDER", "builtin"); }
+    String device() { return environment.getOrDefault(PREFIX + "DEVICE", "auto"); }
+    int gpuBatch() { return Integer.parseInt(environment.getOrDefault(PREFIX + "GPU_BATCH", "16")); }
     int bulkSessions() { return Integer.parseInt(environment.getOrDefault(PREFIX + "BULK_SESSIONS",
         Integer.toString(defaultSessions(cores)))); }
     int intraThreads() { return Integer.parseInt(environment.getOrDefault(PREFIX + "INTRA_THREADS",
@@ -154,6 +156,9 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             sources.remove(PREFIX + "INTRA_THREADS");
         }
         validate(values, sources, problems, "IDLE_MINUTES", "integer 1..1440", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 1440);
+        validate(values, sources, problems, "DEVICE", "auto, cpu or gpu", Set.of("auto", "cpu", "gpu")::contains);
+        validate(values, sources, problems, "GPU_BATCH", "integer 1..32", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 32);
+        validate(values, sources, problems, "SIDECAR_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
         validate(values, sources, problems, "MODEL_DIR", "valid filesystem path", v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
         validate(values, sources, problems, "MODEL_MIRROR", "HTTP(S) URL without credentials, query or fragment", v -> {
             var uri = java.net.URI.create(v);

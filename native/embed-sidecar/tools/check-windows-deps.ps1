@@ -15,7 +15,7 @@ $allowed = @(
     'api-ms-win-crt-locale-l1-1-0.dll',
     'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll',
     # The actual ORT/MSVC link also imports this companion in the same
-    # documented x64 Visual C++ Redistributable (not an extra bundled DLL).
+    # documented x64 Visual C++ Redistributable (ships app-local).
     'MSVCP140_1.dll', 'DirectML.dll'
 )
 

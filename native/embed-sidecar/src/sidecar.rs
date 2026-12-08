@@ -67,7 +67,7 @@ fn encode(vector: &[f32]) -> String {
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Configure {
     model_path: std::path::PathBuf,
@@ -107,13 +107,83 @@ fn available_threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-#[derive(Deserialize, Default, Clone, Copy)]
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum Device {
     #[default]
+    Auto,
     Cpu,
     Dml,
 }
+
+#[cfg(any(test, feature = "sidecar-model"))]
+#[derive(Clone, Debug)]
+struct Adapter {
+    index: i32,
+    name: String,
+    vram: u64,
+    software: bool,
+    d3d12: bool,
+}
+
+#[cfg(any(test, feature = "sidecar-model"))]
+fn resolve_device(
+    requested: Device,
+    adapters: &[Adapter],
+    windows: bool,
+) -> Result<(Option<Adapter>, Option<String>), String> {
+    if requested == Device::Cpu {
+        return Ok((None, None));
+    }
+    let adapter = adapters
+        .iter()
+        .filter(|a| {
+            !a.software && a.d3d12 && !a.name.eq_ignore_ascii_case("Microsoft Basic Render Driver")
+        })
+        .max_by_key(|a| (a.vram, std::cmp::Reverse(a.index)))
+        .cloned();
+    if windows && adapter.is_some() {
+        return Ok((adapter, None));
+    }
+    let reason = if windows {
+        "No hardware DirectX 12 adapter found"
+    } else {
+        "DirectML is supported only on Windows; use CPU"
+    };
+    if requested == Device::Dml {
+        Err(format!("{reason}; check GPU drivers or select CPU"))
+    } else {
+        Ok((None, Some(reason.into())))
+    }
+}
+
+#[cfg(any(test, feature = "sidecar-model"))]
+fn load_device<T>(
+    requested: Device,
+    adapters: &[Adapter],
+    windows: bool,
+    mut load: impl FnMut(Option<&Adapter>, Option<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let (adapter, fallback) = resolve_device(requested, adapters, windows)?;
+    if let Some(adapter) = adapter {
+        match load(Some(&adapter), None) {
+            Ok(result) => Ok(result),
+            Err(error) if requested == Device::Auto => load(
+                None,
+                Some(format!("DirectML initialization failed: {error}")),
+            ),
+            Err(error) => Err(format!(
+                "DirectML initialization failed: {error}; check GPU drivers or select CPU"
+            )),
+        }
+    } else {
+        load(None, fallback)
+    }
+}
+
+#[cfg(all(windows, feature = "sidecar-model"))]
+#[path = "dxgi.rs"]
+mod dxgi;
 
 impl Configure {
     fn validate_threads(&self) -> Result<(), String> {
@@ -191,6 +261,25 @@ impl Backend {
 
     #[cfg(feature = "sidecar-model")]
     fn load(c: Configure) -> Result<Self, String> {
+        #[cfg(windows)]
+        let adapters = if c.device == Device::Cpu {
+            Vec::new()
+        } else {
+            dxgi::adapters()
+        };
+        #[cfg(not(windows))]
+        let adapters = Vec::new();
+        load_device(c.device, &adapters, cfg!(windows), |adapter, fallback| {
+            Self::load_resolved(c.clone(), adapter, fallback)
+        })
+    }
+
+    #[cfg(feature = "sidecar-model")]
+    fn load_resolved(
+        c: Configure,
+        adapter: Option<&Adapter>,
+        fallback: Option<String>,
+    ) -> Result<Self, String> {
         use fastembed::{
             InitOptionsUserDefined, Pooling, TextEmbedding, TokenizerFiles,
             UserDefinedEmbeddingModel,
@@ -272,12 +361,24 @@ impl Backend {
             Err(e) if e.kind() == io::ErrorKind::NotFound => b"{}".to_vec(),
             Err(e) => return Err(format!("read special_tokens_map.json: {e}")),
         };
-        let providers = match c.device {
-            Device::Cpu => vec![],
-            #[cfg(windows)]
-            Device::Dml => vec![ort::ep::DirectML::default().build().error_on_failure()],
-            #[cfg(not(windows))]
-            Device::Dml => return Err("DirectML is supported only on Windows".into()),
+        // fastembed 5.16 disables memory patterns and parallel execution for
+        // DirectML in try_new_from_user_defined.
+        #[cfg(windows)]
+        let providers = adapter
+            .map(|a| {
+                vec![ort::ep::DirectML::default()
+                    .with_device_id(a.index)
+                    .build()
+                    .error_on_failure()]
+            })
+            .unwrap_or_default();
+        #[cfg(not(windows))]
+        let providers = vec![];
+        let sessions = if adapter.is_some() { 1 } else { c.sessions };
+        let micro_batch = if adapter.is_some() || c.device == Device::Cpu {
+            c.micro_batch
+        } else {
+            1
         };
         let model_max = mc["max_position_embeddings"].as_u64().unwrap_or(512) as usize;
         let max_length = c.max_length.min(model_max);
@@ -327,19 +428,22 @@ impl Backend {
         let info = json!({
             "configured": true, "model_fingerprint": model_hash, "file_sha256": files,
             "max_length": max_length, "model_dim": dim, "dim": default_dim,
-            "device": match c.device { Device::Cpu => "cpu", Device::Dml => "dml" },
-            "intra_threads": c.intra_threads, "sessions": c.sessions,
-            "inference_batch_size": c.micro_batch, "query_batch_size": 1,
+            "device": if adapter.is_some() { "dml" } else { "cpu" },
+            "adapter_name": adapter.map(|a| &a.name), "dedicated_vram": adapter.map(|a| a.vram),
+            "fallback_reason": fallback,
+            "sessions_reason": if adapter.is_some() && c.sessions > 1 { Some("DirectML uses one session per adapter") } else { None },
+            "intra_threads": c.intra_threads, "sessions": sessions,
+            "inference_batch_size": micro_batch, "query_batch_size": 1,
             "query_prefix": c.query_prefix, "document_prefix": c.document_prefix,
             "module_chain": ["mean_pooling", "l2_normalize"]
         });
         let mut models = vec![model];
-        for _ in 1..c.sessions {
+        for _ in 1..sessions {
             models.push(make_model()?);
         }
         Ok(Self {
             models,
-            micro_batch: c.micro_batch,
+            micro_batch,
             dim,
             default_dim,
             query_prefix: c.query_prefix,
@@ -737,6 +841,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn device_resolution() {
+        let make = |index, name: &str, vram, software, d3d12| Adapter {
+            index,
+            name: name.into(),
+            vram,
+            software,
+            d3d12,
+        };
+        let adapters = [
+            make(0, "Microsoft Basic Render Driver", 100, false, true),
+            make(1, "Software", 200, true, true),
+            make(2, "Old", 300, false, false),
+            make(3, "GPU", 12, false, true),
+            make(4, "GPU2", 8, false, true),
+        ];
+        assert_eq!(
+            resolve_device(Device::Auto, &adapters, true)
+                .unwrap()
+                .0
+                .unwrap()
+                .index,
+            3
+        );
+        assert!(resolve_device(Device::Cpu, &adapters, true)
+            .unwrap()
+            .0
+            .is_none());
+        assert!(resolve_device(Device::Auto, &adapters[..3], true)
+            .unwrap()
+            .1
+            .is_some());
+        assert!(resolve_device(Device::Dml, &adapters[..3], true).is_err());
+        assert!(resolve_device(Device::Dml, &adapters, false).is_err());
+        assert!(resolve_device(Device::Auto, &[], false)
+            .unwrap()
+            .1
+            .is_some());
+    }
+
+    #[test]
+    fn auto_retries_cpu_on_directml_initialization_failure() {
+        let adapter = Adapter {
+            index: 0,
+            name: "GPU".into(),
+            vram: 12,
+            software: false,
+            d3d12: true,
+        };
+        let mut calls = Vec::new();
+        let result = load_device(Device::Auto, &[adapter.clone()], true, |gpu, reason| {
+            calls.push(gpu.is_some());
+            if gpu.is_some() {
+                Err("registration failed".into())
+            } else {
+                Ok(reason.unwrap())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, [true, false]);
+        assert!(result.contains("registration failed"));
+        let mut calls = 0;
+        let result = load_device(Device::Dml, &[adapter], true, |_, _| {
+            calls += 1;
+            Err::<(), _>("registration failed".into())
+        });
+        assert_eq!(calls, 1);
+        assert!(result.unwrap_err().contains("check GPU drivers"));
+    }
+
+    #[test]
     fn encoding_and_truncation() {
         assert_eq!(encode(&[1.0, -2.0]), "AACAPwAAAMA=");
         let v = normalize(vec![3.0, 4.0, 100.0], 2).unwrap();
@@ -827,7 +1001,7 @@ mod tests {
         let text = "Получить значение";
         let requests = [
             json!({"id":1,"method":"configure","params":{"model_path": path,
-                "model_file":model_file,"sessions":2,"truncate_dim":256,"document_prefix":"search_document: "}}),
+                "model_file":model_file,"device":"cpu","sessions":2,"truncate_dim":256,"document_prefix":"search_document: "}}),
             json!({"id":2,"method":"embed","params":{"texts":[text],"role":"document"}}),
             json!({"id":3,"method":"embed","params":{"texts":["Different text".repeat(80),text,"abc"],"role":"document"}}),
             json!({"id":4,"method":"embed","params":{"texts":[format!("search_document: {text}")],"role":"query"}}),

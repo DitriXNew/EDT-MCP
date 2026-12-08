@@ -2,14 +2,10 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import java.io.*;
-import java.net.URI;
 import java.net.http.*;
-import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import com.google.gson.JsonParser;
@@ -137,130 +133,17 @@ final class ModelStore {
             if (!present()) { throw new ModelUnavailable(missingReason()); }
             checkBundle(); hashes(); return;
         }
-        Files.createDirectories(directory);
-        try (var channel = FileChannel.open(directory.resolve(".download.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-            java.nio.channels.FileLock lock = null;
-            while (lock == null) {
+        var downloader = new PinnedDownload(mirror, http, "Model", "EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
+        downloader.locked(directory, cancelled, progress, () -> {
+            for (Asset asset : assets) {
                 checkCancelled(cancelled);
-                try { lock = channel.tryLock(); }
-                catch (java.nio.channels.OverlappingFileLockException e) { /* Another workspace is downloading. */ }
-                if (lock == null) {
-                    progress.accept("downloading: waiting for model lock");
-                    try { Thread.sleep(100); }
-                    catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException("Model download stopped"); }
-                }
+                Path file = directory.resolve(asset.name());
+                if (Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256())) { continue; }
+                downloader.download(asset, file, cancelled, progress);
+                synchronized (this) { fingerprints.remove(file); }
             }
-            try {
-                for (Asset asset : assets) {
-                    checkCancelled(cancelled);
-                    Path file = directory.resolve(asset.name());
-                    if (Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256())) { continue; }
-                    download(asset, file, cancelled, progress);
-                }
-                checkBundle();
-            } finally { lock.release(); }
-        }
-    }
-
-    private void download(Asset asset, Path file, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
-        Files.createDirectories(file.getParent());
-        Path partial = file.resolveSibling(file.getFileName() + ".part");
-        long offset = Files.exists(partial) ? Files.size(partial) : 0;
-        if (offset > asset.size()) { Files.delete(partial); offset = 0; }
-        long start = System.nanoTime();
-        if (offset < asset.size()) {
-            var request = HttpRequest.newBuilder(URI.create(mirror + "/" + asset.name().replace('/', '-')))
-                .timeout(Duration.ofMinutes(30));
-            if (offset > 0) { request.header("Range", "bytes=" + offset + "-"); }
-            progress.accept("downloading " + asset.name() + ": " + offset + "/" + asset.size() + " bytes");
-            var future = http.sendAsync(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
-            HttpResponse<InputStream> response;
-            try {
-                while (true) {
-                    checkCancelled(cancelled);
-                    try { response = future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS); break; }
-                    catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); throw new IOException("Model download stopped");
-            } catch (java.util.concurrent.ExecutionException e) {
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof ProviderFactory.ProxyConfigurationException proxy) { throw new IOException(proxy.getMessage()); }
-                }
-                throw new IOException("Model download failed; check Eclipse proxy, JVM truststore or EDT_MCP_SEMANTIC_MODEL_MIRROR", e);
-            } finally { if (!future.isDone()) { future.cancel(true); } }
-            try (var in = response.body()) {
-                if (response.statusCode() == 404) {
-                    throw new IOException("Model release or asset missing at " + mirror + "/" + asset.name().replace('/', '-')
-                        + " (HTTP 404); set EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
-                }
-                if (response.statusCode() == 200) { offset = 0; }
-                else if (response.statusCode() == 206 && !response.headers().firstValue("Content-Range")
-                    .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size()) && offset > 0) {
-                    Files.deleteIfExists(partial);
-                    progress.accept("Unexpected Content-Range; restarting model download from 0");
-                    in.close();
-                    download(asset, file, cancelled, progress);
-                    return;
-                } else if (response.statusCode() != 206 || !response.headers().firstValue("Content-Range")
-                    .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size())) {
-                    throw new IOException("Model download HTTP " + response.statusCode() + "; check mirror and range support");
-                }
-                transfer(in, partial, asset, offset, start, cancelled, progress);
-            }
-        }
-        if (Files.size(partial) != asset.size()) { throw new IOException("Incomplete model download; retry to resume"); }
-        if (!sha256(partial).equals(asset.sha256())) {
-            Files.delete(partial); throw new IOException("Model SHA-256 mismatch; check mirror");
-        }
-        try (var channel = FileChannel.open(partial, StandardOpenOption.WRITE)) { channel.force(true); }
-        Files.move(partial, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        synchronized (this) { fingerprints.remove(file); }
-    }
-
-    private static void transfer(InputStream in, Path partial, Asset asset, long offset, long start,
-        BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
-        var executor = Executors.newSingleThreadExecutor(r -> SidecarProcess.daemon(r, "EDT model download"));
-        var transfer = executor.submit(() -> {
-            long done = offset;
-            try (var out = Files.newOutputStream(partial, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                offset == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND)) {
-                byte[] buffer = new byte[65536];
-                for (int n; (n = in.read(buffer)) != -1;) {
-                    checkCancelled(cancelled);
-                    done += n;
-                    if (done > asset.size()) { throw new IOException("Model download exceeds pinned size"); }
-                    out.write(buffer, 0, n);
-                    long rate = (long)((done - offset) / Math.max(0.001, (System.nanoTime() - start) / 1e9));
-                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
-                        + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
-                }
-            }
-            return null;
+            checkBundle();
         });
-        try {
-            while (true) {
-                checkCancelled(cancelled);
-                if (System.nanoTime() - start > Duration.ofMinutes(30).toNanos()) {
-                    throw new IOException("Model download timed out; retry to resume");
-                }
-                try { transfer.get(100, TimeUnit.MILLISECONDS); return; }
-                catch (TimeoutException e) { /* Check stop and timeout. */ }
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt(); throw new IOException("Model download stopped");
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException failure) { throw new ModelUnavailable("Model download failed: " + failure.getMessage(), failure); }
-            throw new IOException("Model download failed", e);
-        } finally {
-            if (!transfer.isDone()) {
-                transfer.cancel(true);
-                in.close();
-            }
-            executor.shutdownNow();
-            try { executor.awaitTermination(2, TimeUnit.SECONDS); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
     }
 
     static void checkCancelled(BooleanSupplier cancelled) throws IOException {

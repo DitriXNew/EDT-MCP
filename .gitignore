@@ -9,11 +9,7 @@
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic.api/bin
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic/target
 /mcp/bundles/com.ditrix.edt.mcp.server.semantic/bin
-/mcp/bundles/com.ditrix.edt.mcp.server.semantic.native.*/target
-/mcp/bundles/com.ditrix.edt.mcp.server.semantic.native.*/bin
 /mcp/features/com.ditrix.edt.mcp.server.semantic.feature/target
-/mcp/features/com.ditrix.edt.mcp.server.semantic.native/target
-/mcp/repositories/com.ditrix.edt.mcp.server.semantic.native.repository/target
 /mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target
 /mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/bin
 /mcp/tests/com.ditrix.edt.mcp.server.tests/target
@@ -25,9 +21,6 @@ nul
 !/source/VerifySemanticRepository.java
 !/source/verify-oldest-platform.sh
 !/source/check-edt-visibility.py
-!/source/semantic-native-release.sh
-!/source/semantic-native-mapping.py
-!/source/semantic-native-site.py
 log.log
 .serena/
 # Ignore personal/local .claude state, but SHARE project skills, hooks and settings

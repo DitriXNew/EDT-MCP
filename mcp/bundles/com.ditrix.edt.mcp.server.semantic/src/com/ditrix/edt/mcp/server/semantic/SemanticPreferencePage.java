@@ -16,7 +16,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
 
     private final Map<String, Text> fields = new LinkedHashMap<>();
     private Button builtin, openai, none, local;
-    private Combo scope;
+    private Combo scope, device;
     private Text key;
     private Label cache, sourceLabel, warningLabel;
     private Map<String, String> env;
@@ -84,6 +84,12 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field("TRUNCATE_DIM", "", values, false);
         field("REVISION", "", values, false);
         field("TIMEOUT_SECONDS", "", values, false);
+        new Label(root, SWT.NONE).setText(text("DEVICE"));
+        device = new Combo(root, SWT.READ_ONLY);
+        device.setItems(new String[] {"auto", "cpu", "gpu"});
+        device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
+        field("GPU_BATCH", Integer.toString(settings.gpuBatch()), values, false);
+        field("SIDECAR_DIR", "", values, false);
         field("BULK_SESSIONS", Integer.toString(settings.bulkSessions()), values, false);
         field("INTRA_THREADS", Integer.toString(settings.intraThreads()), values, false);
         new Label(root, SWT.NONE).setText(text("modelSource"));
@@ -217,6 +223,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, switch (id) {
                 case "URL" -> "http://localhost:1234/v1";
                 case "MODEL" -> ProviderDescriptor.USER2.model();
+                case "GPU_BATCH" -> Integer.toString(inherited.gpuBatch());
                 case "BULK_SESSIONS" -> Integer.toString(inherited.bulkSessions());
                 case "INTRA_THREADS" -> Integer.toString(inherited.intraThreads());
                 default -> "";
@@ -226,6 +233,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         });
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
         fields.get("MODEL_DIR").setEnabled(local.getSelection());
+        device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
         scope.select(inherited.scope().ordinal());
         setErrorMessage(null);
         refreshSources(inherited);
@@ -249,6 +257,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (!local.getSelection()) { values.remove("MODEL_DIR"); }
         else if (!values.containsKey("MODEL_DIR") && !inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR")) { setErrorMessage(text("folderRequired")); return false; }
         rememberChoice(values, "PROVIDER", openai.getSelection() ? "openai" : none.getSelection() ? "none" : "builtin", inherited.providerKind());
+        rememberChoice(values, "DEVICE", device.getText(), inherited.device());
         rememberChoice(values, "SCOPES", List.of("default", "exported", "all").get(scope.getSelectionIndex()),
             inherited.scope().name().toLowerCase(Locale.ROOT));
         var prefixed = new HashMap<String, String>();

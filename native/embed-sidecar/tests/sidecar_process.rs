@@ -233,7 +233,7 @@ fn real_model_stdout_and_microbatch() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde_json::json;
     let path = std::env::var("RCORE_SIDECAR_TEST_MODEL_DIR").expect("set model dir");
-    let config = |batch| json!({"method":"configure","params":{"model_path":path,"model_file":"model-int8.onnx","truncate_dim":256,"micro_batch":batch}});
+    let config = |batch| json!({"method":"configure","params":{"model_path":path,"model_file":"model-int8.onnx","truncate_dim":256,"device":"cpu","micro_batch":batch}});
     let texts = vec![
         "Получить значение".to_string(),
         "abc".repeat(400),
