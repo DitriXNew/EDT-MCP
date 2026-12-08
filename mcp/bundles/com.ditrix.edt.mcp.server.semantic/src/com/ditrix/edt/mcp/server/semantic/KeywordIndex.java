@@ -725,8 +725,10 @@ final class KeywordIndex
                     List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of()));
                 return;
             }
-            String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + doc.get("visibility")
-                + (Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
+            String visibility = doc.get("visibility");
+            // exported/private already say it; only an API-region method needs its Export flag.
+            String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + visibility
+                + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
                 + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
                 + (pinned ? "; exact-name match" : "; " + mode + " score: " + score.score) + "\n" + excerpt(doc.get("description"));
             hits.add(new MethodHit(new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end")),

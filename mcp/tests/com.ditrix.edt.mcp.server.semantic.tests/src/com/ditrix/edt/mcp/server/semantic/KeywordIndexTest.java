@@ -44,6 +44,22 @@ public class KeywordIndexTest
             var pinned = index.search(request("Needle", Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
             assertEquals("Needle", ((MethodHit)pinned.hits().get(0)).methodName());
             assertTrue(pinned.hits().get(0).text().contains("exact-name match"));
+            assertTrue(pinned.hits().get(0).text(), pinned.hits().get(0).text().startsWith("Test.Needle; common; publicApi; exported; "));
+        }
+    }
+
+    @Test public void hitTextNamesTheExportFlagOnlyWhereVisibilityDoesNot() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        try (var build = index.new Build()) {
+            build.add(new MethodDocument("base", "CommonModules/Test/Module.bsl", "Plain", 0, false, "Test.Plain",
+                IdentifierSplitter.words("Plain"), "Procedure Plain() Export", "plain words", "", "",
+                ModuleKind.common, true, false, List.of(), 1, 3, "hash", "English"), new float[]{1,0}, "a");
+            build.checkpoint(Map.of("generation", "test"));
+            String text = index.search(request("Plain", Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false)
+                .hits().get(0).text();
+            assertTrue(text, text.startsWith("Test.Plain; common; exported; "));
+            assertFalse(text, text.contains("exported; exported"));
         }
     }
 
