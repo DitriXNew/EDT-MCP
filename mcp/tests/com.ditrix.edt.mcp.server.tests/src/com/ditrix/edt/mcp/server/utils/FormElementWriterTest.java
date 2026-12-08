@@ -52,6 +52,7 @@ import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormMemberRef;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormObjectRef;
@@ -973,6 +974,92 @@ public class FormElementWriterTest
         String other = FormElementWriter.createMember(form, Kind.BUTTON, "Other", null, //$NON-NLS-1$ //$NON-NLS-2$
             "CommonForm.G.Command.X", null, null, false, null); //$NON-NLS-1$
         assertNotNull(other);
+    }
+
+    /** A form linked to {@code mdForm}, which the caller has already added to an owner. */
+    private static EObject newFormOf(MdObject mdForm)
+    {
+        EObject form = newForm();
+        form.eSet(feature(form, "mdForm"), mdForm); //$NON-NLS-1$
+        return form;
+    }
+
+    private static void assertNestedOwnFqnBindsAndForeignIsRefused(EObject form, String ownFqn,
+        String ruOwnFqn, String[] foreign)
+    {
+        EObject command = addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        assertButtonBinds(form, "Bare", "Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "FqnEn", ownFqn + ".Command.Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        assertButtonBinds(form, "FqnRu", ruOwnFqn + "." + RU_COMMAND + ".Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertButtonBinds(form, "FqnCase", ownFqn.toLowerCase() + ".command.refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
+        // A rebind goes through the same resolver and stores the command, not the typed spelling.
+        EObject button = FormElementWriter.findFormItem(form, "Bare"); //$NON-NLS-1$
+        assertNull(FormElementWriter.rebindButtonCommand(form, button, ownFqn + ".Command.Refresh")); //$NON-NLS-1$
+        assertSame(command, buttonCommand(button));
+        for (String other : foreign)
+        {
+            String error = FormElementWriter.createMember(form, Kind.BUTTON, "Foreign", null, other, //$NON-NLS-1$
+                null, null, false, null);
+            assertNotNull(other, error);
+            assertTrue(error, error.contains("not the form being edited")); //$NON-NLS-1$
+            assertTrue(error, error.contains(ownFqn + ".Command.<Name>")); //$NON-NLS-1$
+            assertNull(other, FormElementWriter.findFormItem(form, "Foreign")); //$NON-NLS-1$
+            assertNotNull(other, FormElementWriter.rebindButtonCommand(form, button, other));
+            assertSame(command, buttonCommand(button));
+        }
+    }
+
+    @Test
+    public void testButtonCommandNestedTableFormAcceptsItsOwnFqn()
+    {
+        ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
+        com._1c.g5.v8.dt.metadata.mdclass.TableForm mdForm = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createTableForm(), "TF"); //$NON-NLS-1$
+        f.table.getForms().add(mdForm);
+        com._1c.g5.v8.dt.metadata.mdclass.TableForm sibling = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createTableForm(), "Sibling"); //$NON-NLS-1$
+        f.table.getForms().add(sibling);
+        com._1c.g5.v8.dt.metadata.mdclass.Table otherTable = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createTable(), "T2"); //$NON-NLS-1$
+        f.eds.getTables().add(otherTable);
+        String ru = ExternalDataSourceFixtures.RU_EDS + ".Eds." + ExternalDataSourceFixtures.RU_TABLE + ".T." + RU_FORM_TOKEN + ".TF"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertNestedOwnFqnBindsAndForeignIsRefused(newFormOf(mdForm), "ExternalDataSource.Eds.Table.T.Form.TF", //$NON-NLS-1$
+            ru, new String[] {"ExternalDataSource.Eds.Table.T.Form.Sibling.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Table.T2.Form.TF.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Other.Table.T.Form.TF.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Cube.T.Form.TF.Command.Refresh", //$NON-NLS-1$
+                "Catalog.T.Form.TF.Command.Refresh", //$NON-NLS-1$
+                "CommonForm.TF.Command.Refresh"}); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testButtonCommandNestedCubeFormAcceptsItsOwnFqn()
+    {
+        ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
+        com._1c.g5.v8.dt.metadata.mdclass.CubeForm mdForm = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createCubeForm(), "CF"); //$NON-NLS-1$
+        f.cube.getForms().add(mdForm);
+        String ru = ExternalDataSourceFixtures.RU_EDS + ".Eds." + ExternalDataSourceFixtures.RU_CUBE + ".C." + RU_FORM_TOKEN + ".CF"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertNestedOwnFqnBindsAndForeignIsRefused(newFormOf(mdForm), "ExternalDataSource.Eds.Cube.C.Form.CF", //$NON-NLS-1$
+            ru, new String[] {"ExternalDataSource.Eds.Cube.C.Form.Other.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Cube.C.DimensionTable.DT.Form.CF.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Table.C.Form.CF.Command.Refresh"}); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testButtonCommandNestedDimensionTableFormAcceptsItsOwnFqn()
+    {
+        ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
+        com._1c.g5.v8.dt.metadata.mdclass.DimensionTableForm mdForm = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createDimensionTableForm(), "DF"); //$NON-NLS-1$
+        f.dimensionTable.getForms().add(mdForm);
+        String ru = ExternalDataSourceFixtures.RU_EDS + ".Eds." + ExternalDataSourceFixtures.RU_CUBE + ".C." + ExternalDataSourceFixtures.RU_DIMENSION_TABLE + ".DT." + RU_FORM_TOKEN + ".DF"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertNestedOwnFqnBindsAndForeignIsRefused(newFormOf(mdForm),
+            "ExternalDataSource.Eds.Cube.C.DimensionTable.DT.Form.DF", ru, //$NON-NLS-1$
+            new String[] {"ExternalDataSource.Eds.Cube.C.DimensionTable.DT.Form.Other.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Cube.C.DimensionTable.DT2.Form.DF.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Cube.C2.DimensionTable.DT.Form.DF.Command.Refresh", //$NON-NLS-1$
+                "ExternalDataSource.Eds.Cube.C.Form.DF.Command.Refresh"}); //$NON-NLS-1$
     }
 
     /** A form with an item named Form (a table) exposing standard command X, optionally also on the root. */
