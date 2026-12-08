@@ -13,6 +13,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -236,12 +237,193 @@ public class BmActivityReflectionTest
     @Test
     public void firstSeenIsAbsentOnTheFirstCallAndCountsFromThere()
     {
-        BmActivity.FirstSeen seen = new BmActivity.FirstSeen();
+        BmActivity.FirstSeen seen = new BmActivity.FirstSeen(true);
         Object key = new Object();
-        assertNull(seen.observe(List.of(key), 1_000L).get(key));
-        assertEquals(Long.valueOf(500), seen.observe(List.of(key), 1_500L).get(key));
-        assertNull("a key that went away is forgotten", seen.observe(List.of(), 2_000L).get(key));
-        assertNull("and starts again", seen.observe(List.of(key), 3_000L).get(key));
+        assertNull(seen.observe(Map.of(key, 1), 1_000L).get(key).observedForMs());
+        assertEquals(Long.valueOf(500), seen.observe(Map.of(key, 1), 1_500L).get(key).observedForMs());
+        assertNull("a key that went away is forgotten", seen.observe(Map.of(), 2_000L).get(key));
+        assertNull("and starts again", seen.observe(Map.of(key, 1), 3_000L).get(key).observedForMs());
+    }
+
+    @Test
+    public void firstSeenCountsAnUnchangedSignatureAcrossCallsAndRestartsItOnAChange()
+    {
+        BmActivity.FirstSeen seen = new BmActivity.FirstSeen(true);
+        Object key = new Object();
+        seen.observe(Map.of(key, 7), 0L);
+        assertEquals(Long.valueOf(70_000), seen.observe(Map.of(key, 7), 70_000L).get(key).unchangedForMs());
+        BmActivity.FirstSeen.Observation moved = seen.observe(Map.of(key, 8), 80_000L).get(key);
+        assertEquals(Long.valueOf(80_000), moved.observedForMs());
+        assertEquals(Long.valueOf(0), moved.unchangedForMs());
+        assertEquals(Long.valueOf(5_000), seen.observe(Map.of(key, 8), 85_000L).get(key).unchangedForMs());
+    }
+
+    @Test
+    public void firstSeenDoesNotPinAHandleBmDropped() throws Exception
+    {
+        BmActivity.FirstSeen seen = new BmActivity.FirstSeen(true);
+        Object handle = new Object();
+        WeakReference<Object> ref = new WeakReference<>(handle);
+        seen.observe(Map.of(handle, 1), 0L);
+        handle = null;
+        for (int i = 0; i < 50 && ref.get() != null; i++)
+        {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull("the registry must not keep the handle alive", ref.get());
+        assertEquals(0, seen.size());
+    }
+
+    @Test
+    public void firstSeenKeysByIdentityNotByEquals()
+    {
+        BmActivity.FirstSeen seen = new BmActivity.FirstSeen(true);
+        List<String> a = new java.util.ArrayList<>(List.of("x"));
+        List<String> b = new java.util.ArrayList<>(List.of("x"));
+        seen.observe(Map.of(a, 1), 0L);
+        Map<Object, Integer> both = new java.util.IdentityHashMap<>();
+        both.put(a, 1);
+        both.put(b, 1);
+        Map<Object, BmActivity.FirstSeen.Observation> result = seen.observe(both, 1_000L);
+        assertEquals(Long.valueOf(1_000), result.get(a).observedForMs());
+        assertNull("an equal but different handle is new", result.get(b).observedForMs());
+    }
+
+    /** A sampler that returns fixed facts and runs {@code during} between the transaction-map reads. */
+    private static BmActivityReader.Sampler sampler(Runnable during, Map<Long, List<String>> fullStacks,
+        ThreadFacts... threads)
+    {
+        return new BmActivityReader.Sampler()
+        {
+            @Override
+            public BmThreadSampler.Sample sample(int sampleMs)
+            {
+                during.run();
+                Map<Long, ThreadFacts> byId = new HashMap<>();
+                for (ThreadFacts thread : threads)
+                {
+                    byId.put(Long.valueOf(thread.id()), thread);
+                }
+                return new BmThreadSampler.Sample(byId, List.of(), null);
+            }
+
+            @Override
+            public Map<Long, List<String>> fullStacks(long[] ids)
+            {
+                return fullStacks;
+            }
+        };
+    }
+
+    private static SynchronizedPlatformOrchestrator closedGate()
+    {
+        SynchronizedPlatformOrchestrator orchestrator = new SynchronizedPlatformOrchestrator();
+        orchestrator.activeTransactionCount = 1;
+        orchestrator.uninterruptableOperations.clear();
+        return orchestrator;
+    }
+
+    /** The owner parked in beginTransaction with a stack unchanged over the sample: a cycle if it held its transaction. */
+    private static ThreadFacts parkedOwner(Thread owner)
+    {
+        return new ThreadFacts(owner.getId(), owner.getName(), "WAITING", List.of("java.lang.Object.wait",
+            "com._1c.g5.v8.bm.core.internal.SynchronizedPlatformOrchestrator.beginTransaction:120", "a.B.c"), null,
+            null, null, null, 0L, Boolean.FALSE, null);
+    }
+
+    private static BmActivityReader reader(FakePlatform platform, BmActivityReader.Sampler sampler)
+    {
+        return new BmActivityReader(() -> platform, sampler, new BmActivity.FirstSeen(true),
+            new BmActivity.FirstSeen(false));
+    }
+
+    @Test
+    public void aTransactionOpenedDuringTheSampleCannotCloseACycle()
+    {
+        Thread owner = Thread.currentThread();
+        TransactionService service = new TransactionService();
+        FakePlatform platform = new FakePlatform(closedGate(), service);
+        BmActivity.Snapshot snapshot = reader(platform, sampler(
+            () -> service.allLocalTransactions.put(owner, new TransactionHandle(false, "A")), Map.of(),
+            parkedOwner(owner))).read(1000);
+        assertEquals(1, snapshot.transactions().size());
+        assertFalse(snapshot.transactions().get(0).heldThroughSample());
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(snapshot).verdict());
+    }
+
+    @Test
+    public void aTransactionReplacedDuringTheSampleIsNotHeldThroughIt()
+    {
+        Thread owner = Thread.currentThread();
+        TransactionService service = new TransactionService();
+        service.allLocalTransactions.put(owner, new TransactionHandle(false, "A"));
+        FakePlatform platform = new FakePlatform(closedGate(), service);
+        BmActivity.Snapshot snapshot = reader(platform, sampler(
+            () -> service.allLocalTransactions.put(owner, new TransactionHandle(false, "A")), Map.of(),
+            parkedOwner(owner))).read(1000);
+        assertFalse(snapshot.transactions().get(0).heldThroughSample());
+        assertFalse(BmActivityVerdict.DEADLOCKED.equals(BmActivityVerdict.classify(snapshot).verdict()));
+    }
+
+    @Test
+    public void aTransactionHeldThroughTheSampleClosesTheCycle()
+    {
+        Thread owner = Thread.currentThread();
+        TransactionService service = new TransactionService();
+        service.allLocalTransactions.put(owner, new TransactionHandle(false, "A"));
+        FakePlatform platform = new FakePlatform(closedGate(), service);
+        BmActivity.Snapshot snapshot = reader(platform, sampler(() -> { }, Map.of(), parkedOwner(owner))).read(1000);
+        assertTrue(snapshot.transactions().get(0).heldThroughSample());
+        assertEquals(BmActivityVerdict.DEADLOCKED, BmActivityVerdict.classify(snapshot).verdict());
+    }
+
+    private static List<String> frames(int count, String last)
+    {
+        List<String> frames = new java.util.ArrayList<>();
+        for (int i = 0; i < count; i++)
+        {
+            frames.add("a.Deep.frame" + i);
+        }
+        if (last != null)
+        {
+            frames.add(last);
+        }
+        return frames;
+    }
+
+    @Test
+    public void ownerIsMcpToolLooksBelowATruncatedDump()
+    {
+        Thread owner = Thread.currentThread();
+        ThreadFacts deep = new ThreadFacts(owner.getId(), owner.getName(), "RUNNABLE",
+            frames(BmThreadSampler.DEPTH, null), null, null, null, null, 0L, Boolean.TRUE, null);
+        String mcpFrame = "com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.execute:5";
+        TransactionService service = new TransactionService();
+        service.allLocalTransactions.put(owner, new TransactionHandle(false, "A"));
+        FakePlatform platform = new FakePlatform(new SynchronizedPlatformOrchestrator(), service);
+
+        BmActivity.Snapshot full = reader(platform, sampler(() -> { },
+            Map.of(Long.valueOf(owner.getId()), frames(80, mcpFrame)), deep)).read(0);
+        assertEquals(Boolean.TRUE, full.transactions().get(0).ownerIsMcpTool());
+
+        BmActivity.Snapshot unreadable = reader(platform, sampler(() -> { }, Map.of(), deep)).read(0);
+        assertNull("truncated and no full stack: unknown", unreadable.transactions().get(0).ownerIsMcpTool());
+
+        ThreadFacts shallow = new ThreadFacts(owner.getId(), owner.getName(), "RUNNABLE", frames(5, null), null,
+            null, null, null, 0L, Boolean.TRUE, null);
+        BmActivity.Snapshot complete = reader(platform, sampler(() -> { }, Map.of(), shallow)).read(0);
+        assertEquals(Boolean.FALSE, complete.transactions().get(0).ownerIsMcpTool());
+    }
+
+    @Test
+    public void fullStacksReadsBelowTheDumpDepth()
+    {
+        Map<Long, List<String>> stacks = BmThreadSampler.fullStacks(new long[] { Thread.currentThread().getId() });
+        List<String> frames = stacks.get(Long.valueOf(Thread.currentThread().getId()));
+        assertNotNull(frames);
+        assertTrue(frames.stream().anyMatch(frame -> frame.contains("fullStacksReadsBelowTheDumpDepth")));
+        assertTrue(BmThreadSampler.fullStacks(new long[0]).isEmpty());
     }
 
     @Test

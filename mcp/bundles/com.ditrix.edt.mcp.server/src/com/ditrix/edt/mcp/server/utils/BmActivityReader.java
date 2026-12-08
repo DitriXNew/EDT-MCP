@@ -7,8 +7,13 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -29,13 +34,41 @@ import com.ditrix.edt.mcp.server.utils.BmThreadSampler.Sample;
  */
 public final class BmActivityReader implements BmActivity.Reader
 {
-    private static final BmActivity.FirstSeen TRANSACTIONS = new BmActivity.FirstSeen();
-    private static final BmActivity.FirstSeen WAITERS = new BmActivity.FirstSeen();
+    private static final BmActivity.FirstSeen TRANSACTIONS = new BmActivity.FirstSeen(true);
+    private static final BmActivity.FirstSeen WAITERS = new BmActivity.FirstSeen(false);
 
     /** Where {@link #withGateHint} finds the BM platform; replaced only by tests. */
     private static volatile Supplier<Object> hintPlatform = BmActivityReader::edtPlatform;
 
+    /** The thread dumps; replaced only by tests. */
+    interface Sampler
+    {
+        /** Two dumps {@code sampleMs} apart, see {@link BmThreadSampler#sample(int)}. */
+        Sample sample(int sampleMs);
+
+        /** Full-depth stacks, see {@link BmThreadSampler#fullStacks(long[])}. */
+        Map<Long, List<String>> fullStacks(long[] ids);
+    }
+
+    private static final Sampler JVM = new Sampler()
+    {
+        @Override
+        public Sample sample(int sampleMs)
+        {
+            return BmThreadSampler.sample(sampleMs);
+        }
+
+        @Override
+        public Map<Long, List<String>> fullStacks(long[] ids)
+        {
+            return BmThreadSampler.fullStacks(ids);
+        }
+    };
+
     private final Supplier<Object> platform;
+    private final Sampler sampler;
+    private final BmActivity.FirstSeen transactionsSeen;
+    private final BmActivity.FirstSeen waitersSeen;
 
     /** The production reader over {@code IBmModelManager.getBmPlatform()}. */
     public BmActivityReader()
@@ -48,34 +81,80 @@ public final class BmActivityReader implements BmActivity.Reader
      */
     BmActivityReader(Supplier<Object> platform)
     {
+        this(platform, JVM, TRANSACTIONS, WAITERS);
+    }
+
+    /**
+     * @param platform supplies the BM platform object, or {@code null} when it is not reachable
+     * @param sampler the thread dumps
+     * @param transactionsSeen the first-seen registry of transaction handles
+     * @param waitersSeen the first-seen registry of service-operation waiters
+     */
+    BmActivityReader(Supplier<Object> platform, Sampler sampler, BmActivity.FirstSeen transactionsSeen,
+        BmActivity.FirstSeen waitersSeen)
+    {
         this.platform = platform;
+        this.sampler = sampler;
+        this.transactionsSeen = transactionsSeen;
+        this.waitersSeen = waitersSeen;
     }
 
     @Override
     public Snapshot read(int sampleMs)
     {
-        Sample sample = BmThreadSampler.sample(sampleMs);
+        // The transaction map is read before the first dump and after the second: only a transaction present in
+        // both was held while the owner's stacks were taken, so only that one may join a cycle.
         Object bm = platform.get();
+        List<RawTransaction> before = BmActivity.readTransactions(bm);
+        Sample sample = sampler.sample(sampleMs);
+        bm = platform.get();
         GateCounters gate = BmActivity.readGate(bm);
         List<RawTransaction> raw = BmActivity.readTransactions(bm);
         long now = System.currentTimeMillis();
 
-        List<Object> handles = new ArrayList<>();
+        Set<Object> heldBefore = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (before != null)
+        {
+            for (RawTransaction transaction : before)
+            {
+                heldBefore.add(transaction.handle());
+            }
+        }
+        Map<Object, ThreadFacts> owners = new IdentityHashMap<>();
+        Map<Object, Integer> signatures = new IdentityHashMap<>();
+        List<Long> truncated = new ArrayList<>();
+        Map<Long, ThreadFacts> lockHolders = new HashMap<>();
         if (raw != null)
         {
             for (RawTransaction transaction : raw)
             {
-                handles.add(transaction.handle());
+                ThreadFacts owner = facts(sample, transaction.thread());
+                owners.put(transaction.handle(), owner);
+                signatures.put(transaction.handle(), Integer.valueOf(signature(owner)));
+                if (owner.frames().size() >= BmThreadSampler.DEPTH && !BmActivityVerdict.isMcpTool(owner))
+                {
+                    truncated.add(Long.valueOf(owner.id()));
+                }
+                ThreadFacts holder = owner.lockOwnerId() == null ? null : sample.byId().get(owner.lockOwnerId());
+                if (holder != null)
+                {
+                    lockHolders.put(owner.lockOwnerId(), holder);
+                }
             }
         }
-        Map<Object, Long> observed = TRANSACTIONS.observe(handles, now);
+        Map<Object, BmActivity.FirstSeen.Observation> observed = transactionsSeen.observe(signatures, now);
+        Map<Long, List<String>> full = truncated.isEmpty() ? Map.of()
+            : sampler.fullStacks(truncated.stream().mapToLong(Long::longValue).toArray());
         List<Transaction> transactions = new ArrayList<>();
         if (raw != null)
         {
             for (RawTransaction transaction : raw)
             {
-                transactions.add(new Transaction(facts(sample, transaction.thread()), transaction.readOnly(),
-                    transaction.namespaces(), observed.get(transaction.handle())));
+                ThreadFacts owner = owners.get(transaction.handle());
+                BmActivity.FirstSeen.Observation seen = observed.get(transaction.handle());
+                transactions.add(new Transaction(owner, transaction.readOnly(), transaction.namespaces(),
+                    seen == null ? null : seen.observedForMs(), seen == null ? null : seen.unchangedForMs(),
+                    heldBefore.contains(transaction.handle()), ownerIsMcpTool(owner, full)));
             }
         }
 
@@ -92,17 +171,51 @@ public final class BmActivityReader implements BmActivity.Reader
                 blocked.add(thread);
             }
         }
-        Map<Object, Long> waiting = WAITERS.observe(waiterThreads.stream().map(ThreadFacts::id).toList(), now);
+        Map<Object, Integer> waiterKeys = new HashMap<>();
+        for (ThreadFacts thread : waiterThreads)
+        {
+            waiterKeys.put(Long.valueOf(thread.id()), null);
+        }
+        Map<Object, BmActivity.FirstSeen.Observation> waiting = waitersSeen.observe(waiterKeys, now);
         List<ServiceWaiter> waiters = new ArrayList<>();
         for (ThreadFacts thread : waiterThreads)
         {
-            waiters.add(new ServiceWaiter(thread, operationOf(thread), waiting.get(Long.valueOf(thread.id()))));
+            BmActivity.FirstSeen.Observation seen = waiting.get(Long.valueOf(thread.id()));
+            waiters.add(new ServiceWaiter(thread, operationOf(thread), seen == null ? null : seen.observedForMs()));
         }
 
         ThreadFacts runner = gate.runnerThreadId() == null ? null : sample.byId().get(gate.runnerThreadId());
         ThreadFacts ui = sample.uiThreadId() == null ? null : sample.byId().get(sample.uiThreadId());
         return new Snapshot(gate, runner, transactions, waiters, blocked, ui, sample.deadlockedIds(),
-            startingProjects());
+            startingProjects(), lockHolders);
+    }
+
+    /** Hash of what must stay the same across calls for an owner to count as making no progress. */
+    private static int signature(ThreadFacts owner)
+    {
+        return Objects.hash(owner.frames(), owner.state(), owner.waitLockIdentity(), owner.lockOwnerId());
+    }
+
+    /**
+     * Whether the owner runs plugin code: from the sampled frames when they show it or are complete, else from a
+     * full-depth stack; {@code null} when neither tells.
+     */
+    private static Boolean ownerIsMcpTool(ThreadFacts owner, Map<Long, List<String>> full)
+    {
+        if (BmActivityVerdict.isMcpTool(owner))
+        {
+            return Boolean.TRUE;
+        }
+        if (owner.frames().isEmpty())
+        {
+            return null;
+        }
+        if (owner.frames().size() < BmThreadSampler.DEPTH)
+        {
+            return Boolean.FALSE;
+        }
+        List<String> frames = full.get(Long.valueOf(owner.id()));
+        return frames == null ? null : Boolean.valueOf(BmActivityVerdict.isMcpTool(frames));
     }
 
     /** The owner's facts; a thread that ended since the dump gets a bare record. */

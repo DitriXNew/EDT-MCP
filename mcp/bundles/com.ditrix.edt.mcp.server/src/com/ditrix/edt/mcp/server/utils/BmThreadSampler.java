@@ -70,12 +70,12 @@ public final class BmThreadSampler
         }
         ThreadInfo[] second = dump(mx);
         Map<Long, Long> cpuAfter = cpuTimes(mx, second);
-        Map<Long, List<String>> before = new HashMap<>();
+        Map<Long, Progress> before = new HashMap<>();
         if (first != null)
         {
             for (ThreadInfo info : first)
             {
-                before.put(Long.valueOf(info.getThreadId()), frames(info));
+                before.put(Long.valueOf(info.getThreadId()), Progress.of(info, frames(info)));
             }
         }
         Map<Long, String> jobs = jobsByThread();
@@ -89,7 +89,8 @@ public final class BmThreadSampler
             {
                 cpu = Long.valueOf(Math.max(0L, cpuAfter.get(id) - cpuBefore.get(id)) / 1_000_000L);
             }
-            Boolean changed = before.containsKey(id) ? Boolean.valueOf(!before.get(id).equals(now)) : null;
+            Boolean changed = before.containsKey(id) ? Boolean.valueOf(!before.get(id).equals(Progress.of(info, now)))
+                : null;
             LockInfo lock = info.getLockInfo();
             byId.put(id, new ThreadFacts(id.longValue(), info.getThreadName(), info.getThreadState().name(), now,
                 lock == null ? null : Integer.valueOf(lock.getIdentityHashCode()),
@@ -98,6 +99,67 @@ public final class BmThreadSampler
                 info.getLockOwnerName(), cpu, changed, jobs.get(id)));
         }
         return new Sample(byId, deadlocked(mx), uiThreadId(byId));
+    }
+
+    /** What must stay the same between the dumps for a thread to count as making no progress. */
+    private record Progress(List<String> frames, Thread.State state, Integer lockIdentity, long lockOwnerId)
+    {
+        static Progress of(ThreadInfo info, List<String> frames)
+        {
+            LockInfo lock = info.getLockInfo();
+            return new Progress(frames, info.getThreadState(),
+                lock == null ? null : Integer.valueOf(lock.getIdentityHashCode()), info.getLockOwnerId());
+        }
+    }
+
+    /**
+     * The full stacks of a few threads (no depth limit), for questions a {@link #DEPTH}-frame dump cannot answer.
+     *
+     * @param ids the thread ids
+     * @return the frames by thread id; a thread that ended or could not be read is absent
+     */
+    public static Map<Long, List<String>> fullStacks(long[] ids)
+    {
+        Map<Long, List<String>> result = new HashMap<>();
+        if (ids.length == 0)
+        {
+            return result;
+        }
+        try
+        {
+            for (ThreadInfo info : ManagementFactory.getThreadMXBean().getThreadInfo(ids, Integer.MAX_VALUE))
+            {
+                if (info != null)
+                {
+                    result.put(Long.valueOf(info.getThreadId()), frames(info));
+                }
+            }
+        }
+        catch (UnsupportedOperationException | SecurityException | IllegalArgumentException e)
+        {
+            return Map.of();
+        }
+        return result;
+    }
+
+    /**
+     * Whether the calling thread is the UI thread (for example an in-process bridge call), told without the
+     * display lock. {@code false} on a headless host or when it cannot be told.
+     */
+    public static boolean callerIsUiThread()
+    {
+        if (HostKind.current() == HostKind.HEADLESS)
+        {
+            return false;
+        }
+        try
+        {
+            return Swt.displayThread() == Thread.currentThread();
+        }
+        catch (LinkageError | RuntimeException e)
+        {
+            return false;
+        }
     }
 
     private static ThreadInfo[] dump(ThreadMXBean mx)
@@ -226,10 +288,18 @@ public final class BmThreadSampler
     /** Holds the SWT reference so that a headless host never loads {@code Display}. */
     private static final class Swt
     {
+        /**
+         * The display's thread, read from its private {@code thread} field: {@code Display.getThread()} takes the
+         * {@code Device.class} monitor, which a stuck UI-side call may hold.
+         */
         static Thread displayThread()
         {
-            return org.eclipse.ui.PlatformUI.isWorkbenchRunning()
-                ? org.eclipse.ui.PlatformUI.getWorkbench().getDisplay().getThread() : null;
+            if (!org.eclipse.ui.PlatformUI.isWorkbenchRunning())
+            {
+                return null;
+            }
+            return BmActivity.field(org.eclipse.ui.PlatformUI.getWorkbench().getDisplay(),
+                "thread") instanceof Thread thread ? thread : null; //$NON-NLS-1$
         }
     }
 }

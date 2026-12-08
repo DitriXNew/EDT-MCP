@@ -12,6 +12,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Test;
 
@@ -45,9 +46,22 @@ public class BmActivityVerdictTest
             Integer.valueOf(0), "RUNNING", null, Integer.valueOf(GATE_LOCK));
     }
 
-    private static Transaction transaction(ThreadFacts owner, Long observedMs)
+    /** A transaction held through the sample whose owner showed the same stack for {@code unchangedMs}. */
+    private static Transaction transaction(ThreadFacts owner, Long unchangedMs)
     {
-        return new Transaction(owner, false, List.of("A"), observedMs);
+        return new Transaction(owner, false, List.of("A"), unchangedMs, unchangedMs, true, Boolean.FALSE);
+    }
+
+    /** A transaction that was not in the map before the first dump. */
+    private static Transaction openedDuringSample(ThreadFacts owner, Long unchangedMs)
+    {
+        return new Transaction(owner, false, List.of("A"), unchangedMs, unchangedMs, false, Boolean.FALSE);
+    }
+
+    private static GateCounters gate(int active, boolean running, int waiting, int uninterruptable)
+    {
+        return new GateCounters(Integer.valueOf(active), Boolean.valueOf(running), Integer.valueOf(waiting),
+            Integer.valueOf(uninterruptable), "RUNNING", null, Integer.valueOf(GATE_LOCK));
     }
 
     private static ServiceWaiter waiter(long id)
@@ -60,7 +74,24 @@ public class BmActivityVerdictTest
     private static Snapshot snapshot(GateCounters gate, List<Transaction> transactions, List<ServiceWaiter> waiters,
         List<ThreadFacts> blocked, ThreadFacts ui, List<Long> jvm)
     {
-        return new Snapshot(gate, null, transactions, waiters, blocked, ui, jvm, List.of());
+        return new Snapshot(gate, null, transactions, waiters, blocked, ui, jvm, List.of(), Map.of());
+    }
+
+    private static Snapshot uiCycle(GateCounters gate, Transaction transaction, ThreadFacts ui, boolean withWaiter)
+    {
+        return snapshot(gate, List.of(transaction), withWaiter ? List.of(waiter(20)) : List.of(), List.of(ui), ui,
+            List.of());
+    }
+
+    private static ThreadFacts uiParkedOnGate(Boolean changed)
+    {
+        return thread(1, "main", "WAITING", 0L, changed, "java.lang.Object.wait", BEGIN_TX,
+            "com._1c.g5.v8.bm.core.internal.TransactionService.beginReadOnlyTransaction:90");
+    }
+
+    private static ThreadFacts ownerInSyncExec(Boolean changed)
+    {
+        return thread(10, "Worker-10", "WAITING", 0L, changed, "java.lang.Object.wait", SYNC_EXEC, "a.B.c");
     }
 
     @Test
@@ -106,13 +137,105 @@ public class BmActivityVerdictTest
     }
 
     @Test
-    public void likelyStuckWhenTheOwnerWaitsForTheUiThreadWithoutAnObservationTime()
+    public void aShortUiWaitIsNotLikelyStuck()
     {
         ThreadFacts parked = owner(10, "WAITING", 0, false, "java.lang.Object.wait", SYNC_EXEC, "a.B.c");
         ThreadFacts busyUi = thread(1, "main", "RUNNABLE", 400L, true, "org.eclipse.swt.widgets.Display.readAndDispatch");
-        Snapshot snapshot = snapshot(gate(1, false, 1), List.of(transaction(parked, null)), List.of(waiter(20)),
-            List.of(), busyUi, List.of());
-        assertEquals(BmActivityVerdict.LIKELY_STUCK, BmActivityVerdict.classify(snapshot).verdict());
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(snapshot(gate(1, false, 1),
+            List.of(transaction(parked, Long.valueOf(2_000))), List.of(waiter(20)), List.of(), busyUi, List.of()))
+            .verdict());
+        assertEquals("the first sight is never likelyStuck", BmActivityVerdict.WAITING, BmActivityVerdict.classify(
+            snapshot(gate(1, false, 1), List.of(transaction(parked, null)), List.of(waiter(20)), List.of(), busyUi,
+                List.of())).verdict());
+    }
+
+    @Test
+    public void aHealthyLongTransactionWaitingOnAFutureIsNotLikelyStuck()
+    {
+        ThreadFacts onFuture = new ThreadFacts(10, "Worker-10", "WAITING",
+            List.of("jdk.internal.misc.Unsafe.park", "java.util.concurrent.FutureTask.get", "a.B.c"),
+            Integer.valueOf(5), "java.util.concurrent.FutureTask", null, null, 0L, Boolean.FALSE, null);
+        assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), onFuture, 600_000L);
+    }
+
+    @Test
+    public void aConcurrentLockWaitIsLikelyStuckOnlyWhenItsHolderIsParkedToo()
+    {
+        ThreadFacts onLock = new ThreadFacts(10, "Worker-10", "WAITING",
+            List.of("jdk.internal.misc.Unsafe.park", "java.util.concurrent.locks.ReentrantLock.lock", "a.B.c"),
+            Integer.valueOf(5), "java.util.concurrent.locks.ReentrantLock$NonfairSync", Long.valueOf(30), "Worker-30",
+            0L, Boolean.FALSE, null);
+        ThreadFacts parkedHolder = owner(30, "WAITING", 0, false, "java.lang.Object.wait", "x.Y.z");
+        ThreadFacts runningHolder = owner(30, "RUNNABLE", 200, true, "x.Y.z");
+        assertEquals(BmActivityVerdict.LIKELY_STUCK, BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
+            List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null, List.of(), List.of(),
+            Map.of(Long.valueOf(30), parkedHolder))).verdict());
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
+            List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null, List.of(), List.of(),
+            Map.of(Long.valueOf(30), runningHolder))).verdict());
+        assertEquals("an unknown holder", BmActivityVerdict.WAITING, BmActivityVerdict.classify(new Snapshot(
+            gate(1, false, 1), null, List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null,
+            List.of(), List.of(), Map.of())).verdict());
+    }
+
+    @Test
+    public void aTransactionOpenedDuringTheSampleIsNeverStuckOrDeadlocked()
+    {
+        ThreadFacts parked = owner(10, "WAITING", 0, false, "sun.misc.Unsafe.park", "a.B.c");
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(snapshot(gate(1, false, 1),
+            List.of(openedDuringSample(parked, 120_000L)), List.of(waiter(20)), List.of(), null, List.of())).verdict());
+        ThreadFacts ui = uiParkedOnGate(Boolean.FALSE);
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(uiCycle(gate(1, false, 1),
+            openedDuringSample(ownerInSyncExec(Boolean.FALSE), null), ui, true)).verdict());
+        ThreadFacts selfWaiting = owner(10, "WAITING", 0, false, "java.lang.Object.wait", BEGIN_SERVICE, "a.B.c");
+        assertFalse(BmActivityVerdict.DEADLOCKED.equals(BmActivityVerdict.classify(snapshot(gate(1, false, 1),
+            List.of(openedDuringSample(selfWaiting, null)), List.of(waiter(10)), List.of(), null, List.of()))
+            .verdict()));
+    }
+
+    @Test
+    public void aSingleDumpNeverProvesTheGateCycle()
+    {
+        // sampleMs=0: one dump, so stackChangedInSample is unknown for every thread.
+        Snapshot snapshot = uiCycle(gate(1, false, 1), transaction(ownerInSyncExec(null), null), uiParkedOnGate(null),
+            true);
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(snapshot).verdict());
+        ThreadFacts selfWaiting = thread(10, "Worker-10", "WAITING", 0L, null, "java.lang.Object.wait", BEGIN_SERVICE);
+        assertFalse(BmActivityVerdict.DEADLOCKED.equals(BmActivityVerdict.classify(snapshot(gate(1, false, 1),
+            List.of(transaction(selfWaiting, null)), List.of(waiter(10)), List.of(), null, List.of())).verdict()));
+    }
+
+    @Test
+    public void aMovingThreadBreaksTheGateCycle()
+    {
+        assertEquals("the UI thread moved", BmActivityVerdict.WAITING, BmActivityVerdict.classify(uiCycle(
+            gate(1, false, 1), transaction(ownerInSyncExec(Boolean.FALSE), null), uiParkedOnGate(Boolean.TRUE), true))
+            .verdict());
+        assertEquals("the owner moved", BmActivityVerdict.WAITING, BmActivityVerdict.classify(uiCycle(
+            gate(1, false, 1), transaction(ownerInSyncExec(Boolean.TRUE), null), uiParkedOnGate(Boolean.FALSE), true))
+            .verdict());
+    }
+
+    @Test
+    public void anUninterruptableOperationKeepsTheGateOpen()
+    {
+        // beginTransaction waits only while uninterruptableOperations is empty (javap of the EDT 2026.2 gate).
+        Snapshot open = uiCycle(gate(1, false, 1, 1), transaction(ownerInSyncExec(Boolean.FALSE), null),
+            uiParkedOnGate(Boolean.FALSE), true);
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(open).verdict());
+        Snapshot unknown = new Snapshot(new GateCounters(1, false, 1, null, "RUNNING", null, GATE_LOCK), null,
+            List.of(transaction(ownerInSyncExec(Boolean.FALSE), null)), List.of(waiter(20)),
+            List.of(uiParkedOnGate(Boolean.FALSE)), uiParkedOnGate(Boolean.FALSE), List.of(), List.of(), Map.of());
+        assertEquals("an unreadable set proves nothing", BmActivityVerdict.WAITING,
+            BmActivityVerdict.classify(unknown).verdict());
+    }
+
+    @Test
+    public void aRunningServiceOperationAloneIsNoCycleThroughTheOwner()
+    {
+        Snapshot snapshot = uiCycle(gate(1, true, 0), transaction(ownerInSyncExec(Boolean.FALSE), null),
+            uiParkedOnGate(Boolean.FALSE), false);
+        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(snapshot).verdict());
     }
 
     @Test
@@ -148,7 +271,7 @@ public class BmActivityVerdictTest
             List.of(), null, List.of());
         BmActivityVerdict.Verdict verdict = BmActivityVerdict.classify(snapshot);
         assertFalse(BmActivityVerdict.DEADLOCKED.equals(verdict.verdict()));
-        assertEquals(BmActivityVerdict.LIKELY_STUCK, verdict.verdict());
+        assertEquals("not a minute across calls yet", BmActivityVerdict.WAITING, verdict.verdict());
     }
 
     @Test

@@ -122,6 +122,7 @@ def test_bm_activity_param_bounds_are_refused():
     """sampleMs and maxFrames outside their ranges are refused naming the parameter and its range."""
     cases = (
         ({"sampleMs": -1}, "sampleMs"),
+        ({"sampleMs": 2001}, "sampleMs"),
         ({"sampleMs": 60000}, "sampleMs"),
         ({"maxFrames": 0}, "maxFrames"),
         ({"maxFrames": 1000}, "maxFrames"),

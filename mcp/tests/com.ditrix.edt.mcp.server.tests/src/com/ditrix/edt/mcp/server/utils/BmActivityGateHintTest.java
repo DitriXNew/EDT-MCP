@@ -95,4 +95,14 @@ public class BmActivityGateHintTest
         BmActivityReader.overrideHintPlatformForTests(() -> FakeBmGate.platform(1, false, 0));
         assertFalse(starting.writeRefusalOrNull("P", "delete_metadata").contains("BM platform")); //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    @Test
+    public void anUnreadableTransactionCountIsLeftOutAndARunningOperationPointsAtTheRunner()
+    {
+        String unknownCount = BmActivity.gateHint(new GateCounters(null, false, 1, 0, "RUNNING", null, null)); //$NON-NLS-1$
+        assertEquals("BM platform: 1 service operation waiting - call get_bm_activity to see the owner.", //$NON-NLS-1$
+            unknownCount);
+        String running = BmActivity.gateHint(gate(0, true, 0));
+        assertTrue(running, running.endsWith("call get_bm_activity to see the runner.")); //$NON-NLS-1$
+    }
 }

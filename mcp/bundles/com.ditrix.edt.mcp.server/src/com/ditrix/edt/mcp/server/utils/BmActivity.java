@@ -6,12 +6,16 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -57,7 +61,8 @@ public final class BmActivity
      * @param lockOwnerId id of the thread that holds it, or {@code null} when unowned or unknown
      * @param lockOwnerName name of that thread, or {@code null}
      * @param cpuMsInSample CPU time the thread used during the sample, or {@code null} when unknown
-     * @param stackChangedInSample whether the stack differed between the two dumps, or {@code null} when unknown
+     * @param stackChangedInSample whether the stack, the thread state or the lock waited on differed between the
+     *     two dumps, or {@code null} when unknown (one dump only)
      * @param job name of the Eclipse job the thread runs, or {@code null}
      */
     public record ThreadFacts(long id, String name, String state, List<String> frames, Integer waitLockIdentity,
@@ -120,8 +125,15 @@ public final class BmActivity
      * @param readOnly whether the transaction is read-only
      * @param namespaces BM namespace ids it touched, or {@code null} when unreadable
      * @param observedForMs time since this tool first saw the transaction, or {@code null} the first time
+     * @param stackUnchangedForMs time since this tool first saw the owner's current stack, thread state and lock
+     *     (across calls), or {@code null} the first time
+     * @param heldThroughSample whether the same transaction was in the map both before the first thread dump and
+     *     after the second, so the owner's stacks were taken while it held it
+     * @param ownerIsMcpTool whether a frame of the owner's full stack belongs to this plugin, or {@code null} when
+     *     the full stack could not be read
      */
-    public record Transaction(ThreadFacts thread, boolean readOnly, List<String> namespaces, Long observedForMs)
+    public record Transaction(ThreadFacts thread, boolean readOnly, List<String> namespaces, Long observedForMs,
+        Long stackUnchangedForMs, boolean heldThroughSample, Boolean ownerIsMcpTool)
     {
     }
 
@@ -147,13 +159,15 @@ public final class BmActivity
      * @param ui the UI thread, or {@code null} on a headless host
      * @param jvmDeadlockedIds ids the JVM's own deadlock detector reports
      * @param startingProjects projects whose lifecycle phase is starting or restarting
+     * @param lockHolders the facts of the threads that hold a lock a transaction owner waits on, by thread id
      */
     public record Snapshot(GateCounters gate, ThreadFacts runner, List<Transaction> transactions,
         List<ServiceWaiter> serviceWaiters, List<ThreadFacts> blockedOnGate, ThreadFacts ui,
-        List<Long> jvmDeadlockedIds, List<String> startingProjects)
+        List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders)
     {
         public Snapshot
         {
+            lockHolders = lockHolders == null ? Map.of() : Map.copyOf(lockHolders);
             transactions = transactions == null ? List.of() : List.copyOf(transactions);
             serviceWaiters = serviceWaiters == null ? List.of() : List.copyOf(serviceWaiters);
             blockedOnGate = blockedOnGate == null ? List.of() : List.copyOf(blockedOnGate);
@@ -173,38 +187,137 @@ public final class BmActivity
     }
 
     /**
-     * Remembers when this tool first saw a key. BM keeps no start time of its own, so "observed for" is
-     * counted from the first observation by this tool, not from the start of the transaction.
+     * Remembers when this tool first saw a key, and since when the key's signature (the owner's stack hash) has
+     * stayed the same. BM keeps no start time of its own, so "observed for" is counted from the first observation
+     * by this tool, not from the start of the transaction.
+     * <p>
+     * With weak identity keys (transaction handles) the registry holds no strong reference to a key: a handle that
+     * BM dropped can be collected even if this tool is never called again. Thread ids are kept as plain keys; both
+     * kinds are forgotten as soon as a call no longer sees them.
      */
     public static final class FirstSeen
     {
-        private final Map<Object, Long> seen = new HashMap<>();
+        /**
+         * What the registry knows about one key.
+         *
+         * @param observedForMs time since the first observation, or {@code null} for a key seen for the first time
+         * @param unchangedForMs time since the signature was first seen as it is now, or {@code null} the first time
+         */
+        public record Observation(Long observedForMs, Long unchangedForMs)
+        {
+        }
+
+        private record Entry(long firstMs, int signature, long unchangedSinceMs)
+        {
+        }
+
+        private final boolean weakIdentityKeys;
+        private final ReferenceQueue<Object> queue = new ReferenceQueue<>();
+        private final Map<Object, Entry> seen = new HashMap<>();
+
+        /**
+         * @param weakIdentityKeys {@code true} to key by identity through weak references (for live objects),
+         *     {@code false} for value keys such as thread ids
+         */
+        public FirstSeen(boolean weakIdentityKeys)
+        {
+            this.weakIdentityKeys = weakIdentityKeys;
+        }
 
         /**
          * Records the keys present now and forgets the ones that went away.
          *
-         * @param current the keys seen now
+         * @param current the keys seen now, each with its signature ({@code null} counts as 0)
          * @param nowMs the current time in milliseconds
-         * @return per key, the time since its first observation, or {@code null} for a key seen for the first time
+         * @return per key (by identity for weak keys), what is known about it
          */
-        public synchronized Map<Object, Long> observe(Collection<?> current, long nowMs)
+        public synchronized Map<Object, Observation> observe(Map<?, Integer> current, long nowMs)
         {
-            seen.keySet().retainAll(new HashSet<>(current));
-            Map<Object, Long> result = new HashMap<>();
-            for (Object key : current)
+            expunge();
+            Map<Object, Object> wrapped = weakIdentityKeys ? new IdentityHashMap<>() : new HashMap<>();
+            for (Object key : current.keySet())
             {
-                Long first = seen.get(key);
-                if (first == null)
+                wrapped.put(key, wrap(key, false));
+            }
+            seen.keySet().retainAll(new HashSet<>(wrapped.values()));
+            Map<Object, Observation> result = weakIdentityKeys ? new IdentityHashMap<>() : new HashMap<>();
+            for (Map.Entry<?, Integer> item : current.entrySet())
+            {
+                Object key = item.getKey();
+                int signature = item.getValue() == null ? 0 : item.getValue().intValue();
+                Entry entry = seen.get(wrapped.get(key));
+                if (entry == null)
                 {
-                    seen.put(key, Long.valueOf(nowMs));
-                    result.put(key, null);
+                    seen.put(wrap(key, true), new Entry(nowMs, signature, nowMs));
+                    result.put(key, new Observation(null, null));
+                    continue;
                 }
-                else
+                if (entry.signature() != signature)
                 {
-                    result.put(key, Long.valueOf(nowMs - first.longValue()));
+                    entry = new Entry(entry.firstMs(), signature, nowMs);
+                    seen.put(wrapped.get(key), entry);
                 }
+                result.put(key, new Observation(Long.valueOf(nowMs - entry.firstMs()),
+                    Long.valueOf(nowMs - entry.unchangedSinceMs())));
             }
             return result;
+        }
+
+        /** The number of remembered keys after dropping collected ones; for tests. */
+        synchronized int size()
+        {
+            expunge();
+            return seen.size();
+        }
+
+        private Object wrap(Object key, boolean registered)
+        {
+            if (!weakIdentityKeys)
+            {
+                return key;
+            }
+            return new WeakIdentityKey(key, registered ? queue : null);
+        }
+
+        private void expunge()
+        {
+            for (Reference<?> collected = queue.poll(); collected != null; collected = queue.poll())
+            {
+                seen.remove(collected);
+            }
+        }
+
+        /** A weak reference equal to another one only while both refer to the same live object. */
+        private static final class WeakIdentityKey extends WeakReference<Object>
+        {
+            private final int hash;
+
+            WeakIdentityKey(Object referent, ReferenceQueue<Object> queue)
+            {
+                super(referent, queue);
+                this.hash = System.identityHashCode(referent);
+            }
+
+            @Override
+            public int hashCode()
+            {
+                return hash;
+            }
+
+            @Override
+            public boolean equals(Object other)
+            {
+                if (this == other)
+                {
+                    return true;
+                }
+                if (!(other instanceof WeakIdentityKey key))
+                {
+                    return false;
+                }
+                Object referent = get();
+                return referent != null && referent == key.get();
+            }
         }
     }
 
@@ -394,8 +507,11 @@ public final class BmActivity
             return null;
         }
         List<String> parts = new ArrayList<>();
-        int active = gate.activeTransactions() == null ? 0 : gate.activeTransactions().intValue();
-        parts.add(active + (active == 1 ? " active transaction" : " active transactions")); //$NON-NLS-1$ //$NON-NLS-2$
+        Integer active = gate.activeTransactions();
+        if (active != null)
+        {
+            parts.add(active + (active.intValue() == 1 ? " active transaction" : " active transactions")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         if (waiting > 0)
         {
             parts.add(waiting + (waiting == 1 ? " service operation waiting" : " service operations waiting")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -405,7 +521,7 @@ public final class BmActivity
             parts.add("a service operation running"); //$NON-NLS-1$
         }
         return "BM platform: " + String.join(", ", parts) + " - call " + McpConstants.TOOL_GET_BM_ACTIVITY //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + " to see the owner."; //$NON-NLS-1$
+            + (waiting > 0 ? " to see the owner." : " to see the runner."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** {@code text} followed by the {@link #gateHint(GateCounters) hint}, or {@code text} itself without one. */

@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.BmActivity.Transaction;
 import com.ditrix.edt.mcp.server.utils.BmActivityReader;
 import com.ditrix.edt.mcp.server.utils.BmActivityVerdict;
 import com.ditrix.edt.mcp.server.utils.BmActivityVerdict.Verdict;
+import com.ditrix.edt.mcp.server.utils.BmThreadSampler;
 
 /**
  * Read-only diagnosis of the BM platform's operation gate: whether EDT is busy, or stuck behind a transaction
@@ -40,7 +41,7 @@ public class GetBmActivityTool implements IMcpTool
     static final String KEY_MAX_FRAMES = "maxFrames"; //$NON-NLS-1$
 
     static final int DEFAULT_SAMPLE_MS = 1000;
-    static final int MAX_SAMPLE_MS = 5000;
+    static final int MAX_SAMPLE_MS = 2000;
     static final int DEFAULT_MAX_FRAMES = 12;
     static final int MAX_MAX_FRAMES = 40;
 
@@ -100,7 +101,8 @@ public class GetBmActivityTool implements IMcpTool
             .stringProperty("advice", "What to do next") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("gate", "Gate counters; a counter that could not be read is absent") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("transactions", "Active BM transactions: thread, readOnly, namespaces, " //$NON-NLS-1$ //$NON-NLS-2$
-                + "observedForMs (since this tool first saw it; absent on the first call), ownerIsMcpTool") //$NON-NLS-1$
+                + "observedForMs (since this tool first saw it; absent on the first call), ownerIsMcpTool (absent " //$NON-NLS-1$
+                + "when the owner's full stack could not be read)") //$NON-NLS-1$
             .objectArrayProperty("waitingServiceOperations", "Threads parked in beginServiceOperation: thread, " //$NON-NLS-1$ //$NON-NLS-2$
                 + "operation, observedForMs") //$NON-NLS-1$
             .objectArrayProperty("blockedOnGate", "Threads parked in beginTransaction behind the gate") //$NON-NLS-1$ //$NON-NLS-2$
@@ -123,10 +125,12 @@ public class GetBmActivityTool implements IMcpTool
         {
             return boundsError(KEY_MAX_FRAMES, params.get(KEY_MAX_FRAMES), 1, MAX_MAX_FRAMES);
         }
+        // On the UI thread (an in-process bridge call) the tool must not sleep: one dump only.
+        int used = BmThreadSampler.callerIsUiThread() ? 0 : sampleMs.intValue();
         Snapshot snapshot;
         try
         {
-            snapshot = reader.read(sampleMs.intValue());
+            snapshot = reader.read(used);
         }
         catch (VirtualMachineError e)
         {
@@ -137,7 +141,7 @@ public class GetBmActivityTool implements IMcpTool
             return ToolResult.error("The BM activity could not be read: " + e //$NON-NLS-1$
                 + ". The call changed nothing; call get_server_status for what EDT is running.").toJson(); //$NON-NLS-1$
         }
-        return render(snapshot, BmActivityVerdict.classify(snapshot), sampleMs.intValue(), maxFrames.intValue());
+        return render(snapshot, BmActivityVerdict.classify(snapshot), used, maxFrames.intValue());
     }
 
     /** The value of an optional integer parameter within bounds, the default when absent, {@code null} when invalid. */
@@ -187,7 +191,7 @@ public class GetBmActivityTool implements IMcpTool
             entry.put("readOnly", transaction.readOnly()); //$NON-NLS-1$
             entry.put("namespaces", transaction.namespaces()); //$NON-NLS-1$
             entry.put("observedForMs", transaction.observedForMs()); //$NON-NLS-1$
-            entry.put("ownerIsMcpTool", BmActivityVerdict.isMcpTool(transaction.thread())); //$NON-NLS-1$
+            entry.put("ownerIsMcpTool", transaction.ownerIsMcpTool()); //$NON-NLS-1$
             transactions.add(entry);
         }
         result.put("transactions", transactions); //$NON-NLS-1$

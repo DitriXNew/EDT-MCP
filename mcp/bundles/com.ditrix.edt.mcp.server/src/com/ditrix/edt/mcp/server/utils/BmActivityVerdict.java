@@ -19,8 +19,8 @@ import com.ditrix.edt.mcp.server.utils.BmActivity.Transaction;
  * Turns a {@link Snapshot} into a verdict. Pure: no EDT, no JVM calls.
  * <p>
  * The verdict is a hint and never claims more than the evidence: {@code deadlocked} only on a proven cycle
- * (the JVM deadlock detector, or the BM gate cycle recognised from stacks), {@code likelyStuck} when no
- * transaction owner shows any progress, {@code unknown} when the gate could not be read.
+ * (the JVM deadlock detector, or the BM gate cycle recognised from two stable dumps), {@code likelyStuck} when
+ * no transaction owner shows any progress within the sample or for a minute across calls, {@code unknown} when the gate could not be read.
  */
 public final class BmActivityVerdict
 {
@@ -45,6 +45,8 @@ public final class BmActivityVerdict
 
     static final String GATE_BEGIN_TRANSACTION = "SynchronizedPlatformOrchestrator.beginTransaction"; //$NON-NLS-1$
     static final String GATE_BEGIN_SERVICE = "SynchronizedPlatformOrchestrator.beginServiceOperation"; //$NON-NLS-1$
+
+    private static final String MCP_PACKAGE = "com.ditrix.edt.mcp."; //$NON-NLS-1$
 
     private static final String[] SYNC_EXEC = { "Display.syncExec", "Synchronizer.syncExec", //$NON-NLS-1$ //$NON-NLS-2$
         "UISynchronizer.syncExec" }; //$NON-NLS-1$
@@ -111,7 +113,12 @@ public final class BmActivityVerdict
             "The BM platform is idle; a slow call is not waiting on it."); //$NON-NLS-1$
     }
 
-    /** A proven cycle, or {@code null}. */
+    /**
+     * A proven cycle, or {@code null}. The stack-based rules need two dumps: every thread of the cycle must show
+     * the same stack, state and lock in both ({@code stackChangedInSample == FALSE}, never {@code null}), and the
+     * transaction must have been in the map before the first dump and after the second. A single dump
+     * ({@code sampleMs = 0}) or a thread that moved is at most {@code waiting}.
+     */
     private static Verdict deadlock(Snapshot snapshot)
     {
         Verdict jvm = jvmCycle(snapshot);
@@ -119,34 +126,52 @@ public final class BmActivityVerdict
         {
             return jvm;
         }
-        boolean gateClosed = snapshot.gate().serviceOperationWaiting() || !snapshot.serviceWaiters().isEmpty();
+        // SynchronizedPlatformOrchestrator.beginTransaction waits only while no uninterruptable operation is
+        // active and a service operation runs or waits. Only a waiting one waits for the owners' transactions: a
+        // running one passed the gate with no transaction active, so it alone never closes a cycle through them.
+        Integer uninterruptable = snapshot.gate().uninterruptableOperations();
+        boolean serviceWaits = snapshot.gate().serviceOperationWaiting() || !snapshot.serviceWaiters().isEmpty();
+        boolean gateClosed = uninterruptable != null && uninterruptable.intValue() == 0
+            && (serviceWaits || Boolean.TRUE.equals(snapshot.gate().serviceOperationRunning()));
+        boolean closedByWaiter = gateClosed && serviceWaits;
         Set<Long> parked = new HashSet<>();
         for (ThreadFacts thread : snapshot.blockedOnGate())
         {
-            parked.add(Long.valueOf(thread.id()));
+            if (isStable(thread))
+            {
+                parked.add(Long.valueOf(thread.id()));
+            }
         }
         ThreadFacts ui = snapshot.ui();
-        if (ui != null && isParkedOnGate(ui))
+        if (ui != null && isParkedOnGate(ui) && isStable(ui))
         {
             parked.add(Long.valueOf(ui.id()));
         }
-        String gateOperation = snapshot.serviceWaiters().isEmpty() ? "a service operation" //$NON-NLS-1$
+        String gateOperation = snapshot.serviceWaiters().isEmpty() ? "a waiting service operation" //$NON-NLS-1$
             : describe(snapshot.serviceWaiters().get(0));
         for (Transaction transaction : snapshot.transactions())
         {
             ThreadFacts owner = transaction.thread();
+            if (!transaction.heldThroughSample() || !isStable(owner))
+            {
+                continue;
+            }
             if (isParkedOnServiceOperation(owner))
             {
                 return cycle("Transaction owner " + describe(owner) + " is itself waiting in " //$NON-NLS-1$ //$NON-NLS-2$
                     + frameWith(owner, GATE_BEGIN_SERVICE) + " for all transactions to end, including its own."); //$NON-NLS-1$
             }
-            if (gateClosed && isParkedOnGate(owner) && !Boolean.TRUE.equals(owner.stackChangedInSample()))
+            if (!closedByWaiter)
+            {
+                continue;
+            }
+            if (isParkedOnGate(owner))
             {
                 return cycle("Transaction owner " + describe(owner) + " is parked in " //$NON-NLS-1$ //$NON-NLS-2$
                     + frameWith(owner, GATE_BEGIN_TRANSACTION) + " behind " + gateOperation //$NON-NLS-1$
                     + ", which waits for that owner's own transaction."); //$NON-NLS-1$
             }
-            if (!gateClosed || "RUNNABLE".equals(owner.state())) //$NON-NLS-1$
+            if ("RUNNABLE".equals(owner.state())) //$NON-NLS-1$
             {
                 continue;
             }
@@ -167,6 +192,12 @@ public final class BmActivityVerdict
             }
         }
         return null;
+    }
+
+    /** Whether two dumps showed the thread with the same stack, state and lock. */
+    private static boolean isStable(ThreadFacts thread)
+    {
+        return Boolean.FALSE.equals(thread.stackChangedInSample());
     }
 
     private static Verdict jvmCycle(Snapshot snapshot)
@@ -214,7 +245,13 @@ public final class BmActivityVerdict
         return new Verdict(DEADLOCKED, reason, ADVICE_RESTART);
     }
 
-    /** A waiting service operation and owners that show no progress, or {@code null}. */
+    /**
+     * A waiting service operation and owners that show no progress, or {@code null}. Every owner must be parked
+     * with no CPU use and the same stack over the sample, must have held its transaction through the sample, and
+     * must have shown the same stack, state and lock for at least {@link #STUCK_AFTER_MS} across calls. An owner
+     * parked in a {@code java.util.concurrent} wait (a future, a latch, a lock) counts only when the thread that
+     * holds that lock is known and is parked too: otherwise it may be waiting for work that still runs.
+     */
     private static Verdict likelyStuck(Snapshot snapshot)
     {
         boolean waiting = snapshot.gate().serviceOperationWaiting() || !snapshot.serviceWaiters().isEmpty();
@@ -225,24 +262,40 @@ public final class BmActivityVerdict
         for (Transaction transaction : snapshot.transactions())
         {
             ThreadFacts owner = transaction.thread();
-            if (!isNotRunning(owner) || !Long.valueOf(0).equals(owner.cpuMsInSample())
-                || !Boolean.FALSE.equals(owner.stackChangedInSample()))
+            if (!isNotRunning(owner) || !Long.valueOf(0).equals(owner.cpuMsInSample()) || !isStable(owner)
+                || !transaction.heldThroughSample())
             {
                 return null;
             }
-            boolean longEnough = transaction.observedForMs() != null
-                && transaction.observedForMs().longValue() >= STUCK_AFTER_MS;
-            if (!longEnough && !isWaitingOnUi(owner))
+            if (transaction.stackUnchangedForMs() == null
+                || transaction.stackUnchangedForMs().longValue() < STUCK_AFTER_MS)
+            {
+                return null;
+            }
+            if (isParkedInConcurrentWait(owner) && !isLockHolderParked(owner, snapshot))
             {
                 return null;
             }
         }
         return new Verdict(LIKELY_STUCK, "A service operation waits for " + snapshot.transactions().size() //$NON-NLS-1$
             + " transaction(s) whose owners are all parked with no CPU use and an unchanged stack over the sample " //$NON-NLS-1$
-            + "(" + describe(snapshot.transactions().get(0).thread()) + (snapshot.transactions().size() > 1 //$NON-NLS-1$
-                ? " and others" : "") + "); no cycle is proven.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "and for at least a minute across calls (" + describe(snapshot.transactions().get(0).thread()) //$NON-NLS-1$
+            + (snapshot.transactions().size() > 1 ? " and others" : "") + "); no cycle is proven.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "Stop retrying. Re-check once in about a minute; if the owners are unchanged, save your work and " //$NON-NLS-1$
                 + "restart EDT."); //$NON-NLS-1$
+    }
+
+    /** Whether the thread waits on a {@code java.util.concurrent} synchronizer (future, latch, lock, queue). */
+    static boolean isParkedInConcurrentWait(ThreadFacts thread)
+    {
+        return thread.waitLockClass() != null && thread.waitLockClass().startsWith("java.util.concurrent."); //$NON-NLS-1$
+    }
+
+    /** Whether the holder of the lock the thread waits on is known and shows no progress either. */
+    private static boolean isLockHolderParked(ThreadFacts thread, Snapshot snapshot)
+    {
+        ThreadFacts holder = thread.lockOwnerId() == null ? null : snapshot.lockHolders().get(thread.lockOwnerId());
+        return holder != null && isNotRunning(holder) && isStable(holder);
     }
 
     /** Whether the thread is waiting or blocked rather than runnable. */
@@ -273,7 +326,20 @@ public final class BmActivityVerdict
     /** Whether any frame of the thread contains a frame of the MCP plugin itself. */
     public static boolean isMcpTool(ThreadFacts thread)
     {
-        return hasFrame(thread, "com.ditrix.edt.mcp."); //$NON-NLS-1$
+        return isMcpTool(thread.frames());
+    }
+
+    /** Whether any of the frames belongs to the MCP plugin itself. */
+    public static boolean isMcpTool(List<String> frames)
+    {
+        for (String frame : frames)
+        {
+            if (frame.contains(MCP_PACKAGE))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

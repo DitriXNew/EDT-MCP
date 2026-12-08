@@ -46,7 +46,7 @@ public class GetBmActivityToolTest
     private static Snapshot idle()
     {
         return new Snapshot(new GateCounters(0, false, 0, 0, "RUNNING", null, 1), null, List.of(), List.of(),
-            List.of(), null, List.of(), List.of());
+            List.of(), null, List.of(), List.of(), Map.of());
     }
 
     private static ThreadFacts thread(long id, String name, String state, String... frames)
@@ -72,7 +72,7 @@ public class GetBmActivityToolTest
         assertTrue(properties.has("sampleMs"));
         assertTrue(properties.has("maxFrames"));
         assertTrue(schema.getAsJsonArray("required") == null || schema.getAsJsonArray("required").isEmpty());
-        assertTrue(properties.getAsJsonObject("sampleMs").get("description").getAsString().contains("5000"));
+        assertTrue(properties.getAsJsonObject("sampleMs").get("description").getAsString().contains("2000"));
         assertTrue(properties.getAsJsonObject("maxFrames").get("description").getAsString().contains("40"));
     }
 
@@ -100,8 +100,8 @@ public class GetBmActivityToolTest
         assertEquals(GetBmActivityTool.DEFAULT_SAMPLE_MS, sample.get());
         run(tool, Map.of("sampleMs", "0"));
         assertEquals(0, sample.get());
-        run(tool, Map.of("sampleMs", "5000"));
-        assertEquals(5000, sample.get());
+        run(tool, Map.of("sampleMs", "2000"));
+        assertEquals(2000, sample.get());
         run(tool, Map.of("sampleMs", "250.0"));
         assertEquals(250, sample.get());
     }
@@ -115,7 +115,7 @@ public class GetBmActivityToolTest
             reads.incrementAndGet();
             return idle();
         });
-        String[][] cases = { { "sampleMs", "-1" }, { "sampleMs", "5001" }, { "sampleMs", "60000" }, { "sampleMs", "abc" },
+        String[][] cases = { { "sampleMs", "-1" }, { "sampleMs", "2001" }, { "sampleMs", "5000" }, { "sampleMs", "60000" }, { "sampleMs", "abc" },
             { "sampleMs", "1.5" }, { "maxFrames", "0" }, { "maxFrames", "41" }, { "maxFrames", "x" } };
         for (String[] pair : cases)
         {
@@ -150,7 +150,7 @@ public class GetBmActivityToolTest
     public void unknownGateRendersWithoutNullsOrCounters()
     {
         Snapshot unknown = new Snapshot(GateCounters.UNKNOWN, null, List.of(), List.of(), List.of(), null, List.of(),
-            List.of());
+            List.of(), Map.of());
         String json = tool(unknown, new AtomicInteger()).execute(Map.of());
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertEquals("unknown", result.get("verdict").getAsString());
@@ -168,9 +168,9 @@ public class GetBmActivityToolTest
         ThreadFacts waiter = thread(20, "Worker-20", "WAITING", "java.lang.Object.wait",
             "x.SynchronizedPlatformOrchestrator.beginServiceOperation:1", "x.BmPlatformImpl.createNamespaceDataStore:2");
         Snapshot snapshot = new Snapshot(new GateCounters(1, false, 1, 0, "RUNNING", null, 9), null,
-            List.of(new Transaction(owner, false, List.of("A"), null)),
+            List.of(new Transaction(owner, false, List.of("A"), null, null, true, Boolean.TRUE)),
             List.of(new ServiceWaiter(waiter, "createNamespaceDataStore", Long.valueOf(7000))), List.of(ui), ui,
-            List.of(), List.of("A"));
+            List.of(), List.of("A"), Map.of());
         JsonObject result = run(tool(snapshot, new AtomicInteger()), Map.of("maxFrames", "2"));
         assertEquals("deadlocked", result.get("verdict").getAsString());
         assertFalse(result.get("verdictReason").getAsString().isEmpty());
@@ -193,5 +193,18 @@ public class GetBmActivityToolTest
         assertEquals(1, result.getAsJsonArray("blockedOnGate").size());
         assertEquals("A", result.getAsJsonArray("startingProjects").get(0).getAsString());
         assertNotNull(result.get("sampleMs"));
+    }
+
+    @Test
+    public void anOwnerWhoseFullStackIsUnreadableHasNoOwnerIsMcpTool()
+    {
+        ThreadFacts owner = thread(10, "Worker-10", "RUNNABLE", "a.B.c");
+        Snapshot snapshot = new Snapshot(new GateCounters(1, false, 0, 0, "RUNNING", null, 9), null,
+            List.of(new Transaction(owner, false, List.of("A"), null, null, true, null)), List.of(), List.of(), null,
+            List.of(), List.of(), Map.of());
+        String json = tool(snapshot, new AtomicInteger()).execute(Map.of());
+        JsonObject transaction = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("transactions").get(0)
+            .getAsJsonObject();
+        assertFalse(transaction.has("ownerIsMcpTool"));
     }
 }
