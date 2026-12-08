@@ -104,4 +104,15 @@ public class IndexRateTest
         }
     }
 
+    @Test public void skewedFirstModuleBlendsRemainingPriorDensity() {
+        var prior = new java.util.HashMap<String, Long>();
+        for (int i = 0; i < 100; i++) { prior.put("known" + i, 4L); }
+        var rate = new IndexRate(() -> 0L, 200, prior);
+        assertEquals(Long.valueOf(800), rate.estimatedTotalDocuments());
+        rate.moduleCompleted("known0", 400);
+        // 400 observed + 396 prior; extrapolate 7.96 across 100 unknowns.
+        assertEquals(Long.valueOf(1592), rate.estimatedTotalDocuments());
+        assertEquals(Long.valueOf(1192), rate.snapshot().estimatedRemainingDocuments());
+    }
+
 }

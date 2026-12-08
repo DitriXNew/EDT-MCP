@@ -60,8 +60,9 @@ final class IndexRate
         long unknown = Math.max(0, remainingModules - remainingPriorKeys);
         if (unknown == 0) { return priorRemaining; }
         if (processedModules == 0 && remainingPriorKeys == 0) { return null; }
-        double density = processedModules == 0 ? (double) priorRemaining / remainingPriorKeys
-            : (double) documents / processedModules;
+        // Keep the remaining prior in the population until its keys are
+        // observed, so a skewed first module cannot dominate extrapolation.
+        double density = ((double) documents + priorRemaining) / (processedModules + remainingPriorKeys);
         // A zero-density sample cannot establish that unobserved paths are
         // empty. Never report checkpointing while unknown work remains.
         return priorRemaining + Math.max(1L, Math.round(density * unknown));

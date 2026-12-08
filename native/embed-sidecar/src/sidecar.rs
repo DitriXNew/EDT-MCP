@@ -144,12 +144,13 @@ fn resolve_device(
         .cloned();
     if windows {
         if let Some(adapter) = adapter {
-            const AUTO_MIN_VRAM: u64 = 2 * 1024 * 1024 * 1024;
+            // Nominal 2 GB cards can report slightly less dedicated memory via DXGI.
+            const AUTO_MIN_VRAM: u64 = 1900 * 1024 * 1024;
             if requested == Device::Auto && adapter.vram < AUTO_MIN_VRAM {
                 // The best hardware adapter is already below the floor, so
                 // none of the remaining adapters can qualify for auto.
                 return Ok((None, Some(format!(
-                    "{} has {} MB dedicated video memory; auto requires 2 GB; set device=gpu to use it",
+                    "{} has {} MB dedicated video memory; auto requires a GPU with 2 GB or more; set device=gpu to use it",
                     adapter.name, adapter.vram / (1024 * 1024)
                 ))));
             }
@@ -934,11 +935,11 @@ mod tests {
     }
 
     #[test]
-    fn auto_requires_two_gib_dedicated_vram_but_explicit_dml_does_not() {
+    fn auto_accepts_nominal_two_gb_cards_but_refuses_one_gb() {
         let integrated = Adapter {
             index: 0,
             name: "Intel(R) UHD Graphics".into(),
-            vram: 128 * 1024 * 1024,
+            vram: 1024 * 1024 * 1024,
             software: false,
             d3d12: true,
         };
@@ -946,7 +947,7 @@ mod tests {
         assert!(adapter.is_none());
         let reason = reason.unwrap();
         assert!(reason.contains("Intel(R) UHD Graphics"));
-        assert!(reason.contains("128 MB"));
+        assert!(reason.contains("1024 MB"));
         assert!(reason.contains("2 GB"));
         assert!(reason.contains("device=gpu"));
         assert_eq!(
@@ -960,7 +961,7 @@ mod tests {
         let eligible = Adapter {
             index: 1,
             name: "Discrete".into(),
-            vram: 2 * 1024 * 1024 * 1024,
+            vram: 1990 * 1024 * 1024,
             ..integrated.clone()
         };
         assert_eq!(
@@ -971,6 +972,26 @@ mod tests {
                 .index,
             1
         );
+    }
+
+    #[test]
+    fn nominal_two_gb_floor_and_refusal_message() {
+        let mut gpu = Adapter {
+            index: 0,
+            name: "GPU".into(),
+            vram: 1900 * 1024 * 1024,
+            software: false,
+            d3d12: true,
+        };
+        assert!(resolve_device(Device::Auto, &[gpu.clone()], true)
+            .unwrap()
+            .0
+            .is_some());
+        gpu.vram -= 1;
+        let (adapter, reason) = resolve_device(Device::Auto, &[gpu], true).unwrap();
+        assert!(adapter.is_none());
+        assert_eq!(reason.unwrap(),
+            "GPU has 1899 MB dedicated video memory; auto requires a GPU with 2 GB or more; set device=gpu to use it");
     }
 
     #[test]

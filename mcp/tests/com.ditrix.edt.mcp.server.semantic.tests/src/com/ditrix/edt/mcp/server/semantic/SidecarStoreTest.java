@@ -278,4 +278,57 @@ public class SidecarStoreTest {
         assertTrue(SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16).contains("GPU (DirectML): NVIDIA, 12.0 GB"));
         assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "cpu", 4, 2, 1));
     }
+    @Test public void stalledDownloadReplacesRateAndEtaAndResumes() throws Exception {
+        byte[] bytes = new byte[8192];
+        new Random(1129).nextBytes(bytes);
+        Path reference = Files.write(temp.newFile().toPath(), bytes);
+        var asset = new ModelStore.Asset("asset.bin", bytes.length, ModelStore.sha256(reference));
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var progress = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes, 0, 4096);
+                exchange.getResponseBody().flush();
+                if (release.await(25, java.util.concurrent.TimeUnit.SECONDS)) {
+                    exchange.getResponseBody().write(bytes, 4096, 4096);
+                }
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            finally { exchange.close(); }
+        });
+        server.start();
+        Path destination = temp.newFolder().toPath().resolve("asset.bin");
+        var downloader = new PinnedDownload("http://127.0.0.1:" + server.getAddress().getPort(),
+            HttpClient.newHttpClient(), "Sidecar", "mirror");
+        var transfer = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try { downloader.download(asset, destination, () -> false, progress::add); }
+            catch (IOException e) { throw new UncheckedIOException(e); }
+        });
+        try {
+            String initial = progress.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("downloading asset.bin: 0/8192 bytes", initial);
+            String advancing = progress.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(advancing);
+            assertTrue(advancing, advancing.startsWith("downloading asset.bin: 4096/8192 bytes;"));
+            assertTrue(advancing, advancing.contains("ETA "));
+            String stalled = progress.poll(8, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull("No stalled progress after receiving half the asset", stalled);
+            assertTrue(stalled, stalled.matches("downloading asset.bin: 4096/8192 bytes; stalled [5-9] s"));
+            String stillStalled = progress.poll(8, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull("No recurring stall progress", stillStalled);
+            assertTrue(stillStalled, stillStalled.matches("downloading asset.bin: 4096/8192 bytes; stalled 1[0-9] s"));
+            release.countDown();
+            String resumed = progress.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(resumed);
+            assertTrue(resumed, resumed.startsWith("downloading asset.bin: 8192/8192 bytes;") && resumed.contains("ETA 0 s"));
+            transfer.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertArrayEquals(bytes, Files.readAllBytes(destination));
+        } finally {
+            release.countDown();
+            server.stop(0);
+            try { transfer.get(10, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (java.util.concurrent.ExecutionException ignored) { /* Preserve assertion failure. */ }
+        }
+    }
 }

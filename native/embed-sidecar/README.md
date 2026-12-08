@@ -159,8 +159,8 @@ provide the parallelism instead. `sessions` defaults to
 1 (conservative fixed RAM budget), range 1–4. `micro_batch` defaults to 1,
 range 1–32; opt-in only for documents. `device` defaults to `cpu` when omitted from the RPC request.
 Explicit `auto` selects the Windows hardware D3D12 adapter with the most dedicated VRAM
-only if it has at least 2 GiB of dedicated video memory; otherwise it selects CPU with
-a fallback reason. Shared system memory does not count toward the floor.
+only if it has at least 1900 MiB of dedicated video memory (nominal 2 GB cards and above);
+otherwise it selects CPU with a fallback reason. Shared system memory does not count toward the floor.
 `dml` explicitly requests Windows DirectML regardless of that floor; initialization failure stops explicit GPU mode
 while auto falls back to CPU with the reason (ORT may partition unsupported graph operations onto CPU).
 DirectML uses one session and disables memory pattern and parallel execution.

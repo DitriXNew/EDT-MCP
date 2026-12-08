@@ -144,6 +144,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return embedOn(texts, role, role == Role.QUERY, true);
     }
 
+    boolean preparingModel() { return preparing; }
+
     boolean needsModelPreparation() {
         if (sidecarStore != null && !sidecarStore.present()) { return true; }
         if (store.supplied) { return false; }

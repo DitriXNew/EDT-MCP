@@ -2583,6 +2583,76 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void legacyUnavailabilityIsNotALastAttemptFailure() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        for (String reason : List.of("Built-in sidecar not installed", "Built-in engine not downloaded yet: start indexing",
+            "Sidecar release not yet published; set EDT_MCP_SEMANTIC_SIDECAR_DIR",
+            "Model missing; start indexing to download", "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR",
+            "Self-provided sidecar missing or not executable", "Sidecar/model preparation pending",
+            "Managed model corrupt; start indexing to repair", "Managed model missing or corrupt; start indexing to repair",
+            "Sidecar download failed: HTTP 503", "Offline: actual failure")) {
+            var root = temp.newFolder().toPath();
+            // Construct pre-marker Lucene commit data directly, not via today's service.
+            var index = new KeywordIndex(root, "base");
+            try (var build = index.new Build()) {
+                build.checkpoint(Map.of("generation", "legacy", "base", "base", "complete", "true",
+                    "lang:base", "English", "vectorReason", reason));
+            }
+            try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+                String expected = "Not indexed with vectors; start indexing"
+                    + (reason.startsWith("Offline") || reason.startsWith("Sidecar download failed")
+                        ? "; last attempt: " + reason : "");
+                var coverage = s.status("base").coverage();
+                assertEquals(reason, expected, coverage.vectorProgress().state());
+                assertTrue(coverage.message(), coverage.message().startsWith("Keyword-only (BM25): " + expected + "."));
+            }
+        }
+    }
+
+    @Test public void runningCoverageNeverRendersNullErrorAcrossPreparationTransition() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            // Isolate the actual coverage reader and the volatile job field. A
+            // tight writer models preparation clearing the error without disk IO.
+            var type = Class.forName(KeywordSearchService.class.getName() + "$Job");
+            var ctor = type.getDeclaredConstructor(String.class, List.class, boolean.class, PhaseProgress.class,
+                boolean.class, boolean.class);
+            ctor.setAccessible(true);
+            var job = ctor.newInstance("base", host.family, false, new PhaseProgress("Unavailable", null, null, null), false, false);
+            var error = type.getDeclaredField("vectorError");
+            error.setAccessible(true);
+            var coverage = KeywordSearchService.class.getDeclaredMethod("coverage", KeywordIndex.Manifest.class, type,
+                SearchRequest.class, List.class, String.class);
+            coverage.setAccessible(true);
+            var stop = new java.util.concurrent.atomic.AtomicBoolean();
+            var entered = new CountDownLatch(1);
+            var writer = new Thread(() -> {
+                try {
+                    entered.countDown();
+                    while (!stop.get()) {
+                        error.set(job, "Model preparation: downloading");
+                        error.set(job, null);
+                    }
+                } catch (IllegalAccessException e) { throw new AssertionError(e); }
+            });
+            writer.start();
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                for (int i = 0; i < 100_000; i++) {
+                    var c = (Coverage) coverage.invoke(service, null, job, null, host.family, null);
+                    assertFalse(c.message(), c.message().contains("while indexing is running: null"));
+                    assertNotNull(c.vectorProgress().state());
+                }
+            } finally { stop.set(true); writer.join(); }
+        }
+    }
+
     @Test public void recoveredSelectedProviderReplacesItsUnavailableReason() throws Exception {
         var root = temp.newFolder().toPath();
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
@@ -2825,6 +2895,15 @@ public class KeywordSearchServiceTest
     }
 
     @Test public void downloadProgressReachesJobAndCoverageForBothAssets() throws Exception {
+        checkDownloadProgress(false);
+    }
+
+    @Test public void retryDownloadProgressReachesJobAndCoverageForBothAssets() throws Exception {
+        checkDownloadProgress(true);
+    }
+
+    private void checkDownloadProgress(boolean retry) throws Exception {
+        var failFirst = new java.util.concurrent.atomic.AtomicBoolean(retry);
         var archive = new java.io.ByteArrayOutputStream();
         try (var zip = new java.util.zip.ZipOutputStream(archive)) {
             zip.putNextEntry(new java.util.zip.ZipEntry("rcore-sidecar.exe"));
@@ -2844,6 +2923,10 @@ public class KeywordSearchServiceTest
         server.createContext("/", exchange -> {
             try {
                 if (exchange.getRequestURI().getPath().equals("/sidecar.zip")) {
+                    if (failFirst.getAndSet(false)) {
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
                     exchange.sendResponseHeaders(200, bytes.length);
                     int half = bytes.length / 2;
                     exchange.getResponseBody().write(bytes, 0, half);
@@ -2874,6 +2957,10 @@ public class KeywordSearchServiceTest
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
         try (var s = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
             new ProviderFactory.Selection(provider, ""))) {
+            if (retry) {
+                assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+                assertTrue(sidecar.missingReason(), sidecar.missingReason().startsWith("Sidecar download failed:"));
+            }
             String id = s.start("base");
             try {
                 assertTrue(sidecarEntered.await(20, TimeUnit.SECONDS));
@@ -2881,6 +2968,7 @@ public class KeywordSearchServiceTest
                 try { sidePhase = awaitDownloadProgress(s, "sidecar.zip", bytes.length / 2, bytes.length); }
                 catch (AssertionError e) { sidePhase = e.getMessage(); }
                 String sideJob = s.await(id, 0).progress().toString();
+                String sideHeader = s.status("base").coverage().message().split("\\.", 2)[0];
                 releaseSidecar.countDown();
                 assertTrue(modelEntered.await(20, TimeUnit.SECONDS));
                 var modelAsset = ModelStore.ASSETS.get(0);
@@ -2890,10 +2978,14 @@ public class KeywordSearchServiceTest
                 assertFalse(sidePhase + "; " + modelPhase,
                     sidePhase.startsWith("No download progress") || modelPhase.startsWith("No download progress"));
                 String modelJob = s.await(id, 0).progress().toString();
+                String modelHeader = s.status("base").coverage().message().split("\\.", 2)[0];
                 assertTrue(sidePhase, sidePhase.contains("downloading sidecar.zip: " + bytes.length / 2 + "/" + bytes.length + " bytes"));
                 assertTrue(sideJob, sideJob.contains(sidePhase));
                 assertTrue(modelPhase, modelPhase.contains("downloading " + modelAsset.name() + ": " + (256 * 1024) + "/" + modelAsset.size() + " bytes"));
                 assertTrue(modelJob, modelJob.contains(modelPhase));
+                String preparing = "Keyword-only (BM25) while the running job prepares the built-in engine";
+                assertEquals("Sidecar: " + sideHeader + "; Model: " + modelHeader, preparing, sideHeader);
+                assertEquals(preparing, modelHeader);
             } finally { releaseSidecar.countDown(); releaseModel.countDown(); }
             assertEquals(State.DONE, s.await(id, 30000).state());
         } finally { releaseSidecar.countDown(); releaseModel.countDown(); server.stop(0); }

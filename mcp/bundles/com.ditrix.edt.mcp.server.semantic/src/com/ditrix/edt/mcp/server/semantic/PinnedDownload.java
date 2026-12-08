@@ -116,6 +116,9 @@ final class PinnedDownload {
         try {
             long lastUpdate = 0;
             long published = offset;
+            long observed = offset;
+            long lastActivity = System.nanoTime();
+            boolean stalled = false;
             while (true) {
                 ModelStore.checkCancelled(cancelled);
                 if (System.nanoTime() - start > Duration.ofMinutes(30).toNanos()) {
@@ -126,16 +129,27 @@ final class PinnedDownload {
                 catch (TimeoutException e) { /* Check stop, timeout and pending progress. */ }
                 long now = System.nanoTime();
                 long done = transferred.get();
+                if (done != observed) {
+                    observed = done;
+                    lastActivity = now;
+                }
                 // Publish pending bytes even when the next read is blocked.
                 // The waiter is the only publisher; preserve the first and
                 // final byte counts as well as the one-second throttle.
-                if (done != published && (lastUpdate == 0 || finished || done == asset.size()
+                if (done != published && (lastUpdate == 0 || stalled || finished || done == asset.size()
                     || now - lastUpdate >= TimeUnit.SECONDS.toNanos(1))) {
                     lastUpdate = now;
                     published = done;
+                    stalled = false;
                     long rate = (long)((done - offset) / Math.max(0.001, (now - start) / 1e9));
                     progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
                         + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
+                } else if (!finished && now - lastActivity >= TimeUnit.SECONDS.toNanos(5)
+                    && (lastUpdate == 0 || now - lastUpdate >= TimeUnit.SECONDS.toNanos(5))) {
+                    lastUpdate = now;
+                    stalled = true;
+                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; stalled "
+                        + TimeUnit.NANOSECONDS.toSeconds(now - lastActivity) + " s");
                 }
                 if (finished) { return; }
             }
