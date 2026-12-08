@@ -114,8 +114,8 @@ by the flag. Use `set_extension_object_mapping` with `operation:"disable"` for t
 Not replicated: EDT's wizard also creates a default role (named from the prefix in EDT's UI
 language, e.g. `Ext1_DefaultRole`; only over a base whose compatibility mode is above
 8.3.13 — the wizard's extension mode is always the base's) that gives users rights to the
-extension's new objects. This tool does not create it, and no MCP path
-can add a role to the extension root's `defaultRoles` yet — add it in EDT. The service
+extension's new objects. This tool does not create it: create the Role with `create_metadata`
+and add it to the extension root's `defaultRoles` with `modify_metadata`. The service
 modules the v8codestyle plugin's templates write are not created either;
 `write_module_source` creates a module when you write one.
 

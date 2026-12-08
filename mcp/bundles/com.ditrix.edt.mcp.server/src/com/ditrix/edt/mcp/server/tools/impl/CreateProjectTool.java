@@ -2858,8 +2858,8 @@ public class CreateProjectTool implements IMcpTool
     }
 
     /**
-     * What EDT's wizard does beyond the root that this tool does not: it creates a default role, and no MCP tool
-     * can add a role to the root's defaultRoles yet. The wizard decides on its root's extension mode, which in the
+     * What EDT's wizard does beyond the root that this tool does not: it creates a default role and adds it to the
+     * root's defaultRoles (create_metadata and modify_metadata do both). The wizard decides on its root's extension mode, which in the
      * wizard is always the BASE's, so the note is given only over a base above 8.3.13 - never over a base at 8.3.13
      * or lower, whatever mode was requested - and only when the effective mode is above 8.3.13 too.
      * Package-visible for tests.
@@ -2876,8 +2876,8 @@ public class CreateProjectTool implements IMcpTool
             return null;
         }
         return "EDT's wizard also creates a default role that gives users rights to the extension's new objects; " //$NON-NLS-1$
-            + "this tool does not, and no MCP path can add a role to the extension root's defaultRoles yet - " //$NON-NLS-1$
-            + "add it in EDT."; //$NON-NLS-1$
+            + "this tool does not; create the Role with create_metadata and add it to the extension root's " //$NON-NLS-1$
+            + "defaultRoles with modify_metadata (fqn 'Configuration', property defaultRoles)."; //$NON-NLS-1$
     }
 
     private static String withoutFinalPeriod(String text)
