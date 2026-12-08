@@ -171,8 +171,14 @@ public class DeleteMetadataBatchTest
     /** Every batch failure answer carries the same retry facts and a failedOperation (#582, #693 contract). */
     private static void assertFailureFacts(JsonObject result, int index, String fqn, String reason, boolean retrySafe)
     {
+        boolean unknown = result.has("persistenceState") && "unknown".equals(result.get("persistenceState").getAsString());
         for (String key : FAILURE_KEYS)
         {
+            // Once the outcome is unknown the batch drops rollbackPerformed: the rollback no longer decides the state.
+            if (unknown && "rollbackPerformed".equals(key))
+            {
+                continue;
+            }
             assertTrue(key + " in " + result, result.has(key));
         }
         JsonObject failed = result.getAsJsonObject("failedOperation");
