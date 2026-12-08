@@ -77,6 +77,9 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("--draft", command)
             self.assertIn("--latest=false", command)
         self.assertTrue((self.output / "SHA256SUMS").is_file())
+        sums = (self.output / "SHA256SUMS").read_bytes()
+        self.assertNotIn(b"\r", sums, "sha256sum -c on Linux treats a CR as part of the file name")
+        self.assertNotIn(b"\r", (self.output / "release-notes.md").read_bytes())
 
     def test_published_model_must_not_be_latest(self):
         with patch.object(release.subprocess, "run", side_effect=[

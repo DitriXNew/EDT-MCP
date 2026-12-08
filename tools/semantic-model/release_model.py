@@ -92,7 +92,8 @@ def stage(model, output, version, compare_java, target=None):
     shutil.copyfile(model / dest.name, dest)
     files.append(dest)
     checksums = output / "SHA256SUMS"
-    checksums.write_text("".join(f"{sha256(f)}  {f.name}\n" for f in files), encoding="utf-8")
+    # LF on every OS: `sha256sum -c` reads a CR as part of the file name.
+    checksums.write_text("".join(f"{sha256(f)}  {f.name}\n" for f in files), encoding="utf-8", newline="\n")
     files.append(checksums)
     notes = output / "release-notes.md"
     table = "\n".join(f"| {name} | {ASSETS[name]} | {size} | {sha} |" for name, size, sha in rows)
@@ -113,7 +114,7 @@ model size, not a promised speedup.
 {table}
 
 The pooling asset is flat on GitHub; restore it to `1_Pooling/config.json`.
-""", encoding="utf-8")
+""", encoding="utf-8", newline="\n")
     return tag, notes, files
 
 
