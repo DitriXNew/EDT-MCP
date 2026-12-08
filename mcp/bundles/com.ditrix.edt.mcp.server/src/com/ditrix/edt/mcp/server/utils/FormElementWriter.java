@@ -9213,7 +9213,10 @@ public final class FormElementWriter
         {
             return null;
         }
-        FormAddress address = FormAddress.ofPrefix(String.join(".", parts), 2); //$NON-NLS-1$
+        // Parse only the form-address part: FormAddress splits without keeping trailing empty segments,
+        // so a command FQN ending in a dot must not shift the segment count.
+        FormAddress address = FormAddress.ofPrefix(
+            String.join(".", Arrays.copyOf(parts, parts.length - 2)), 0); //$NON-NLS-1$
         return address != null && address.partCount == parts.length - 2 ? address : null;
     }
 

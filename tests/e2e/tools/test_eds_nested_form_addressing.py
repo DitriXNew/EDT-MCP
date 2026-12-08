@@ -243,6 +243,10 @@ def test_eds_nested_form_button_command_full_fqn():
     ru = RU_EDS + "." + SOURCE + "." + RU_TABLE + ".T." + RU_FORM + ".TF.Command.E2ECmd"
     assert_ok(_create(TF + ".Button.E2ERu", [{"name": "command", "value": ru}]),
               "a button bound by the Russian-token FQN of the form's own command")
+    xml = poll_disk_contains_all(TF_FILE, ["<name>E2ERu</name>"], ctx="the Russian-token button is in Form.form")
+    ru_btn = xml.split("<name>E2ERu</name>", 1)[1].split("</items>", 1)[0]
+    assert "<commandName>Form.Command.E2ECmd</commandName>" in ru_btn, \
+        "the Russian-token FQN is stored as Form.Command.E2ECmd: %r" % ru_btn[:400]
     before = _tree_hash()
     for foreign in (TABLE + ".Form.Other.Command.E2ECmd",
                     EDS + ".Table.T2.Form.TF.Command.E2ECmd",

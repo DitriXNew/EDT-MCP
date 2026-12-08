@@ -835,7 +835,9 @@ public class FormElementWriterTest
         for (String foreign : new String[] {"Catalog.Products.Form.OtherForm.Command.Refresh", //$NON-NLS-1$
             "Catalog.Other.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
             "Document.Products.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
-            "CommonForm.ItemForm.Command.Refresh"}) //$NON-NLS-1$
+            "CommonForm.ItemForm.Command.Refresh", //$NON-NLS-1$
+            "ExternalDataSource.Products.Table.X.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
+            "Catalog.Other.Form.ItemForm.Command."}) //$NON-NLS-1$
         {
             String error = FormElementWriter.createMember(form, Kind.BUTTON, "Foreign", null, foreign, //$NON-NLS-1$
                 null, null, false, null);
@@ -856,6 +858,23 @@ public class FormElementWriterTest
         assertNotNull(error);
         assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
         assertBareNameStillWorks(form);
+    }
+
+    @Test
+    public void testButtonCommandFqnOfNestedFormDetachedFromItsSourceIsRefused()
+    {
+        ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
+        com._1c.g5.v8.dt.metadata.mdclass.TableForm mdForm = ExternalDataSourceFixtures.named(
+            MdClassFactory.eINSTANCE.createTableForm(), "TF"); //$NON-NLS-1$
+        f.table.getForms().add(mdForm);
+        f.table.eSet(f.table.eClass().getEStructuralFeature("parentDataSource"), null); //$NON-NLS-1$
+        EObject form = newFormOf(mdForm);
+        addCustomCommand(form, "Refresh"); //$NON-NLS-1$
+        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+            "ExternalDataSource.Eds.Table.T.Form.TF.Command.Refresh", null, null, false, null); //$NON-NLS-1$
+        assertNotNull(error);
+        assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
+        assertNull(FormElementWriter.findFormItem(form, "B")); //$NON-NLS-1$
     }
 
     private static void assertBareNameStillWorks(EObject form)
