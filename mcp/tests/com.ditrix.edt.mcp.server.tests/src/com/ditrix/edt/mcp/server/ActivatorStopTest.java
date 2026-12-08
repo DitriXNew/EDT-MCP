@@ -26,7 +26,7 @@ public class ActivatorStopTest
     private static final List<String> STEP_NAMES = List.of(
         "QueryValidationJobs.shutdownShared", "StdioPluginSupport.stop", //$NON-NLS-1$ //$NON-NLS-2$
         "HeadlessLifetime.close", "bridgeRegistration.unregister", //$NON-NLS-1$ //$NON-NLS-2$
-        "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
+        "SearchInCodeJobs.shutdownShared", "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
         "McpCallHistoryFileLog.shutdown", "ListenerDisposables.disposeAll", //$NON-NLS-1$ //$NON-NLS-2$
         "RestartEvidenceSource.close", "EdtServices.dispose", //$NON-NLS-1$ //$NON-NLS-2$
         "StartupOrchestrator.stop", "log stopped"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -226,6 +226,8 @@ public class ActivatorStopTest
                 failures.get("HeadlessLifetime.close")), //$NON-NLS-1$
             action(visits, "bridgeRegistration.unregister", //$NON-NLS-1$
                 failures.get("bridgeRegistration.unregister")), //$NON-NLS-1$
+            action(visits, "SearchInCodeJobs.shutdownShared", //$NON-NLS-1$
+                failures.get("SearchInCodeJobs.shutdownShared")), //$NON-NLS-1$
             action(visits, "BackgroundJobs.shutdownShared", //$NON-NLS-1$
                 failures.get("BackgroundJobs.shutdownShared")), //$NON-NLS-1$
             action(visits, "McpServer.stop", failures.get("McpServer.stop")), //$NON-NLS-1$ //$NON-NLS-2$

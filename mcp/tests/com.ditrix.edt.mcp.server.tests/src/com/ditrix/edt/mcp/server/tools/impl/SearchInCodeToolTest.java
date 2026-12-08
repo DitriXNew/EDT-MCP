@@ -80,6 +80,7 @@ public class SearchInCodeToolTest
         assertTrue("schema must declare fileMask", schema.contains("\"fileMask\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare metadataType", schema.contains("\"metadataType\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(schema.contains("\"includeTextTemplates\"")); //$NON-NLS-1$
+        assertTrue("schema must declare waitSeconds", schema.contains("\"waitSeconds\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

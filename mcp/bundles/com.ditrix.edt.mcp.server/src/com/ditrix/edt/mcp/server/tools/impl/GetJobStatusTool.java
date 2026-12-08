@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
+import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
 /** Read-only polling surface shared by every {@link BackgroundJobs} owner. */
@@ -32,26 +33,35 @@ public class GetJobStatusTool implements IMcpTool
 
     private final BackgroundJobs jobs;
     private final Supplier<QueryValidationJobs> queryJobs;
+    private final Supplier<BackgroundJobs> searchJobs;
 
     public GetJobStatusTool()
     {
-        this(BackgroundJobs.shared(), QueryValidationJobs::shared);
+        this(BackgroundJobs.shared(), QueryValidationJobs::shared, SearchInCodeJobs::shared);
     }
 
     GetJobStatusTool(BackgroundJobs jobs)
     {
-        this(jobs, () -> null);
+        this(jobs, () -> null, () -> null);
     }
 
     GetJobStatusTool(BackgroundJobs jobs, QueryValidationJobs queryJobs)
     {
-        this(jobs, () -> queryJobs);
+        this(jobs, () -> queryJobs, () -> null);
     }
 
-    private GetJobStatusTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs)
+    /** search_in_code keeps its jobs in a registry of its own; polling must find them too. */
+    GetJobStatusTool(BackgroundJobs jobs, QueryValidationJobs queryJobs, BackgroundJobs searchJobs)
+    {
+        this(jobs, () -> queryJobs, () -> searchJobs);
+    }
+
+    private GetJobStatusTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs,
+        Supplier<BackgroundJobs> searchJobs)
     {
         this.jobs = jobs;
         this.queryJobs = queryJobs;
+        this.searchJobs = searchJobs;
     }
 
     @Override
@@ -120,6 +130,11 @@ public class GetJobStatusTool implements IMcpTool
         if (snapshot == null && validations != null)
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
+        }
+        BackgroundJobs searches = searchJobs.get();
+        if (snapshot == null && searches != null)
+        {
+            snapshot = BackgroundJobPolling.await(searches, jobId, waitSeconds.intValue());
         }
         if (snapshot == null)
         {

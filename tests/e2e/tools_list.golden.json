@@ -6168,6 +6168,9 @@
         },
         "query": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -7796,6 +7799,9 @@
     "inputSchema": {
       "properties": {
         "dcsMode": {
+          "type": "boolean"
+        },
+        "includeFields": {
           "type": "boolean"
         },
         "method": {
