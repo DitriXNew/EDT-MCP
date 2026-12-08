@@ -80,6 +80,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.RoleRightsReader;
+import com.ditrix.edt.mcp.server.utils.ScheduledJobScheduleSupport;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -1282,6 +1283,12 @@ public class GetMetadataDetailsTool implements IMcpTool
         if (holder == null || feature == null || feature.isMany())
         {
             return true;
+        }
+        if (ScheduledJobScheduleSupport.isFeature(feature))
+        {
+            // EDT never sets the job's reference: the schedule is a separate top object, so "set" means
+            // a resolved Schedule exists (issue #1145).
+            return ScheduledJobScheduleSupport.hasSchedule(holder);
         }
         try
         {

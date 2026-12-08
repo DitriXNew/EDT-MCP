@@ -13,9 +13,21 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
+
+import com._1c.g5.v8.bm.core.BmUriUtil;
+import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
@@ -65,7 +77,7 @@ public class ScheduledJobScheduleSupportTest
         Plan plan = parse("{}");
         assertEquals(Plan.defaults(), plan);
         assertEquals(1, plan.weeksPeriod());
-        assertEquals(List.of(1, 2, 3, 4, 5, 6, 0), plan.weekDays());
+        assertEquals(List.of(0, 1, 2, 3, 4, 5, 6), plan.weekDays());
         assertEquals(12, plan.months().size());
         assertEquals("{}", ScheduledJobScheduleSupport.render(plan));
     }
@@ -105,9 +117,9 @@ public class ScheduledJobScheduleSupportTest
     @Test
     public void testWeekDaysNumbersMapToZeroBasedStorage()
     {
-        // platform 1=Mon..7=Sun; stored 0=Sun, 1=Mon..6=Sat, listed Monday first
+        // platform 1=Mon..7=Sun; stored 0=Sun, 1=Mon..6=Sat, kept ascending like EDT's factory
         assertEquals(List.of(1, 2, 3, 4, 5), parse("{\"weekDays\":[1,2,3,4,5]}").weekDays());
-        assertEquals(List.of(6, 0), parse("{\"weekDays\":[7,6]}").weekDays());
+        assertEquals(List.of(0, 6), parse("{\"weekDays\":[7,6]}").weekDays());
         assertEquals(List.of(0), parse("{\"weekDays\":[7]}").weekDays());
     }
 
@@ -115,7 +127,7 @@ public class ScheduledJobScheduleSupportTest
     public void testWeekDaysNamesEnglishAndRussian()
     {
         assertEquals(List.of(1, 5), parse("{\"weekDays\":[\"Fri\",\"Monday\"]}").weekDays());
-        assertEquals(List.of(1, 3, 0), parse("{\"weekDays\":[\"Пн\",\"Среда\",\"воскресенье\"]}").weekDays());
+        assertEquals(List.of(0, 1, 3), parse("{\"weekDays\":[\"Пн\",\"Среда\",\"воскресенье\"]}").weekDays());
         assertEquals(List.of(2), parse("{\"weekDays\":[\"2\"]}").weekDays());
     }
 
@@ -127,11 +139,44 @@ public class ScheduledJobScheduleSupportTest
     }
 
     @Test
-    public void testEmptyListsMeanAll()
+    public void testExplicitEmptyListsStayEmptyAndOmittedMeanAll()
     {
         Plan plan = parse("{\"weekDays\":[],\"months\":[]}");
-        assertEquals(Plan.defaults().weekDays(), plan.weekDays());
-        assertEquals(Plan.defaults().months(), plan.months());
+        assertTrue(plan.weekDays().isEmpty());
+        assertTrue(plan.months().isEmpty());
+        assertEquals(Plan.defaults().weekDays(), parse("{}").weekDays());
+        assertEquals(Plan.defaults().months(), parse("{}").months());
+    }
+
+    @Test
+    public void testWeeksPeriodZeroAndSingleDigitHourAreAccepted()
+    {
+        assertEquals(0, parse("{\"weeksPeriod\":0}").weeksPeriod());
+        assertEquals(1, parse("{}").weeksPeriod());
+        assertEquals("08:00:00", parse("{\"beginTime\":\"8:00\"}").beginTime());
+        assertEquals("09:05:00", parse("{\"endTime\":\"9:05\"}").endTime());
+    }
+
+    @Test
+    public void testDesignerBareScheduleRoundTripsUnchanged()
+    {
+        Schedule bare = ScheduleFactory.eINSTANCE.createSchedule();
+        Plan read = ScheduledJobScheduleSupport.fromModel(bare);
+        assertEquals(0, read.weeksPeriod());
+        assertTrue(read.weekDays().isEmpty());
+        assertTrue(read.months().isEmpty());
+        String rendered = ScheduledJobScheduleSupport.render(read);
+        assertEquals("{\"weeksPeriod\":0,\"weekDays\":[],\"months\":[]}", rendered);
+        Plan parsed = parse(rendered);
+        assertEquals(read, parsed);
+        Schedule written = ScheduleFactory.eINSTANCE.createSchedule();
+        ScheduledJobScheduleSupport.copyInto(parsed, written);
+        assertNull(ScheduledJobScheduleSupport.firstDifference(parsed, written));
+        assertEquals(ScheduledJobScheduleSupport.identity(read),
+            ScheduledJobScheduleSupport.identity(ScheduledJobScheduleSupport.fromModel(written)));
+        assertEquals(bare.getWeeksPeriod(), written.getWeeksPeriod());
+        assertEquals(bare.getWeekDays(), written.getWeekDays());
+        assertEquals(bare.getMonths(), written.getMonths());
     }
 
     @Test
@@ -159,11 +204,12 @@ public class ScheduledJobScheduleSupportTest
         assertRefused("{\"weekDays\":\"Mon\"}", "'weekDays' takes an array");
         assertRefused("{\"beginTime\":\"25:00\"}", "'beginTime'", "HH:MM");
         assertRefused("{\"beginTime\":\"8\"}", "'beginTime'");
+        assertRefused("{\"beginTime\":\"123:00\"}", "'beginTime'");
         assertRefused("{\"endTime\":\"08:60\"}", "'endTime'");
         assertRefused("{\"beginDate\":\"2026-02-30\"}", "'beginDate'", "YYYY-MM-DD");
         assertRefused("{\"beginDate\":\"4000-01-01\"}", "'beginDate'");
         assertRefused("{\"beginDate\":\"2026-05-01\",\"endDate\":\"2026-04-01\"}", "'endDate'", "precedes");
-        assertRefused("{\"weeksPeriod\":0}", "'weeksPeriod'", ">= 1");
+        assertRefused("{\"weeksPeriod\":-1}", "'weeksPeriod'", ">= 0");
         assertRefused("{\"dayInMonth\":32}", "'dayInMonth'", "-31..31");
         assertRefused("{\"dayInMonth\":-32}", "'dayInMonth'");
         assertRefused("{\"weekDayInMonth\":8}", "'weekDayInMonth'", "-7..7");
@@ -223,7 +269,8 @@ public class ScheduledJobScheduleSupportTest
     {
         Schedule schedule = ScheduleFactory.eINSTANCE.createSchedule();
         ScheduledJobScheduleSupport.copyInto(parse("{\"weekDays\":[7,1],\"months\":[12]}"), schedule);
-        assertEquals(List.of(WeekDays.MONDAY, WeekDays.SUNDAY), schedule.getWeekDays());
+        assertEquals("stored Sunday first, like EDT's factory", List.of(WeekDays.SUNDAY, WeekDays.MONDAY),
+            schedule.getWeekDays());
         assertEquals(List.of(Months.DECEMBER), schedule.getMonths());
         assertEquals("Mon", WeekDays.MONDAY.getLiteral());
         assertEquals("Sun", WeekDays.SUNDAY.getLiteral());
@@ -296,5 +343,139 @@ public class ScheduledJobScheduleSupportTest
         assertNotNull(error);
         assertTrue(error.contains("periodicity"));
         assertEquals(1, out.size());
+    }
+
+    // ------------------------------------------------------------ commit (fake transaction)
+
+    private static final String FQN = "ScheduledJob.Job.Schedule";
+
+    private static IBmTransaction fakeTx(Map<String, IBmObject> top, List<String> attached)
+    {
+        return (IBmTransaction)Proxy.newProxyInstance(IBmTransaction.class.getClassLoader(),
+            new Class<?>[] {IBmTransaction.class}, (proxy, method, args) -> {
+                switch (method.getName())
+                {
+                    case "getTopObjectByFqn":
+                        return top.get(args[0]);
+                    case "attachTopObject":
+                        top.put((String)args[1], (IBmObject)args[0]);
+                        attached.add((String)args[1]);
+                        return null;
+                    default:
+                        throw new UnsupportedOperationException(method.getName());
+                }
+            });
+    }
+
+    private static ITopObjectFqnGenerator fakeGenerator(String fqn)
+    {
+        return (ITopObjectFqnGenerator)Proxy.newProxyInstance(ITopObjectFqnGenerator.class.getClassLoader(),
+            new Class<?>[] {ITopObjectFqnGenerator.class}, (proxy, method, args) -> {
+                if ("generateExternalPropertyFqn".equals(method.getName()))
+                {
+                    return fqn;
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    private static String commitRefusal(IBmTransaction tx, ScheduledJob job, ITopObjectFqnGenerator generator)
+    {
+        try
+        {
+            ScheduledJobScheduleSupport.commit(tx, job, parse("{\"daysRepeatPeriod\":1}"), generator);
+        }
+        catch (IllegalStateException e)
+        {
+            return e.getMessage();
+        }
+        fail("Expected the commit to be refused");
+        return null;
+    }
+
+    @Test
+    public void testCommitAttachesAFreshScheduleWhenAbsent()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        Map<String, IBmObject> top = new HashMap<>();
+        List<String> attached = new ArrayList<>();
+        Plan plan = parse("{\"daysRepeatPeriod\":1,\"beginTime\":\"08:00\"}");
+        String fqn = ScheduledJobScheduleSupport.commit(fakeTx(top, attached), job, plan, fakeGenerator(FQN));
+        assertEquals(FQN, fqn);
+        assertEquals(List.of(FQN), attached);
+        Schedule written = (Schedule)top.get(FQN);
+        assertNotNull(written);
+        assertEquals("the job now references the attached schedule", written,
+            job.eGet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, false));
+        assertNull(ScheduledJobScheduleSupport.firstDifference(plan, written));
+        assertEquals(1, written.getDaysRepeatPeriod());
+    }
+
+    @Test
+    public void testCommitReusesAnExistingScheduleObject()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        Schedule existing = ScheduleFactory.eINSTANCE.createSchedule();
+        job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, existing);
+        Map<String, IBmObject> top = new HashMap<>();
+        top.put(FQN, (IBmObject)existing);
+        List<String> attached = new ArrayList<>();
+        Plan plan = parse("{\"weeksPeriod\":2}");
+        ScheduledJobScheduleSupport.commit(fakeTx(top, attached), job, plan, fakeGenerator(FQN));
+        assertTrue("nothing is attached again", attached.isEmpty());
+        assertEquals(existing, job.eGet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, false));
+        assertEquals(2, existing.getWeeksPeriod());
+    }
+
+    @Test
+    public void testCommitRefusesAProxyPointingAtAnotherFqn()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        Schedule proxy = ScheduleFactory.eINSTANCE.createSchedule();
+        ((InternalEObject)proxy).eSetProxyURI(BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Other.Schedule"));
+        job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
+        Map<String, IBmObject> top = new HashMap<>();
+        List<String> attached = new ArrayList<>();
+        String message = commitRefusal(fakeTx(top, attached), job, fakeGenerator(FQN));
+        assertTrue(message, message.contains("ScheduledJob.Other.Schedule") && message.contains(FQN));
+        assertTrue(attached.isEmpty());
+    }
+
+    @Test
+    public void testCommitRefusesWithoutGeneratorOrFqn()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        Map<String, IBmObject> top = new HashMap<>();
+        List<String> attached = new ArrayList<>();
+        String noGenerator = commitRefusal(fakeTx(top, attached), job, null);
+        assertTrue(noGenerator, noGenerator.contains("unavailable") && noGenerator.contains("rolled back"));
+        String noFqn = commitRefusal(fakeTx(top, attached), job, fakeGenerator(null));
+        assertTrue(noFqn, noFqn.contains("external property FQN") && noFqn.contains("rolled back"));
+        assertTrue(attached.isEmpty());
+    }
+
+    @Test
+    public void testHasScheduleDependsOnAResolvedScheduleNotOnEIsSet()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        assertFalse(ScheduledJobScheduleSupport.hasSchedule(job));
+        job.eSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, ScheduleFactory.eINSTANCE.createSchedule());
+        assertTrue(ScheduledJobScheduleSupport.hasSchedule(job));
+        assertFalse(ScheduledJobScheduleSupport.hasSchedule(MdClassFactory.eINSTANCE.createCatalog()));
+    }
+
+    @Test
+    public void testPrepareScheduleRefusesAnAdoptedJob()
+    {
+        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
+        job.setObjectBelonging(ObjectBelonging.ADOPTED);
+        PropertyInfo info = MetadataPropertyIntrospector.findFeature(job, "schedule");
+        List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
+        com.google.gson.JsonObject prop = JsonParser.parseString(
+            "{\"name\":\"schedule\",\"value\":{}}").getAsJsonObject();
+        String error = MetadataPropertyApplier.prepareSchedule(job, prop, info, out);
+        assertNotNull(error);
+        assertTrue(error, error.contains("adopted") && error.contains("base configuration"));
+        assertTrue(out.isEmpty());
     }
 }

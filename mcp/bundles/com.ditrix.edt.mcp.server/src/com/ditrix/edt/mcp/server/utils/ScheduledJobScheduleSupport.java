@@ -18,9 +18,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
@@ -76,7 +78,7 @@ public final class ScheduledJobScheduleSupport
     private static final List<String> DAILY_KEYS = List.of("beginTime", "endTime", "completionTime", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "completionInterval", "repeatPeriodInDay", "repeatPause"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-    /** The stored weekday values (0=Sunday) in the order the platform lists them, Monday first. */
+    /** The stored weekday values (0=Sunday) in the order the platform lists them, Monday first (rendering only). */
     private static final int[] WEEK_ORDER = {1, 2, 3, 4, 5, 6, 0};
     private static final String[] WEEK_LITERALS = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
     private static final String[] MONTH_LITERALS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
@@ -107,7 +109,7 @@ public final class ScheduledJobScheduleSupport
         {"dec", "december", "дек", "декабрь"}}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}"); //$NON-NLS-1$
-    private static final Pattern TIME = Pattern.compile("(\\d{2}):(\\d{2})(?::(\\d{2}))?"); //$NON-NLS-1$
+    private static final Pattern TIME = Pattern.compile("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?"); //$NON-NLS-1$
 
     private ScheduledJobScheduleSupport()
     {
@@ -128,9 +130,9 @@ public final class ScheduledJobScheduleSupport
     }
 
     /**
-     * An immutable, fully validated schedule. Weekdays are stored values (0=Sunday) in platform order
-     * (Monday first), months stored values (0=January) ascending; dates are {@code yyyy-MM-dd}, times
-     * {@code HH:mm:ss}.
+     * An immutable, fully validated schedule. Weekdays are stored values (0=Sunday) ascending, as EDT's
+     * factory stores them, months stored values (0=January) ascending; an empty list is kept as empty (EDT
+     * reads it as "all"); dates are {@code yyyy-MM-dd}, times {@code HH:mm:ss}.
      */
     public record Plan(String beginDate, String endDate, String beginTime, String endTime,
         String completionTime, int completionInterval, int repeatPeriodInDay, int repeatPause,
@@ -148,7 +150,7 @@ public final class ScheduledJobScheduleSupport
     private static List<Integer> allWeekDays()
     {
         List<Integer> all = new ArrayList<>();
-        for (int day : WEEK_ORDER)
+        for (int day = 0; day < 7; day++)
         {
             all.add(day);
         }
@@ -223,7 +225,7 @@ public final class ScheduledJobScheduleSupport
             integer("repeatPeriodInDay", given.get("repeatPeriodInDay"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
             integer("repeatPause", given.get("repeatPause"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
             integer("daysRepeatPeriod", given.get("daysRepeatPeriod"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("weeksPeriod", given.get("weeksPeriod"), 1, 1, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
+            integer("weeksPeriod", given.get("weeksPeriod"), 1, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
             weekDays(given.get("weekDays")), //$NON-NLS-1$
             months(given.get("months")), //$NON-NLS-1$
             integer("dayInMonth", given.get("dayInMonth"), 0, -31, 31), //$NON-NLS-1$ //$NON-NLS-2$
@@ -387,20 +389,8 @@ public final class ScheduledJobScheduleSupport
         {
             return allWeekDays();
         }
-        Set<Integer> days = enumList("weekDays", el, 7, WEEK_NAMES, 1); //$NON-NLS-1$
-        if (days.isEmpty())
-        {
-            return allWeekDays();
-        }
-        List<Integer> ordered = new ArrayList<>();
-        for (int day : WEEK_ORDER)
-        {
-            if (days.contains(day))
-            {
-                ordered.add(day);
-            }
-        }
-        return Collections.unmodifiableList(ordered);
+        return Collections.unmodifiableList(new ArrayList<>(new TreeSet<>(
+            enumList("weekDays", el, 7, WEEK_NAMES, 1)))); //$NON-NLS-1$
     }
 
     private static List<Integer> months(JsonElement el)
@@ -410,8 +400,7 @@ public final class ScheduledJobScheduleSupport
             return allMonths();
         }
         Set<Integer> months = enumList("months", el, 12, MONTH_NAMES, 0); //$NON-NLS-1$
-        return months.isEmpty() ? allMonths() : Collections.unmodifiableList(new ArrayList<>(
-            new java.util.TreeSet<>(months)));
+        return Collections.unmodifiableList(new ArrayList<>(new TreeSet<>(months)));
     }
 
     /**
@@ -425,7 +414,7 @@ public final class ScheduledJobScheduleSupport
         {
             throw new IllegalArgumentException("'" + key + "' takes an array, e.g. " //$NON-NLS-1$ //$NON-NLS-2$
                 + (count == 7 ? "[1,2,3,4,5] or ['Mon','Fri']" : "[1,7,12] or ['Jan','Jul']") //$NON-NLS-1$ //$NON-NLS-2$
-                + "; [] means all."); //$NON-NLS-1$
+                + "; [] keeps the list empty, which EDT reads as all."); //$NON-NLS-1$
         }
         Set<Integer> result = new LinkedHashSet<>();
         int index = 0;
@@ -499,11 +488,19 @@ public final class ScheduledJobScheduleSupport
 
     // --------------------------------------------------------------- render
 
-    /** Reads a model schedule into a plan (every feature, as stored). */
+    /** @return whether {@code job} has a resolved, non-proxy schedule object (the way the designer reads it) */
+    public static boolean hasSchedule(EObject job)
+    {
+        EStructuralFeature feature = MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE;
+        return job != null && job.eClass().getEAllStructuralFeatures().contains(feature)
+            && job.eGet(feature, true) instanceof Schedule schedule && !schedule.eIsProxy();
+    }
+
+    /** Reads a model schedule into a plan (every feature, as stored; an empty list stays empty). */
     public static Plan fromModel(Schedule schedule)
     {
         List<Integer> days = new ArrayList<>();
-        for (int day : WEEK_ORDER)
+        for (int day = 0; day < 7; day++)
         {
             if (schedule.getWeekDays().contains(WeekDays.get(day)))
             {
@@ -572,7 +569,13 @@ public final class ScheduledJobScheduleSupport
         if (all || !p.weekDays().equals(d.weekDays()))
         {
             JsonArray array = new JsonArray();
-            p.weekDays().forEach(day -> array.add(WEEK_LITERALS[day]));
+            for (int day : WEEK_ORDER)
+            {
+                if (p.weekDays().contains(day))
+                {
+                    array.add(WEEK_LITERALS[day]);
+                }
+            }
             json.add("weekDays", array); //$NON-NLS-1$
         }
         if (all || !p.months().equals(d.months()))

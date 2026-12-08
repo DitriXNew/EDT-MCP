@@ -572,6 +572,17 @@ public class GetMetadataDetailsToolTest
     }
 
     @Test
+    public void testScheduleIsSetWhenAResolvedScheduleExistsNotByEIsSet()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob job =
+            com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createScheduledJob();
+        EStructuralFeature schedule = com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE;
+        assertFalse("no schedule file: a default", GetMetadataDetailsTool.isSet(job, schedule));
+        job.eSet(schedule, com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
+        assertTrue("a real Schedule is not a default", GetMetadataDetailsTool.isSet(job, schedule));
+    }
+
+    @Test
     public void testAPropertyIsCalledADefaultOnlyWhenItsHolderSaysSo()
     {
         EObject root = syntheticFormRoot();

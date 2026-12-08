@@ -24,7 +24,6 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
-import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.dt.mcore.BinaryQualifiers;
 import com._1c.g5.v8.dt.mcore.ColorValue;
@@ -1202,17 +1201,13 @@ public final class MetadataPropertyIntrospector
     }
 
     /**
-     * A ScheduledJob's schedule in the input grammar. Read with {@code resolve=false} first and resolved
-     * only when a proxy: an absent external top object stays ABSENT, and nothing is ever attached on a
-     * read (issue #1145).
+     * A ScheduledJob's schedule in the input grammar. Read resolving, like the designer's
+     * {@code getSchedule()}: an absent or unresolvable external top object stays ABSENT, and nothing is
+     * ever attached on a read (issue #1145).
      */
     private static Rendered renderSchedule(EObject obj, EStructuralFeature feature)
     {
-        Object raw = obj.eGet(feature, false);
-        if (raw instanceof InternalEObject proxy && proxy.eIsProxy())
-        {
-            raw = EcoreUtil.resolve(proxy, obj);
-        }
+        Object raw = obj.eGet(feature, true);
         if (!(raw instanceof Schedule) || ((Schedule)raw).eIsProxy())
         {
             return Rendered.ABSENT;

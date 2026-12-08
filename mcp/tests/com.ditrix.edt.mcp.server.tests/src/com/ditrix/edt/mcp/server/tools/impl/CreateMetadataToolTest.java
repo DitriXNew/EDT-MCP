@@ -71,6 +71,7 @@ import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool.CommonModuleFlags
 import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool.CommonModuleKind;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.google.gson.JsonObject;
@@ -1828,5 +1829,27 @@ public class CreateMetadataToolTest
         assertTrue(CreateMetadataTool.isScheduledJobFqn("РегламентноеЗадание.Nightly"));
         assertFalse(CreateMetadataTool.isScheduledJobFqn("Catalog.Nightly"));
         assertFalse(CreateMetadataTool.isScheduledJobFqn("ScheduledJob.Nightly.Attribute.X"));
+    }
+
+    @Test
+    public void testScheduledJobCreateKeepsModifyMetadataProperties()
+    {
+        // The create_metadata gate (issue #1145): a ScheduledJob keeps 'schedule' for modify_metadata's
+        // rules, like a Subsystem; any other kind refuses it by name.
+        assertTrue(CreateMetadataTool.takesWriterProperties("ScheduledJob.Nightly"));
+        assertTrue(CreateMetadataTool.takesWriterProperties("\u0420\u0435\u0433\u043b\u0430\u043c\u0435\u043d\u0442\u043d\u043e\u0435\u0417\u0430\u0434\u0430\u043d\u0438\u0435.Nightly"));
+        assertFalse(CreateMetadataTool.takesWriterProperties("Catalog.Products"));
+        java.util.List<JsonObject> properties = java.util.List.of(JsonParser.parseString(
+            "{\"name\":\"schedule\",\"value\":{\"daysRepeatPeriod\":1}}").getAsJsonObject());
+        CreateMetadataTool tool = new CreateMetadataTool();
+        CreateMetadataTool.Props props = new CreateMetadataTool.Props();
+        String accepted = tool.parseProperties(properties, props, new MdNameNormalizer.Report(true),
+            CreateMetadataTool.takesWriterProperties("ScheduledJob.Nightly"));
+        assertNull(accepted);
+        assertEquals(1, props.writerProperties.size());
+        String refused = tool.parseProperties(properties, new CreateMetadataTool.Props(),
+            new MdNameNormalizer.Report(true), CreateMetadataTool.takesWriterProperties("Catalog.Products"));
+        assertNotNull(refused);
+        assertTrue(refused, refused.contains("schedule"));
     }
 }
