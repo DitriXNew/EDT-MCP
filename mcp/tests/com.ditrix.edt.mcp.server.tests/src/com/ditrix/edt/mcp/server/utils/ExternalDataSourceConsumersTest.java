@@ -131,8 +131,8 @@ public class ExternalDataSourceConsumersTest
     {
         var template = named(MdClassFactory.eINSTANCE.createTemplate(), "Print");
         f.table.getTemplates().add(template);
-        assertSame(template, invoke(TemplateScreenshotHelper.class, "resolveTemplateObject",
-            new Class<?>[] { Configuration.class, String.class }, f.config, TABLE + ".Template.Print"));
+        assertSame(template, TemplateScreenshotHelper.resolveOnce(MetadataScope.ofConfiguration(f.config),
+            TABLE + ".Template.Print"));
     }
 
     @Test public void formMainTableResolutionCanReadTheTablesOwnDerivedView() throws Exception

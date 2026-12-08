@@ -18,7 +18,6 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.md.ui.presentation.IPresentationService;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.SpreadsheetRect;
 import com._1c.g5.v8.dt.moxel.sheet.SheetAccessor;
@@ -69,35 +68,55 @@ public final class TemplateScreenshotHelper
      * UI thread.
      *
      * @param projectName EDT project name
-     * @param templatePath template FQN - a common template ({@code CommonTemplate.<Name>}) or an
-     *            object-owned template ({@code <Type>.<Owner>.Template.<Name>})
+     * @param templatePath template FQN - a common template ({@code CommonTemplate.<Name>}) an
+     *            object-owned template ({@code <Type>.<Owner>.Template.<Name>}) or, in an external-objects
+     *            project, an external data processor / report template
+     *            ({@code ExternalDataProcessor.<Name>.Template.<Template>})
      * @return a {@link CaptureResult} carrying the base64 PNG on success, or an error JSON
      */
     public static CaptureResult capture(String projectName, String templatePath)
     {
         try
         {
-            ProjectContext.ConfigurationResult cfg = ProjectContext.resolveConfiguration(projectName);
+            ProjectContext.ConfigurationResult cfg = ProjectContext.resolveMetadataRoot(projectName);
             if (!cfg.ok())
             {
                 return CaptureResult.error(cfg.errorJson());
             }
 
-            EObject templateObject = resolveTemplateObject(cfg.configuration(), templatePath);
-            if (templateObject == null)
+            Display display = Display.getCurrent();
+            IProject project = ProjectContext.of(projectName).project();
+            Resolution resolution = resolveWithRetry(
+                () -> ReadToolExecution.readOnHost(project, "Resolve template screenshot target", //$NON-NLS-1$
+                    () -> describe(resolveOnce(cfg.scope(), templatePath))),
+                MODEL_RESOLVE_RETRIES, () -> {
+                    EditorScreenshotHelper.processEvents(display);
+                    sleep(MODEL_RESOLVE_INTERVAL_MS);
+                    EditorScreenshotHelper.processEvents(display);
+                });
+            if (resolution.error() != null)
+            {
+                return CaptureResult.error(ToolResult.error(resolution.error()).toJson());
+            }
+            TemplateRef templateRef = resolution.ref();
+            if (templateRef == null)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Cannot resolve template '" + templatePath + "'. Expected a template FQN: a common " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "template 'CommonTemplate.<Name>' or an object-owned template " //$NON-NLS-1$
-                    + "'<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'). " //$NON-NLS-1$
+                    "Cannot resolve template '" + templatePath + "'." + cfg.scope().addressingHint(templatePath) //$NON-NLS-1$ //$NON-NLS-2$
+                    + " Expected a template FQN: a common template 'CommonTemplate.<Name>', an object-owned " //$NON-NLS-1$
+                    + "template '<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'), " //$NON-NLS-1$
+                    + "or, in an external-objects project, 'ExternalDataProcessor.<Name>.Template.<Template>' / " //$NON-NLS-1$
+                    + "'ExternalReport.<Name>.Template.<Template>'. " //$NON-NLS-1$
                     + "Verify the name with get_metadata_objects / get_metadata_details.").toJson()); //$NON-NLS-1$
             }
-            if (!(templateObject instanceof BasicTemplate) || !(templateObject instanceof IBmObject))
+            if (!templateRef.template())
             {
                 return CaptureResult.error(ToolResult.error(
                     "'" + templatePath + "' is not a template (it resolves to a " //$NON-NLS-1$ //$NON-NLS-2$
-                    + templateObject.eClass().getName() + "). Pass a template FQN: 'CommonTemplate.<Name>' " //$NON-NLS-1$
-                    + "or '<Type>.<Owner>.Template.<Name>'.").toJson()); //$NON-NLS-1$
+                    + templateRef.eClassName() + "). Pass a template FQN: 'CommonTemplate.<Name>', " //$NON-NLS-1$
+                    + "'<Type>.<Owner>.Template.<Name>' or, in an external-objects project, " //$NON-NLS-1$
+                    + "'ExternalDataProcessor.<Name>.Template.<Template>' / " //$NON-NLS-1$
+                    + "'ExternalReport.<Name>.Template.<Template>'.").toJson()); //$NON-NLS-1$
             }
 
             IBmModel bmModel = resolveBmModel(projectName);
@@ -114,7 +133,7 @@ public final class TemplateScreenshotHelper
                     .toJson());
             }
 
-            long bmId = ((IBmObject)templateObject).bmGetId();
+            long bmId = templateRef.bmId();
             RenderOutcome outcome = renderTemplate(bmModel, bmId, presentation);
 
             if (outcome.notSpreadsheet)
@@ -149,34 +168,77 @@ public final class TemplateScreenshotHelper
     }
 
     /**
-     * Resolves a template FQN to its {@code BasicTemplate} model object via
-     * {@link MetadataNodeResolver#resolveExisting} (handles a 2-part common template and a 4-part owned
-     * object template, bilingually), retrying while the project's model is still loading. Returns the
-     * resolved {@code EObject}, or {@code null} when it cannot be resolved. Runs on the UI thread.
+     * What a resolution attempt keeps from the resolved object once the read transaction is closed: the
+     * BM id (the render re-fetches the object by it) and what is needed to refuse a non-template.
      */
-    private static EObject resolveTemplateObject(Configuration configuration, String templatePath)
+    record TemplateRef(long bmId, boolean template, String eClassName)
     {
-        Display display = Display.getCurrent();
-        for (int i = 0; i < MODEL_RESOLVE_RETRIES; i++)
+    }
+
+    /** Outcome of the retry loop: the resolved target, or a not-found ({@code ref == null}), or an error text. */
+    record Resolution(TemplateRef ref, String error)
+    {
+    }
+
+    /** Reads the facts about a resolved object that outlive the read transaction. */
+    static TemplateRef describe(EObject found)
+    {
+        if (found == null)
+        {
+            return null;
+        }
+        boolean template = found instanceof BasicTemplate && found instanceof IBmObject;
+        long bmId = template ? ((IBmObject)found).bmGetId() : IBmObject.BM_NULL_ID;
+        return new TemplateRef(bmId, template, found.eClass().getName());
+    }
+
+    /**
+     * Retries one resolution attempt (each in its own read boundary, supplied by the caller) while the
+     * project's model is still loading. {@code pause} runs between attempts, outside any transaction.
+     * When every attempt failed with an exception the last one's message is returned as the error
+     * instead of a misleading not-found.
+     */
+    static Resolution resolveWithRetry(java.util.function.Supplier<TemplateRef> attempt, int retries, Runnable pause)
+    {
+        RuntimeException last = null;
+        int failures = 0;
+        for (int i = 0; i < retries; i++)
         {
             try
             {
-                MetadataNodeResolver.MetadataNode node =
-                    MetadataNodeResolver.resolveExisting(configuration, templatePath);
-                if (node != null && node.object != null)
+                TemplateRef found = attempt.get();
+                if (found != null)
                 {
-                    return node.object;
+                    return new Resolution(found, null);
                 }
             }
-            catch (Exception e)
+            catch (RuntimeException e)
             {
+                last = e;
+                failures++;
                 Activator.logWarning("Template not resolvable yet: " + e.getMessage()); //$NON-NLS-1$
             }
-            EditorScreenshotHelper.processEvents(display);
-            sleep(MODEL_RESOLVE_INTERVAL_MS);
-            EditorScreenshotHelper.processEvents(display);
+            pause.run();
         }
-        return null;
+        if (last != null && failures == retries)
+        {
+            String message = last.getMessage();
+            return new Resolution(null, message != null && !message.isEmpty() ? message
+                : "Cannot resolve template: " + last.getClass().getSimpleName()); //$NON-NLS-1$
+        }
+        return new Resolution(null, null);
+    }
+
+    /**
+     * One resolution attempt of a template FQN against the scope (no retry, no UI): the shared
+     * {@link MetadataNodeResolver#resolveExistingWithYoFallback(MetadataScope, String)} that
+     * template_content uses. Returns the resolved object or {@code null}.
+     */
+    static EObject resolveOnce(MetadataScope scope, String templatePath)
+    {
+        MetadataNodeResolver.ResolvedNode resolved = MetadataNodeResolver
+            .resolveExistingWithYoFallback(scope, MetadataTypeUtils.normalizeFqn(templatePath));
+        return resolved.node != null ? resolved.node.object : null;
     }
 
     /**
