@@ -495,10 +495,11 @@ public final class FormElementWriter
 
     /**
      * The FQN a write to {@code owner}'s {@code .mdo} must force-export: the owner itself when it is a
-     * top BM object, else the nearest top object containing it. A form of an external data source
-     * DimensionTable is registered inside the owning Cube's file, and {@code bmGetFqn()} is legal only
-     * on a top object, so the export target is climbed to, never asked of the nested owner (#1149).
-     * Top-level owners are top objects, so their result is unchanged.
+     * top BM object, else the nearest top object containing it ({@code bmGetFqn()} is legal only on a
+     * top object). Every form owner today is a top object - top-level types and the external data
+     * source Table, Cube and DimensionTable alike (a DimensionTable has its own
+     * {@code Cubes/C/DimensionTables/DT/DT.mdo}, which registers its forms) - so this is the owner's own
+     * FQN; the climb only keeps a future contained owner from calling {@code bmGetFqn()} illegally (#1149).
      *
      * @param owner the form's owner (may be {@code null})
      * @return the top object's FQN, or {@code null} when none can be named

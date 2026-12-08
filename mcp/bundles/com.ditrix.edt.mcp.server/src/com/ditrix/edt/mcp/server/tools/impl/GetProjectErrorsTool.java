@@ -607,6 +607,11 @@ public class GetProjectErrorsTool implements IMcpTool
         final Set<String> undecided = new LinkedHashSet<>();
         /** Whether this project contributed any completed decision. */
         boolean passCompleted;
+        /**
+         * The resolver's message when an address named two nodes that differ only in case (a nested
+         * form's owner, #1149): the call is refused with it, never reported as undecided.
+         */
+        String ambiguity;
 
         ProjectResolution(String projectName)
         {
@@ -1326,6 +1331,15 @@ public class GetProjectErrorsTool implements IMcpTool
             knowledge.put(fqn, known);
         }
 
+        for (ProjectResolution decided : perProject)
+        {
+            if (decided.ambiguity != null)
+            {
+                // An ambiguous address refuses the call with the resolver's own message (#1149).
+                resolution.error = ToolResult.error(decided.ambiguity).toJson();
+                return;
+            }
+        }
         boolean inspectedAny = false;
         for (ProjectResolution decided : perProject)
         {
@@ -1507,6 +1521,14 @@ public class GetProjectErrorsTool implements IMcpTool
         }
         catch (Exception e)
         {
+            MetadataNodeResolver.AmbiguousAddressException ambiguous = MetadataNodeResolver.AmbiguousAddressException.in(e);
+            if (ambiguous != null)
+            {
+                // Not an infrastructure failure: the address itself is ambiguous, and saying so is the answer.
+                decided.ambiguity = ambiguous.getMessage();
+                decided.undecided.addAll(ownedCandidates);
+                return decided;
+            }
             // Only families this project can own become unknown; the others are already absent.
             Activator.logError("Failed to resolve " + PARAM_OBJECT_FQNS + " in project " //$NON-NLS-1$ //$NON-NLS-2$
                 + project.getName(), e);
@@ -1517,8 +1539,17 @@ public class GetProjectErrorsTool implements IMcpTool
 
         // Addresses whose ONLY attempt failed to read the form content model. They are undecided,
         // exactly like the addresses of a pass that threw - never "not found".
-        resolveDeferredMembers(deferred, decided,
-            member -> formMemberScopeSpellings(project, metadataScope, member));
+        resolveDeferredMembers(deferred, decided, member -> {
+            try
+            {
+                return formMemberScopeSpellings(project, metadataScope, member);
+            }
+            catch (MetadataNodeResolver.AmbiguousAddressException e)
+            {
+                decided.ambiguity = e.getMessage();
+                return null;
+            }
+        });
         decided.passCompleted = true;
         return decided;
     }
@@ -2290,6 +2321,12 @@ public class GetProjectErrorsTool implements IMcpTool
         }
         catch (Exception e)
         {
+            MetadataNodeResolver.AmbiguousAddressException ambiguous = MetadataNodeResolver.AmbiguousAddressException.in(e);
+            if (ambiguous != null)
+            {
+                // The caller refuses the call with this message; it is not a failure to log.
+                throw ambiguous;
+            }
             // The BM services behind the form are unavailable: nothing was decided.
             Activator.logError(memberResolveFailure(ref), e);
             return null;

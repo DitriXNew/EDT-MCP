@@ -34,7 +34,8 @@ public class EdsNestedFormModuleTest
     {
         String type = WriteModuleSourceTool.resolveNestedFormModulePath("ExternalDataSource.E.Table.T", //$NON-NLS-1$
             "ObjectModule", "TF"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(type, type.startsWith("{") && type.contains("only moduleType=FormModule")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(type, type.startsWith("{") && type.contains("only moduleType=FormModule") //$NON-NLS-1$ //$NON-NLS-2$
+            && type.contains("modulePath")); //$NON-NLS-1$
         String name = WriteModuleSourceTool.resolveNestedFormModulePath("ExternalDataSource.E.Table.T", //$NON-NLS-1$
             "FormModule", ""); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(name, name.contains("formName is required")); //$NON-NLS-1$

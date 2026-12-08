@@ -3667,7 +3667,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 if (!(mdForm instanceof IBmObject)) return new OwnedFormTarget(null, null, null, null, null, null,
                     ToolResult.error("Form is not a BM object").toJson());
                 EObject owner = mdForm.eContainer();
-                // The top object whose .mdo registers the form (a nested owner may not be one).
+                // The .mdo that registers the form. Every form owner is a top object (an EDS DimensionTable
+                // too: DT.mdo), so this is the DIRECT owner's FQN, and the folder cleanup's presence check
+                // (formPresenceInModel -> getTopObjectByFqn) reads the direct owner's forms, not an ancestor's.
                 String exportFqn = owner == null ? ref.ownerFqn() : FormElementWriter.exportFqnOf(owner);
                 // A nested owner's folder is built from the model's own address, not the caller's spelling.
                 String nestedOwner = ref.isNested() && owner instanceof MdObject

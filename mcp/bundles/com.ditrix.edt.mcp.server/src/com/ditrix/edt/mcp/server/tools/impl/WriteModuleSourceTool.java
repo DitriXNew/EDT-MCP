@@ -3136,16 +3136,18 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /**
      * The module path of a form of an external data source Table / Cube / DimensionTable, relative to
-     * {@code src/}, or a ready error payload (see {@link #isErrorJson}). Only moduleType=FormModule
-     * names such a module; the other module types of such an owner do not exist.
+     * {@code src/}, or a ready error payload (see {@link #isErrorJson}). By objectName only
+     * moduleType=FormModule is supported for such an owner yet; any other module of it is written by
+     * modulePath.
      */
     static String resolveNestedFormModulePath(String objectName, String moduleType, String formName)
     {
         if (!"FormModule".equals(moduleType)) //$NON-NLS-1$
         {
             return ToolResult.error("objectName '" + objectName + "' is a table, cube or dimension table of an " //$NON-NLS-1$ //$NON-NLS-2$
-                + "external data source: only moduleType=FormModule (with formName) applies. " //$NON-NLS-1$
-                + "Use list_modules and pass an existing modulePath.").toJson(); //$NON-NLS-1$
+                + "external data source: by objectName only moduleType=FormModule (with formName) is " //$NON-NLS-1$
+                + "supported for it yet. For another module, pass its modulePath (list_modules lists them); " //$NON-NLS-1$
+                + "nothing was written.").toJson(); //$NON-NLS-1$
         }
         if (formName == null || formName.isEmpty())
         {
@@ -3171,7 +3173,8 @@ public class WriteModuleSourceTool implements IMcpTool
         String formName, String commandName)
     {
         // objectName is the owner of a form of an external data source Table / Cube / DimensionTable
-        // (ExternalDataSource.E.Table.T, ...Cube.C, ...Cube.C.DimensionTable.DT): only FormModule applies.
+        // (ExternalDataSource.E.Table.T, ...Cube.C, ...Cube.C.DimensionTable.DT): only FormModule is supported
+        // by objectName yet.
         if (FormAddress.isNestedForm(objectName + ".Form.F")) //$NON-NLS-1$
         {
             return resolveNestedFormModulePath(objectName, moduleType, formName);

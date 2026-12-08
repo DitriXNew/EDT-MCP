@@ -32,12 +32,10 @@ public class FormAddressGuardsTest
             assertEquals(expected, e.getMessage());
         }
         DcsAddress.ParseResult parsed = DcsAddress.parse(TABLE + ".Form.F.Attribute.List"); //$NON-NLS-1$
-        if (parsed.isSuccess())
-        {
-            DcsTargetResolver.RootClassification classified = DcsTargetResolver.classifyRoot(parsed.address());
-            assertFalse(classified.isSuccess());
-            assertTrue(classified.failure.message(), classified.failure.message().contains("not supported by")); //$NON-NLS-1$
-        }
+        assertTrue("the DCS address grammar must parse a nested form attribute", parsed.isSuccess()); //$NON-NLS-1$
+        DcsTargetResolver.RootClassification classified = DcsTargetResolver.classifyRoot(parsed.address());
+        assertFalse(classified.isSuccess());
+        assertTrue(classified.failure.message(), classified.failure.message().contains("not supported by")); //$NON-NLS-1$
         assertTrue(FormAddress.isNestedForm(TABLE + ".Form.F.Attribute.A")); //$NON-NLS-1$
         assertTrue(FormAddress.isNestedForm(DIMENSION_TABLE + ".forms.F")); //$NON-NLS-1$
         assertFalse(FormAddress.isNestedForm("Catalog.X.Form.F.Attribute.A")); //$NON-NLS-1$

@@ -541,8 +541,12 @@ public class GetMetadataDetailsTool implements IMcpTool
             String formStructure = renderFormStructure(ctx.scope, ctx.bmModel, formPath, ctx.effectiveLanguage);
             if (formStructure == null)
             {
-                failures.add(new String[] { fqn, "the form has no editable content model (it may " //$NON-NLS-1$
-                    + "be empty, an ordinary/legacy form, or not yet built)" }); //$NON-NLS-1$
+                // A form that is not there (never created, or deleted) says so; only a form that exists
+                // without a content model gets the content-model reason (#1149).
+                boolean absent = ctx.scope != null && FormStructureReader.resolveMdForm(ctx.scope, formPath) == null;
+                failures.add(new String[] { fqn, absent ? formRootNotFoundReason(formPath)
+                    : "the form has no editable content model (it may " //$NON-NLS-1$
+                        + "be empty, an ordinary/legacy form, or not yet built)" }); //$NON-NLS-1$
                 return;
             }
             sb.append(formStructure);
