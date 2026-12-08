@@ -97,6 +97,7 @@ public class SidecarProviderTest {
                                 long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
                                 while (Files.exists(gate) && System.nanoTime() < end) { Thread.sleep(20); }
                             }
+                            if (!line.contains("\\"device\\":\\"cpu\\"") && Files.exists(Path.of(args[1] + ".dml-configure-crash"))) { System.exit(43); }
                             System.err.write(new byte[256 * 1024]);
                             System.err.flush();
                             var sessions = java.util.regex.Pattern.compile("\\"sessions\\":([0-9]+)").matcher(line);
@@ -325,6 +326,26 @@ public class SidecarProviderTest {
             assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void dmlConfigureCrashFallsBackOnlyForAuto() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("gpu");
+        Files.writeString(Path.of(marker + ".dml-configure-crash"), "");
+        var command = fake(store, marker);
+        try (var provider = deviceProvider(store, command, "auto", 4)) {
+            assertThrows(IOException.class, () -> provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(0, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+        try (var provider = deviceProvider(store, command, "dml", 4)) {
+            assertThrows(IOException.class, () -> provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(1, provider.recentFailureCount());
+            assertFalse(provider.status(), provider.status().contains("fallback to CPU"));
         }
     }
 

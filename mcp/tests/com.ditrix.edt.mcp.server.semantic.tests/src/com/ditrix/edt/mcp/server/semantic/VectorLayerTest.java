@@ -249,6 +249,24 @@ public class VectorLayerTest {
         assertEquals(before, calls.get());
     }
 
+    @Test public void unavailableModelDoesNotArmQueryCooldown() throws Exception {
+        var unavailable = new java.util.concurrent.atomic.AtomicBoolean();
+        var provider = new Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                if (unavailable.get()) { throw new ModelStore.ModelUnavailable("Built-in engine not downloaded yet"); }
+                return super.rawEmbed(texts);
+            }
+        };
+        var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()));
+        session.check();
+        String id = session.generationIdentity(), canaries = session.canaryHeader();
+        unavailable.set(true);
+        var e = assertThrows(IOException.class, () -> session.query("a", id, canaries));
+        assertFalse(e.getMessage(), e.getMessage().contains("cooldown"));
+        unavailable.set(false);
+        assertNotNull(session.query("b", id, canaries));
+    }
+
     @Test public void replacedPackWithNoFileKeyCannotReuseStaleOffsets() throws Exception {
         var root = temp.newFolder().toPath();
         var cache = new VectorCache(root);

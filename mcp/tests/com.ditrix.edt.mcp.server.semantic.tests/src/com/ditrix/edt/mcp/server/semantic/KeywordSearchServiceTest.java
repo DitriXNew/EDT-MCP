@@ -1222,6 +1222,17 @@ public class KeywordSearchServiceTest
         defaultBuiltinUsesLocalMirror(false);
     }
 
+    @Test public void downloadEtaBecomesThePhaseEta() {
+        var download = KeywordSearchService.errorPhase(
+            "Model preparation: downloading a.zip: 1/9 bytes; 4 bytes/s; ETA 2 s");
+        assertEquals("Model preparation: downloading a.zip: 1/9 bytes; 4 bytes/s", download.state());
+        assertEquals(Long.valueOf(2), download.etaSeconds());
+        assertFalse(download.describe(), download.describe().contains("ETA unavailable"));
+        var other = KeywordSearchService.errorPhase("Sidecar/model preparation pending");
+        assertEquals("Sidecar/model preparation pending", other.state());
+        assertNull(other.etaSeconds());
+    }
+
     @Test public void defaultBuiltinExplicitStartRequestsPinnedArchiveAndRejectsWrongSha() throws Exception {
         defaultBuiltinUsesLocalMirror(true);
     }
@@ -1285,6 +1296,9 @@ public class KeywordSearchServiceTest
                 if (explicit) {
                     assertEquals(List.of("/sidecar/" + assetName), requests);
                     assertTrue(message, message.contains("Sidecar SHA-256 mismatch; check mirror"));
+                    // The finished job keeps the download stage, once, in its history.
+                    assertEquals(job.progress().toString(), 1, job.progress().stream()
+                        .filter(p -> p.message().contains("Model preparation: downloading " + assetName)).count());
                 } else {
                     assertTrue(message, message.contains("Built-in engine not downloaded yet: start indexing to download it"));
                     assertTrue("Automatic refresh and search must not contact either mirror: " + requests, requests.isEmpty());
@@ -3202,8 +3216,12 @@ public class KeywordSearchServiceTest
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         String phase;
         do {
-            phase = service.status("base").coverage().vectorProgress().state();
-            if (phase.contains(expected) && phase.contains("bytes/s") && phase.contains("ETA ")) { return phase; }
+            var progress = service.status("base").coverage().vectorProgress();
+            phase = progress.state();
+            // The download ETA is the phase ETA, never a second "ETA" inside the state.
+            if (phase.contains(expected) && phase.contains("bytes/s") && progress.etaSeconds() != null && !phase.contains("ETA")) {
+                return phase;
+            }
             Thread.sleep(20);
         } while (System.nanoTime() < until);
         throw new AssertionError("No download progress for " + asset + ": " + phase);

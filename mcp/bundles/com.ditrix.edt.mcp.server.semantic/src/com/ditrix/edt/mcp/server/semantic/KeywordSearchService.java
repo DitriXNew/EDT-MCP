@@ -256,7 +256,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                     rebuild(job);
                                     if (!job.stopping()) {
                                         try {
-                                            sidecar.prepareModel(s -> job.vectorError = "Model preparation: " + s);
+                                            long preparationStart = System.nanoTime();
+                                            var stage = new java.util.concurrent.atomic.AtomicReference<String>();
+                                            sidecar.prepareModel(s -> {
+                                                job.vectorError = "Model preparation: " + s;
+                                                // History keeps each stage (asset, extraction), not every byte update.
+                                                String key = s.indexOf(':') < 0 ? s : s.substring(0, s.indexOf(':'));
+                                                if (!key.equals(stage.getAndSet(key))) { job.progress("Model preparation: " + s); }
+                                            });
+                                            job.progress(String.format(java.util.Locale.ROOT, "Model preparation done in %.1f s",
+                                                (System.nanoTime() - preparationStart) / 1e9));
                                             job.closePrior();
                                             job.vectorError = null;
                                             job.vectorCount = job.cacheHits = job.embedded = job.tokenizerRejected = 0;
@@ -1581,6 +1590,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return count == 0 ? "" : count + " documents without vectors: tokenizer rejected the text. ";
     }
 
+    private static final java.util.regex.Pattern PREPARATION_ETA =
+        java.util.regex.Pattern.compile("(Model preparation: .*); ETA (\\d+) s");
+
+    // A download line carries its own ETA; expose it as the phase ETA instead of "ETA unavailable".
+    static PhaseProgress errorPhase(String state) {
+        var m = PREPARATION_ETA.matcher(state);
+        return m.matches() ? new PhaseProgress(m.group(1), null, null, Long.valueOf(m.group(2)))
+            : new PhaseProgress(state, null, null, null);
+    }
+
     private static final class Job
     {
         final String id = UUID.randomUUID().toString();
@@ -1640,14 +1659,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         PhaseProgress vectorPhase() {
             var currentVectorRate = vectorRate;
             String currentError = vectorError;
-            if (currentVectorRate == null) { return currentError == null ? unavailable :
-                new PhaseProgress(currentError, null, null, null); }
+            if (currentVectorRate == null) { return currentError == null ? unavailable : errorPhase(currentError); }
             Long expected = rate.estimatedTotalDocuments();
             Long remaining = expected == null ? null : Math.max(0, expected - vectorCount - tokenizerRejected);
             // Path B does not know the future cache-hit ratio until it extracts the remaining modules.
             var phase = currentVectorRate.embeddingSnapshot(remaining);
-            return new PhaseProgress(currentError == null ? phase.state() : currentError,
-                phase.documentsPerSecond(), remaining, currentError == null && !stopping() ? phase.etaSeconds() : null,
+            var error = currentError == null ? null : errorPhase(currentError);
+            return new PhaseProgress(error == null ? phase.state() : error.state(),
+                phase.documentsPerSecond(), remaining, stopping() ? null : error == null ? phase.etaSeconds() : error.etaSeconds(),
                 embedded, cacheHits, phase.percent());
         }
 

@@ -478,7 +478,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code())) {
             return e;
         }
-        boolean fallback = slot == bulk && slot.directML && "auto".equals(device)
+        boolean fallback = slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(device)
             && (e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
                 || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code()));
         slot.close();
@@ -527,6 +527,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
         String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : device;
         int batch = "cpu".equals(requested) ? 1 : gpuBatch;
+        // Until validated, auto may be running DirectML: its crash or timeout is a fallback, not a strike.
+        slot.autoConfiguring = slot == bulk && windows && "auto".equals(requested);
         var info = slot.process.call("configure", Map.ofEntries(
             Map.entry("model_path", store.directory.toString()), Map.entry("model_file", ModelStore.MODEL),
             Map.entry("max_length", 512), Map.entry("truncate_dim", descriptor.truncateDim()),
@@ -553,6 +555,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 }
             }
             slot.directML = "dml".equals(info.get("device").getAsString());
+            slot.autoConfiguring = false;
             if (forQuery) { queryDevice = effective; } else { bulkDevice = effective; }
         } catch (RuntimeException e) { throw new IOException("Invalid sidecar configure response", e); }
         if (slot.directML) {
@@ -789,6 +792,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         volatile SidecarProcess process;
         SidecarProcess.Request pending; // guarded by lock
         boolean directML; // guarded by lock, set only after configure validation
+        boolean autoConfiguring; // guarded by lock, auto bulk configure not yet validated
         volatile long last;
         volatile long generation = 1;
         final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
@@ -798,12 +802,12 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         }
         void close() {
             pending = null;
-            directML = false;
+            directML = autoConfiguring = false;
             var child = process;
             if (child != null) { process = null; generation++; child.close(); }
         }
         void unload() {
-            directML = false;
+            directML = autoConfiguring = false;
             if (process != null) { process.idleClose(); process = null; generation++; }
         }
     }

@@ -156,7 +156,7 @@ final class VectorSession {
             } finally { release.run(); }
         } catch (IOException e) {
             if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
-            if (!(e instanceof EmbeddingProvider.QueryNotReady)
+            if (!(e instanceof EmbeddingProvider.QueryNotReady) && !(e instanceof ModelStore.ModelUnavailable)
                 && !(e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code()))
                 && !Thread.currentThread().isInterrupted()) {
                 queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
