@@ -8,7 +8,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "2";
+    static final String VERSION = "3";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
@@ -133,6 +133,8 @@ final class FolderChunker {
             for (int i = 1; i < lines.length && i < 100; i++) {
                 if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
                 if (lines[i].isBlank() || lines[i].stripLeading().startsWith("#")) { continue; }
+                if (key && (lines[i].startsWith(" ") || lines[i].startsWith("\t")
+                    || lines[i].matches("-[ \t]+.*"))) { continue; }
                 if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
                 key = true;
             }
@@ -155,6 +157,7 @@ final class FolderChunker {
             var heading = HEADING.matcher(lines[i]);
             boolean atx = heading.matches();
             boolean setext = !atx && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
+                && !lines[i].matches(" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+.*")
                 && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
                 && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
             if (fence == null && (atx || setext)) {

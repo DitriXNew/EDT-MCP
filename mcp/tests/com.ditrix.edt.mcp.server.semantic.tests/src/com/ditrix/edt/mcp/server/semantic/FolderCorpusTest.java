@@ -54,7 +54,14 @@ public class FolderCorpusTest {
         var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation,
             List.of(file.getParent().toString()), () -> false, (root, visitor) -> visitor.visitFile(file, attrs));
         assertEquals(1, scan.files().size());
-        assertEquals("content", FolderCorpus.read(scan.files().get(0)).text());
+        var options = new java.util.ArrayList<OpenOption>();
+        assertEquals("content", FolderCorpus.read(scan.files().get(0), new FolderCorpus.Checks(), new FolderCorpus.Checks(),
+            (path, opts) -> { options.addAll(List.of(opts)); return Files.newInputStream(path, opts); }).text());
+        assertEquals("nonredirecting reparse file must be opened through the filter", List.of(), options);
+        var regular = FolderCorpus.scan(host(), List.of("P"), Source.documentation, List.of(file.getParent().toString()));
+        assertEquals("content", FolderCorpus.read(regular.files().get(0), new FolderCorpus.Checks(), new FolderCorpus.Checks(),
+            (path, opts) -> { options.addAll(List.of(opts)); return Files.newInputStream(path, opts); }).text());
+        assertEquals(List.of(LinkOption.NOFOLLOW_LINKS), options);
     }
 
     @Test public void windowsShortAliasIsNotAConnectionToAnotherDirectory() throws Exception {
@@ -85,5 +92,41 @@ public class FolderCorpusTest {
             assertTrue(scan.files().isEmpty());
             assertTrue(scan.missing().toString(), scan.missing().stream().anyMatch(s -> s.contains("junction") && s.contains("linked")));
         } finally { Files.delete(junction); }
+    }
+
+    @Test public void allNulFileIsAnUnreadablePlaceholder() throws Exception {
+        Path file = Files.write(temp.newFile("stub.md").toPath(), new byte[1024]);
+        var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation, List.of(file.getParent().toString()));
+        assertEquals("unreadable placeholder", FolderCorpus.read(scan.files().get(0)).problem());
+    }
+
+    @Test public void hardLinkUsesPathStampNotDirectoryListingStamp() throws Exception {
+        Path root = temp.newFolder().toPath();
+        Path original = Files.writeString(root.resolve("original.txt"), "old");
+        Path link = root.resolve("link.md");
+        try { Files.createLink(link, original); }
+        catch (java.io.IOException | UnsupportedOperationException e) { org.junit.Assume.assumeNoException(e); }
+        Files.writeString(original, "hard link content longer");
+        var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation, List.of(root.toString()));
+        assertEquals(1, scan.files().size());
+        assertEquals("hard link content longer", FolderCorpus.read(scan.files().get(0)).text());
+        assertEquals(scan.stamp(), FolderCorpus.scan(host(), List.of("P"), Source.documentation, List.of(root.toString())).stamp());
+    }
+    @Test public void directoryChecksAreCachedWithinPhaseAndBoundedByRoot() throws Exception {
+        Path root = temp.newFolder().toPath();
+        Path parent = Files.createDirectories(root.resolve("outer/inner"));
+        for (int i = 0; i < 5; i++) { Files.writeString(parent.resolve(i + ".md"), "data"); }
+        var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation, List.of(root.toString()));
+        var calls = new java.util.HashMap<Path, Integer>();
+        var checks = new FolderCorpus.Checks(path -> {
+            calls.merge(path, 1, Integer::sum);
+            return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        });
+        for (var entry : scan.files()) { assertEquals("", checks.recheck(entry)); }
+        assertEquals(Integer.valueOf(1), calls.get(parent));
+        assertEquals(Integer.valueOf(1), calls.get(parent.getParent()));
+        assertEquals(Integer.valueOf(1), calls.get(root));
+        assertFalse(calls.containsKey(root.getParent()));
+        assertEquals(8, calls.values().stream().mapToInt(Integer::intValue).sum());
     }
 }

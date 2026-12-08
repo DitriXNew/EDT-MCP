@@ -27,6 +27,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private static final String UNREADABLE = "Cannot read semantic index; run semantic_index action=clearIndex, then start";
     private final SemanticHost host;
     private final FolderCorpus.Walker folderWalker;
+    private final FolderCorpus.Opener folderOpener;
     private final Path root;
     private final SemanticSettings settings;
     private final LongSupplier clock;
@@ -139,7 +140,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     KeywordSearchService(SemanticHost host, Path root, SemanticSettings settings, LongSupplier clock,
         ProviderFactory.Selection selection, FolderCorpus.Walker folderWalker)
     {
+        this(host, root, settings, clock, selection, folderWalker, java.nio.file.Files::newInputStream);
+    }
+
+    KeywordSearchService(SemanticHost host, Path root, SemanticSettings settings, LongSupplier clock,
+        ProviderFactory.Selection selection, FolderCorpus.Walker folderWalker, FolderCorpus.Opener folderOpener)
+    {
         this.folderWalker = folderWalker;
+        this.folderOpener = folderOpener;
         this.clock = clock;
         cache = new VectorCache(settings.cachePath());
         vectors = selection.provider() == null ? null : new VectorSession(selection.provider(), cache, clock, settings.queryTimeout());
@@ -283,7 +291,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             manifest.put(source + ":config", folderConfig(source, job.family));
             manifest.put(source + ":stamp", scan.stamp());
             manifest.put(source + ":searched", scan.searched().toString());
-            manifest.put(source + ":missing", scan.missing().toString());
+            manifest.put(source + ":missing", summarize(scan.missing()));
             manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
             manifest.put(source + ":files", Integer.toString(scan.files().size()));
         }
@@ -365,8 +373,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             } else { fingerprints.clear(); }
             long lastCheckpoint = clock.getAsLong();
             int lastProcessed = 0;
-            try (var priorText = folderTotal > 0 && existing && !previousManifest.data().containsKey("detailsProblem")
-                    && FolderChunker.VERSION.equals(previousManifest.data().get("folderChunkerVersion")) ? published.new PriorText() : null;
+            try (var priorText = folderTotal > 0 && previousManifest != null && !previousManifest.data().containsKey("detailsProblem")
+                    ? published.new PriorText() : null;
+                var resumedText = folderTotal > 0 && resume && existing ? target.new PriorText() : null;
                 var remote = checkRemoteCap ? new RemotePending(root, job.base) : null;
                 var build = target.new Build(resume)) {
 
@@ -402,10 +411,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             if (scan.incomplete(address, source) && !current.contains(address)
                                 && !manifest.containsKey("fileDocs:" + address)) {
                                 restore.add(address);
-                                for (String key : List.of("fileHash:", "fileDocs:", "fileProblem:")) {
+                                for (String key : List.of("fileHash:", "fileDocs:", "fileProblem:", "fileStamp:")) {
                                     String value = previousManifest.data().get(key + address);
                                     // Older chunker output remains visible, but cannot become an unchanged-file cache hit.
-                                    if (value != null && (sameChunker || !key.equals("fileHash:"))) { manifest.put(key + address, value); }
+                                    if (value != null && (sameChunker || !key.equals("fileHash:") && !key.equals("fileStamp:"))) { manifest.put(key + address, value); }
                                 }
                             }
                         }
@@ -500,39 +509,72 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     }
                 }
                 int folderProcessed = 0;
+                var beforeRead = new FolderCorpus.Checks();
+                var afterRead = new FolderCorpus.Checks();
+                var filePriors = new HashMap<String, FolderPrior>();
                 folderLoop: for (var entry : folders.entrySet()) {
                     Source source = entry.getKey();
+                    FolderPrior publishedPrior = folderPrior(source, job.family, previousManifest, priorText);
+                    FolderPrior checkpointPrior = resume
+                        ? folderPrior(source, job.family, saved, resumedText == null ? priorText : resumedText) : null;
                     for (var file : entry.getValue().files()) {
                         if (job.stopping()) { break folderLoop; }
-                        var content = FolderCorpus.read(file);
                         String address = file.address();
                         String hashKey = "fileHash:" + address;
                         String countKey = "fileDocs:" + address;
                         String problemKey = "fileProblem:" + address;
-                        boolean retained = resume && content.problem().isEmpty() && content.hash().equals(manifest.get(hashKey))
-                            && content.problem().equals(manifest.get(problemKey)) && manifest.containsKey(countKey);
-                        if (resume && !retained && manifest.containsKey(countKey)) {
-                            build.deleteModules(Set.of(address));
-                            job.vectorCount = build.vectorCount();
+                        String stampKey = "fileStamp:" + address;
+                        boolean inCheckpoint = resume && manifest.containsKey(countKey);
+                        FolderPrior prior = inCheckpoint ? checkpointPrior : publishedPrior;
+                        if (prior != null && !prior.data().containsKey(countKey)) { prior = null; }
+                        if (prior != null) { filePriors.put(address, prior); }
+                        String oldProblem = prior == null ? "" : prior.data().getOrDefault(problemKey, "");
+                        boolean matchingStamp = prior != null && prior.sameChunker()
+                            && file.stamp().equals(prior.data().get(stampKey));
+                        List<TextDocument> chunks = null;
+                        if (matchingStamp && oldProblem.isEmpty()) {
+                            chunks = prior.chunks(file);
                         }
-                        long count = 0;
+                        // A stamp hit needs actual stored chunks, not just a manifest entry.
+                        // Stable failures are retried only on their own stamp change or explicit start.
+                        var content = chunks != null ? new FolderCorpus.Content(prior.data().get(hashKey), "", "")
+                            : matchingStamp && job.automatic && !oldProblem.isEmpty() && !FolderCorpus.transientProblem(oldProblem)
+                                ? new FolderCorpus.Content("", "", oldProblem)
+                                : FolderCorpus.read(file, beforeRead, afterRead, folderOpener);
+                        long count;
                         if (!content.problem().isEmpty()) {
                             job.progress("Skipped " + file.file() + ": " + content.problem());
-                        } else if (retained) { count = Long.parseLong(manifest.get(countKey)); }
-                        else {
-                            List<TextDocument> chunks = null;
-                            if (priorText != null && content.hash().equals(previousManifest.data().get("fileHash:" + file.address()))) {
-                                chunks = priorText.chunks(file);
+                            if (inCheckpoint) { count = Long.parseLong(manifest.get(countKey)); }
+                            else {
+                                var restored = restoreFolder(build, prior, file, manifest);
+                                count = restored.chunks();
+                                job.vectorCount += restored.vectors();
                             }
-                            if (chunks == null) { chunks = source == Source.documentation
-                                ? FolderChunker.markdown(file.project(), file.folder().toString(), file.relative(), content.text())
-                                : FolderChunker.gherkin(file.project(), file.folder().toString(), file.relative(), content.text()); }
-                            count = chunks.size();
-                            pending.addAll(chunks);
+                            // Retained chunks must not become a clean stamp/hash hit.
+                            manifest.remove(hashKey);
+                        } else {
+                            if (chunks == null && prior != null && prior.sameChunker()
+                                && content.hash().equals(prior.data().get(hashKey))) {
+                                chunks = prior.chunks(file);
+                            }
+                            if (chunks != null && inCheckpoint && content.hash().equals(manifest.get(hashKey))) {
+                                count = chunks.size();
+                            } else {
+                                if (inCheckpoint) {
+                                    build.deleteModules(Set.of(address));
+                                    job.vectorCount = build.vectorCount();
+                                }
+                                if (chunks == null) { chunks = source == Source.documentation
+                                    ? FolderChunker.markdown(file.project(), file.folder().toString(), file.relative(), content.text())
+                                    : FolderChunker.gherkin(file.project(), file.folder().toString(), file.relative(), content.text()); }
+                                count = chunks.size();
+                                pending.addAll(chunks);
+                            }
+                            manifest.put(hashKey, content.hash());
                         }
-                        manifest.put(hashKey, content.hash());
                         manifest.put(countKey, Long.toString(count));
                         manifest.put(problemKey, content.problem());
+                        manifest.put(stampKey, file.stamp());
                         folderProcessed++;
                         job.rate.moduleCompleted(count);
                         boolean due = processed + folderProcessed - lastProcessed >= CHECKPOINT_MODULES
@@ -573,20 +615,23 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 {
                     skipped += markChanged(job.stopping() ? recent : fingerprints, fingerprints, build, manifest, job);
                     if (!job.stopping()) {
+                        var finalChecks = new FolderCorpus.Checks();
                         for (var entry : folders.entrySet()) {
-                            var changedFiles = new java.util.HashSet<String>();
                             for (var file : entry.getValue().files()) {
                                 if (job.stopping()) { break; }
-                                String problem = FolderCorpus.recheck(file);
+                                String address = file.address();
+                                if (!manifest.getOrDefault("fileProblem:" + address, "").isEmpty()) { continue; }
+                                String problem = finalChecks.recheck(file);
                                 if (!problem.isEmpty()) {
-                                    changedFiles.add(file.address());
-                                    manifest.put("fileProblem:" + file.address(), problem);
-                                    manifest.put("fileDocs:" + file.address(), "0");
-                                    manifest.remove("fileHash:" + file.address());
+                                    build.deleteModules(Set.of(address));
+                                    long count = restoreFolder(build, filePriors.get(address), file, manifest).chunks();
+                                    manifest.put("fileProblem:" + address, problem);
+                                    manifest.put("fileDocs:" + address, Long.toString(count));
+                                    manifest.remove("fileHash:" + address);
                                     job.progress("Skipped " + file.file() + ": " + problem);
                                 }
                             }
-                            build.deleteModules(changedFiles);
+                            finishFolderRetry(job, entry.getKey(), entry.getValue(), previousManifest, manifest);
                         }
                         job.vectorCount = build.vectorCount();
                         manifest.put("vectorCount", Long.toString(job.vectorCount));
@@ -655,6 +700,54 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return count == Integer.parseInt(saved.data().getOrDefault("processed", "0"));
     }
 
+    private record FolderPrior(Map<String, String> data, KeywordIndex.PriorText text, boolean sameChunker) {
+        List<TextDocument> chunks(FolderCorpus.FileEntry file) throws IOException {
+            if (!data.containsKey("fileHash:" + file.address())) { return null; }
+            var chunks = text.chunks(file);
+            return chunks != null && chunks.size() == Long.parseLong(data.get("fileDocs:" + file.address())) ? chunks : null;
+        }
+    }
+
+    private FolderPrior folderPrior(Source source, List<String> family, KeywordIndex.Manifest saved,
+        KeywordIndex.PriorText text) {
+        if (saved == null || text == null) { return null; }
+        String version = saved.data().get("folderChunkerVersion");
+        if (version == null || !folderConfig(source, family, version).equals(saved.data().get(source + ":config"))) { return null; }
+        return new FolderPrior(saved.data(), text, FolderChunker.VERSION.equals(version));
+    }
+
+    private KeywordIndex.PriorText.Restored restoreFolder(KeywordIndex.Build build, FolderPrior prior, FolderCorpus.FileEntry file,
+        Map<String, String> manifest) throws IOException {
+        return prior == null ? new KeywordIndex.PriorText.Restored(0, 0) : prior.text().restore(build, file, prior.sameChunker() && java.util.Objects.equals(
+            prior.data().get("vectorIdentity"), manifest.get("vectorIdentity")));
+    }
+
+    private void finishFolderRetry(Job job, Source source, FolderCorpus.Scan scan, KeywordIndex.Manifest previous,
+        Map<String, String> manifest) throws IOException {
+        var retry = scan.files().stream().map(FolderCorpus.FileEntry::address)
+            .filter(a -> FolderCorpus.transientProblem(manifest.getOrDefault("fileProblem:" + a, "")))
+            .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        String signature = retry.isEmpty() ? "" : SemanticHash.text(retry.toString());
+        boolean exhausted = job.automatic && !retry.isEmpty() && previous != null
+            && signature.equals(previous.data().get(source + ":retrySet"));
+        manifest.put(source + ":retrySet", signature);
+        manifest.put(source + ":retryExhausted", Boolean.toString(exhausted));
+        if (exhausted && !job.stopping()) {
+            // A repeated mid-run change must not force another full job solely by
+            // invalidating the starting stamp. Observe the final walk, but only
+            // adopt its stamp if nothing outside this changed-file set moved.
+            var end = FolderCorpus.scan(host, job.family, source, configuredFolders(source), job::stopping, folderWalker);
+            if (!job.stopping() && scan.stampIgnoring(retry).equals(end.stampIgnoring(retry))) {
+                manifest.put(source + ":stamp", end.stamp());
+            }
+        }
+    }
+
+    private static String summarize(List<String> items) {
+        int limit = Math.min(10, items.size());
+        return items.subList(0, limit) + (items.size() > limit ? " and " + (items.size() - limit) + " more" : "");
+    }
+
     private static boolean folderManifestKey(String key) {
         return key.equals("folderChunkerVersion") || key.startsWith("documentation:") || key.startsWith("tests:");
     }
@@ -663,10 +756,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             .map(k -> k.substring("fileDocs:".length())).collect(java.util.stream.Collectors.toSet());
     }
     private static void forgetFile(Map<String, String> manifest, String address) {
-        for (String key : List.of("fileHash:", "fileDocs:", "fileProblem:")) { manifest.remove(key + address); }
+        for (String key : List.of("fileHash:", "fileDocs:", "fileProblem:", "fileStamp:")) { manifest.remove(key + address); }
     }
     private static void recountFiles(Map<String, String> manifest, Source source) {
-        long indexed = 0, oversized = 0, decode = 0, retry = 0;
+        long indexed = 0, oversized = 0, decode = 0, retry = 0, stable = 0;
         var problems = new ArrayList<String>();
         var addresses = fileAddresses(manifest, source);
         for (String address : addresses.stream().sorted().toList()) {
@@ -676,7 +769,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 problems.add(address + " (" + problem + ")");
                 if ("oversize".equals(problem)) { oversized++; }
                 else if ("decode failure".equals(problem)) { decode++; }
-                else { retry++; }
+                else if (FolderCorpus.transientProblem(problem)) { retry++; }
+                else { stable++; }
             }
         }
         manifest.put(source + ":indexed", Long.toString(indexed));
@@ -684,7 +778,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         manifest.put(source + ":oversize", Long.toString(oversized));
         manifest.put(source + ":decode", Long.toString(decode));
         manifest.put(source + ":retry", Long.toString(retry));
-        manifest.put(source + ":problems", problems.toString());
+        manifest.put(source + ":stableProblems", Long.toString(stable));
+        manifest.put(source + ":problems", summarize(problems));
     }
 
     private record ModuleAddress(String project, String path) { }
@@ -921,7 +1016,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long oversized = sourceCount(data, source, "oversize"), decode = sourceCount(data, source, "decode");
         long pending = Math.max(0, sourceCount(data, source, "files") - sourceCount(data, source, "processed"));
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, "indexed"), pending,
-            oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "missingCount"),
+            oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
+                + sourceCount(data, source, "missingCount"),
             selection + "Indexed folders: " + data.get(source + ":searched") + "; excluded or incomplete entries: " + data.get(source + ":missing")
                 + "; files above 2 MB: " + oversized + "; UTF-8 decode failures: " + decode
                 + "; file problems: " + data.getOrDefault(source + ":problems", "[]")
@@ -946,7 +1042,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     for (Source source : List.of(Source.documentation, Source.tests)) {
                         var scan = FolderCorpus.scan(host, family, source, configuredFolders(source), () -> folderRefreshStopping(base), folderWalker);
                         if (folderRefreshStopping(base)) { break; }
-                        if (!scan.stamp().equals(manifest.data().get(source + ":stamp")) || sourceCount(manifest.data(), source, "retry") > 0) {
+                        if (!scan.stamp().equals(manifest.data().get(source + ":stamp")) || !manifest.data().getOrDefault(source + ":retrySet",
+                                sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty()
+                            && !Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"))) {
                             autoRefresh(base); break;
                         }
                     }

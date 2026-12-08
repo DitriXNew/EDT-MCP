@@ -234,6 +234,31 @@ final class KeywordIndex
             }
             return result;
         }
+        /** Restore the actual snapshot, even when the current writer has replaced
+         * a resumed checkpoint. A term lookup avoids scanning all method docs. */
+        record Restored(long chunks, long vectors) {}
+        Restored restore(Build build, FolderCorpus.FileEntry entry, boolean retainVectors) throws IOException {
+            var query = new TermQuery(new Term("module", entry.address()));
+            int count = searcher.count(query);
+            long vectors = 0;
+            for (var hit : searcher.search(query, Math.max(1, count)).scoreDocs) {
+                var old = searcher.storedFields().document(hit.doc);
+                var chunk = GSON.fromJson(old.get("folderDocument"), TextDocument.class);
+                var doc = document(chunk);
+                if (retainVectors && old.get("vectorKey") != null) {
+                    var leaves = reader.leaves();
+                    var leaf = leaves.get(org.apache.lucene.index.ReaderUtil.subIndex(hit.doc, leaves));
+                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    if (values.advanceExact(hit.doc - leaf.docBase)) {
+                        doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
+                        stored(doc, "vectorKey", old.get("vectorKey"));
+                        vectors++;
+                    }
+                }
+                build.writer.addDocument(doc);
+            }
+            return new Restored(count, vectors);
+        }
         @Override public void close() throws IOException {
             try { reader.close(); } finally { directory.close(); }
         }
@@ -359,7 +384,7 @@ final class KeywordIndex
             var details = new java.util.TreeMap<String, String>();
             data.forEach((key, value) -> {
                 if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith("skipped:") || key.startsWith("fileHash:")
-                    || key.startsWith("fileDocs:") || key.startsWith("fileProblem:")) {
+                    || key.startsWith("fileDocs:") || key.startsWith("fileProblem:") || key.startsWith("fileStamp:")) {
                     details.put(key, value);
                 } else { summary.put(key, value); }
             });

@@ -191,4 +191,20 @@ public class FolderChunkerTest {
             assertTrue(step, chunks.stream().anyMatch(c -> c.text().startsWith(step + " ")));
         }
     }
+
+    @Test public void yamlListAndContinuationFrontMatterIsDropped() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md",
+            "---\ntitle: Guide\ntags:\n  - hiddenTag\n  - another\n# comment\n\ndescription: >\n  continuation\n---\n# Guide\nvisible");
+        assertEquals(1, chunks.size());
+        assertEquals("# Guide\nvisible", chunks.get(0).text());
+        assertEquals(11, chunks.get(0).start());
+    }
+
+    @Test public void listFollowedByThematicBreakIsNotSetext() {
+        for (String item : List.of("- item", "+ item", "* item", "1. item", "2) item")) {
+            var chunks = FolderChunker.markdown("P", "folder", "a.md", item + "\n---\nbody");
+            assertEquals(List.of("a.md"), chunks.get(0).headings());
+            assertTrue(chunks.get(0).text().contains(item+"\n---"));
+        }
+    }
 }

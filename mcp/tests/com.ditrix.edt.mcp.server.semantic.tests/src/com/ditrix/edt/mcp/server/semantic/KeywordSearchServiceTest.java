@@ -142,6 +142,237 @@ public class KeywordSearchServiceTest
         return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
     }
 
+    private static SearchRequest folderRequest(String word) {
+        return new SearchRequest("base", word, Set.of(), Visibility.all, true, Set.of(Source.documentation), 10, 0);
+    }
+
+    private static void awaitFolderRefresh(KeywordSearchService service) throws Exception {
+        service.refreshFolders();
+        String id = service.status("base").jobId();
+        if (id != null) {
+            var done = service.await(id, 30000);
+            assertEquals(done.errorMessage(), State.DONE, done.state());
+        }
+    }
+
+    @Test public void permanentReadFailureKeepsPriorChunksAndDoesNotScheduleAgain() throws Exception {
+        for (boolean resume : List.of(false, true)) {
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 1;
+            host.fingerprints = true;
+            var docs = temp.newFolder().toPath();
+            var doc = java.nio.file.Files.writeString(docs.resolve("blocked.md"), "retainedneedle");
+            var root = temp.newFolder().toPath();
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+                "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+            var provider = new VectorLayerTest.Provider();
+            var fail = new java.util.concurrent.atomic.AtomicBoolean();
+            var opens = new AtomicInteger();
+            FolderCorpus.Opener opener = (file, options) -> {
+                if (file.equals(doc)) {
+                    opens.incrementAndGet();
+                    if (fail.get()) { throw new java.nio.file.AccessDeniedException(file.toString(), null, "fixture denial"); }
+                }
+                return java.nio.file.Files.newInputStream(file, options);
+            };
+            try (var service = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(provider, ""), java.nio.file.Files::walkFileTree, opener)) {
+                assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+                if (resume) {
+                    // Simulate the committed partial snapshot, with fingerprint and
+                    // folder chunk already checkpointed before cancellation.
+                    var index = new KeywordIndex(root, "base");
+                    var data = new java.util.HashMap<>(index.manifest().data());
+                    data.put("complete", "false");
+                    try (var build = index.new Build(true)) { build.checkpoint(data); }
+                }
+                fail.set(true);
+                java.nio.file.Files.writeString(doc, "changed but inaccessible");
+                int before = host.modules.get();
+                var job = service.await(service.start("base"), 30000);
+                assertEquals(job.errorMessage(), State.DONE, job.state());
+                assertEquals(resume ? before : before + 1, host.modules.get());
+                assertEquals(2, opens.get());
+                var result = service.search(folderRequest("retainedneedle"));
+                assertEquals(1, result.total());
+                var coverage = result.coverage().sources().get(1);
+                assertEquals(1, coverage.indexed());
+                assertEquals(1, coverage.skipped());
+                assertTrue(coverage.detail(), coverage.detail().contains("blocked.md")
+                    && coverage.detail().contains("AccessDeniedException") && coverage.detail().contains("fixture denial"));
+                assertTrue(result.coverage().message(), result.coverage().message().contains("2/2 documents have vectors"));
+                String generation = new KeywordIndex(root, "base").summary().data().get("generation");
+                for (int tick = 0; tick < 3; tick++) { awaitFolderRefresh(service); }
+                assertEquals(2, opens.get());
+                assertEquals(generation, new KeywordIndex(root, "base").summary().data().get("generation"));
+                // An unrelated change does not reopen a stable failed entry.
+                java.nio.file.Files.writeString(docs.resolve("other.md"), "unrelated");
+                awaitFolderRefresh(service);
+                assertEquals(2, opens.get());
+                assertTrue(service.search(folderRequest("retainedneedle")).hits().stream()
+                    .anyMatch(hit -> hit.text().contains("retainedneedle")));
+                // Explicit start retries it even with an identical stamp.
+                fail.set(false);
+                assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+                assertEquals(3, opens.get());
+                assertEquals(0, service.status("base").coverage().sources().get(1).skipped());
+                assertFalse(service.search(folderRequest("changed")).hits().isEmpty());
+                java.nio.file.Files.delete(doc);
+                awaitFolderRefresh(service);
+                assertEquals(1, service.status("base").coverage().sources().get(1).indexed());
+            }
+        }
+    }
+
+    @Test public void firstRunPermanentReadProblemNeverSchedulesAnotherRun() throws Exception {
+        for (boolean denied : List.of(true, false)) {
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 1;
+            var docs = temp.newFolder().toPath();
+            java.nio.file.Files.writeString(docs.resolve("bad.md"), "cannot read");
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+                "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+            var opens = new AtomicInteger();
+            FolderCorpus.Opener opener = (file, options) -> {
+                opens.incrementAndGet();
+                if (denied) { throw new java.nio.file.AccessDeniedException(file.toString()); }
+                throw new java.io.IOException("sharing violation");
+            };
+            try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+                new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+                assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+                for (int tick = 0; tick < 3; tick++) { awaitFolderRefresh(service); }
+                assertEquals(1, opens.get());
+                assertEquals(1, host.modules.get());
+                var coverage = service.status("base").coverage().sources().get(1);
+                assertEquals(1, coverage.skipped());
+                assertTrue(coverage.detail(), coverage.detail().contains("bad.md")
+                    && coverage.detail().contains(denied ? "AccessDeniedException" : "sharing violation"));
+            }
+        }
+    }
+
+    @Test public void ordinaryStampHitSkipsReadButChangedStampReopens() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        var docs = temp.newFolder().toPath();
+        var doc = java.nio.file.Files.writeString(docs.resolve("a.md"), "originalneedle");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var opens = new AtomicInteger();
+        FolderCorpus.Opener opener = (file, options) -> {
+            opens.incrementAndGet();
+            return java.nio.file.Files.newInputStream(file, options);
+        };
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, opens.get());
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, opens.get());
+            assertEquals(1, service.search(folderRequest("originalneedle")).total());
+            java.nio.file.Files.setLastModifiedTime(doc, java.nio.file.attribute.FileTime.fromMillis(
+                java.nio.file.Files.getLastModifiedTime(doc).toMillis() + 10000));
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(2, opens.get());
+            assertEquals(1, service.search(folderRequest("originalneedle")).total());
+        }
+    }
+
+    @Test public void changedDuringReadGetsExactlyOneAutomaticRetryEvenIfStillChanging() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        var doc = java.nio.file.Files.writeString(docs.resolve("changing.md"), "initial");
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var opens = new AtomicInteger();
+        FolderCorpus.Opener opener = (file, options) -> {
+            int n = opens.incrementAndGet();
+            java.nio.file.Files.writeString(file, "changed".repeat(n + 1));
+            return java.nio.file.Files.newInputStream(file, options);
+        };
+        try (var service = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, opens.get());
+            awaitFolderRefresh(service);
+            assertEquals(2, opens.get());
+            assertEquals(2, host.modules.get());
+            for (int tick = 0; tick < 3; tick++) { awaitFolderRefresh(service); }
+            assertEquals(2, opens.get());
+            assertEquals(2, host.modules.get());
+            assertTrue(service.status("base").coverage().sources().get(1).detail().contains("file changed during indexing"));
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(3, opens.get());
+        }
+    }
+
+    @Test public void unchangedHardLinkAndStampHitAvoidReadingAgain() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        var original = java.nio.file.Files.writeString(docs.resolve("original.txt"), "old");
+        var link = docs.resolve("linked.md");
+        try { java.nio.file.Files.createLink(link, original); }
+        catch (java.io.IOException | UnsupportedOperationException e) { org.junit.Assume.assumeNoException(e); }
+        java.nio.file.Files.writeString(original, "hardlinkneedle longer");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var opens = new AtomicInteger();
+        FolderCorpus.Opener opener = (file, options) -> {
+            opens.incrementAndGet();
+            return java.nio.file.Files.newInputStream(file, options);
+        };
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, service.search(folderRequest("hardlinkneedle")).total());
+            for (int tick = 0; tick < 3; tick++) { awaitFolderRefresh(service); }
+            assertEquals(1, opens.get());
+            assertEquals(1, host.modules.get());
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, opens.get()); // full rebuild, same stamp, stored chunk
+            java.nio.file.Files.writeString(original, "newhardlinkneedle different length");
+            awaitFolderRefresh(service);
+            assertEquals(2, opens.get());
+            assertEquals(1, service.search(folderRequest("newhardlinkneedle")).total());
+        }
+    }
+
+    @Test public void problemSummaryIsBoundedButCoverageCountIsExact() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        var docs = temp.newFolder().toPath();
+        for (int i = 0; i < 15; i++) {
+            java.nio.file.Files.write(docs.resolve(String.format("problem-%02d.md", i)), new byte[] {(byte) 0xff});
+            java.nio.file.Files.createDirectory(docs.resolve(String.format(".hidden-%02d", i)));
+        }
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(host, root, settings)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            var summary = new KeywordIndex(root, "base").summary().data();
+            for (String key : List.of("documentation:missing", "documentation:problems")) {
+                assertTrue(summary.get(key), summary.get(key).endsWith("and 5 more"));
+                assertFalse(summary.get(key), summary.get(key).contains("-14"));
+            }
+            assertEquals("15", summary.get("documentation:missingCount"));
+            assertEquals("15", summary.get("documentation:decode"));
+            var coverage = service.status("base").coverage().sources().get(1);
+            assertEquals(30, coverage.skipped());
+            assertFalse(coverage.detail(), coverage.detail().contains("-14"));
+        }
+    }
+
     @Test public void folderSourcesHeadlessReconcileAndFilterBothLayers() throws Exception {
         var host = new Host(false);
         host.family = List.of("base", "ext");
@@ -544,7 +775,11 @@ public class KeywordSearchServiceTest
                 true, Set.of(Source.methods), 10, 0)).total());
             var coverage = result.coverage().sources().get(1);
             assertEquals(1, coverage.indexed());
-            assertTrue(coverage.detail(), coverage.skipped() >= 5);
+            // Three excluded directories, oversize + decode, and each actually
+            // created optional symlink (Windows may refuse either creation).
+            long links = List.of(dir.resolve("link"), dir.resolve("link.md")).stream()
+                .filter(java.nio.file.Files::isSymbolicLink).count();
+            assertEquals(coverage.detail(), 5 + links, coverage.skipped());
             assertTrue(coverage.detail().contains("node_modules"));
             assertTrue(coverage.detail().contains("files above 2 MB: 1"));
             assertTrue(coverage.detail().contains("UTF-8 decode failures: 1"));

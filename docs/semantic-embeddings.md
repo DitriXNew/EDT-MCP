@@ -40,11 +40,19 @@ enter one folder per line. Absolute paths are shared; relative paths resolve aga
 Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
 methods. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
-are excluded; status counts excluded entries and names the paths and reasons, including oversized and invalid UTF-8 files.
+are excluded; status counts excluded entries and reports up to the first ten paths and reasons per problem list (and the exact remaining count).
 Windows reparse points are excluded only if they redirect to another real path (junctions and mount points);
 non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliases are expanded for the comparison.
-A changed, vanished or unreadable file is skipped for this run and retried on the next walk.
-An incompletely walked subtree retains its previous chunks; folder churn does not invalidate a method checkpoint.
+Accepted non-redirecting reparse files are opened normally so Windows cloud/dedup filters can hydrate them;
+ordinary files use a no-follow open. Nonempty all-NUL content is rejected as an unreadable placeholder.
+A changed or vanished file gets at most one automatic retry for the same changed-file set; subsequent
+observed changes or an explicit start can initiate a new run. Stable read failures (including access denied,
+persistent sharing violations, oversize, and invalid UTF-8) do not trigger automatic jobs; they are retried
+when the file's own size/mtime changes or on explicit start. Previous chunks remain searchable for an
+unreadable file or incompletely walked subtree until it reads cleanly or disappears.
+Path-based attributes give hard links the same stamp at enumeration and recheck. Unchanged size/mtime
+with verified prior chunks avoids a file read/hash; changed stamps are checked by content hash.
+Folder churn does not invalidate a method checkpoint.
 Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
 at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
 Document and test chunks use their own stored script for hybrid versus dense routing.

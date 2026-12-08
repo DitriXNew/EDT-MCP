@@ -12,12 +12,15 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 /** Enumerate fully before publication. No paths originate in a tool request. */
 final class FolderCorpus {
     static final int MAX_BYTES = 2 * 1024 * 1024;
-    record FileEntry(Source source, String project, Path folder, Path file, long size, java.nio.file.attribute.FileTime mtime) {
+    record FileEntry(Source source, String project, Path folder, Path file, long size, java.nio.file.attribute.FileTime mtime, boolean other) {
         String relative() { return folder.relativize(file).toString().replace('\\', '/'); }
         String address() { return source + ":" + file; }
         String stamp() { return address() + ":" + size + ":" + mtime; }
     }
     record Scan(List<FileEntry> files, List<String> searched, List<String> missing, List<Path> incomplete, String stamp) {
+        String stampIgnoring(Set<String> addresses) {
+            return scanStamp(searched, missing, files.stream().filter(f -> !addresses.contains(f.address())).toList());
+        }
         boolean incomplete(String address, Source source) {
             Path path = Path.of(address.substring(source.name().length() + 1));
             return incomplete.stream().anyMatch(path::startsWith);
@@ -104,8 +107,14 @@ final class FolderCorpus {
                         try {
                             if (linked(file, attrs)) { missing.add(file + " (linked entry)"); }
                             else if (allowed && (attrs.isRegularFile() || attrs.isOther())) {
-                                files.putIfAbsent(file, new FileEntry(source, entry.getValue(), folder, file, attrs.size(),
-                                    attrs.lastModifiedTime()));
+                                // Windows directory enumeration can return stale hard-link size/mtime.
+                                // Use the same path-based attributes as all later checks.
+                                var current = attributes(file);
+                                if (linked(file, current)) { missing.add(file + " (linked entry)"); }
+                                else if (current.isRegularFile() || current.isOther()) {
+                                    files.putIfAbsent(file, new FileEntry(source, entry.getValue(), folder, file,
+                                        current.size(), current.lastModifiedTime(), attrs.isOther() || current.isOther()));
+                                }
                             }
                         } catch (IOException | SecurityException e) { return failed(file, e); }
                         return FileVisitResult.CONTINUE;
@@ -116,8 +125,14 @@ final class FolderCorpus {
         }
         var sorted = files.values().stream().sorted(Comparator.comparing(f -> f.file().toString())).toList();
         missing.sort(String::compareTo);
-        String stamp = SemanticHash.text(searched + "\n" + missing + "\n" + sorted.stream().map(FileEntry::stamp).toList());
+        String stamp = scanStamp(searched, missing, sorted);
         return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp);
+    }
+    private static String scanStamp(List<String> searched, List<String> missing, List<FileEntry> files) {
+        return SemanticHash.text(searched + "\n" + missing + "\n" + files.stream().map(FileEntry::stamp).toList());
+    }
+    private static BasicFileAttributes attributes(Path path) throws IOException {
+        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     }
     private static boolean excluded(Path dir) throws IOException {
         String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
@@ -141,28 +156,82 @@ final class FolderCorpus {
     static String cause(Throwable e) {
         return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
     }
-    static String recheck(FileEntry entry) {
-        try {
-            String exclusion = exclusion(entry.file().getParent());
-            var attrs = Files.readAttributes(entry.file(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (exclusion != null || linked(entry.file(), attrs)) { return "entry changed to excluded or linked path"; }
-            if (attrs.size() != entry.size() || !attrs.lastModifiedTime().equals(entry.mtime())) {
-                return "file changed during indexing";
+    /** A separate directory cache per check phase; no cache survives a run.
+     * The scan has already validated ancestors above the configured root. */
+    @FunctionalInterface
+    interface AttributeReader { BasicFileAttributes read(Path path) throws IOException; }
+
+    static final class Checks {
+        private final AttributeReader attrs;
+        Checks() { this(FolderCorpus::attributes); }
+        Checks(AttributeReader attrs) { this.attrs = attrs; }
+        private record Directory(Path root, Path path) {}
+        private final Map<Directory, String> directories = new HashMap<>();
+
+        private String directoryProblem(Path root, Path path) {
+            var key = new Directory(root, path);
+            String cached = directories.get(key);
+            if (cached != null) { return cached; }
+            String problem = path.equals(root) ? "" : directoryProblem(root, path.getParent());
+            if (problem.isEmpty()) {
+                try {
+                    var actual = attrs.read(path);
+                    if (linked(path, actual) || excluded(path) || !actual.isDirectory()) {
+                        problem = "entry changed to excluded or linked path: " + path;
+                    }
+                } catch (IOException | SecurityException e) { problem = cause(e); }
             }
-            return "";
-        } catch (IOException | SecurityException e) { return cause(e); }
+            directories.put(key, problem);
+            return problem;
+        }
+        String recheck(FileEntry entry) {
+            String problem = directoryProblem(entry.folder(), entry.file().getParent());
+            if (!problem.isEmpty()) { return problem; }
+            try {
+                var actual = attrs.read(entry.file());
+                if (linked(entry.file(), actual) || !(actual.isRegularFile() || actual.isOther())) {
+                    return "entry changed to excluded or linked path";
+                }
+                if (actual.size() != entry.size() || !actual.lastModifiedTime().equals(entry.mtime())) {
+                    return "file changed during indexing";
+                }
+                return "";
+            } catch (IOException | SecurityException e) { return cause(e); }
+        }
     }
+    static boolean transientProblem(String problem) {
+        return problem.startsWith("file changed during indexing") || problem.startsWith("entry changed to ")
+            || problem.startsWith("NoSuchFileException");
+    }
+    @FunctionalInterface
+    interface Opener {
+        java.io.InputStream open(Path file, OpenOption... options) throws IOException;
+    }
+    static String recheck(FileEntry entry) { return new Checks().recheck(entry); }
     static Content read(FileEntry entry) throws IOException {
-        String problem = recheck(entry);
+        return read(entry, new Checks(), new Checks(), Files::newInputStream);
+    }
+    static Content read(FileEntry entry, Checks before, Checks after, Opener opener) throws IOException {
+        String problem = before.recheck(entry);
         if (!problem.isEmpty()) { return new Content("", "", problem); }
         if (entry.size() > MAX_BYTES) { return new Content("", "", "oversize"); }
         byte[] bytes;
-        try (var in = Files.newInputStream(entry.file(), LinkOption.NOFOLLOW_LINKS)) {
+        // NOFOLLOW_LINKS opens the reparse point itself on Windows, bypassing
+        // cloud/dedup filters. The accepted nonredirecting isOther entry needs
+        // an ordinary open, with the same post-read link/stamp validation.
+        try (var in = entry.other() ? opener.open(entry.file()) : opener.open(entry.file(), LinkOption.NOFOLLOW_LINKS)) {
             bytes = in.readNBytes(MAX_BYTES + 1);
         } catch (IOException | SecurityException e) { return new Content("", "", cause(e)); }
-        problem = recheck(entry);
+        problem = after.recheck(entry);
         if (!problem.isEmpty()) { return new Content("", "", problem); }
         if (bytes.length != entry.size()) { return new Content("", "", "file changed during indexing"); }
+        if (bytes.length > 0) {
+            boolean allNul = true;
+            for (byte b : bytes) {
+                if (b != 0) { allNul = false; break; }
+            }
+            if (allNul) { return new Content("", "", "unreadable placeholder"); }
+        }
         String hash;
         try { hash = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
         catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
