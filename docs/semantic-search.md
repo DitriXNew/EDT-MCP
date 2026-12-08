@@ -188,7 +188,7 @@ reported and keyword search remains available.
 - **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for project
   coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
-- **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux.
+- **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
   Select a project, type a query and filter by sources, module kinds and
   deprecated status. Methods are selected initially. Select a result for
   a preview; double-click to navigate. Enable **Follow selection** to use

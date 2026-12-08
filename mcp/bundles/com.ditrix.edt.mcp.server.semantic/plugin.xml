@@ -5,7 +5,7 @@
     <page id="com.ditrix.edt.mcp.server.semantic.preferences" name="%title" category="com.ditrix.edt.mcp.server.preferences" class="com.ditrix.edt.mcp.server.semantic.SemanticPreferencePage"/>
   </extension>
   <extension point="org.eclipse.ui.views">
-    <view id="com.ditrix.edt.mcp.server.semantic.view" name="%title" class="com.ditrix.edt.mcp.server.semantic.SemanticSearchView" restorable="true"/>
+    <view id="com.ditrix.edt.mcp.server.semantic.view" name="%title" category="com.ditrix.edt.mcp.server.tags.viewCategory" class="com.ditrix.edt.mcp.server.semantic.SemanticSearchView" restorable="true"/>
   </extension>
   <extension point="org.eclipse.ui.commands">
     <command id="com.ditrix.edt.mcp.server.semantic.show" name="%title"/>
