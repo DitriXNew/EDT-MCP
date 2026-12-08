@@ -109,6 +109,7 @@ final class SemanticUi {
         return ResourcesPlugin.getWorkspace().getRoot().getProject(location.projectName()).getFile("src/" + location.path());
     }
     static String preview(Hit hit) throws Exception {
+        if (!(hit instanceof MethodHit)) { return hit.text(); }
         var location = hit.location();
         var file = file(location);
         if (!file.exists()) { return text("previewUnavailable") + "\n" + hit.text(); }
@@ -121,7 +122,18 @@ final class SemanticUi {
     }
     static void open(IWorkbenchWindow window, Hit hit) {
         try {
-            var editor = IDE.openEditor(window.getActivePage(), file(hit.location()), true);
+            IEditorPart editor;
+            if (hit instanceof MethodHit) {
+                editor = IDE.openEditor(window.getActivePage(), file(hit.location()), true);
+            } else {
+                // This is an explicit GUI action, not a tool-supplied filesystem path.
+                Path path = Path.of(hit.location().path());
+                if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || !path.equals(path.toRealPath())) {
+                    throw new java.io.IOException(text("previewUnavailable"));
+                }
+                editor = IDE.openEditor(window.getActivePage(), path.toUri(), "org.eclipse.ui.DefaultTextEditor", true);
+            }
             if (editor instanceof ITextEditor textEditor) {
                 var document = textEditor.getDocumentProvider().getDocument(editor.getEditorInput());
                 int line = hit.location().startLine() - 1;
@@ -139,6 +151,8 @@ final class SemanticUi {
                 + (lines[0].contains("; non-exported") ? " [" + text("nonExported") + "]" : "")
                 + (method.deprecated() ? " [" + text("deprecated") + "]" : "");
         }
-        return hit.location().path();
+        String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
+            : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
+        return "[" + text(hit.source().name()) + "] " + title + " — " + hit.location().path();
     }
 }

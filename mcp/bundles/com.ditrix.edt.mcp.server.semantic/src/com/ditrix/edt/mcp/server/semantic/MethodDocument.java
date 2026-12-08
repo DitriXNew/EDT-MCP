@@ -7,13 +7,13 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 record MethodDocument(String project, String path, String name, int ordinal, boolean duplicate,
     String callPath, String nameWords, String signature, String description, String parameters, String returns,
     ModuleKind kind, boolean exported, boolean deprecated, List<String> regions,
-    int start, int end, String hash, String language)
+    int start, int end, String hash, String language) implements IndexedDocument
 {
     MethodDocument { regions = List.copyOf(regions); }
 
-    String key() { return project + "/" + path + "::" + name + "#" + ordinal; }
+    public String key() { return project + "/" + path + "::" + name + "#" + ordinal; }
 
-    String embedText()
+    public String embedText()
     {
         String prefix = callPath + "\n" + signature;
         int remaining = Math.max(0, 768 - prefix.length() - nameWords.length());

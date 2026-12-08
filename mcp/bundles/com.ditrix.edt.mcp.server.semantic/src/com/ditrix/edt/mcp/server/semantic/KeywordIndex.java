@@ -42,6 +42,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 final class KeywordIndex
 {
+    private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private static final List<String> LANGUAGES = List.of("ru", "en", "generic");
     private final Path path;
 
@@ -77,6 +78,19 @@ final class KeywordIndex
 
     Manifest manifest() throws IOException { return readManifest(path, true); }
     Manifest summary() throws IOException { return readManifest(path, false); }
+
+    static List<String> indexedBases(Path root) throws IOException {
+        if (!Files.isDirectory(root)) { return List.of(); }
+        var result = new ArrayList<String>();
+        try (var directories = Files.list(root)) {
+            for (Path candidate : directories.filter(Files::isDirectory).toList()) {
+                if (!candidate.getFileName().toString().matches("[a-f0-9]{64}")) { continue; }
+                var manifest = readManifest(candidate, false);
+                if (manifest != null && manifest.data().containsKey("base")) { result.add(manifest.data().get("base")); }
+            }
+        }
+        return result;
+    }
 
     static String previouslyIndexedBase(Path root, String project) throws IOException {
         if (!Files.isDirectory(root)) { return null; }
@@ -194,6 +208,35 @@ final class KeywordIndex
         }
     }
 
+    /** Stored chunk metadata is independent of vector readiness and can be reused by file byte hash. */
+    final class PriorText implements AutoCloseable {
+        private final NIOFSDirectory directory;
+        private final DirectoryReader reader;
+        private final IndexSearcher searcher;
+        PriorText() throws IOException {
+            directory = new NIOFSDirectory(path);
+            try { reader = DirectoryReader.open(directory); }
+            catch (IOException | RuntimeException e) { directory.close(); throw e; }
+            searcher = new IndexSearcher(reader);
+        }
+        List<TextDocument> chunks(FolderCorpus.FileEntry entry) throws IOException {
+            var query = new TermQuery(new Term("module", entry.address()));
+            int count = searcher.count(query);
+            var result = new ArrayList<TextDocument>(count);
+            for (var hit : searcher.search(query, Math.max(1, count)).scoreDocs) {
+                String json = searcher.storedFields().document(hit.doc, Set.of("folderDocument")).get("folderDocument");
+                if (json == null) { return null; }
+                var document = GSON.fromJson(json, TextDocument.class);
+                if (!document.folder().equals(entry.folder().toString()) || !document.project().equals(entry.project())) { return null; }
+                result.add(document);
+            }
+            return result;
+        }
+        @Override public void close() throws IOException {
+            try { reader.close(); } finally { directory.close(); }
+        }
+    }
+
     static Analyzer analyzer()
     {
         Map<String, Analyzer> fields = new HashMap<>();
@@ -239,8 +282,8 @@ final class KeywordIndex
             add(method, vector, vectorKey, "");
         }
 
-        void add(MethodDocument method, float[] vector, String vectorKey, String moduleFingerprint) throws IOException {
-            Document doc = document(method, moduleFingerprint);
+        void add(IndexedDocument method, float[] vector, String vectorKey, String moduleFingerprint) throws IOException {
+            Document doc = method instanceof MethodDocument m ? document(m, moduleFingerprint) : document((TextDocument) method);
             if (vector != null) {
                 doc.add(new BinaryDocValuesField("halfVector", new BytesRef(HalfVector.encode(vector))));
                 stored(doc, "vectorKey", vectorKey);
@@ -264,7 +307,8 @@ final class KeywordIndex
                     var values = DocValues.getBinary(leaf.reader(), "halfVector");
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if (live != null && !live.get(i)) { continue; }
-                        var locator = fields.document(i, Set.of("project", "path"));
+                        var locator = fields.document(i, Set.of("project", "path", "source"));
+                        if (locator.get("source") != null && !Source.methods.name().equals(locator.get("source"))) { continue; }
                         String address = locator.get("project") + "/" + locator.get("path");
                         if (!modules.contains(address)) { continue; }
                         var old = fields.document(i);
@@ -300,7 +344,8 @@ final class KeywordIndex
             var summary = new HashMap<String, String>();
             var details = new java.util.TreeMap<String, String>();
             data.forEach((key, value) -> {
-                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith("skipped:")) {
+                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith("skipped:") || key.startsWith("fileHash:")
+                    || key.startsWith("fileDocs:") || key.startsWith("fileProblem:")) {
                     details.put(key, value);
                 } else { summary.put(key, value); }
             });
@@ -359,13 +404,36 @@ final class KeywordIndex
         indexed(d, "visibility", m.visibility(), true);
         indexed(d, "exported", Boolean.toString(m.exported()), true);
         indexed(d, "deprecated", Boolean.toString(m.deprecated()), true);
-        indexed(d, "source", Source.methods.name(), false);
+        indexed(d, "source", Source.methods.name(), true);
         indexed(d, "exact", MethodExtractor.lower(m.name()), false);
         indexed(d, "exact", MethodExtractor.lower(m.callPath()), false);
         String text = String.join("\n", m.callPath(), m.description(), m.parameters(), m.returns());
         for (String lang : LANGUAGES) {
             d.add(new TextField(lang, text, Field.Store.NO));
             d.add(new TextField(lang + "Signature", m.signature(), Field.Store.NO));
+        }
+        return d;
+    }
+
+    private static Document document(TextDocument m) {
+        var d = new Document();
+        indexed(d, "project", m.project(), true);
+        indexed(d, "source", m.source().name(), true);
+        indexed(d, "module", m.address(), false);
+        stored(d, "path", m.path());
+        stored(d, "key", m.key());
+        stored(d, "embedHash", MethodExtractor.hash(m.embedText()));
+        stored(d, "start", Integer.toString(m.start()));
+        stored(d, "end", Integer.toString(m.end()));
+        stored(d, "description", m.text());
+        stored(d, "folderDocument", GSON.toJson(m));
+        stored(d, "language", m.language());
+        m.headings().forEach(v -> stored(d, "heading", v));
+        stored(d, "feature", m.feature());
+        stored(d, "scenario", m.scenario());
+        m.tags().forEach(v -> indexed(d, "tag", v, true));
+        for (String lang : LANGUAGES) {
+            d.add(new TextField(lang, m.embedText(), Field.Store.NO));
         }
         return d;
     }
@@ -429,6 +497,11 @@ final class KeywordIndex
 
     SearchSnapshot searchSnapshot(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid,
         String expectedGeneration, MethodDocument excluded) throws IOException {
+        return searchSnapshot(request, projects, vector, hybrid, expectedGeneration, excluded, null);
+    }
+
+    SearchSnapshot searchSnapshot(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid,
+        String expectedGeneration, MethodDocument excluded, Map<Source, String> expectedFolderConfig) throws IOException {
         if (!Files.isDirectory(path)) { return new SearchSnapshot(null, new Page(0, List.of()), vector != null); }
         try (var directory = new NIOFSDirectory(path)) {
             if (!DirectoryReader.indexExists(directory)) { return new SearchSnapshot(null, new Page(0, List.of()), vector != null); }
@@ -436,7 +509,19 @@ final class KeywordIndex
                 var manifest = readManifest(path, reader, false);
                 boolean changed = vector != null && expectedGeneration != null &&
                     !expectedGeneration.equals(manifest.data().get("generation"));
-                Page page = request.sources().contains(Source.methods)
+                if (expectedFolderConfig != null) {
+                    var allowed = java.util.EnumSet.noneOf(Source.class);
+                    allowed.addAll(request.sources());
+                    for (Source source : List.of(Source.documentation, Source.tests)) {
+                        String expected = expectedFolderConfig.get(source);
+                        if (expected == null || !expected.equals(manifest.data().get(source + ":config"))) {
+                            allowed.remove(source);
+                        }
+                    }
+                    request = new SearchRequest(request.projectName(), request.query(), request.moduleKinds(),
+                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset());
+                }
+                Page page = !request.sources().isEmpty()
                     ? search(reader, request, projects, changed ? null : vector, hybrid, excluded)
                     : new Page(0, List.of());
                 return new SearchSnapshot(manifest, page, changed);
@@ -577,6 +662,16 @@ final class KeywordIndex
         throws IOException
     {
             var doc = searcher.storedFields().document(score.doc);
+            var location = new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end"));
+            if (Source.documentation.name().equals(doc.get("source"))) {
+                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description"))));
+                return;
+            }
+            if (Source.tests.name().equals(doc.get("source"))) {
+                hits.add(new TestHit(location, TestKind.scenario, doc.get("feature"), doc.get("scenario"),
+                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of()));
+                return;
+            }
             String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + doc.get("visibility")
                 + (Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
                 + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
@@ -596,18 +691,29 @@ final class KeywordIndex
 
     private static Query filters(SearchRequest request, Set<String> projects)
     {
-        var filter = new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.FILTER)
-            .add(new TermQuery(new Term("source", Source.methods.name())), Occur.FILTER);
+        var filter = new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.FILTER);
         if (!projects.isEmpty()) { filter.add(terms("project", projects), Occur.FILTER); }
-        if (!request.moduleKinds().isEmpty()) {
-            filter.add(terms("kind", request.moduleKinds().stream().map(Enum::name).toList()), Occur.FILTER);
+        var sources = new BooleanQuery.Builder();
+        if (request.sources().contains(Source.methods)) {
+            var methods = new BooleanQuery.Builder()
+                .add(new TermQuery(new Term("source", Source.methods.name())), Occur.FILTER);
+            if (!request.moduleKinds().isEmpty()) {
+                methods.add(terms("kind", request.moduleKinds().stream().map(Enum::name).toList()), Occur.FILTER);
+            }
+            if (request.visibility() == Visibility.exported) {
+                methods.add(new TermQuery(new Term("exported", "true")), Occur.FILTER);
+            } else if (request.visibility() != Visibility.all) {
+                methods.add(new TermQuery(new Term("visibility", request.visibility().name())), Occur.FILTER);
+            }
+            if (!request.includeDeprecated()) { methods.add(new TermQuery(new Term("deprecated", "false")), Occur.FILTER); }
+            sources.add(methods.build(), Occur.SHOULD);
         }
-        if (request.visibility() == Visibility.exported) {
-            filter.add(new TermQuery(new Term("exported", "true")), Occur.FILTER);
-        } else if (request.visibility() != Visibility.all) {
-            filter.add(new TermQuery(new Term("visibility", request.visibility().name())), Occur.FILTER);
+        for (Source source : List.of(Source.documentation, Source.tests)) {
+            if (request.sources().contains(source)) {
+                sources.add(new TermQuery(new Term("source", source.name())), Occur.SHOULD);
+            }
         }
-        if (!request.includeDeprecated()) { filter.add(new TermQuery(new Term("deprecated", "false")), Occur.FILTER); }
+        filter.add(sources.build(), Occur.FILTER);
         return filter.build();
     }
 

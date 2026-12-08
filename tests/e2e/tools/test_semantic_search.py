@@ -1,20 +1,35 @@
-"""Core-only contract: the optional semantic-search provider is not installed."""
-from harness import call, assert_error_quality, assert_no_diff, e2e_test, PROJECT
+"""Wire contracts for core-only, unconfigured and configured semantic search.
+
+For the configured fixture run, launch EDT headless with provider=none and
+DOC_DIRS / TEST_DIRS pointing to tests/fixtures/semantic-search/{documentation,tests},
+index TestConfiguration, then set EDT_MCP_SEMANTIC_FIXTURE_E2E=1 on the runner.
+Run only this tool file with --filter semantic_search in those optional-feature modes.
+No folder path is sent through MCP.
+"""
+import os
+
+from harness import call, assert_error_quality, assert_no_diff, assert_ok, e2e_test, PROJECT, E2ESkip
+
 
 @e2e_test(tool="semantic_search", kind="read")
 def test_optional_feature_not_installed():
+    if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") == "1" or os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") == "1":
+        raise E2ESkip("core-only contract; optional-feature mode explicitly selected")
     result = call("semantic_search", {"projectName": PROJECT, "query": "find methods"})
     assert result.is_error, result.text
     assert_error_quality(result.error_text(), names=["Semantic search is not installed"],
                          suggests=["Install", "EDT 2026.2+"])
     assert_no_diff()
 
+
 @e2e_test(tool="semantic_search", kind="read")
 def test_invalid_enum_is_actionable():
-    result = call("semantic_search", {"projectName": PROJECT, "query": "q", "visibility": "wrong"})
-    assert result.is_error, result.text
-    assert_error_quality(result.error_text(), names=["visibility", "wrong"], suggests=["must be one of"])
+    for param, value in (("visibility", "wrong"), ("sources", ["wrong"])):
+        result = call("semantic_search", {"projectName": PROJECT, "query": "q", param: value})
+        assert result.is_error, result.text
+        assert_error_quality(result.error_text(), names=[param, "wrong"], suggests=["must be one of"])
     assert_no_diff()
+
 
 @e2e_test(tool="semantic_search", kind="read")
 def test_comma_separated_enums_and_boolean_alias_reach_provider_lookup():
@@ -22,6 +37,43 @@ def test_comma_separated_enums_and_boolean_alias_reach_provider_lookup():
         "projectName": PROJECT, "query": "q", "sources": "methods,tests",
         "moduleKinds": "common,form", "includeDeprecated": "yes",
     })
-    assert result.is_error, result.text
-    assert "Semantic search is not installed" in result.error_text()
+    if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") == "1" or os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") == "1":
+        assert_ok(result, "optional-feature search")
+        assert "**Found:**" in result.text, result.text
+    else:
+        assert result.is_error, result.text
+        assert "Semantic search is not installed" in result.error_text(), result.text
+    assert_no_diff()
+
+
+@e2e_test(tool="semantic_search", kind="read")
+def test_no_documentation_folders():
+    if os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") != "1":
+        raise E2ESkip("requires optional feature with empty folder preferences and EDT_MCP_SEMANTIC_NO_FOLDERS_E2E=1")
+    result = call("semantic_search", {"projectName": PROJECT, "query": "q", "sources": ["documentation"]})
+    assert_ok(result, "documentation-only query without configured folders")
+    assert "no documentation folders configured" in result.text, result.text
+    assert "**Found:** 0" in result.text, result.text
+    assert_no_diff()
+
+
+@e2e_test(tool="semantic_search", kind="read")
+def test_configured_folders_and_method_only_filters():
+    if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") != "1":
+        raise E2ESkip("requires indexed tests/fixtures/semantic-search folders and EDT_MCP_SEMANTIC_FIXTURE_E2E=1")
+    base = {"projectName": PROJECT, "query": "quartzfication", "moduleKinds": ["form"],
+            "visibility": "internalApi", "includeDeprecated": False}
+    for source, filename, title, excerpt in (
+        ("documentation", "guide.md", "Indexing acceptance", "quartzfication workflow checks inventory"),
+        ("tests", "acceptance.feature", "Quartzfication workflow", "When quartzfication runs"),
+    ):
+        result = call("semantic_search", {**base, "sources": [source]})
+        assert_ok(result, source)
+        assert "**Found:** 1" in result.text, result.text
+        rows = [line for line in result.text.splitlines() if line.startswith("| " + source + " |") and filename in line]
+        assert len(rows) == 1, result.text
+        assert title in rows[0] and excerpt in rows[0], rows[0]
+        assert ("1-2" if source == "documentation" else "2-6") in rows[0], rows[0]
+        if source == "tests":
+            assert "@smoke" in rows[0], rows[0]
     assert_no_diff()

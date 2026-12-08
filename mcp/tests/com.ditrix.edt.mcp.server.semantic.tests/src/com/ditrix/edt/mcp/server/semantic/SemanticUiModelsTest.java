@@ -8,6 +8,16 @@ import org.osgi.service.prefs.Preferences;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 public class SemanticUiModelsTest {
+    @Test public void folderPreviewUsesIndexedTextAndNamesSource() throws Exception {
+        var location = new Location("P", "missing-file.md", 1, 2);
+        var docs = new DocumentationHit(location, List.of("File", "Heading"), "indexed excerpt");
+        assertEquals("indexed excerpt", SemanticUi.preview(docs));
+        assertTrue(SemanticUi.hitLabel(docs).contains("File > Heading"));
+        var test = new TestHit(location, TestKind.scenario, "Feature", "Scenario", List.of("@tag"),
+            "Given stock", 0, List.of());
+        assertEquals("Given stock", SemanticUi.preview(test));
+        assertTrue(SemanticUi.hitLabel(test).contains("Feature > Scenario"));
+    }
     @Test public void statesAndRateAndConfirmation() {
         var progress = new PhaseProgress("Indexing", 12.5, 200L, 65L, null, null, 25);
         for (var state : Readiness.values()) {

@@ -131,6 +131,12 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         return variant.getName();
     }
 
+    @Override public java.nio.file.Path projectRoot(String projectName) {
+        var location = project(projectName).getLocation();
+        if (location == null) { throw new IllegalStateException("Project root unavailable for " + projectName); }
+        return location.toFile().toPath();
+    }
+
     @Override public ProjectModules enumerateModules(String projectName)
     {
         IProject project = project(projectName);

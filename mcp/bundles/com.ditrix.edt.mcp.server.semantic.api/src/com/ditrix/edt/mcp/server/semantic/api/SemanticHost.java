@@ -36,6 +36,9 @@ public interface SemanticHost
 
     ProjectModules enumerateModules(String projectName);
 
+    /** Physical root of an open project; relative user folder settings resolve here. */
+    default java.nio.file.Path projectRoot(String projectName) { throw new UnsupportedOperationException(); }
+
     /** Read only the configuration script variant when no indexed manifest is available. */
     String codeLanguage(String projectName);
 

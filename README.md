@@ -63,7 +63,8 @@ For a one-shot Windows install, close EDT and run this with your actual executab
 **Optional semantic search:** on EDT 2026.2 or later, also install **EDT MCP Semantic Search (optional)**
 (`com.ditrix.edt.mcp.server.semantic.feature.feature.group`). The main feature works without it.
 Start with `semantic_index action=start` and poll the returned job. `semantic_search` searches BSL method
-headers and doc comments (not method bodies, documentation folders or tests in this version).
+headers and doc comments (not method bodies), plus user-configured Markdown documentation and Gherkin tests.
+Select `sources` to restrict the search to methods, documentation or tests; by default it searches all three.
 Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
 search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
 Write the query in the configuration's code language (named in every result).
@@ -107,8 +108,8 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_QUERY_TEMPLATE` | `-Dedt.mcp.semantic.queryTemplate` | OpenAI-compatible query prefix from the descriptor |
 | `EDT_MCP_SEMANTIC_DOCUMENT_TEMPLATE` | `-Dedt.mcp.semantic.documentTemplate` | OpenAI-compatible document prefix from the descriptor |
 | `EDT_MCP_SEMANTIC_CHAIN` | `-Dedt.mcp.semantic.chain` | OpenAI-compatible module chain from the descriptor |
-| `EDT_MCP_SEMANTIC_DOC_DIRS` | `-Dedt.mcp.semantic.docDirs` | Documentation folders (OS path separator; not indexed yet) |
-| `EDT_MCP_SEMANTIC_TEST_DIRS` | `-Dedt.mcp.semantic.testDirs` | Test folders (OS path separator; not indexed yet) |
+| `EDT_MCP_SEMANTIC_DOC_DIRS` | `-Dedt.mcp.semantic.docDirs` | Documentation folders (OS path separator) |
+| `EDT_MCP_SEMANTIC_TEST_DIRS` | `-Dedt.mcp.semantic.testDirs` | Test folders (OS path separator) |
 | `EDT_MCP_SEMANTIC_API_KEY` | **Not supported** | Environment for headless and IDE fallback when secure storage is blank; JVM property refused (never use plaintext `1cedt.ini`) |
 
 The built-in bulk defaults favor throughput: indexing may slow EDT down. Each

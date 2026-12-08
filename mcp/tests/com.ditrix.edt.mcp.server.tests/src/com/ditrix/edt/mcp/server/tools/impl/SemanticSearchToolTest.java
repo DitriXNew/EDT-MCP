@@ -124,6 +124,22 @@ public class SemanticSearchToolTest
         assertTrue(result, result.contains("Нажать кнопку"));
     }
 
+    @Test public void rendersScenarioMetadataAndNoFolderAction() {
+        var service = mock(SemanticSearchService.class);
+        var location = new Location("P", "fixtures/acceptance.feature", 2, 6);
+        var coverage = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.documentation,
+            "none", 0, 0, 0, "no documentation folders configured: set them in Preferences \u2192 MCP Server \u2192 Semantic search")),
+            "Ready", Map.of("P", "English"));
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 1, List.of(
+            new TestHit(location, TestKind.scenario, "Inventory", "Reconcile", List.of("@smoke"), "Given stock", 0, List.of()))));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("projectName", "P",
+            "query", "inventory", "sources", "[\"tests\"]"));
+        assertTrue(result, result.contains("no documentation folders configured"));
+        assertTrue(result, result.contains("| tests | P | fixtures/acceptance.feature | 2-6 |"));
+        assertTrue(result, result.contains("scenario: Inventory > Reconcile"));
+        assertTrue(result, result.contains("@smoke"));
+        assertTrue(result, result.contains("Given stock"));
+    }
     @Test public void rejectsInvalidArgumentsBeforeProviderCall()
     {
         var service = mock(SemanticSearchService.class);

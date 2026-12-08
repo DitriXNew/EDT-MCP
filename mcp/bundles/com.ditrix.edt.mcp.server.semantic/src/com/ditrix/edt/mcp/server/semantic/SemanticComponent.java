@@ -42,7 +42,9 @@ public final class SemanticComponent
                             projects.add(resource.getName());
                         }
                         if (resource.getType() == IResource.FILE && resource.getProject() != null &&
-                            ("bsl".equalsIgnoreCase(resource.getFileExtension()) || "mdo".equalsIgnoreCase(resource.getFileExtension()))
+                            ("bsl".equalsIgnoreCase(resource.getFileExtension()) || "mdo".equalsIgnoreCase(resource.getFileExtension())
+                                || service.configuredFolderFile(resource.getFileExtension(), resource.getLocation() == null
+                                    ? null : resource.getLocation().toFile().toPath(), resource.getProject().getName()))
                             && (delta.getKind() != IResourceDelta.CHANGED || (delta.getFlags() & IResourceDelta.CONTENT) != 0)) {
                             projects.add(resource.getProject().getName());
                         }

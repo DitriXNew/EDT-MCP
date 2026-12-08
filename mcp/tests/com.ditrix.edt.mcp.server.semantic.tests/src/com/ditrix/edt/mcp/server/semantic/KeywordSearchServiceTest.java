@@ -68,6 +68,9 @@ public class KeywordSearchServiceTest
         volatile Thread leaseOwner;
         volatile Thread leaseCloser;
 
+        java.nio.file.Path projectRoot;
+        public java.nio.file.Path projectRoot(String p) { return projectRoot.resolve(p); }
+
         Host(boolean block) { this.block = block; }
         public <T> T readBatch(String p, String n, BiFunction<IBmTransaction,IProgressMonitor,T> f) {
             throw new UnsupportedOperationException();
@@ -139,6 +142,154 @@ public class KeywordSearchServiceTest
         return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
     }
 
+    @Test public void folderSourcesHeadlessReconcileAndFilterBothLayers() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base", "ext");
+        host.methodModules = 0;
+        host.projectRoot = temp.newFolder().toPath();
+        var docs = java.nio.file.Files.createDirectories(host.projectRoot.resolve("base/docs"));
+        java.nio.file.Files.createDirectories(host.projectRoot.resolve("ext/docs"));
+        var tests = temp.newFolder().toPath();
+        var doc = docs.resolve("Guide.MD");
+        var feature = tests.resolve("orders.feature");
+        java.nio.file.Files.writeString(doc, "# Documentation\nquartzfication");
+        java.nio.file.Files.writeString(feature, "Feature: Orders\n@smoke\nScenario: Purchase\nGiven quartzfication");
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", "docs",
+            "EDT_MCP_SEMANTIC_TEST_DIRS", tests.toString(), "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            assertEquals(2, provider.observed.stream().filter(s -> s.startsWith("d:") && s.contains("quartzfication")).count());
+            var docsRequest = new SearchRequest("ext", "quartzfication", Set.of(ModuleKind.form),
+                Visibility.internalApi, false, Set.of(Source.documentation), 10, 0);
+            var testsRequest = new SearchRequest("ext", "quartzfication", Set.of(ModuleKind.form),
+                Visibility.internalApi, false, Set.of(Source.tests), 10, 0);
+            var result = service.search(docsRequest);
+            assertEquals(1, result.total());
+            assertEquals(List.of("Guide.MD", "Documentation"), ((DocumentationHit) result.hits().get(0)).headings());
+            assertEquals(1, result.coverage().sources().get(1).indexed());
+            assertEquals(1, result.coverage().sources().get(2).indexed());
+            assertEquals(0, result.coverage().sources().get(0).indexed());
+            var hit = (TestHit) service.search(testsRequest).hits().get(0);
+            assertEquals("Purchase", hit.scenario());
+            var dense = service.search(new SearchRequest("ext", "несуществующееслово", Set.of(ModuleKind.form),
+                Visibility.internalApi, false, Set.of(Source.documentation, Source.tests), 10, 0));
+            assertEquals(2, dense.total());
+            assertEquals(Set.of(Source.documentation, Source.tests), dense.hits().stream().map(Hit::source)
+                .collect(java.util.stream.Collectors.toSet()));
+            assertTrue(dense.coverage().message().contains("Dense (KNN)"));
+            assertEquals(List.of("@smoke"), hit.tags());
+            assertTrue(result.coverage().message().contains("2/2 documents have vectors"));
+            provider.observed.clear();
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertFalse(provider.observed.stream().anyMatch(s -> s.startsWith("d:") && s.contains("quartzfication")));
+            java.nio.file.Files.writeString(doc, "# Documentation\nnewquartz");
+            java.nio.file.Files.delete(feature);
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, provider.observed.stream().filter(s -> s.startsWith("d:") && s.contains("newquartz")).count());
+            assertEquals(0, service.search(testsRequest).total());
+            assertEquals(0, service.status("base").coverage().sources().get(2).indexed());
+            assertTrue(service.search(docsRequest).hits().get(0).text().contains("newquartz"));
+        }
+    }
+
+    @Test public void automaticFolderWalkAndRemoteDirtyCapUseSharedJob() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        var docs = temp.newFolder().toPath();
+        var provider = new VectorLayerTest.Provider() { @Override public boolean remote() { return true; } };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
+            "EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(), "EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP", "1"));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            String before = service.status("base").coverage().message();
+            service.refreshFolders();
+            assertNull(service.status("base").jobId());
+            assertEquals(before, service.status("base").coverage().message());
+            java.nio.file.Files.writeString(docs.resolve("a.md"), "# First\nuniqueone");
+            java.nio.file.Files.writeString(docs.resolve("b.md"), "# Second\nuniquetwo");
+            provider.observed.clear();
+            var automatic = service.await(service.autoRefresh("base"), 30000);
+            assertEquals(State.CANCELLED, automatic.state());
+            assertTrue(service.status("base").coverage().message().contains("2 dirty documents"));
+            assertFalse(provider.observed.stream().anyMatch(s -> s.contains("uniqueone") || s.contains("uniquetwo")));
+            assertEquals(0, service.status("base").coverage().sources().get(1).indexed());
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(2, service.status("base").coverage().sources().get(1).indexed());
+            java.nio.file.Files.delete(docs.resolve("b.md"));
+            service.refreshFolders();
+            String id = service.status("base").jobId();
+            if (id != null) { assertEquals(State.DONE, service.await(id, 30000).state()); }
+            assertEquals(1, service.status("base").coverage().sources().get(1).indexed());
+        }
+    }
+    @Test public void traversalAndKeywordCoverageAndNoFolders() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        var dir = temp.newFolder().toPath();
+        for (var name : List.of(".git", ".hidden", "node_modules")) {
+            var skip = java.nio.file.Files.createDirectory(dir.resolve(name));
+            java.nio.file.Files.writeString(skip.resolve("hidden.md"), "unwantedword");
+        }
+        var nested = java.nio.file.Files.createDirectory(dir.resolve("nested"));
+        java.nio.file.Files.writeString(nested.resolve("Good.MARKDOWN"), "\uFEFF# Heading\nsearchneedle");
+        java.nio.file.Files.writeString(nested.resolve("Acceptance.FEATURE"), "Feature: Inventory\nScenario: Verify\nGiven searchneedle");
+        java.nio.file.Files.writeString(dir.resolve("not-markdown.txt"), "unwantedword");
+        java.nio.file.Files.write(dir.resolve("bad.md"), new byte[] {(byte) 0xff});
+        try (var big = new java.io.RandomAccessFile(dir.resolve("large.md").toFile(), "rw")) {
+            big.setLength(FolderCorpus.MAX_BYTES + 1);
+        }
+        var outside = temp.newFolder().toPath();
+        java.nio.file.Files.writeString(outside.resolve("outside.md"), "unwantedword");
+        try {
+            java.nio.file.Files.createSymbolicLink(dir.resolve("link"), outside);
+            java.nio.file.Files.createSymbolicLink(dir.resolve("link.md"), outside.resolve("outside.md"));
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            // Windows without Developer Mode or link privilege cannot create the optional fixture.
+        }
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none", "EDT_MCP_SEMANTIC_DOC_DIRS",
+            dir.toString(), "EDT_MCP_SEMANTIC_TEST_DIRS", dir.toString(), "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var root = temp.newFolder().toPath();
+        var request = new SearchRequest("base", "searchneedle", Set.of(ModuleKind.form), Visibility.publicApi,
+            false, Set.of(Source.documentation), 10, 0);
+        try (var service = new KeywordSearchService(host, root, settings)) {
+            var job = service.await(service.start("base"), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            var result = service.search(request);
+            assertEquals(1, result.total());
+            assertTrue(result.hits().get(0).location().path().endsWith("Good.MARKDOWN"));
+            var testResult = service.search(new SearchRequest("base", "searchneedle", Set.of(ModuleKind.form),
+                Visibility.publicApi, false, Set.of(Source.tests), 10, 0));
+            assertEquals(1, testResult.total());
+            assertTrue(testResult.hits().get(0) instanceof TestHit);
+            var mixed = service.search(new SearchRequest("base", "searchneedle", Set.of(ModuleKind.form),
+                Visibility.publicApi, false, Set.of(Source.values()), 10, 0));
+            assertEquals(2, mixed.total());
+            assertEquals(Set.of(Source.documentation, Source.tests), mixed.hits().stream().map(Hit::source)
+                .collect(java.util.stream.Collectors.toSet()));
+            assertEquals(0, service.search(new SearchRequest("base", "searchneedle", Set.of(), Visibility.all,
+                true, Set.of(Source.methods), 10, 0)).total());
+            var coverage = result.coverage().sources().get(1);
+            assertEquals(1, coverage.indexed());
+            assertEquals(2, coverage.skipped());
+            assertTrue(coverage.detail().contains("files above 2 MB: 1"));
+            assertTrue(coverage.detail().contains("UTF-8 decode failures: 1"));
+            assertEquals(0, service.search(new SearchRequest("base", "unwantedword", Set.of(), Visibility.all,
+                true, Set.of(Source.documentation), 10, 0)).total());
+            java.nio.file.Files.delete(nested.resolve("Good.MARKDOWN"));
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(0, service.search(request).total());
+        }
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            assertEquals(0, service.search(request).total());
+            assertTrue(service.search(request).coverage().sources().get(1).detail().contains("no documentation folders configured"));
+        }
+    }
     @Test public void oversizedCacheIsCompactedAtMostOnceDailyAfterRun() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");

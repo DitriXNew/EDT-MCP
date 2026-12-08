@@ -169,11 +169,15 @@ public final class SemanticSearchView extends ViewPart {
     private void execute(long id, Location similar) {
         var service = SemanticUi.service();
         if (disposed || query.isDisposed() || service == null || project.getText().isBlank()) { return; }
-        if (chosen(kinds).isEmpty() || chosen(sources).isEmpty()) {
+        var selectedKinds = chosen(kinds);
+        var selectedSources = chosen(sources);
+        // An empty method-kind selection disables methods, not the independent folder sources.
+        if (selectedKinds.isEmpty()) { selectedSources.remove(Source.methods); }
+        if (selectedSources.isEmpty()) {
             results = java.util.List.of(); hits.removeAll(); preview.setText(""); return;
         }
-        var request = new SearchRequest(project.getText(), query.getText().strip(), chosen(kinds), Visibility.all,
-            deprecated.getSelection(), chosen(sources), 100, 0);
+        var request = new SearchRequest(project.getText(), query.getText().strip(), selectedKinds, Visibility.all,
+            deprecated.getSelection(), selectedSources, 100, 0);
         var display = query.getDisplay();
         readiness.setText(text("searching"));
         queryTask = submitQuery(id, () -> {
