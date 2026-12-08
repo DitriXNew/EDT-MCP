@@ -6160,6 +6160,9 @@
         },
         "query": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
