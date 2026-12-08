@@ -472,12 +472,15 @@ def test_configuration_root_default_roles_of_an_extension_refuses_an_adopted_rol
     """Issue #1169: an extension's defaultRoles takes only the extension's own roles - EDT's editor offers just
     those and its check configuration-extension-default-roles reports an adopted role. A base role adopted into
     the extension resolves there, but the write is refused, naming the role, and the extension's .mdo is as it was."""
-    before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
     try:
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
                   "seed a base role")
         assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
                   "adopt the base role into the extension")
+        poll_disk_contains_all(ROOT_MDO, ["E2EAdopted1169"], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="the adopted role reaches the extension root's .mdo")
+        # Adopting registers the role in the extension root's .mdo: compare against the state after that.
+        before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
         err = assert_error(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
                                                     "properties": [{"name": "defaultRoles",
                                                                     "value": ["Role.tests_DefaultRole",
