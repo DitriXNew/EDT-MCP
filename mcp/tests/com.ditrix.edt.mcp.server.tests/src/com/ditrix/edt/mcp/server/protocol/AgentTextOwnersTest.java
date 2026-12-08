@@ -171,6 +171,9 @@ public class AgentTextOwnersTest
         // told beside it.
         excluded(TOOL_STEP, "Recovery was not attempted", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "' did not run: ", "tools/impl/CreateGitBranchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // Per-object steps of one build: earlier objects may already be stamped and built.
+        excluded(TOOL_STEP, "Requested objects not attempted", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, " Not attempted after the failure: ", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "bounded store operation never ran (", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "EDT's job scheduler never ran it", "tools/impl/ImportConfigurationFromXmlTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "was not run: Eclipse automatic build is off", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$

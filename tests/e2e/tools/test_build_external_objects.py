@@ -70,6 +70,9 @@ import shutil
 import tempfile
 import time
 
+import json
+import re
+
 from harness import (
     call,
     assert_ok,
@@ -77,9 +80,15 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_no_diff,
+    assert_no_diff_rel,
+    poll_diff_contains_rel,
     wait_for_project_ready,
     e2e_test,
+    E2ECallTimeout,
+    CALL_TIMEOUT,
     PROJECT,
+    EXT_OBJECTS_PROJECT,
+    EXT_OBJECTS_REL,
 )
 
 
@@ -436,3 +445,180 @@ def test_output_dir_is_a_file_errors_clearly():
         assert_no_diff("a rejected (bad-path) call must not touch the fixture")
     finally:
         os.remove(file_path)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# BACKGROUND JOB MODE (#1080): waitSeconds -> jobId -> get_job_status
+# ──────────────────────────────────────────────────────────────────────────────
+# The ExternalObjects fixture (tests/ExternalObjects) holds one data processor and one report.
+_FIXTURE_OBJECTS = {"ExtProc", "ExtReport"}
+# The Comment stamp label recordBuildTime=true writes into the .mdo (the tool's STAMP_PREFIX).
+_STAMP_LABEL = "\u0412\u0440\u0435\u043c\u044f \u0441\u0431\u043e\u0440\u043a\u0438"
+_JOB_STATE_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
+_JOB_RESULT_MARKER = "\n## Result\n\n"
+
+
+def _poll_job(job_id, ctx):
+    """Poll get_job_status until the job is terminal (bounded by CALL_TIMEOUT).
+
+    Returns the final status response. Raises E2ECallTimeout if the job is still running."""
+    deadline = time.monotonic() + CALL_TIMEOUT
+    while True:
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        assert_ok(status, ctx + ": poll the build job")
+        state = _JOB_STATE_RE.search(status.text)
+        state = state.group(1) if state else ""
+        if state != "running":
+            return status
+        if time.monotonic() >= deadline:
+            raise E2ECallTimeout("%s: build job %s still running; outputs and Comments may still "
+                                 "change: %s" % (ctx, job_id, status.text))
+
+
+def _is_busy_refusal(s):
+    return s.get("success") is False and "owned by an active project job" in (s.get("error") or "")
+
+
+def _build_job(args, ctx):
+    """Start a zero-wait build and poll get_job_status until terminal.
+
+    Returns (payload, pending): the terminal domain JSON (inline or the job's Result) and whether
+    the start answer really was the pending branch (status running + jobId).
+
+    The started job is ALWAYS polled to a terminal state (finally), even when an assertion about the
+    pending answer fails, so it cannot hold the project admission for the next test. A busy refusal
+    naming another job (a leftover of an earlier test) is waited out once and the build retried."""
+    waited_for = set()
+    while True:
+        r = call("build_external_objects", dict(args, waitSeconds=0))
+        s = r.structured or {}
+        if _is_busy_refusal(s) and s.get("jobId") and s["jobId"] not in waited_for:
+            waited_for.add(s["jobId"])
+            _poll_job(s["jobId"], ctx + ": wait for a leftover job")
+            continue
+        break
+    if r.is_error or s.get("status") != "running":
+        return (s or json.loads(r.text)), False
+    job_id = s.get("jobId")
+    if not job_id:
+        raise AssertionError("%s: a pending answer must name its jobId: %r" % (ctx, r.text))
+    status = None
+    try:
+        assert s.get("success") is True, "%s: pending means accepted: %r" % (ctx, r.text)
+        assert "built" not in s and "results" not in s, "%s: a pending answer claims no build: %r" % (ctx, s)
+        message = s.get("message") or ""
+        assert_contains(message, "get_job_status", ctx + ": polling hint")
+        assert_contains(message, "cancel_job", ctx + ": cancellation hint")
+    finally:
+        status = _poll_job(job_id, ctx)
+    state = _JOB_STATE_RE.search(status.text)
+    state = state.group(1) if state else ""
+    assert state == "done" and _JOB_RESULT_MARKER in status.text, \
+        "%s: the build job must end done with a Result: %s" % (ctx, status.text)
+    return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1]), True
+
+
+def _precondition_absent(payload):
+    """The stand has no usable dumper/infobase: a pre-commit sentinel or per-object infobase errors."""
+    if payload.get("success") is not False:
+        return False
+    if _is_precondition_absent(payload.get("error")) and not payload.get("results"):
+        return True
+    results = payload.get("results") or []
+    return bool(results) and all(not r.get("success") and _is_precondition_absent(r.get("error"))
+                                 for r in results)
+
+
+@e2e_test(tool="build_external_objects", kind="action")
+def test_zero_wait_job_round_trip_builds_every_fixture_object():
+    """waitSeconds=0 on the ExternalObjects fixture with recordBuildTime=false into an own outputDir:
+    pending -> get_job_status -> done. With the dumper and an infobase present the terminal result
+    must build every fixture object to a NEW, non-empty .epf/.erf; without them the documented
+    precondition sentinel, which the worker can return before the zero wait looks, so that branch
+    does not require a pending round trip. Either way the fixture source stays untouched (no stamp)."""
+    pending_seen = False
+    for attempt in range(1, 4):
+        out_dir = tempfile.mkdtemp(prefix="edt_build_job_e2e_")
+        started = time.time()
+        try:
+            payload, pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
+                                           "recordBuildTime": False}, "zero-wait build round-trip")
+            pending_seen = pending_seen or pending
+            print("build round-trip attempt=%d/3 observed=%s" % (
+                attempt, "pending -> get_job_status -> done" if pending else "inline"))
+            artifacts = _epf_erf_artifacts(out_dir)
+            if _precondition_absent(payload):
+                err = payload.get("error") or ""
+                _assert_absent_sentinel_quality(err)
+                assert not [r for r in payload.get("results") or [] if r.get("success")], payload
+                assert_no_diff_rel(EXT_OBJECTS_REL, "recordBuildTime=false must not touch the fixture")
+                # The refusal can complete inline on every attempt by scheduling alone: no round trip to demand.
+                return
+            else:
+                assert payload.get("success") is True, "fixture build must succeed: %r" % (payload,)
+                assert payload.get("built") == len(_FIXTURE_OBJECTS) and payload.get("failed") == 0, payload
+                assert {r["name"] for r in payload["results"]} == _FIXTURE_OBJECTS, payload
+                assert "notBuilt" not in payload and "mutationCommitted" not in payload, payload
+                for r in payload["results"]:
+                    assert r.get("success") is True and "buildTimeRecorded" not in r, r
+                    path = r["path"]
+                    assert os.path.realpath(os.path.dirname(path)) == os.path.realpath(out_dir), path
+                    assert os.path.isfile(path) and os.path.getsize(path) > 0, "empty artifact " + path
+                    assert os.path.getmtime(path) >= started - 1, "artifact is not new: " + path
+                assert len(artifacts) == len(_FIXTURE_OBJECTS), artifacts
+            assert_no_diff_rel(EXT_OBJECTS_REL, "recordBuildTime=false must not touch the fixture")
+            if pending:
+                return
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
+    assert pending_seen, "the build answered inline on all 3 zero-wait attempts; no jobId round-trip observed"
+
+
+@e2e_test(tool="build_external_objects", kind="write-metadata")
+def test_zero_wait_single_object_job_records_build_time():
+    """objectName + recordBuildTime=true through the job: the result reports exactly the selected
+    object, and the stamp fact matches the disk - a committed stamp is in the .mdo, an absent one
+    is not."""
+    out_dir = tempfile.mkdtemp(prefix="edt_build_job_stamp_e2e_")
+    try:
+        payload, _pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
+                                        "objectName": "ExtProc", "recordBuildTime": True},
+                                       "single-object stamped build")
+        results = payload.get("results") or []
+        assert all(r.get("name") == "ExtProc" for r in results), payload
+        stamped = any(r.get("buildTimeRecorded") for r in results)
+        if payload.get("success") is True:
+            assert payload.get("built") == 1 and len(results) == 1 and stamped, payload
+            assert os.path.getsize(results[0]["path"]) > 0, results
+            assert len(_epf_erf_artifacts(out_dir)) == 1, _epf_erf_artifacts(out_dir)
+        else:
+            assert _precondition_absent(payload), "unexpected build failure: %r" % (payload,)
+            assert bool(payload.get("mutationCommitted")) == stamped, payload
+        if stamped:
+            # A committed stamp is followed by a bounded wait for its .mdo export, reported as a fact.
+            assert payload.get("stampExportState") in ("DRAINED", "PENDING", "UNOBSERVABLE"), payload
+            poll_diff_contains_rel(EXT_OBJECTS_REL, _STAMP_LABEL, timeout=20,
+                                   ctx="a committed build stamp must reach the .mdo")
+        else:
+            assert_no_diff_rel(EXT_OBJECTS_REL, "no committed stamp, no fixture change")
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
+@e2e_test(tool="build_external_objects", kind="action")
+def test_invalid_wait_seconds_refuses_before_building():
+    parent = tempfile.mkdtemp(prefix="edt_build_badwait_e2e_")
+    out_dir = os.path.join(parent, "out")
+    try:
+        for bad in (-1, 46, 0.5, True, "invalid"):
+            r = call("build_external_objects", {"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
+                                                "waitSeconds": bad})
+            error = assert_error(r, "invalid build waitSeconds")
+            if isinstance(bad, int) and not isinstance(bad, bool):
+                assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])
+            else:
+                assert_error_quality(error, names=["waitSeconds"], ctx="wrongly typed wait names the parameter")
+            assert not os.path.exists(out_dir), "an invalid waitSeconds must not create outputDir"
+        assert_no_diff_rel(EXT_OBJECTS_REL, "an invalid waitSeconds must not touch the fixture")
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
