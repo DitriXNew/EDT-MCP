@@ -116,7 +116,7 @@ public final class DesignerBatchFiles
     }
 
     /**
-     * Reads the {@code /Out} log: UTF-8, BOM removed, at most {@link #MAX_LOG_BYTES}.
+     * Reads the {@code /Out} log: UTF-8, BOM removed, at most {@link #MAX_LOG_BYTES}; when it was cut, the incomplete last line is dropped.
      *
      * @param log the log file
      * @return the text, or {@code null} when Designer left no log
@@ -147,6 +147,13 @@ public final class DesignerBatchFiles
         if (!text.isEmpty() && text.charAt(0) == '\uFEFF')
         {
             text = text.substring(1);
+        }
+        if (cut)
+        {
+            // The byte cut can fall inside a line, even inside an echoed credential that no scrubber could match
+            // in part: the incomplete last line is dropped.
+            int end = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
+            text = text.substring(0, end + 1);
         }
         return new LogText(text, cut);
     }

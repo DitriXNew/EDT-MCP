@@ -48,4 +48,19 @@ public class SecretScrubberTest
         String plain = scrubber.scrub("/N \"" + "x".repeat(4_000_000)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("/N " + SecretScrubber.MARKER, plain); //$NON-NLS-1$
     }
+
+    @Test
+    public void cutTailRedactsALineFinalSecretPrefixOnly()
+    {
+        SecretScrubber scrubber = new SecretScrubber(List.of("DummyPassword-123456789")); //$NON-NLS-1$
+        assertEquals("Password: " + SecretScrubber.MARKER, scrubber.scrubCutTail("Password: DummyPassword-12345678")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Password: " + SecretScrubber.MARKER, scrubber.scrubCutTail("Password: dummypas")); //$NON-NLS-1$ //$NON-NLS-2$
+        // Too short a prefix, or a prefix that is not at the end of the line, is left alone.
+        assertEquals("Password: Dummy", scrubber.scrubCutTail("Password: Dummy")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("DummyPass is not last x", scrubber.scrubCutTail("DummyPass is not last x")); //$NON-NLS-1$ //$NON-NLS-2$
+        // A secret shorter than 8 characters has no proper prefix long enough to be redacted; a whole one is.
+        SecretScrubber shortSecret = new SecretScrubber(List.of("abcdef")); //$NON-NLS-1$
+        assertEquals("x abcde", shortSecret.scrubCutTail("x abcde")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("x " + SecretScrubber.MARKER, shortSecret.scrubCutTail("x abcdef")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
 }

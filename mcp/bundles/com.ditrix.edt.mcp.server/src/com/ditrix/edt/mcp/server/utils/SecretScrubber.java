@@ -48,6 +48,7 @@ public final class SecretScrubber
 
     private final List<Pattern> patterns = new ArrayList<>();
     private final List<String> singleCharacters = new ArrayList<>();
+    private final List<String> variantTexts = new ArrayList<>();
 
     /**
      * @param secrets the values to remove; {@code null} and empty ones are ignored
@@ -83,8 +84,47 @@ public final class SecretScrubber
         }
         // The longest first: a secret that contains another is replaced whole.
         variants.stream().sorted(Comparator.comparingInt(String::length).reversed())
-            .forEach(variant -> patterns.add(Pattern.compile(Pattern.quote(variant),
+            .forEach(variant -> variantTexts.add(variant));
+        variantTexts.forEach(variant -> patterns.add(Pattern.compile(Pattern.quote(variant),
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)));
+    }
+
+    /** The shortest cut-off secret prefix that {@link #scrubCutTail} still redacts. */
+    private static final int MIN_TAIL_PREFIX = 8;
+
+    /**
+     * Scrubs the last line of a text that was cut at an arbitrary byte, where a secret may be cut in two: after the
+     * normal scrub, a line-final prefix of a secret of at least {@code min(8, secretLength)} characters is replaced
+     * too. Use it only for the tail of a cut text: on a complete line it would redact a line that merely ends with
+     * the first characters of a secret.
+     *
+     * @param line the last, possibly incomplete line without its line break
+     * @return the line without secrets and secret prefixes
+     */
+    public String scrubCutTail(String line)
+    {
+        String result = scrub(line);
+        if (result == null || result.isEmpty() || WITHHELD.equals(result))
+        {
+            return result;
+        }
+        String lower = result.toLowerCase(Locale.ROOT);
+        int cutAt = result.length();
+        for (String variant : variantTexts)
+        {
+            String variantLower = variant.toLowerCase(Locale.ROOT);
+            int shortest = Math.min(MIN_TAIL_PREFIX, variant.length());
+            int longest = Math.min(variant.length() - 1, lower.length());
+            for (int length = longest; length >= shortest; length--)
+            {
+                if (lower.startsWith(variantLower.substring(0, length), lower.length() - length))
+                {
+                    cutAt = Math.min(cutAt, lower.length() - length);
+                    break;
+                }
+            }
+        }
+        return cutAt == result.length() ? result : result.substring(0, cutAt) + MARKER;
     }
 
     /**

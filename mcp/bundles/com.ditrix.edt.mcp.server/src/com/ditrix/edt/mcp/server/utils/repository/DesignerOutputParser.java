@@ -60,7 +60,7 @@ final class DesignerOutputParser
         boolean notChanged = false;
         boolean infobaseBusy = false;
         int unknownCount = 0;
-        for (String line : lines(log, processOutput, scrubber))
+        for (String line : lines(log, logCut, processOutput, scrubber))
         {
             Matcher matcher = LOCKED_BY_OTHER.matcher(line);
             if (matcher.matches())
@@ -188,7 +188,7 @@ final class DesignerOutputParser
      * The non-blank lines, each scrubbed as read: the scrub runs on the original line, before any whitespace is
      * stripped, so a credential with leading or trailing blanks is still found at a line boundary.
      */
-    private static List<String> lines(String log, String processOutput, SecretScrubber scrubber)
+    private static List<String> lines(String log, boolean logCut, String processOutput, SecretScrubber scrubber)
     {
         List<String> lines = new ArrayList<>();
         for (String text : new String[] {log, processOutput})
@@ -197,9 +197,13 @@ final class DesignerOutputParser
             {
                 continue;
             }
-            for (String line : text.split("\\R")) //$NON-NLS-1$
+            String[] parts = text.split("\\R"); //$NON-NLS-1$
+            for (int i = 0; i < parts.length; i++)
             {
-                String stripped = scrubber.scrub(line).strip();
+                // The last line of a cut log may end inside a credential: guard against a secret cut in two.
+                boolean tail = logCut && text == log && i == parts.length - 1;
+                String line = parts[i];
+                String stripped = (tail ? scrubber.scrubCutTail(line) : scrubber.scrub(line)).strip();
                 if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF')
                 {
                     stripped = stripped.substring(1).strip();

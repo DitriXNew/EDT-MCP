@@ -512,6 +512,32 @@ public class DesignerBatchRunnerTest
     }
 
     @Test
+    public void cutLogDropsTheIncompleteLineSoNoPartialSecretSurvives() throws Exception
+    {
+        String secret = "DummyPassword-123456789"; //$NON-NLS-1$
+        SecretScrubber scrubber = new SecretScrubber(List.of(secret));
+        String echo = "Password: " + secret; //$NON-NLS-1$
+        // A complete line, then a long line whose echoed secret ends one byte beyond the read limit.
+        String content = "first line\n" + "z".repeat(DesignerBatchFiles.MAX_LOG_BYTES - echo.length() + 1 - 11) //$NON-NLS-1$ //$NON-NLS-2$
+            + echo + "\nafter\n"; //$NON-NLS-1$
+        Path privateDirectory = DesignerBatchFiles.prepare(directory);
+        Path log = Files.writeString(privateDirectory.resolve(DesignerBatchFiles.PREFIX + "big.out"), content); //$NON-NLS-1$
+        DesignerBatchFiles.LogText read = DesignerBatchFiles.readLog(log);
+        assertTrue(read.cut());
+        assertEquals("first line\n", read.text()); //$NON-NLS-1$
+
+        DesignerOutcome outcome = DesignerOutputParser.parse(0, false, read.text(), read.cut(), "", scrubber); //$NON-NLS-1$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, outcome.status());
+        assertFalse(outcome.unrecognizedLines().toString().contains("Dummy")); //$NON-NLS-1$
+
+        // Even a cut text handed to the parser as it is cannot expose the secret prefix.
+        String partial = "Password: " + secret.substring(0, secret.length() - 1); //$NON-NLS-1$
+        DesignerOutcome guarded = DesignerOutputParser.parse(0, false, "first line\n" + partial, true, "", scrubber); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(DesignerOutcome.Status.UNKNOWN, guarded.status());
+        assertFalse(guarded.unrecognizedLines().toString().contains("Dummy")); //$NON-NLS-1$
+    }
+
+    @Test
     public void batchDirectoryIsOwnerOnly() throws Exception
     {
         Path privateDirectory = DesignerBatchFiles.prepare(directory);
