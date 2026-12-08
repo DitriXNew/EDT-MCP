@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -119,13 +120,71 @@ public class UnknownArgumentsTest
     {
         String markdown = UnknownArguments.annotate("# Title", IMcpTool.ResponseType.MARKDOWN, "demo", SCHEMA, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             List.of("ful")); //$NON-NLS-1$
-        assertTrue(markdown, markdown.startsWith("# Title")); //$NON-NLS-1$
+        assertTrue(markdown, markdown.startsWith("**Warning:** Ignored argument 'ful'")); //$NON-NLS-1$
+        assertTrue(markdown, markdown.endsWith("# Title")); //$NON-NLS-1$
         assertTrue(markdown, markdown.contains("**Warning:** Ignored argument 'ful'")); //$NON-NLS-1$
         assertTrue(markdown, markdown.contains("Did you mean 'full' for 'ful'?")); //$NON-NLS-1$
 
         String text = UnknownArguments.annotate("body", IMcpTool.ResponseType.TEXT, "demo", SCHEMA, List.of("zzz")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(text, text.contains("Ignored argument 'zzz'")); //$NON-NLS-1$
         assertEquals(text, 1, text.split("Ignored argument", -1).length - 1); //$NON-NLS-1$
+    }
+
+    @Test
+    public void yamlAnswerStartsWithAYamlCommentWarning()
+    {
+        String yaml = UnknownArguments.annotate("a: 1\n", IMcpTool.ResponseType.YAML, "demo", SCHEMA, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("ful")); //$NON-NLS-1$
+
+        assertTrue(yaml, yaml.startsWith("# WARNING: Ignored argument 'ful'")); //$NON-NLS-1$
+        assertTrue(yaml, yaml.endsWith("\na: 1\n")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void imageAnswerIsUnchanged()
+    {
+        assertEquals("base64data", UnknownArguments.annotate("base64data", IMcpTool.ResponseType.IMAGE, "demo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            SCHEMA, List.of("ful"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void jsonSuccessPayloadOfAMarkdownToolGetsTheMemberNotALine()
+    {
+        String annotated = UnknownArguments.annotate("{\"success\":true}", IMcpTool.ResponseType.MARKDOWN, "demo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            SCHEMA, List.of("ful")); //$NON-NLS-1$
+
+        JsonObject json = JsonParser.parseString(annotated).getAsJsonObject();
+        assertTrue(json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("ful", json.getAsJsonArray(UnknownArguments.MEMBER).get(0).getAsString()); //$NON-NLS-1$
+        assertFalse(annotated, annotated.contains("Warning")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void warningSurvivesTheHandlerCapOfAnOversizedAnswer()
+    {
+        String body = "x".repeat(OutputSizeGuard.MAX_CONTENT_CHARS); //$NON-NLS-1$
+        String annotated = UnknownArguments.annotate(body, IMcpTool.ResponseType.MARKDOWN, "demo", SCHEMA, //$NON-NLS-1$
+            List.of("ful")); //$NON-NLS-1$
+        String capped = OutputSizeGuard.cap(annotated);
+
+        assertTrue(capped.length() <= OutputSizeGuard.MAX_CONTENT_CHARS);
+        assertTrue(capped.startsWith("**Warning:** Ignored argument 'ful'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void valueValidatorRefusalWinsOverUnknownKeyRefusal()
+    {
+        McpToolRegistry registry = McpToolRegistry.getInstance();
+        registry.clear();
+        Stub writer = new Stub("create_project", IMcpTool.ResponseType.JSON, "{\"success\":true}"); //$NON-NLS-1$ //$NON-NLS-2$
+        registry.register(writer);
+
+        String response = new McpProtocolHandler().processRequest(callWith("create_project", //$NON-NLS-1$
+            "{\"projectName\":\"P\",\"full\":\"notABoolean\",\"zzz\":1}")); //$NON-NLS-1$
+
+        assertFalse(writer.ran);
+        assertTrue(response, response.contains("full")); //$NON-NLS-1$
+        assertFalse(response, response.contains("Unknown argument")); //$NON-NLS-1$
     }
 
     @Test

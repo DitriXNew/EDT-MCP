@@ -31,7 +31,8 @@ import com.google.gson.JsonParser;
  * ({@link #refusal}); the message names the key, the closest declared parameter and every declared parameter.</li>
  * <li>A read-only tool runs, and its answer carries the keys it ignored: an {@code ignoredArguments} array in a
  * JSON answer (JSON output schemas declare no {@code additionalProperties: false}, as for {@code userSignal}), a
- * warning line after a text, Markdown or YAML answer.</li>
+ * warning line at the start of a text, Markdown or YAML answer (an oversized answer is cut at its end, so the
+ * warning must not sit there).</li>
  * </ul>
  *
  * <p>Not unknown: {@link #RESERVED} (MCP reserves {@code _meta}) and {@link #RETIRED}, a key a tool still reads only
@@ -136,13 +137,14 @@ public final class UnknownArguments
         {
             return result;
         }
-        if (type == IMcpTool.ResponseType.JSON || ToolResult.isErrorPayload(result))
+        if (type == IMcpTool.ResponseType.JSON || ToolResult.isErrorPayload(result) || isJsonObject(result))
         {
             return addMember(result, unknown);
         }
+        // First, not last: the handler cuts an oversized answer at its end, and the warning must survive the cut.
         String warning = warning(toolName, inputSchema, unknown);
-        return type == IMcpTool.ResponseType.YAML ? result + "\n# WARNING: " + warning //$NON-NLS-1$
-            : result + "\n\n---\n**Warning:** " + warning; //$NON-NLS-1$
+        return type == IMcpTool.ResponseType.YAML ? "# WARNING: " + warning + "\n" + result //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : "**Warning:** " + warning + "\n\n---\n\n" + result; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     static String warning(String toolName, String inputSchema, List<String> unknown)
@@ -155,6 +157,23 @@ public final class UnknownArguments
             sb.append(" Did you mean '").append(hint.getValue()).append("' for '").append(hint.getKey()).append("'?"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return sb.toString();
+    }
+
+    /** A Markdown or text tool can still answer with a JSON object (a success payload); it carries the member. */
+    private static boolean isJsonObject(String result)
+    {
+        if (!result.stripLeading().startsWith("{")) //$NON-NLS-1$
+        {
+            return false;
+        }
+        try
+        {
+            return JsonParser.parseString(result).isJsonObject();
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
     }
 
     private static String addMember(String result, List<String> unknown)

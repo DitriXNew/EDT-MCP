@@ -389,6 +389,12 @@ def test_unknown_argument_top_level_refused_before_mutation():
     assert_error_quality(message, names=["unknownTopLevelField", "Nothing ran."],
                          suggests=["Accepted top-level parameters"])
     assert_no_diff()
+    # An argument no delete_metadata mode has (here one a batch caller might guess) is refused the same way.
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                 "continueOnError": True, "confirm": True})
+    assert_error_quality(assert_error(r, "unknown top-level argument"), names=["continueOnError", "Nothing ran."],
+                         suggests=["Accepted top-level parameters"])
+    assert_no_diff()
 
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")
@@ -403,7 +409,7 @@ def test_batch_rejects_unsupported_modes_and_create_modify_chain():
     for entry in r.structured["errors"]:
         assert entry["reason"] == "unsupportedBatch", entry
         assert_error_quality(entry["error"], names=["action"], suggests=["create_metadata", "modify_metadata"])
-    for extra in ({"atomic": False}, {"force": True}, {"timeout": 600}, {"continueOnError": True},
+    for extra in ({"atomic": False}, {"force": True}, {"timeout": 600},
                   {"fqn": "Catalog.Catalog"}):
         r = call("delete_metadata", {"projectName": PROJECT, "operations": _batch_operations("Command.A"),
                                      "confirm": True, **extra})

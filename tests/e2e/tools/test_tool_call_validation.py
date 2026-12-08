@@ -46,7 +46,7 @@ def test_unknown_argument_of_a_read_tool_runs_and_names_the_ignored_key():
     assert_no_diff("a read call must not modify the fixture")
 
 
-@e2e_test(tool="_tool_call_validation", kind="read")
+@e2e_test(tool="_tool_call_validation", kind="action")
 def test_unknown_argument_of_a_write_tool_is_refused_before_any_action():
     """#1137: create_project with locaton (for location) must create nothing."""
     name = "E2EUnknownArg1137"

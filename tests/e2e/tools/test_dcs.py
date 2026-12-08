@@ -176,8 +176,10 @@ def test_empty_retyped_template_is_exported_and_readable_as_xml_immediately():
     root = report + ".Template.Empty"
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": report}), "create empty report")
     wait_for_project_ready()
+    # templateType is a property, not a top-level argument (#1137: a top-level one was silently dropped).
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": root,
-                                      "templateType": "TextDocument"}), "create empty text template")
+                                      "properties": [{"name": "templateType", "value": "TextDocument"}]}),
+              "create empty text template")
     wait_for_project_ready()
     assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": root,
               "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]}),
