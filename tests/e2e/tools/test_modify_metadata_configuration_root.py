@@ -269,6 +269,59 @@ def test_configuration_root_of_an_extension_keeps_all_nine_and_its_states():
         restore_extension_fixture("a write to the extension's configuration root")
 
 
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_data_lock_control_mode_is_listed_and_settable():
+    """Issue #1152: the root's data lock control mode is a plain enum setting of a native root - listed with
+    its allowed values by the assignable view, set through the shared enum validation (the fixture holds
+    Managed), exported with the 'Configuration' top object."""
+    view = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["Configuration"],
+                                         "assignable": True})
+    assert_ok(view, "the root's assignable view")
+    row = [line for line in (view.text or "").splitlines() if line.startswith("| dataLockControlMode |")]
+    if len(row) != 1:
+        _fail("the assignable view lists dataLockControlMode exactly once: %r" % (view.text or "")[:900])
+    cells = [c.strip() for c in row[0].strip().strip("|").split("|")]
+    if len(cells) != 4 or cells[1] != "ENUM" or cells[2] != "Managed":
+        _fail("the row is an ENUM holding the fixture's Managed: %r" % (row[0],))
+    allowed = {v.strip() for v in cells[3].split(",")}
+    if allowed != {"Automatic", "Managed", "AutomaticAndManaged"}:
+        _fail("the row lists exactly the three allowed values: %r" % (row[0],))
+
+    r = call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
+                                 "properties": [{"name": "dataLockControlMode", "value": "AutomaticAndManaged"}]})
+    assert_ok(r, "set the root's data lock control mode")
+    s = r.structured if isinstance(r.structured, dict) else {}
+    if s.get("fqn") != "Configuration" or s.get("applied") != ["dataLockControlMode"]:
+        _fail("the root is echoed as 'Configuration' and applies the data lock mode: %r" % (s,))
+    if s.get("persisted") is not True:
+        _fail("the root's export must be accepted: %r" % (s,))
+    poll_disk_contains_all(ROOT_MDO, ["<dataLockControlMode>AutomaticAndManaged</dataLockControlMode>"],
+                           ctx="the new mode must land in the root's .mdo")
+
+    props = call("get_configuration_properties", {"projectName": PROJECT})
+    assert_ok(props, "read the root back")
+    assert_contains(props.text, "dataLockControlMode: AutomaticAndManaged", "the model holds the new data lock mode")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_data_lock_control_mode_refuses_a_bad_value_and_an_extension_root():
+    err = assert_error(call("modify_metadata", {
+        "projectName": PROJECT, "fqn": "Configuration",
+        "properties": [{"name": "dataLockControlMode", "value": "Sometimes"}]}), "a bad data lock mode")
+    assert_error_quality(err, names=["Sometimes", "dataLockControlMode"],
+                         suggests=["Allowed", "AutomaticAndManaged", "Managed"],
+                         ctx="a bad enum value is refused with the allowed values")
+    assert_no_diff("a refused value changes nothing")
+
+    err = assert_error(call("modify_metadata", {
+        "projectName": TESTS_PROJECT, "fqn": "Configuration",
+        "properties": [{"name": "dataLockControlMode", "value": "Managed"}]}),
+        "the data lock mode on an extension root")
+    assert_error_quality(err, names=["dataLockControlMode"], suggests=["is a setting of a configuration", "extension"],
+                         ctx="an extension's root does not take the data lock mode")
+    assert_no_diff_rel(TESTS_PROJECT_REL, "the refused extension write changed nothing")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # modify_metadata: refusals (nothing may change)
 # ──────────────────────────────────────────────────────────────────────────────
