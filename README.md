@@ -109,7 +109,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_CHAIN` | `-Dedt.mcp.semantic.chain` | OpenAI-compatible module chain from the descriptor |
 | `EDT_MCP_SEMANTIC_DOC_DIRS` | `-Dedt.mcp.semantic.docDirs` | Documentation folders (OS path separator; not indexed yet) |
 | `EDT_MCP_SEMANTIC_TEST_DIRS` | `-Dedt.mcp.semantic.testDirs` | Test folders (OS path separator; not indexed yet) |
-| `EDT_MCP_SEMANTIC_API_KEY` | **Not supported** | IDE secure storage takes precedence over the environment; never use plaintext `1cedt.ini` |
+| `EDT_MCP_SEMANTIC_API_KEY` | **Not supported** | Environment for headless and IDE fallback when secure storage is blank; JVM property refused (never use plaintext `1cedt.ini`) |
 
 The built-in bulk defaults favor throughput: indexing may slow EDT down. Each
 bulk session loads its own model instance, so memory use grows with the session

@@ -15,8 +15,11 @@ timeout and optional revision. The API key is kept in Eclipse secure storage,
 not ordinary preferences; if no secure key is saved, the environment key is used.
 Bulk sessions and intra threads show their effective inherited defaults in the page.
 An explicit preference takes precedence over the JVM option and then the
-environment; leave fields blank to inherit. The page lists settings supplied by
-external sources. Restart EDT to apply changes.
+environment; leave fields blank to inherit. When Built-in is selected, the
+OpenAI-compatible endpoint preferences are retained for switching back but do not
+affect the built-in engine; JVM and environment overrides still apply. The page
+lists inherited settings and warns about invalid inherited values without blocking
+preference saves. Restart EDT to apply changes.
 
 Start indexing explicitly from the Semantic search status indicator next to MCP,
 or with the indexing tool. The indicator shows each project's keyword and vector

@@ -52,6 +52,190 @@ public class SemanticWidgetsTest {
         }
     }
 
+    @Test public void inheritedProblemsDoNotBlockApplyAndWarningsAreVisible() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        var secureWrites = new java.util.ArrayList<String>();
+        String property = "edt.mcp.semantic.apiKey";
+        String previous = System.getProperty(property);
+        System.setProperty(property, "must-not-leak");
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", secureWrites::add, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_IDLE_MINUTES", "0"));
+            assertTrue(labels(root).contains("environment variable EDT_MCP_SEMANTIC_IDLE_MINUTES"));
+            assertTrue(labels(root).contains(property + " system property refused"));
+            assertFalse(labels(root).contains("must-not-leak"));
+            field(root, "BULK_SESSIONS").setText("0");
+            assertFalse(page.performOk()); // A preference's own validation still blocks saving.
+            field(root, "BULK_SESSIONS").setText("1");
+            field(root, "apiKey").setText("new-key");
+            page.performApply();
+            assertEquals("1", disk.get("BULK_SESSIONS"));
+            assertEquals(java.util.List.of("new-key"), secureWrites);
+            assertNull(page.getErrorMessage());
+            assertTrue(labels(root).contains("environment variable EDT_MCP_SEMANTIC_IDLE_MINUTES"));
+            assertTrue(labels(root).contains(property + " system property refused"));
+        } finally {
+            if (previous == null) { System.clearProperty(property); } else { System.setProperty(property, previous); }
+            page.dispose(); shell.dispose(); if (own) { display.dispose(); }
+        }
+    }
+
+    @Test public void inheritedSourcesRefreshAfterDefaultsAndApply() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        disk.put("BULK_SESSIONS", "1");
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "2", "EDT_MCP_SEMANTIC_API_KEY", "env-secret"));
+            String bulk = "environment variable EDT_MCP_SEMANTIC_BULK_SESSIONS";
+            String api = "environment variable EDT_MCP_SEMANTIC_API_KEY";
+            assertFalse(labels(root).contains(bulk));
+            assertTrue(labels(root).contains(api));
+            page.performDefaults();
+            assertTrue(labels(root).contains(bulk));
+            field(root, "BULK_SESSIONS").setText("1");
+            field(root, "apiKey").setText("secure-key");
+            page.performApply();
+            assertEquals("1", disk.get("BULK_SESSIONS"));
+            assertFalse(labels(root).contains(bulk));
+            assertFalse(labels(root).contains(api));
+            field(root, "BULK_SESSIONS").setText("");
+            field(root, "apiKey").setText("");
+            page.performApply();
+            assertFalse(disk.containsKey("BULK_SESSIONS"));
+            assertTrue(labels(root).contains(bulk));
+            assertTrue(labels(root).contains(api));
+            assertFalse(labels(root).contains("env-secret"));
+        } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void providerSwitchKeepsDormantPageValues() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        disk.put("PROVIDER", "openai");
+        disk.put("MODEL", "text-embedding-3-small");
+        disk.put("TRUNCATE_DIM", "512");
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "", java.util.Map.of());
+            selectProvider(root, "builtin");
+            assertTrue(page.performOk());
+            assertEquals("text-embedding-3-small", disk.get("MODEL"));
+            assertEquals("512", disk.get("TRUNCATE_DIM"));
+            assertFalse(SemanticPreferences.settings(SemanticUiModelsTest.preferences(disk), java.util.Map.of(), k -> null, 8)
+                .environment().containsKey("EDT_MCP_SEMANTIC_MODEL"));
+            selectProvider(root, "openai");
+            assertTrue(page.performOk());
+            assertEquals("text-embedding-3-small", field(root, "MODEL").getText());
+            assertEquals("512", field(root, "TRUNCATE_DIM").getText());
+            assertEquals("512", SemanticPreferences.settings(SemanticUiModelsTest.preferences(disk), java.util.Map.of(), k -> null, 8)
+                .environment().get("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
+        } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    private static String labels(Composite root) {
+        return java.util.Arrays.stream(root.getChildren()).filter(c -> c instanceof Label).map(c -> ((Label)c).getText())
+            .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    private static Text field(Composite root, String id) {
+        var children = root.getChildren();
+        for (int i = 0; i + 1 < children.length; i++) {
+            if (children[i] instanceof Label label && label.getText().equals(UiMessages.text(id))) { return (Text)children[i + 1]; }
+        }
+        throw new AssertionError("Missing field: " + id);
+    }
+
+    private static void selectProvider(Composite root, String id) {
+        var group = (Group)root.getChildren()[0];
+        for (var child : group.getChildren()) {
+            if (child instanceof Button button) { button.setSelection(button.getText().equals(UiMessages.text(id))); }
+        }
+    }
+
+    @Test public void caretAndActivationFollowProjectOnlyWhenAllowed() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var view = new SemanticSearchView();
+        try {
+            var content = new Composite(shell, SWT.NONE);
+            view.build(content, java.util.List.of("base", "ext"));
+            var children = content.getChildren();
+            var project = (Combo)children[1];
+            var query = (Text)children[3];
+            var follow = (Button)((Composite)children[4]).getChildren()[0];
+            var base = bslEditor("base");
+            var ext = bslEditor("ext");
+            var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
+            view.editorSelection(ext, null); // Activation without any selection, view empty.
+            assertEquals("ext", project.getText());
+            query.setText("typed query");
+            view.editorSelection(base, caret);
+            assertEquals("ext", project.getText()); // Follow off keeps existing search.
+            follow.setSelection(true);
+            view.editorSelection(base, caret);
+            assertEquals("base", project.getText());
+            assertEquals("typed query", query.getText());
+            view.editorSelection(ext, null);
+            assertEquals("ext", project.getText());
+        } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    private static org.eclipse.xtext.ui.editor.XtextEditor bslEditor(String name) {
+        var project = proxy(org.eclipse.core.resources.IProject.class, (obj, method, args) ->
+            method.getName().equals("getName") ? name : null);
+        var file = proxy(org.eclipse.core.resources.IFile.class, (obj, method, args) -> switch(method.getName()) {
+            case "getFileExtension" -> "bsl";
+            case "getProject" -> project;
+            default -> null;
+        });
+        var input = proxy(org.eclipse.ui.IEditorInput.class, (obj, method, args) ->
+            method.getName().equals("getAdapter") && args[0] == org.eclipse.core.resources.IFile.class ? file : null);
+        return new org.eclipse.xtext.ui.editor.XtextEditor() {
+            @Override public org.eclipse.ui.IEditorInput getEditorInput() { return input; }
+            @Override public org.eclipse.jface.viewers.ISelectionProvider getSelectionProvider() { return null; }
+        };
+    }
+
+    @Test public void staleQueuedViewQueryNeverEntersSearch() throws Exception {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var view = new SemanticSearchView();
+        try {
+            var content = new Composite(shell, SWT.NONE);
+            view.build(content, java.util.List.of("base"));
+            var query = (Text)content.getChildren()[3];
+            // Generation zero was captured by the queued task. Typing advances it before the worker starts.
+            query.setText("new query");
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            view.submitQuery(0, calls::incrementAndGet).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("Stale task must never enter service.search", 0, calls.get());
+            view.submitQuery(1, calls::incrementAndGet).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("Current task must enter service.search", 1, calls.get());
+        } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
     @Test public void followOffPreservesQueryAndSimilarModeSurvivesProjectCombo() {
         assumeDisplay();
         Display display = Display.getCurrent();

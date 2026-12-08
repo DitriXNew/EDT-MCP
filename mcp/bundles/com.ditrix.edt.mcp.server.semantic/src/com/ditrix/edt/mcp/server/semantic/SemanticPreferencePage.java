@@ -16,7 +16,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private Button builtin, openai, none, local;
     private Combo scope;
     private Text key;
-    private Label cache;
+    private Label cache, sourceLabel, warningLabel;
+    private Map<String, String> env;
     private Composite root;
     private String originalKey;
     private String nativeProblem;
@@ -38,13 +39,18 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     }
     Control build(Composite parent, org.osgi.service.prefs.Preferences prefs, String savedKey,
         KeyWriter writer, String problem) {
+        return build(parent, prefs, savedKey, writer, problem, System.getenv());
+    }
+    Control build(Composite parent, org.osgi.service.prefs.Preferences prefs, String savedKey,
+        KeyWriter writer, String problem, Map<String, String> environment) {
         preferences = prefs;
+        env = environment;
         keyWriter = writer;
         root = new Composite(parent, SWT.NONE);
         root.setLayout(new GridLayout(2, false));
         stored = SemanticPreferences.load(prefs);
-        var settings = SemanticPreferences.settings(prefs);
-        inherited = SemanticSettings.from(System.getenv());
+        var settings = SemanticSettings.from(env, SemanticPreferences.explicit(stored));
+        inherited = SemanticSettings.from(env);
         effective = settings.environment();
         var values = stored;
         nativeProblem = problem;
@@ -97,17 +103,28 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         button(cacheGroup, "exportCache", () -> transfer(true));
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
-        var sourceLabel = new Label(root, SWT.WRAP);
+        sourceLabel = new Label(root, SWT.WRAP);
         sourceLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
-        var externalSources = settings.sources().entrySet().stream()
-            .filter(e -> !e.getValue().startsWith("plugin preference"))
-            .filter(e -> !e.getKey().endsWith("_API_KEY") || savedKey == null || savedKey.isBlank())
-            .sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + ": " + e.getValue()).toList();
-        sourceLabel.setText(text("settingSources") + "\n" + String.join("\n", externalSources));
-        if (savedKey != null && !savedKey.isBlank()) { key.setToolTipText(text("secureKeySource")); }
+        warningLabel = new Label(root, SWT.WRAP);
+        warningLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        refreshSources(settings);
         new Label(root, SWT.WRAP).setText(text("restart"));
         refresh();
         return root;
+    }
+    private void refreshSources(SemanticSettings settings) {
+        boolean secure = !key.getText().isBlank();
+        var externalSources = settings.sources().entrySet().stream()
+            .filter(e -> !e.getValue().startsWith("plugin preference"))
+            .filter(e -> !e.getKey().endsWith("_API_KEY") || !secure)
+            .sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + ": " + e.getValue()).toList();
+        sourceLabel.setText(text("settingSources") + "\n" + String.join("\n", externalSources));
+        var warnings = settings.inheritedProblems();
+        warningLabel.setText(warnings.isEmpty() ? "" : text("inheritedWarnings") + "\n" + String.join("\n", warnings));
+        ((GridData)warningLabel.getLayoutData()).exclude = warnings.isEmpty();
+        warningLabel.setVisible(!warnings.isEmpty());
+        key.setToolTipText(secure ? text("secureKeySource") : null);
+        root.layout(true, true);
     }
     private Composite group(String label) {
         var group = new Group(root, SWT.NONE); group.setText(text(label));
@@ -176,6 +193,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     @Override protected void performDefaults() {
         if (root == null || builtin == null) { return; }
         stored = Map.of();
+        inherited = SemanticSettings.from(env);
         builtin.setSelection(inherited.providerKind().equals("builtin"));
         openai.setSelection(inherited.providerKind().equals("openai"));
         none.setSelection(inherited.providerKind().equals("none"));
@@ -195,11 +213,14 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         fields.get("MODEL_DIR").setEnabled(local.getSelection());
         scope.select(inherited.scope().ordinal());
         setErrorMessage(null);
+        refreshSources(inherited);
         super.performDefaults();
     }
     private void rememberChoice(Map<String, String> values, String id, String value, String fallback) {
         if (stored.containsKey(SemanticPreferences.PREFIX + id) || !value.equals(fallback)) { values.put(id, value); }
     }
+    @Override protected void performApply() { performOk(); }
+
     @Override public boolean performOk() {
         if (root == null || key == null) { return true; }
         var values = new HashMap<String, String>();
@@ -215,13 +236,20 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         rememberChoice(values, "PROVIDER", openai.getSelection() ? "openai" : none.getSelection() ? "none" : "builtin", inherited.providerKind());
         rememberChoice(values, "SCOPES", List.of("default", "exported", "all").get(scope.getSelectionIndex()),
             inherited.scope().name().toLowerCase(Locale.ROOT));
-        var env = new HashMap<String, String>();
-        values.forEach((id, value) -> env.put(SemanticPreferences.PREFIX + id, value));
-        var settings = SemanticSettings.from(System.getenv(), SemanticPreferences.explicit(env));
-        if (!settings.problems().isEmpty()) { setErrorMessage(String.join("; ", settings.problems())); return false; }
+        var prefixed = new HashMap<String, String>();
+        values.forEach((id, value) -> prefixed.put(SemanticPreferences.PREFIX + id, value));
+        var settings = SemanticSettings.from(env, SemanticPreferences.explicit(prefixed));
+        if (!settings.preferenceProblems().isEmpty()) {
+            setErrorMessage(String.join("; ", settings.preferenceProblems())); return false;
+        }
         try {
             if (originalKey != null && !key.getText().equals(originalKey)) { keyWriter.write(key.getText()); }
             SemanticPreferences.save(preferences, values);
+            if (originalKey != null) { originalKey = key.getText(); }
+            stored = SemanticPreferences.load(preferences);
+            inherited = SemanticSettings.from(env);
+            refreshSources(settings);
+            setErrorMessage(originalKey == null ? text("secureError") : null);
             return super.performOk();
         } catch (Exception e) { setErrorMessage(text("secureError")); return false; }
     }

@@ -10,7 +10,7 @@ import java.util.Set;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind;
 
 record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<String, String> environment,
-    List<String> problems, Map<String, String> sources, int cores)
+    List<Problem> issues, Map<String, String> sources, int cores)
 {
     private static final String PREFIX = "EDT_MCP_SEMANTIC_";
     private static final String PROPERTY_PREFIX = "edt.mcp.semantic.";
@@ -18,6 +18,15 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         "BULK_SESSIONS", "INTRA_THREADS", "IDLE_MINUTES", "MODEL_DIR", "MODEL_MIRROR", "REMOTE_DIRTY_CAP",
         "BATCH_SIZE", "QUERY_TIMEOUT_SECONDS", "TIMEOUT_SECONDS", "MODEL", "CACHE_DIR", "URL",
         "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "DOC_DIRS", "TEST_DIRS");
+
+    private static final Set<String> OPENAI_PREFERENCES = Set.of("URL", "MODEL", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE",
+        "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS");
+
+    record Problem(String message, boolean preference) {}
+    List<String> problems() { return issues.stream().map(Problem::message).toList(); }
+    List<String> preferenceProblems() { return issues.stream().filter(Problem::preference).map(Problem::message).toList(); }
+    List<String> inheritedProblems() { return issues.stream().filter(p -> !p.preference()).map(Problem::message).toList(); }
+    private static boolean preferenceSource(String source) { return source != null && source.startsWith("plugin preference "); }
 
     static String camelName(String name) {
         var parts = name.toLowerCase(java.util.Locale.ROOT).split("_");
@@ -90,21 +99,27 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         Map<String, String> explicitPreferences, int cores) {
         var values = new HashMap<String, String>();
         var sources = new HashMap<String, String>();
-        var problems = new ArrayList<String>();
+        var problems = new ArrayList<Problem>();
+        String provider = explicitPreferences.get("provider");
+        if (provider == null) { provider = property.apply(PROPERTY_PREFIX + "provider"); }
+        if (provider == null) { provider = env.get(PREFIX + "PROVIDER"); }
+        // The default (including invalid provider fallback) is built-in. Dormant IDE
+        // endpoint preferences remain stored, but never mask operator overrides.
+        boolean builtin = !"openai".equals(provider) && !"none".equals(provider);
         for (String name : NAMES) {
             String key = PREFIX + name;
             String camel = camelName(name);
             String propertyName = PROPERTY_PREFIX + camel;
             String systemValue = property.apply(propertyName);
-            String preference = explicitPreferences.get(camel);
+            String preference = builtin && OPENAI_PREFERENCES.contains(name) ? null : explicitPreferences.get(camel);
             String value = env.get(key);
             String source = "environment variable " + key;
             if ("API_KEY".equals(name)) {
                 if (systemValue != null) {
-                    problems.add(propertyName + " system property refused; API key must use the headless environment or IDE secure storage, never plaintext 1cedt.ini");
+                    problems.add(new Problem(propertyName + " system property refused; API key must use the headless environment or IDE secure storage, never plaintext 1cedt.ini", false));
                 }
                 if (preference != null) {
-                    problems.add(key + " plaintext plugin preference refused; use IDE secure storage");
+                    problems.add(new Problem(key + " plaintext plugin preference refused; use IDE secure storage", true));
                 }
             } else if (preference != null) {
                 value = preference;
@@ -129,9 +144,10 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             Integer.toString(defaultSessions(cores))));
         int threads = Integer.parseInt(values.getOrDefault(PREFIX + "INTRA_THREADS", Integer.toString(defaultThreads(cores))));
         if ((long)sessions * threads > 2L * cores) {
-            problems.add(PREFIX + "BULK_SESSIONS (" + sources.getOrDefault(PREFIX + "BULK_SESSIONS", "default")
+            problems.add(new Problem(PREFIX + "BULK_SESSIONS (" + sources.getOrDefault(PREFIX + "BULK_SESSIONS", "default")
                 + ") * INTRA_THREADS (" + sources.getOrDefault(PREFIX + "INTRA_THREADS", "default")
-                + ") exceeds twice the available processors; using defaults");
+                + ") exceeds twice the available processors; using defaults",
+                preferenceSource(sources.get(PREFIX + "BULK_SESSIONS")) || preferenceSource(sources.get(PREFIX + "INTRA_THREADS"))));
             values.remove(PREFIX + "BULK_SESSIONS");
             values.remove(PREFIX + "INTRA_THREADS");
             sources.remove(PREFIX + "BULK_SESSIONS");
@@ -168,7 +184,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             Map.copyOf(values), List.copyOf(problems), Map.copyOf(sources), cores);
     }
 
-    private static void validate(Map<String, String> values, Map<String, String> sources, List<String> problems, String suffix,
+    private static void validate(Map<String, String> values, Map<String, String> sources, List<Problem> problems, String suffix,
         String accepted, java.util.function.Predicate<String> valid)
     {
         String key = PREFIX + suffix;
@@ -178,7 +194,9 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         catch (RuntimeException e) { /* Report invalid value, not the parsing exception. */ }
         // URLs may contain credentials even when invalid; never echo them or the API key.
         String display = (suffix.equals("URL") || suffix.equals("MODEL_MIRROR")) ? "<redacted>" : value;
-        problems.add(key + " (" + sources.remove(key) + ") value '" + display + "' is invalid; expected " + accepted + "; using default");
+        String source = sources.remove(key);
+        problems.add(new Problem(key + " (" + source + ") value '" + display + "' is invalid; expected " + accepted + "; using default",
+            preferenceSource(source)));
         values.remove(key);
     }
 }

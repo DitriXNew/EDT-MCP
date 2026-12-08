@@ -29,26 +29,21 @@ public final class SemanticSearchView extends ViewPart {
     private String lastQueryStatus;
     private Location similarLocation;
     private ISelectionListener selectionListener;
+    private IPartListener2 activationListener;
     private IWorkbenchPage page;
     @Override public void createPartControl(Composite parent) {
         if (!PlatformUI.isWorkbenchRunning()) { return; }
         build(parent);
         page = getSite().getPage();
         selectProject(SemanticUi.activeProject(getSite().getWorkbenchWindow()));
-        selectionListener = (part, selection) -> {
-            if (!(part instanceof IEditorPart editor)) { return; }
-            var file = SemanticUi.file(editor);
-            var selected = SemanticUi.bslSelection(editor, selection);
-            if (file == null || selected == null) { return; }
-            if (follow.getSelection() && selected.getText().strip().length() < 3) { return; }
-            boolean projectChanged = selectionProject(file.getProject().getName());
-            if (!follow.getSelection()) { return; }
-            var value = selected.getText().strip();
-            if (!projectChanged && similarLocation == null && value.equals(query.getText().strip())) { return; }
-            setQuery(value);
-            schedule(value, true);
-        };
+        selectionListener = this::editorSelection;
         page.addPostSelectionListener(selectionListener);
+        activationListener = new IPartListener2() {
+            @Override public void partActivated(IWorkbenchPartReference reference) {
+                editorSelection(reference.getPart(false), null);
+            }
+        };
+        page.addPartListener(activationListener);
         new StatusWatcher(parent, rows -> {
             status = rows;
             String selected = project.getText();
@@ -59,6 +54,22 @@ public final class SemanticSearchView extends ViewPart {
             if (queryTask == null || queryTask.isDone() || rows.stream().anyMatch(r -> r.project().equals(project.getText())
                 && r.status() != null && r.status().jobId() != null)) { showStatus(); }
         });
+    }
+    void editorSelection(IWorkbenchPart part, org.eclipse.jface.viewers.ISelection selection) {
+        if (!(part instanceof IEditorPart editor)) { return; }
+        var file = SemanticUi.file(editor);
+        if (file == null) { return; }
+        boolean projectChanged = selectionProject(file.getProject().getName());
+        if (!follow.getSelection()) { return; }
+        var selected = SemanticUi.bslSelection(editor, selection);
+        String value = selected == null || selected.getText() == null ? "" : selected.getText().strip();
+        if (value.length() < 3) {
+            if (projectChanged) { schedule(query.getText(), false); }
+            return;
+        }
+        if (!projectChanged && similarLocation == null && value.equals(query.getText().strip())) { return; }
+        setQuery(value);
+        schedule(value, true);
     }
     void build(Composite parent) { build(parent, SemanticUi.projects()); }
     void build(Composite parent, java.util.List<String> projects) {
@@ -164,7 +175,7 @@ public final class SemanticSearchView extends ViewPart {
             deprecated.getSelection(), chosen(sources), 100, 0);
         var display = query.getDisplay();
         readiness.setText(text("searching"));
-        queryTask = SemanticUi.WORK.submit(() -> {
+        queryTask = submitQuery(id, () -> {
             try {
                 var result = similar == null ? service.search(request) : service.similar(request, similar);
                 display.asyncExec(() -> {
@@ -192,6 +203,12 @@ public final class SemanticSearchView extends ViewPart {
                     }
                 });
             }
+        });
+    }
+    Future<?> submitQuery(long id, Runnable search) {
+        return SemanticUi.WORK.submit(() -> {
+            if (debounce.generation() != id) { return; }
+            search.run();
         });
     }
     void similar(String projectName, String comment, Location location) {
@@ -229,6 +246,7 @@ public final class SemanticSearchView extends ViewPart {
     @Override public void dispose() {
         disposed = true;
         if (page != null && selectionListener != null) { page.removePostSelectionListener(selectionListener); }
+        if (page != null && activationListener != null) { page.removePartListener(activationListener); }
         if (debounce != null) { debounce.reset(); }
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         if (previewTask != null) { previewTask.cancel(true); }

@@ -9,7 +9,7 @@ final class DebouncedQuery {
     private final Scheduler scheduler;
     private Runnable cancel = () -> {};
     private String last = "";
-    private long generation;
+    private volatile long generation;
     DebouncedQuery(Scheduler scheduler) { this.scheduler = scheduler; }
     long generation() { return generation; }
     void reset() { cancel.run(); last = ""; generation++; }

@@ -117,6 +117,7 @@ public class SemanticUiModelsTest {
         assertEquals(2, headless.intraThreads());
         assertEquals(headless, SemanticPreferences.settings(prefs, env, props::get, 8));
         disk.put("BULK_SESSIONS", "4");
+        disk.put("PROVIDER", "openai");
         disk.put("QUERY_TEMPLATE", "pref template");
         var gui = SemanticPreferences.settings(prefs, env, props::get, 8);
         assertEquals(4, gui.bulkSessions());
@@ -129,6 +130,63 @@ public class SemanticUiModelsTest {
             gui.sources().get("EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS"));
         disk.put("BULK_SESSIONS", "0");
         assertFalse(SemanticPreferences.settings(prefs, env, props::get, 8).problems().isEmpty());
+    }
+
+    @Test public void builtinIgnoresOnlyDormantOpenAiPreferences() throws Exception {
+        var disk = new HashMap<String, String>();
+        var prefs = preferences(disk);
+        var endpoint = Map.of("URL", "https://example.test/v1", "MODEL", "text-embedding-3-small",
+            "QUERY_TEMPLATE", "query", "DOCUMENT_TEMPLATE", "document", "CHAIN", "endpoint",
+            "OUTPUT_DIM", "1536", "TRUNCATE_DIM", "512", "REVISION", "rev", "TIMEOUT_SECONDS", "50");
+        var values = new HashMap<>(endpoint);
+        values.put("PROVIDER", "openai");
+        SemanticPreferences.save(prefs, values);
+        var openai = SemanticPreferences.settings(prefs, Map.of(), k -> null, 8);
+        endpoint.forEach((k, v) -> assertEquals(k, v, openai.environment().get(SemanticPreferences.PREFIX + k)));
+        values.put("PROVIDER", "builtin");
+        SemanticPreferences.save(prefs, values);
+        var builtin = SemanticPreferences.settings(prefs, Map.of(), k -> null, 8);
+        assertEquals("builtin", builtin.providerKind());
+        assertTrue(builtin.problems().isEmpty());
+        endpoint.forEach((k, v) -> {
+            assertFalse(k, builtin.environment().containsKey(SemanticPreferences.PREFIX + k));
+            assertFalse(k, builtin.sources().containsKey(SemanticPreferences.PREFIX + k));
+            assertEquals(k, v, disk.get(k));
+        });
+        // An operator's explicit overrides remain intact even when a dormant preference exists.
+        var operator = SemanticPreferences.settings(prefs, Map.of("EDT_MCP_SEMANTIC_MODEL", "operator-model",
+            "EDT_MCP_SEMANTIC_TRUNCATE_DIM", "128"), k -> k.equals("edt.mcp.semantic.truncateDim") ? "257" : null, 8);
+        assertEquals("operator-model", operator.environment().get("EDT_MCP_SEMANTIC_MODEL"));
+        assertEquals("257", operator.environment().get("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
+        assertEquals("environment variable EDT_MCP_SEMANTIC_MODEL", operator.sources().get("EDT_MCP_SEMANTIC_MODEL"));
+        assertEquals("system property edt.mcp.semantic.truncateDim", operator.sources().get("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
+        var invalidOperator = SemanticPreferences.settings(prefs, Map.of("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "2048"), k -> null, 8);
+        assertEquals(1, invalidOperator.problems().size());
+        assertTrue(invalidOperator.problems().get(0).contains("environment variable"));
+        // Effective provider, not just the stored radio value, determines the policy.
+        disk.remove("PROVIDER");
+        assertEquals("512", SemanticPreferences.settings(prefs, Map.of("EDT_MCP_SEMANTIC_PROVIDER", "openai"),
+            k -> null, 8).environment().get("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
+        assertFalse(SemanticPreferences.settings(prefs, Map.of("EDT_MCP_SEMANTIC_PROVIDER", "openai"),
+            k -> k.equals("edt.mcp.semantic.provider") ? "builtin" : null, 8).environment().containsKey("EDT_MCP_SEMANTIC_MODEL"));
+        disk.put("PROVIDER", "openai");
+        assertEquals(openai, SemanticPreferences.settings(prefs, Map.of(), k -> null, 8));
+    }
+
+    @Test public void queryCallSitesNeverInterruptSearchTasks() throws Exception {
+        var root = java.nio.file.Path.of("").toAbsolutePath();
+        while (root != null && !java.nio.file.Files.exists(root.resolve(".github/workflows/release.yml"))) { root = root.getParent(); }
+        assertNotNull("Cannot locate repository", root);
+        var directory = root.resolve("mcp/bundles/com.ditrix.edt.mcp.server.semantic/src/com/ditrix/edt/mcp/server/semantic");
+        for (String name : List.of("SemanticSearchView", "SemanticQuickAccess")) {
+            String source = java.nio.file.Files.readString(directory.resolve(name + ".java"));
+            var interrupt = java.util.regex.Pattern.compile("(\\w+)\\s*\\.\\s*cancel\\s*\\(\\s*true\\s*\\)").matcher(source);
+            while (interrupt.find()) {
+                assertTrue(name + ": interrupting " + interrupt.group(1), name.equals("SemanticSearchView")
+                    && interrupt.group(1).equals("previewTask"));
+            }
+            assertTrue(name + " must use noninterrupting query cancellation", source.contains("SemanticUi.cancelSearch("));
+        }
     }
 
     @Test public void projectIndexClearOnlyDispatchesAfterConfirmation() {
