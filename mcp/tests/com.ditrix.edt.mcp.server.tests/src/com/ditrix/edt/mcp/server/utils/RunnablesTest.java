@@ -77,6 +77,24 @@ public class RunnablesTest
     }
 
     @Test
+    public void aCallerThatClaimsFirstRunsTheActionItselfAndOthersDoNotRunItAgain() throws Exception
+    {
+        Thread caller = Thread.currentThread();
+        AtomicInteger runs = new AtomicInteger();
+        AtomicInteger onCaller = new AtomicInteger();
+        Runnables.Once once = Runnables.onceAwaitable(() -> {
+            runs.incrementAndGet();
+            if (Thread.currentThread() == caller) onCaller.incrementAndGet();
+        });
+        assertTrue(once.runAndAwait(0L));
+        Thread other = new Thread(once);
+        other.start();
+        other.join(5_000L);
+        assertEquals(1, runs.get());
+        assertEquals(1, onCaller.get());
+    }
+
+    @Test
     public void theActionRunsOnceAndAnEndedRunNeedsNoWait()
     {
         AtomicInteger runs = new AtomicInteger();

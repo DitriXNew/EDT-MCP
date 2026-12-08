@@ -1422,6 +1422,9 @@ public class RenameMetadataObjectTool implements IMcpTool
         AtomicReference<String> resultRef = new AtomicReference<>();
 
         Runnables.Once ended = workEnded == null ? null : Runnables.onceAwaitable(workEnded);
+        // The budget ConsentOperationBudget.run would make for a preview, kept here so the release wait uses its rest.
+        ConsentOperationBudget effective = budget != null ? budget
+            : new ConsentOperationBudget(timeoutMs, HostKind.HEADLESS);
         BoundedJob.Result result = null;
         try
         {
@@ -1431,7 +1434,7 @@ public class RenameMetadataObjectTool implements IMcpTool
             // outcome; no timer stands in for it.
             // The job's own monitor goes to the action: BoundedJob cancels it at the deadline and
             // on an interruption (a cancel_job of the preview job), which is what stops a preview.
-            result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, budget, //$NON-NLS-1$
+            result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, effective, //$NON-NLS-1$
                 monitor -> resultRef.set(action.rename(progress, monitor)), ended);
         }
         finally
@@ -1447,7 +1450,7 @@ public class RenameMetadataObjectTool implements IMcpTool
             if (ended != null && conclusive)
             {
                 // The Job's done() may be running the same callback: wait for it, within what is left of the budget.
-                ended.runAndAwait(budget != null ? budget.deadline().remainingMs() : timeoutMs);
+                ended.runAndAwait(effective.deadline().remainingMs());
             }
         }
 

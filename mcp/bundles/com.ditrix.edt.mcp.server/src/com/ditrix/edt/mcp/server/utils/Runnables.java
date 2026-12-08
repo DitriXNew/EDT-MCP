@@ -79,10 +79,11 @@ public final class Runnables
         }
 
         /**
-         * Runs the action unless it already ran or is running, then waits up to {@code timeoutMs} for that run to
-         * end. The wait is bounded, so an action that waits for this caller cannot deadlock it.
+         * Runs the action on this thread if no thread has claimed it yet, as {@link #run()} does; when another
+         * thread has, waits up to {@code timeoutMs} for that run to end. Only that wait is bounded: a run on this
+         * thread takes as long as the action does.
          *
-         * @param timeoutMs the most to wait; {@code 0} or less does not wait
+         * @param timeoutMs the most to wait for another thread's run; {@code 0} or less does not wait
          * @return whether the run has ended
          */
         public boolean runAndAwait(long timeoutMs)
