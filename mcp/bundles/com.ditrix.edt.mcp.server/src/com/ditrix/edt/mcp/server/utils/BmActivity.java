@@ -160,13 +160,26 @@ public final class BmActivity
      * @param jvmDeadlockedIds ids the JVM's own deadlock detector reports
      * @param startingProjects projects whose lifecycle phase is starting or restarting
      * @param lockHolders the facts of the threads that hold a lock a transaction owner waits on, by thread id
+     * @param threadUnchangedForMs per thread id (lock holders and the UI thread), time since this tool first saw the
+     *     thread's current stack, state and lock across calls; absent the first time
      */
     public record Snapshot(GateCounters gate, ThreadFacts runner, List<Transaction> transactions,
         List<ServiceWaiter> serviceWaiters, List<ThreadFacts> blockedOnGate, ThreadFacts ui,
-        List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders)
+        List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders,
+        Map<Long, Long> threadUnchangedForMs)
     {
+        /** A snapshot without across-call stability of the lock holders and the UI thread. */
+        public Snapshot(GateCounters gate, ThreadFacts runner, List<Transaction> transactions,
+            List<ServiceWaiter> serviceWaiters, List<ThreadFacts> blockedOnGate, ThreadFacts ui,
+            List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders)
+        {
+            this(gate, runner, transactions, serviceWaiters, blockedOnGate, ui, jvmDeadlockedIds, startingProjects,
+                lockHolders, Map.of());
+        }
+
         public Snapshot
         {
+            threadUnchangedForMs = threadUnchangedForMs == null ? Map.of() : Map.copyOf(threadUnchangedForMs);
             lockHolders = lockHolders == null ? Map.of() : Map.copyOf(lockHolders);
             transactions = transactions == null ? List.of() : List.copyOf(transactions);
             serviceWaiters = serviceWaiters == null ? List.of() : List.copyOf(serviceWaiters);
@@ -479,11 +492,11 @@ public final class BmActivity
             }
             catch (Throwable e)
             {
-                logOnce("the BM field " + type.getSimpleName() + "." + name + " cannot be read: " + e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                logOnce("the field " + type.getSimpleName() + "." + name + " cannot be read: " + e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 return null;
             }
         }
-        logOnce("the BM field " + name + " is missing in " + target.getClass().getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        logOnce("the field " + name + " is missing in " + target.getClass().getName()); //$NON-NLS-1$ //$NON-NLS-2$
         return null;
     }
 

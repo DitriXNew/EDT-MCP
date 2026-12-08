@@ -154,12 +154,28 @@ public final class BmThreadSampler
         }
         try
         {
-            return Swt.displayThread() == Thread.currentThread();
+            Thread display = Swt.displayThread();
+            if (display != null)
+            {
+                return display == Thread.currentThread();
+            }
         }
         catch (LinkageError | RuntimeException e)
         {
-            return false;
+            // Fall through to the stack check.
         }
+        return inEventLoop(Thread.currentThread().getStackTrace());
+    }
+
+    /** Whether the stack shows the SWT event loop, which only the UI thread runs; the fallback when the field is gone. */
+    static boolean inEventLoop(StackTraceElement[] stack)
+    {
+        List<String> frames = new ArrayList<>();
+        for (StackTraceElement element : stack)
+        {
+            frames.add(element.getClassName() + '.' + element.getMethodName());
+        }
+        return BmActivityVerdict.isInEventLoop(frames);
     }
 
     private static ThreadInfo[] dump(ThreadMXBean mx)

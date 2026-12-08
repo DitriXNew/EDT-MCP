@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -174,7 +175,19 @@ public final class BmActivityReader implements BmActivity.Reader
         Map<Object, Integer> waiterKeys = new HashMap<>();
         for (ThreadFacts thread : waiterThreads)
         {
-            waiterKeys.put(Long.valueOf(thread.id()), null);
+            waiterKeys.put(Long.valueOf(thread.id()), Integer.valueOf(signature(thread)));
+        }
+        // Lock holders and the UI thread go through the same registry: a thread parked in the sample may still
+        // have moved since the previous call.
+        ThreadFacts ui = sample.uiThreadId() == null ? null : sample.byId().get(sample.uiThreadId());
+        Set<Long> watched = new HashSet<>(lockHolders.keySet());
+        if (ui != null)
+        {
+            watched.add(Long.valueOf(ui.id()));
+        }
+        for (Long id : watched)
+        {
+            waiterKeys.put(id, Integer.valueOf(signature(sample.byId().get(id))));
         }
         Map<Object, BmActivity.FirstSeen.Observation> waiting = waitersSeen.observe(waiterKeys, now);
         List<ServiceWaiter> waiters = new ArrayList<>();
@@ -185,9 +198,17 @@ public final class BmActivityReader implements BmActivity.Reader
         }
 
         ThreadFacts runner = gate.runnerThreadId() == null ? null : sample.byId().get(gate.runnerThreadId());
-        ThreadFacts ui = sample.uiThreadId() == null ? null : sample.byId().get(sample.uiThreadId());
+        Map<Long, Long> unchanged = new HashMap<>();
+        for (Long id : watched)
+        {
+            BmActivity.FirstSeen.Observation seen = waiting.get(id);
+            if (seen != null && seen.unchangedForMs() != null)
+            {
+                unchanged.put(id, seen.unchangedForMs());
+            }
+        }
         return new Snapshot(gate, runner, transactions, waiters, blocked, ui, sample.deadlockedIds(),
-            startingProjects(), lockHolders);
+            startingProjects(), lockHolders, unchanged);
     }
 
     /** Hash of what must stay the same across calls for an owner to count as making no progress. */

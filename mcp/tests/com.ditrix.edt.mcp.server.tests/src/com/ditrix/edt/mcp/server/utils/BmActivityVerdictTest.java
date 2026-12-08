@@ -130,10 +130,101 @@ public class BmActivityVerdictTest
     @Test
     public void likelyStuckNeedsNoProgressAndOneMinute()
     {
-        ThreadFacts parked = owner(10, "WAITING", 0, false, "sun.misc.Unsafe.park", "a.B.c");
-        BmActivityVerdictTest.assertVerdict(BmActivityVerdict.LIKELY_STUCK, gate(1, false, 1), parked, 61_000L);
-        BmActivityVerdictTest.assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), parked, 59_000L);
-        BmActivityVerdictTest.assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), parked, null);
+        ThreadFacts parked = ownerOnLockHeldBy(30);
+        ThreadFacts holder = owner(30, "WAITING", 0, false, "java.lang.Object.wait", "x.Y.z");
+        assertEquals(BmActivityVerdict.LIKELY_STUCK, classifyWithHolder(parked, 61_000L, holder, 61_000L));
+        assertEquals(BmActivityVerdict.WAITING, classifyWithHolder(parked, 59_000L, holder, 61_000L));
+        assertEquals(BmActivityVerdict.WAITING, classifyWithHolder(parked, null, holder, 61_000L));
+    }
+
+    private static ThreadFacts ownerOnLockHeldBy(long holderId)
+    {
+        return new ThreadFacts(10, "Worker-10", "WAITING",
+            List.of("jdk.internal.misc.Unsafe.park", "java.util.concurrent.locks.ReentrantLock.lock", "a.B.c"),
+            Integer.valueOf(5), "java.util.concurrent.locks.ReentrantLock$NonfairSync", Long.valueOf(holderId),
+            "Worker-" + holderId, 0L, Boolean.FALSE, null);
+    }
+
+    private static String classifyWithHolder(ThreadFacts owner, Long ownerUnchangedMs, ThreadFacts holder,
+        Long holderUnchangedMs)
+    {
+        Map<Long, Long> unchanged = holderUnchangedMs == null ? Map.of()
+            : Map.of(Long.valueOf(holder.id()), holderUnchangedMs);
+        return BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
+            List.of(transaction(owner, ownerUnchangedMs)), List.of(waiter(20)), List.of(), null, List.of(), List.of(),
+            Map.of(Long.valueOf(holder.id()), holder), unchanged)).verdict();
+    }
+
+    @Test
+    public void aLockHolderThatMovedAcrossCallsIsNotLikelyStuck()
+    {
+        ThreadFacts parked = ownerOnLockHeldBy(30);
+        ThreadFacts holder = owner(30, "WAITING", 0, false, "java.lang.Object.wait", "x.Y.z");
+        assertEquals("holder changed 5 s ago", BmActivityVerdict.WAITING,
+            classifyWithHolder(parked, 120_000L, holder, 5_000L));
+        ThreadFacts running = owner(30, "RUNNABLE", 200, true, "x.Y.z");
+        assertEquals("holder runs", BmActivityVerdict.WAITING, classifyWithHolder(parked, 120_000L, running, 120_000L));
+        assertEquals("holder first seen", BmActivityVerdict.WAITING,
+            classifyWithHolder(parked, 120_000L, holder, null));
+        assertEquals("holder parked unchanged for two minutes", BmActivityVerdict.LIKELY_STUCK,
+            classifyWithHolder(parked, 120_000L, holder, 120_000L));
+    }
+
+    @Test
+    public void anOwnerJoiningALongJobIsNotLikelyStuck()
+    {
+        // Job.join waits on org.eclipse.core.internal.jobs.Semaphore (Object.wait on a monitor nobody owns).
+        ThreadFacts onJoin = new ThreadFacts(10, "Worker-10", "WAITING",
+            List.of("java.lang.Object.wait", "org.eclipse.core.internal.jobs.Semaphore.acquire",
+                "org.eclipse.core.internal.jobs.JobManager.join", "a.B.c"),
+            Integer.valueOf(5), "org.eclipse.core.internal.jobs.Semaphore", null, null, 0L, Boolean.FALSE, null);
+        assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), onJoin, 600_000L);
+        ThreadFacts onProcess = owner(10, "WAITING", 0, false, "java.lang.Object.wait", "java.lang.Process.waitFor",
+            "a.B.c");
+        assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), onProcess, 600_000L);
+    }
+
+    @Test
+    public void aSyncExecOwnerWhileTheUiShowsADialogIsNotLikelyStuck()
+    {
+        ThreadFacts modalUi = thread(1, "main", "TIMED_WAITING", 0L, false, "org.eclipse.swt.internal.cocoa.OS.objc_msgSend",
+            "org.eclipse.swt.widgets.Display.sleep:4000", "org.eclipse.swt.widgets.Display.readAndDispatch:3500",
+            "org.eclipse.jface.window.Window.runEventLoop:800");
+        assertEquals(BmActivityVerdict.WAITING, classifyOnUi(ownerInSyncExec(Boolean.FALSE), modalUi, 600_000L));
+    }
+
+    @Test
+    public void aSyncExecOwnerBehindAStalledUiThreadIsStillLikelyStuck()
+    {
+        // The UI thread is parked on something else than the gate, so no cycle is proven, only the stall.
+        ThreadFacts stalledUi = thread(1, "main", "WAITING", 0L, false, "java.lang.Object.wait", "a.UiLock.sync");
+        assertEquals(BmActivityVerdict.LIKELY_STUCK, classifyOnUi(ownerInSyncExec(Boolean.FALSE), stalledUi, 600_000L));
+        assertEquals("the UI thread moved 3 s ago", BmActivityVerdict.WAITING,
+            classifyOnUi(ownerInSyncExec(Boolean.FALSE), stalledUi, 3_000L));
+    }
+
+    @Test
+    public void aSyncExecOwnerBehindAUiParkedInBeginTransactionIsDeadlocked()
+    {
+        assertEquals(BmActivityVerdict.DEADLOCKED, BmActivityVerdict.classify(uiCycle(gate(1, false, 1),
+            transaction(ownerInSyncExec(Boolean.FALSE), 600_000L), uiParkedOnGate(Boolean.FALSE), true)).verdict());
+    }
+
+    @Test
+    public void theEventLoopIsRecognizedFromTheFrames()
+    {
+        assertTrue(BmActivityVerdict.isInEventLoop(List.of("org.eclipse.swt.widgets.Display.readAndDispatch")));
+        assertFalse(BmActivityVerdict.isInEventLoop(List.of("a.B.c", BEGIN_TX)));
+        assertFalse(BmThreadSampler.inEventLoop(Thread.currentThread().getStackTrace()));
+        assertTrue(BmThreadSampler.inEventLoop(new StackTraceElement[] {
+            new StackTraceElement("org.eclipse.swt.widgets.Display", "readAndDispatch", "Display.java", 1) }));
+    }
+
+    private static String classifyOnUi(ThreadFacts owner, ThreadFacts ui, long uiUnchangedMs)
+    {
+        return BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
+            List.of(transaction(owner, 600_000L)), List.of(waiter(20)), List.of(), ui, List.of(), List.of(), Map.of(),
+            Map.of(Long.valueOf(ui.id()), Long.valueOf(uiUnchangedMs)))).verdict();
     }
 
     @Test
@@ -156,26 +247,6 @@ public class BmActivityVerdictTest
             List.of("jdk.internal.misc.Unsafe.park", "java.util.concurrent.FutureTask.get", "a.B.c"),
             Integer.valueOf(5), "java.util.concurrent.FutureTask", null, null, 0L, Boolean.FALSE, null);
         assertVerdict(BmActivityVerdict.WAITING, gate(1, false, 1), onFuture, 600_000L);
-    }
-
-    @Test
-    public void aConcurrentLockWaitIsLikelyStuckOnlyWhenItsHolderIsParkedToo()
-    {
-        ThreadFacts onLock = new ThreadFacts(10, "Worker-10", "WAITING",
-            List.of("jdk.internal.misc.Unsafe.park", "java.util.concurrent.locks.ReentrantLock.lock", "a.B.c"),
-            Integer.valueOf(5), "java.util.concurrent.locks.ReentrantLock$NonfairSync", Long.valueOf(30), "Worker-30",
-            0L, Boolean.FALSE, null);
-        ThreadFacts parkedHolder = owner(30, "WAITING", 0, false, "java.lang.Object.wait", "x.Y.z");
-        ThreadFacts runningHolder = owner(30, "RUNNABLE", 200, true, "x.Y.z");
-        assertEquals(BmActivityVerdict.LIKELY_STUCK, BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
-            List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null, List.of(), List.of(),
-            Map.of(Long.valueOf(30), parkedHolder))).verdict());
-        assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(new Snapshot(gate(1, false, 1), null,
-            List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null, List.of(), List.of(),
-            Map.of(Long.valueOf(30), runningHolder))).verdict());
-        assertEquals("an unknown holder", BmActivityVerdict.WAITING, BmActivityVerdict.classify(new Snapshot(
-            gate(1, false, 1), null, List.of(transaction(onLock, 120_000L)), List.of(waiter(20)), List.of(), null,
-            List.of(), List.of(), Map.of())).verdict());
     }
 
     @Test

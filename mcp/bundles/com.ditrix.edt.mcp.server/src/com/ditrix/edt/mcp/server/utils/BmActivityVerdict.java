@@ -51,6 +51,9 @@ public final class BmActivityVerdict
     private static final String[] SYNC_EXEC = { "Display.syncExec", "Synchronizer.syncExec", //$NON-NLS-1$ //$NON-NLS-2$
         "UISynchronizer.syncExec" }; //$NON-NLS-1$
 
+    private static final String[] EVENT_LOOP = { "Display.readAndDispatch", "Display.sleep", "runEventLoop", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "Display.runAsyncMessages" }; //$NON-NLS-1$
+
     private static final String ADVICE_RESTART = "Stop retrying: nothing in the BM platform will move. Save what " //$NON-NLS-1$
         + "you can in EDT and restart it."; //$NON-NLS-1$
 
@@ -249,8 +252,8 @@ public final class BmActivityVerdict
      * A waiting service operation and owners that show no progress, or {@code null}. Every owner must be parked
      * with no CPU use and the same stack over the sample, must have held its transaction through the sample, and
      * must have shown the same stack, state and lock for at least {@link #STUCK_AFTER_MS} across calls. An owner
-     * parked in a {@code java.util.concurrent} wait (a future, a latch, a lock) counts only when the thread that
-     * holds that lock is known and is parked too: otherwise it may be waiting for work that still runs.
+     * counts only when it waits for a known target that is stalled too (see {@code waitsForStalledTarget}); a wait
+     * on an unknown target may be a healthy long operation and gives {@code waiting}.
      */
     private static Verdict likelyStuck(Snapshot snapshot)
     {
@@ -272,7 +275,7 @@ public final class BmActivityVerdict
             {
                 return null;
             }
-            if (isParkedInConcurrentWait(owner) && !isLockHolderParked(owner, snapshot))
+            if (!waitsForStalledTarget(owner, snapshot))
             {
                 return null;
             }
@@ -285,17 +288,47 @@ public final class BmActivityVerdict
                 + "restart EDT."); //$NON-NLS-1$
     }
 
-    /** Whether the thread waits on a {@code java.util.concurrent} synchronizer (future, latch, lock, queue). */
-    static boolean isParkedInConcurrentWait(ThreadFacts thread)
+    /**
+     * Whether the owner waits for something that is KNOWN and stalled too: the UI thread for a {@code syncExec}
+     * (it must be stalled and outside its event loop), or the thread that holds the lock the owner is blocked on.
+     * A wait on an unknown target (a job join, {@code Process.waitFor}, a sleep loop, a monitor nobody owns) may be
+     * a healthy long operation, so it never counts.
+     */
+    private static boolean waitsForStalledTarget(ThreadFacts owner, Snapshot snapshot)
     {
-        return thread.waitLockClass() != null && thread.waitLockClass().startsWith("java.util.concurrent."); //$NON-NLS-1$
+        if (isWaitingOnUi(owner))
+        {
+            return snapshot.ui() != null && isStalled(snapshot.ui(), snapshot);
+        }
+        ThreadFacts holder = owner.lockOwnerId() == null ? null : snapshot.lockHolders().get(owner.lockOwnerId());
+        return holder != null && isStalled(holder, snapshot);
     }
 
-    /** Whether the holder of the lock the thread waits on is known and shows no progress either. */
-    private static boolean isLockHolderParked(ThreadFacts thread, Snapshot snapshot)
+    /**
+     * Whether the thread is not running, showed the same stack, state and lock over the sample and for at least
+     * {@link #STUCK_AFTER_MS} across calls, and is not in the SWT event loop (a thread idling there is alive).
+     */
+    private static boolean isStalled(ThreadFacts thread, Snapshot snapshot)
     {
-        ThreadFacts holder = thread.lockOwnerId() == null ? null : snapshot.lockHolders().get(thread.lockOwnerId());
-        return holder != null && isNotRunning(holder) && isStable(holder);
+        Long unchanged = snapshot.threadUnchangedForMs().get(Long.valueOf(thread.id()));
+        return isNotRunning(thread) && isStable(thread) && unchanged != null && unchanged.longValue() >= STUCK_AFTER_MS
+            && !isInEventLoop(thread.frames());
+    }
+
+    /** Whether the stack shows the SWT event loop (also a modal dialog's loop): the UI thread is alive. */
+    public static boolean isInEventLoop(List<String> frames)
+    {
+        for (String frame : frames)
+        {
+            for (String fragment : EVENT_LOOP)
+            {
+                if (frame.contains(fragment))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether the thread is waiting or blocked rather than runnable. */
