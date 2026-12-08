@@ -72,6 +72,36 @@ public final class GuideRenderer
     }
 
     /**
+     * Renders the guide a client gets by default. A guide without a level-two
+     * {@value GuideSections#TOPICS_HEADING} heading is returned exactly as {@link #render}. Otherwise
+     * everything up to the end of that section (the core) is kept and the topics below it are replaced by
+     * a generated table of the {@code section=} selector of each, so a large guide stays within the output
+     * cap while every topic stays reachable.
+     *
+     * @param tool the tool to document (must not be {@code null})
+     * @return the default Markdown view of the guide
+     */
+    public static String renderDefault(IMcpTool tool)
+    {
+        String full = render(tool);
+        GuideSections.Topics split = GuideSections.parse(full).topics();
+        if (split == null)
+        {
+            return full;
+        }
+        StringBuilder sb = new StringBuilder(full.substring(0, split.coreEnd()).stripTrailing()).append("\n\n"); //$NON-NLS-1$
+        if (!split.topics().isEmpty())
+        {
+            sb.append(MarkdownUtils.tableHeader("Topic", "Fetch with")); //$NON-NLS-1$ //$NON-NLS-2$
+            for (GuideSections.Section topic : split.topics())
+            {
+                sb.append(MarkdownUtils.tableRow(topic.heading(), "section=#" + topic.anchor())); //$NON-NLS-1$
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
      * Removes a redundant leading {@code # <toolName>} H1 from a guide body. The
      * renderer emits the tool name as the document H1 in {@link #render}, so a guide
      * whose first line is exactly {@code # <name>} would render a duplicated

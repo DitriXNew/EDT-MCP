@@ -207,7 +207,9 @@ public interface IMcpTool
      * — the single source of truth for tool guides. Adding a guide is dropping a
      * Markdown file; a tool with no such file simply returns {@code ""} (its
      * description and schema are then self-contained). Override only for a guide
-     * that must be computed at runtime.
+     * that must be computed at runtime. A guide larger than the default answer budget declares a level-two
+     * {@code ## Topics on request} heading: the text above it is the core served by default, each {@code ##}
+     * section below it is a topic fetched with {@code section=}.
      *
      * @return the extended guide as Markdown, or {@code ""} when there is none
      */

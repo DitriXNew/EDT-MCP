@@ -31,8 +31,11 @@ public class StyleColorGuideTest
     {
         String guide = guide(new ModifyMetadataTool());
         System.out.println("R7_MODIFY_METADATA_GUIDE_CHARS=" + guide.length());
-        assertTrue("full guide must fit the tool output limit: " + guide.length(), guide.length() <= 100_000);
-        String bullet = guide.lines().filter(line -> line.startsWith("- Color (named):")).findFirst().orElseThrow();
+        assertTrue("default guide must fit the tool output limit: " + guide.length(), guide.length() <= 100_000);
+        // The StyleItem topic is not in the default answer; read it by selector, as an agent does.
+        String topic = new GetToolGuideTool().execute(
+            Map.of("toolName", "modify_metadata", "section", "Setting a StyleItem value (Color / Font)"));
+        String bullet = topic.lines().filter(line -> line.startsWith("- Color (named):")).findFirst().orElseThrow();
         assertTrue(bullet, bullet.contains("a configuration item first, else the platform color"));
         assertTrue(bullet, bullet.contains("{color:{web:'Red'}}"));
         assertTrue(bullet, bullet.contains("{color:{windows:'WindowText'}}"));
