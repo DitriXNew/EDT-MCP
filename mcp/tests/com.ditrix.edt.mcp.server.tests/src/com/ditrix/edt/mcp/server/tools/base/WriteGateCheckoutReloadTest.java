@@ -74,7 +74,7 @@ public class WriteGateCheckoutReloadTest
         assertTrue("AbstractMetadataWriteTool.java not found", source != null); //$NON-NLS-1$
         String text = java.nio.file.Files.readString(source.toPath(), java.nio.charset.StandardCharsets.UTF_8);
         String flat = text.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore), " //$NON-NLS-1$
+        assertTrue(flat.contains("recheckedOnUiThread(() -> uiThreadRefusalOrNull(registeredBefore), " //$NON-NLS-1$
             + "() -> invocation.execute(params, call))")); //$NON-NLS-1$
     }
 
@@ -145,5 +145,60 @@ public class WriteGateCheckoutReloadTest
             throw new AssertionError("asked after a reload refusal"); //$NON-NLS-1$
         }));
         assertEquals(null, AbstractMetadataWriteTool.firstRefusal(null, () -> null));
+    }
+
+    /**
+     * #1154: the UI-thread re-check runs for every gated project in order - a cross-project clone's destination
+     * with its own registration fact - and stops at the first refusal.
+     */
+    @Test
+    public void theUiThreadReCheckCoversEveryGatedProject()
+    {
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        java.util.Map<String, Boolean> facts = new java.util.HashMap<>();
+        com.ditrix.edt.mcp.server.tools.impl.CloneMetadataObjectTool clone =
+            new com.ditrix.edt.mcp.server.tools.impl.CloneMetadataObjectTool()
+            {
+                @Override
+                protected String checkoutReloadOnUiThreadOrNull(String projectName)
+                {
+                    return null;
+                }
+
+                @Override
+                protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+                {
+                    asked.add(projectName);
+                    facts.put(projectName, registeredBefore);
+                    return "Dest".equals(projectName) ? "dest-restarting" : null; //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            };
+        java.util.Map<String, Boolean> registered = new java.util.LinkedHashMap<>();
+        registered.put("Src", Boolean.TRUE); //$NON-NLS-1$
+        registered.put("Dest", Boolean.FALSE); //$NON-NLS-1$
+        assertEquals("dest-restarting", ((AbstractMetadataWriteTool) clone).uiThreadRefusalOrNull(registered)); //$NON-NLS-1$
+        assertEquals(java.util.List.of("Src", "Dest"), asked); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Boolean.FALSE, facts.get("Dest")); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, facts.get("Src")); //$NON-NLS-1$
+    }
+
+    /** #1154: which projects the shared gate covers. */
+    @Test
+    public void theGatedProjectsAreTheSourceAndACrossProjectDestination()
+    {
+        java.util.Map<String, String> params = new java.util.HashMap<>();
+        params.put("projectName", "Src"); //$NON-NLS-1$ //$NON-NLS-2$
+        com.ditrix.edt.mcp.server.tools.impl.CloneMetadataObjectTool clone =
+            new com.ditrix.edt.mcp.server.tools.impl.CloneMetadataObjectTool();
+        assertEquals(java.util.List.of("Src"), clone.lifecycleGatedProjects(params)); //$NON-NLS-1$
+        params.put("targetProjectName", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src"), clone.lifecycleGatedProjects(params)); //$NON-NLS-1$
+        params.put("targetProjectName", "Src"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src"), clone.lifecycleGatedProjects(params)); //$NON-NLS-1$
+        params.put("targetProjectName", "Dest"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src", "Dest"), clone.lifecycleGatedProjects(params)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.List.of("Src", "Dest"), //$NON-NLS-1$ //$NON-NLS-2$
+            new com.ditrix.edt.mcp.server.tools.impl.CloneMetadataSetTool().lifecycleGatedProjects(params));
+        assertEquals(java.util.List.of("Src"), new Gates().lifecycleGatedProjects(params)); //$NON-NLS-1$
     }
 }

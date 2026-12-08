@@ -30,6 +30,9 @@ public class ProjectLifecycleTest
         Boolean pending = Boolean.FALSE;
         Boolean model = Boolean.TRUE;
         Boolean ownQueued = Boolean.FALSE;
+        /** {@code null} by default: the cheap snapshot then keeps a pending restart unknown, as before #1154. */
+        Boolean anyRestart;
+        int anyRestartReads;
         boolean lifecycleRead;
         /** Set by a test of the UI-thread re-check: a read it must not make fails the test. */
         boolean uiThread;
@@ -73,6 +76,13 @@ public class ProjectLifecycleTest
         {
             lifecycleRead = true;
             return ownQueued;
+        }
+
+        @Override
+        public Boolean anyRestartUnderway()
+        {
+            anyRestartReads++;
+            return anyRestart;
         }
 
         @Override
@@ -325,5 +335,232 @@ public class ProjectLifecycleTest
         Fixed platform = new Fixed();
         platform.nature = null;
         assertEquals(Phase.STARTED, read(platform).phase());
+    }
+
+    private static String uiCaller(Fixed platform)
+    {
+        platform.uiThread = true; // fails the test on a nature read, the full restart read or the BM model manager
+        return ProjectLifecycle.uiThreadCallerRefusalOrNull(PROJECT, platform, "ExtProject", "delete_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * #1154: a write called ON the UI thread cannot read the project's base nor the restart jobs' project lists. An
+     * extension whose BASE is restarting (its own queue entry is empty, it is still held and started) is refused
+     * while any restart is underway in the workspace - with only the UI-safe reads, and saying nothing ran.
+     */
+    @Test
+    public void aUiThreadCallerIsRefusedWhileARestartIsUnderwayInTheWorkspace()
+    {
+        Fixed platform = new Fixed();
+        platform.anyRestart = Boolean.TRUE;
+        String refusal = uiCaller(platform);
+        assertTrue(refusal, refusal.startsWith("EDT is restarting a project in this workspace")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("cannot tell whether the restart reaches project 'ExtProject'")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains(com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN
+            + " delete_metadata was refused before any change.")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.endsWith("Please wait and retry.")); //$NON-NLS-1$
+    }
+
+    /** #1154: the healthy UI-thread caller (no restart anywhere) and an unreadable restart state are let through. */
+    @Test
+    public void aUiThreadCallerWithNoRestartUnderwayOrAnUnknownOneGoesOn()
+    {
+        Fixed healthy = new Fixed();
+        healthy.anyRestart = Boolean.FALSE;
+        assertNull(uiCaller(healthy));
+        Fixed unknown = new Fixed();
+        assertNull("unknown never refuses by itself", uiCaller(unknown)); //$NON-NLS-1$
+        assertTrue(unknown.anyRestartReads > 0);
+    }
+
+    /** #1154: the project's own facts still answer first, with their own texts. */
+    @Test
+    public void aUiThreadCallerKeepsTheOwnQueueAndStartingRefusals()
+    {
+        Fixed queued = new Fixed();
+        queued.ownQueued = Boolean.TRUE;
+        assertTrue(uiCaller(queued).startsWith("EDT is restarting project 'ExtProject'")); //$NON-NLS-1$
+
+        Fixed starting = new Fixed();
+        starting.started = Boolean.FALSE;
+        starting.anyRestart = Boolean.FALSE;
+        String refusal = uiCaller(starting);
+        assertTrue(refusal, refusal.startsWith("EDT holds project 'ExtProject'")); //$NON-NLS-1$
+        assertTrue("no restart anywhere is a proof", refusal.contains("no restart of it is pending")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * #1154: EDT drops the DtProject of a project it restarts - an unregistered project is refused on the UI thread
+     * while a restart is underway; a closed or missing one keeps its own resolver error.
+     */
+    @Test
+    public void aUiThreadCallerOnAnUnregisteredProjectDuringARestartIsRefusedAClosedOneIsNot()
+    {
+        Fixed dropped = new Fixed();
+        dropped.registered = Boolean.FALSE;
+        dropped.anyRestart = Boolean.TRUE;
+        assertTrue(uiCaller(dropped).startsWith("EDT is restarting a project in this workspace")); //$NON-NLS-1$
+
+        Fixed closed = new Fixed();
+        closed.open = false;
+        closed.anyRestart = Boolean.TRUE;
+        assertNull(uiCaller(closed));
+        assertNull(ProjectLifecycle.uiThreadCallerRefusalOrNull(null, closed, "Missing", "delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * #1154: list_projects on the UI thread reads 'restart pending: false' only when no restart is underway anywhere
+     * (a proof); a restart elsewhere leaves it unknown - never 'restarting' for a project it may not reach.
+     */
+    @Test
+    public void aUiThreadListingProvesNoRestartOnlyWhenNoneIsUnderwayAnywhere()
+    {
+        Fixed none = new Fixed();
+        none.uiThread = true;
+        none.anyRestart = Boolean.FALSE;
+        Snapshot proven = ProjectLifecycle.readForListing(PROJECT, none, true);
+        assertEquals(Boolean.FALSE, proven.restartPending());
+        assertEquals(Phase.STARTED, proven.phase());
+
+        Fixed elsewhere = new Fixed();
+        elsewhere.uiThread = true;
+        elsewhere.anyRestart = Boolean.TRUE;
+        Snapshot unknown = ProjectLifecycle.readForListing(PROJECT, elsewhere, true);
+        assertNull(unknown.restartPending());
+        assertEquals(Phase.STARTED, unknown.phase());
+    }
+
+    /** #1154 review: the ordinary UI-thread re-check never scans the workspace; the caller gate scans once. */
+    @Test
+    public void onlyTheUiThreadCallerGateScansTheWorkspaceAndOnlyOnce()
+    {
+        Fixed ordinary = new Fixed();
+        ordinary.uiThread = true;
+        ordinary.anyRestart = Boolean.FALSE;
+        assertNull(ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, ordinary, true, "TestConfiguration", //$NON-NLS-1$
+            "delete_metadata")); //$NON-NLS-1$
+        assertNull(ProjectLifecycle.readOnUiThread(PROJECT, ordinary).restartPending());
+        assertEquals("the off-UI writers' re-check makes no workspace scan", 0, ordinary.anyRestartReads); //$NON-NLS-1$
+
+        Fixed caller = new Fixed();
+        caller.uiThread = true;
+        caller.anyRestart = Boolean.FALSE;
+        assertNull(uiCaller(caller));
+        assertEquals("one scan per caller-gate call", 1, caller.anyRestartReads); //$NON-NLS-1$
+        caller.anyRestart = Boolean.TRUE;
+        assertTrue(uiCaller(caller).startsWith("EDT is restarting a project in this workspace")); //$NON-NLS-1$
+        assertEquals(2, caller.anyRestartReads);
+    }
+
+    /** #1154 review: a UI-thread listing scans the workspace at most once, not once per row. */
+    @Test
+    public void aUiThreadListingScansTheWorkspaceOnceForAllRows()
+    {
+        Fixed platform = new Fixed();
+        platform.uiThread = true;
+        platform.anyRestart = Boolean.FALSE;
+        java.util.function.Function<IProject, Snapshot> reader = ProjectLifecycle.listingReader(platform, true);
+        for (int row = 0; row < 5; row++)
+        {
+            assertEquals(Boolean.FALSE, reader.apply(PROJECT).restartPending());
+        }
+        assertEquals(1, platform.anyRestartReads);
+
+        Fixed queued = new Fixed();
+        queued.uiThread = true;
+        queued.ownQueued = Boolean.TRUE;
+        assertEquals(Boolean.TRUE, ProjectLifecycle.listingReader(queued, true).apply(PROJECT).restartPending());
+        assertEquals("a queued own request needs no scan", 0, queued.anyRestartReads); //$NON-NLS-1$
+    }
+
+    /** #1154 review: one project whose queue query throws does not hide another one definitely queued. */
+    @Test
+    public void aThrowingQueueQueryOnlyMakesTheAnswerUnknownWhenNothingIsDefinitelyQueued()
+    {
+        IProject other = mock(IProject.class);
+        IProject[] projects = { PROJECT, other };
+        assertEquals(Boolean.TRUE, ProjectLifecycle.anyRestartUnderway(projects, p -> {
+            if (p == PROJECT)
+            {
+                throw new IllegalStateException("queue"); //$NON-NLS-1$
+            }
+            return true;
+        }, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+        assertNull(ProjectLifecycle.anyRestartUnderway(projects, p -> {
+            if (p == PROJECT)
+            {
+                throw new IllegalStateException("queue"); //$NON-NLS-1$
+            }
+            return false;
+        }, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+        assertEquals(Boolean.FALSE,
+            ProjectLifecycle.anyRestartUnderway(projects, p -> false, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+    }
+
+    /** #1154: the workspace-wide restart read - the queue first, then a restart job that has not ended. */
+    @Test
+    public void anyRestartUnderwayReadsTheQueueFirstThenTheRestartJobs()
+    {
+        IProject other = mock(IProject.class);
+        IProject[] projects = { PROJECT, other };
+        assertEquals(Boolean.TRUE, ProjectLifecycle.anyRestartUnderway(projects, p -> p == other, () -> {
+            throw new AssertionError("jobs read after a queued request"); //$NON-NLS-1$
+        }));
+        org.eclipse.core.runtime.jobs.Job plain = new org.eclipse.core.runtime.jobs.Job("plain") //$NON-NLS-1$
+        {
+            @Override
+            protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor)
+            {
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob restart =
+            new com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob(new java.util.HashMap<>(), null)
+            {
+                @Override
+                protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor)
+                {
+                    return org.eclipse.core.runtime.Status.OK_STATUS;
+                }
+            };
+        org.eclipse.core.runtime.jobs.Job[] jobs = { plain, restart };
+        assertEquals("an ended restart job is no restart", Boolean.FALSE, //$NON-NLS-1$
+            ProjectLifecycle.anyRestartUnderway(projects, p -> false, () -> jobs));
+        restart.schedule(3_600_000L); // SLEEPING: delayed restart work still counts
+        try
+        {
+            assertEquals(Boolean.TRUE, ProjectLifecycle.anyRestartUnderway(projects, p -> false, () -> jobs));
+        }
+        finally
+        {
+            restart.cancel();
+        }
+        assertNull(ProjectLifecycle.anyRestartUnderway(projects, p -> false, () -> null));
+        assertNull(ProjectLifecycle.anyRestartUnderway(null, p -> false, () -> jobs));
+        assertNull(ProjectLifecycle.anyRestartUnderway(projects, p -> {
+            throw new IllegalStateException("queue"); //$NON-NLS-1$
+        }, () -> jobs));
+    }
+
+    /**
+     * #1154: the writers' gate routes an SWT caller to the UI-safe workspace-wide check (no full read made - the
+     * fake fails on one), and any other caller to the full read, which sees the base restart precisely.
+     */
+    @Test
+    public void theWritersGateRoutesAUiThreadCallerToTheUiSafeCheck()
+    {
+        Fixed swt = new Fixed();
+        swt.uiThread = true;
+        swt.anyRestart = Boolean.TRUE; // the base's restart, seen only as "some restart is underway"
+        String refused = ProjectLifecycle.writeRefusalOrNull(PROJECT, swt, true, "ExtProject", "create_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(refused, refused.startsWith("EDT is restarting a project in this workspace")); //$NON-NLS-1$
+        swt.anyRestart = Boolean.FALSE;
+        assertNull(ProjectLifecycle.writeRefusalOrNull(PROJECT, swt, true, "ExtProject", "create_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Fixed worker = new Fixed();
+        worker.pending = Boolean.TRUE; // the full read: the base's request reaches the project
+        assertTrue(ProjectLifecycle.writeRefusalOrNull(PROJECT, worker, false, "ExtProject", "create_metadata") //$NON-NLS-1$ //$NON-NLS-2$
+            .startsWith("EDT is restarting project 'ExtProject'")); //$NON-NLS-1$
+        assertEquals("the workspace-wide read is the UI thread's only", 0, worker.anyRestartReads); //$NON-NLS-1$
     }
 }

@@ -255,8 +255,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         }
         String projectName = params.get("projectName"); //$NON-NLS-1$
         // #1106: a project EDT is known to be restarting or starting is refused at once - before the tool's own
-        // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction.
-        String lifecycle = lifecycleRefusalOrNull(projectName);
+        // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction. Every
+        // project the call writes is gated (#1154: a cross-project clone's destination too).
+        List<String> gated = lifecycleGatedProjects(params);
+        String lifecycle = lifecycleRefusalOrNull(gated);
         if (lifecycle != null)
         {
             return preMutationRefusal(lifecycle);
@@ -273,6 +275,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // lookup. Only the transient BUILDING state is refused here; a missing/closed
         // project falls through to resolveProjectAndConfig's value-naming error. Checked
         // on the calling thread before marshalling onto the UI thread.
+        // Note: this pre-UI derived-data gate covers projectName only; the UI-thread lifecycle re-check later
+        // covers every gated project (the clone destination too).
         String building = writeGateError(requiresFullDerivedData(),
             () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
             () -> ProjectStateChecker.buildingErrorOrNull(projectName),
@@ -289,10 +293,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
-            () -> executeInvocation(params, projectName, resultRef, scope, call, invocation, budget));
+            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget));
     }
 
-    private String executeInvocation(Map<String, String> params, String projectName, AtomicReference<String> resultRef,
+    private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,
         WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget)
     {
         try
@@ -302,8 +306,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // must not run on the UI thread, which EDT's restart jobs need; the UI thread re-checks only the
             // cheap facts (uiThreadRefusalOrNull). Registration is read FIRST: a project EDT held here and drops
             // while the write waits for the UI thread (a restart) is refused there, not let through as not held.
-            boolean registeredBefore = Boolean.TRUE.equals(registeredBeforeHandOffOrNull(projectName));
-            String lateLifecycle = lifecycleRefusalOrNull(projectName);
+            Map<String, Boolean> registeredBefore = registeredBeforeHandOff(gated);
+            String lateLifecycle = lifecycleRefusalOrNull(gated);
             if (lateLifecycle != null)
             {
                 return preMutationRefusal(lateLifecycle);
@@ -315,7 +319,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 // whatever scope is bound.
                 try
                 {
-                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(projectName, registeredBefore),
+                    resultRef.set(recheckedOnUiThread(() -> uiThreadRefusalOrNull(registeredBefore),
                         () -> invocation.execute(params, call)));
                 }
                 catch (Exception e)
@@ -860,6 +864,61 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     protected String lifecycleRefusalOrNull(String projectName)
     {
         return ProjectLifecycle.writeRefusalOrNull(projectName, getName());
+    }
+
+    /**
+     * The projects the lifecycle gate covers, in the order they are asked: by default the project the call names.
+     * A tool that writes another project too (a cross-project clone's destination, #1154) adds it, so that the
+     * pre-gate, the late off-UI re-check and the UI-thread re-check run for that project as well.
+     *
+     * @param params the tool parameters
+     * @return the project names, never empty; an entry may be {@code null} (no project named)
+     */
+    protected List<String> lifecycleGatedProjects(Map<String, String> params)
+    {
+        return Collections.singletonList(params.get("projectName")); //$NON-NLS-1$
+    }
+
+    /** The first lifecycle refusal of the gated projects ({@link #lifecycleRefusalOrNull(String)} for each). */
+    private String lifecycleRefusalOrNull(List<String> gated)
+    {
+        for (String name : gated)
+        {
+            String refusal = lifecycleRefusalOrNull(name);
+            if (refusal != null)
+            {
+                return refusal;
+            }
+        }
+        return null;
+    }
+
+    /** Whether EDT holds each gated project, read off the UI thread before the late full re-check. */
+    private Map<String, Boolean> registeredBeforeHandOff(List<String> gated)
+    {
+        Map<String, Boolean> registered = new LinkedHashMap<>();
+        for (String name : gated)
+        {
+            registered.put(name, Boolean.TRUE.equals(registeredBeforeHandOffOrNull(name)));
+        }
+        return registered;
+    }
+
+    /**
+     * The UI-thread re-check of every gated project ({@link #uiThreadRefusalOrNull(String, boolean)} for each, with
+     * its registration read off the UI thread before the hand-off).
+     */
+    final String uiThreadRefusalOrNull(Map<String, Boolean> registeredBefore)
+    {
+        for (Map.Entry<String, Boolean> entry : registeredBefore.entrySet())
+        {
+            String refusal = uiThreadRefusalOrNull(entry.getKey(), entry.getValue().booleanValue());
+            if (refusal != null)
+            {
+                return refusal;
+            }
+        }
+        return null;
     }
 
     /**
