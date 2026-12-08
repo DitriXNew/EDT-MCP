@@ -120,11 +120,12 @@ public class ListProjectsTool implements IMcpTool
         try
         {
             List<Map<String, Object>> rows = new ArrayList<>();
+            Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader = ProjectLifecycle.listingReader();
             for (IProject project : ProjectContext.allProjects())
             {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put(KEY_NAME, project.getName());
-                ListingState listing = listingState(project, ProjectLifecycle::readForListing,
+                ListingState listing = listingState(project, lifecycleReader,
                     ProjectStateChecker::checkProjectState);
                 ProjectLifecycle.Snapshot lifecycle = listing.lifecycle;
                 ProjectStateResult stateResult = listing.state;
@@ -189,9 +190,10 @@ public class ListProjectsTool implements IMcpTool
                 md.append(TABLE_HEADER).append('\n');
                 md.append(TABLE_SEPARATOR).append('\n');
                 
+                Function<IProject, ProjectLifecycle.Snapshot> lifecycleReader = ProjectLifecycle.listingReader();
                 for (IProject project : projects)
                 {
-                    ProjectStateResult stateResult = listingState(project, ProjectLifecycle::readForListing,
+                    ProjectStateResult stateResult = listingState(project, lifecycleReader,
                         ProjectStateChecker::checkProjectState).state;
 
                     // EDT project check and natures

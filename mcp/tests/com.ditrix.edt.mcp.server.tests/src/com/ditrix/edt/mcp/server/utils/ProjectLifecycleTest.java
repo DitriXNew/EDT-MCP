@@ -430,6 +430,73 @@ public class ProjectLifecycleTest
         assertEquals(Phase.STARTED, unknown.phase());
     }
 
+    /** #1154 review: the ordinary UI-thread re-check never scans the workspace; the caller gate scans once. */
+    @Test
+    public void onlyTheUiThreadCallerGateScansTheWorkspaceAndOnlyOnce()
+    {
+        Fixed ordinary = new Fixed();
+        ordinary.uiThread = true;
+        ordinary.anyRestart = Boolean.FALSE;
+        assertNull(ProjectLifecycle.uiThreadRefusalOrNull(PROJECT, ordinary, true, "TestConfiguration", //$NON-NLS-1$
+            "delete_metadata")); //$NON-NLS-1$
+        assertNull(ProjectLifecycle.readOnUiThread(PROJECT, ordinary).restartPending());
+        assertEquals("the off-UI writers' re-check makes no workspace scan", 0, ordinary.anyRestartReads); //$NON-NLS-1$
+
+        Fixed caller = new Fixed();
+        caller.uiThread = true;
+        caller.anyRestart = Boolean.FALSE;
+        assertNull(uiCaller(caller));
+        assertEquals("one scan per caller-gate call", 1, caller.anyRestartReads); //$NON-NLS-1$
+        caller.anyRestart = Boolean.TRUE;
+        assertTrue(uiCaller(caller).startsWith("EDT is restarting a project in this workspace")); //$NON-NLS-1$
+        assertEquals(2, caller.anyRestartReads);
+    }
+
+    /** #1154 review: a UI-thread listing scans the workspace at most once, not once per row. */
+    @Test
+    public void aUiThreadListingScansTheWorkspaceOnceForAllRows()
+    {
+        Fixed platform = new Fixed();
+        platform.uiThread = true;
+        platform.anyRestart = Boolean.FALSE;
+        java.util.function.Function<IProject, Snapshot> reader = ProjectLifecycle.listingReader(platform, true);
+        for (int row = 0; row < 5; row++)
+        {
+            assertEquals(Boolean.FALSE, reader.apply(PROJECT).restartPending());
+        }
+        assertEquals(1, platform.anyRestartReads);
+
+        Fixed queued = new Fixed();
+        queued.uiThread = true;
+        queued.ownQueued = Boolean.TRUE;
+        assertEquals(Boolean.TRUE, ProjectLifecycle.listingReader(queued, true).apply(PROJECT).restartPending());
+        assertEquals("a queued own request needs no scan", 0, queued.anyRestartReads); //$NON-NLS-1$
+    }
+
+    /** #1154 review: one project whose queue query throws does not hide another one definitely queued. */
+    @Test
+    public void aThrowingQueueQueryOnlyMakesTheAnswerUnknownWhenNothingIsDefinitelyQueued()
+    {
+        IProject other = mock(IProject.class);
+        IProject[] projects = { PROJECT, other };
+        assertEquals(Boolean.TRUE, ProjectLifecycle.anyRestartUnderway(projects, p -> {
+            if (p == PROJECT)
+            {
+                throw new IllegalStateException("queue"); //$NON-NLS-1$
+            }
+            return true;
+        }, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+        assertNull(ProjectLifecycle.anyRestartUnderway(projects, p -> {
+            if (p == PROJECT)
+            {
+                throw new IllegalStateException("queue"); //$NON-NLS-1$
+            }
+            return false;
+        }, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+        assertEquals(Boolean.FALSE,
+            ProjectLifecycle.anyRestartUnderway(projects, p -> false, () -> new org.eclipse.core.runtime.jobs.Job[0]));
+    }
+
     /** #1154: the workspace-wide restart read - the queue first, then a restart job that has not ended. */
     @Test
     public void anyRestartUnderwayReadsTheQueueFirstThenTheRestartJobs()

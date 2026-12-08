@@ -275,6 +275,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // lookup. Only the transient BUILDING state is refused here; a missing/closed
         // project falls through to resolveProjectAndConfig's value-naming error. Checked
         // on the calling thread before marshalling onto the UI thread.
+        // Note: this pre-UI derived-data gate covers projectName only; the UI-thread lifecycle re-check later
+        // covers every gated project (the clone destination too).
         String building = writeGateError(requiresFullDerivedData(),
             () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
             () -> ProjectStateChecker.buildingErrorOrNull(projectName),

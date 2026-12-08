@@ -399,12 +399,14 @@ public final class ProjectLifecycle
     static String uiThreadCallerRefusalOrNull(IProject project, Platform platform, String projectName,
         String operationName)
     {
-        String own = readOnUiThread(project, platform).writeRefusalOrNull(projectName, operationName);
+        // One workspace scan per call, shared by the snapshot (its wording) and the gate below.
+        Supplier<Boolean> underway = memoized(platform::anyRestartUnderway);
+        String own = readOnUiThread(project, platform, underway).writeRefusalOrNull(projectName, operationName);
         if (own != null || project == null || !platform.existsAndOpen(project))
         {
             return own;
         }
-        return Boolean.TRUE.equals(platform.anyRestartUnderway())
+        return Boolean.TRUE.equals(underway.get())
             ? workspaceRestartRefusal(projectName, operationName) : null;
     }
 
@@ -483,10 +485,22 @@ public final class ProjectLifecycle
      * reads and {@code getDependentProjects}, the nature read and the BM model manager - the full {@link #read}
      * made just before the hand-off covers them. A project EDT does not hold is not applicable here (the full
      * read already judged it). Facts not re-read are {@code null}. A pending restart is {@code TRUE} when the
-     * project's own request is queued, {@code FALSE} only when no restart is underway anywhere in the workspace
-     * ({@link Platform#anyRestartUnderway}, a superset of every way a restart reaches the project), else unknown.
+     * project's own request is queued, else unknown; the listing variant also reads {@code FALSE} when no restart is
+     * underway anywhere in the workspace ({@link Platform#anyRestartUnderway}, a superset of every way a restart
+     * reaches the project).
      */
     public static Snapshot readOnUiThread(IProject project, Platform platform)
+    {
+        return readOnUiThread(project, platform, () -> null);
+    }
+
+    /**
+     * {@link #readOnUiThread(IProject, Platform)} that, for a project whose own request is not queued, asks
+     * {@code anyUnderway} (the workspace-wide scan, see {@link Platform#anyRestartUnderway}) for the pending
+     * restart: {@code FALSE} gives a definite no, anything else leaves it unknown. Only the UI-thread listing
+     * passes the scan, and the UI-thread caller gate; the writers' ordinary re-check never scans here.
+     */
+    static Snapshot readOnUiThread(IProject project, Platform platform, Supplier<Boolean> anyUnderway)
     {
         if (project == null || !platform.existsAndOpen(project)
             || !Boolean.TRUE.equals(platform.dtProjectRegistered(project)))
@@ -500,7 +514,7 @@ public final class ProjectLifecycle
         }
         else
         {
-            pending = Boolean.FALSE.equals(platform.anyRestartUnderway()) ? Boolean.FALSE : null;
+            pending = Boolean.FALSE.equals(anyUnderway.get()) ? Boolean.FALSE : null;
         }
         return new Snapshot(true, Boolean.TRUE, platform.contextStarted(project), pending, null);
     }
@@ -518,7 +532,42 @@ public final class ProjectLifecycle
     /** {@link #readForListing(IProject)} with the platform and the thread decision given. */
     static Snapshot readForListing(IProject project, Platform platform, boolean onUiThread)
     {
-        return onUiThread ? readOnUiThread(project, platform) : read(project, platform);
+        return listingReader(platform, onUiThread).apply(project);
+    }
+
+    /**
+     * The per-row reader of one whole listing: on the UI thread the workspace-wide restart scan is made at most once
+     * for the listing (not per row), and only when a row needs it.
+     */
+    public static Function<IProject, Snapshot> listingReader()
+    {
+        return listingReader(PLATFORM, onUiThread());
+    }
+
+    /** {@link #listingReader()} with the platform and the thread decision given. */
+    static Function<IProject, Snapshot> listingReader(Platform platform, boolean onUiThread)
+    {
+        if (!onUiThread)
+        {
+            return project -> read(project, platform);
+        }
+        Supplier<Boolean> once = memoized(platform::anyRestartUnderway);
+        return project -> readOnUiThread(project, platform, once);
+    }
+
+    /** A supplier that reads its source on the first call only (a {@code null} answer is kept too). */
+    private static Supplier<Boolean> memoized(Supplier<Boolean> source)
+    {
+        Boolean[] value = new Boolean[1];
+        boolean[] done = new boolean[1];
+        return () -> {
+            if (!done[0])
+            {
+                value[0] = source.get();
+                done[0] = true;
+            }
+            return value[0];
+        };
     }
 
     /** The UI-thread writer re-check on the named project without an earlier fact (see {@link #readOnUiThread}). */
@@ -640,11 +689,20 @@ public final class ProjectLifecycle
             {
                 return null;
             }
+            boolean unreadable = false;
             for (IProject project : projects)
             {
-                if (project != null && queued.test(project))
+                try
                 {
-                    return Boolean.TRUE;
+                    if (project != null && queued.test(project))
+                    {
+                        return Boolean.TRUE;
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    // One project's queue query failing must not hide a restart another one definitely has.
+                    unreadable = true;
                 }
             }
             Job[] all = jobs.get();
@@ -659,7 +717,7 @@ public final class ProjectLifecycle
                     return Boolean.TRUE;
                 }
             }
-            return Boolean.FALSE;
+            return unreadable ? null : Boolean.FALSE;
         }
         catch (RuntimeException e)
         {
