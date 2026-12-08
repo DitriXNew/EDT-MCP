@@ -42,9 +42,9 @@ public final class SecretScrubber
 
     private static final int MAX_CAUSE_DEPTH = 8;
 
-    /** A credential switch and its value, plain or quoted with doubled inner quotes. */
-    private static final Pattern SWITCH_VALUE = Pattern.compile(
-        "(?i)(/(?:ConfigurationRepository[FNP]|[NP])[ \\t]+)(\"(?:[^\"]|\"\")*\"|\\S+)"); //$NON-NLS-1$
+    /** A credential switch and the blanks after it; the value is read by {@link #replaceSwitchValues}. */
+    private static final Pattern SWITCH = Pattern.compile(
+        "(?i)/(?:ConfigurationRepository[FNP]|[NP])[ \\t]+"); //$NON-NLS-1$
 
     private final List<Pattern> patterns = new ArrayList<>();
     private final List<String> singleCharacters = new ArrayList<>();
@@ -99,7 +99,66 @@ public final class SecretScrubber
         {
             result = pattern.matcher(result).replaceAll(Matcher.quoteReplacement(MARKER));
         }
-        return SWITCH_VALUE.matcher(result).replaceAll("$1" + Matcher.quoteReplacement(MARKER)); //$NON-NLS-1$
+        return replaceSwitchValues(result);
+    }
+
+    /**
+     * Replaces the value after each credential switch: quoted with doubled inner quotes, or up to the next blank. It
+     * is a plain scan, not a regular expression: a repeating group of one would recurse once per character of an
+     * unclosed quote and overflow the stack on a multi-megabyte log.
+     */
+    private static String replaceSwitchValues(String text)
+    {
+        Matcher matcher = SWITCH.matcher(text);
+        StringBuilder out = null;
+        int copied = 0;
+        int from = 0;
+        while (from < text.length() && matcher.find(from))
+        {
+            int start = matcher.end();
+            if (start >= text.length())
+            {
+                break;
+            }
+            int end = start;
+            if (text.charAt(start) == '"')
+            {
+                end = start + 1;
+                while (end < text.length())
+                {
+                    if (text.charAt(end) == '"')
+                    {
+                        if (end + 1 < text.length() && text.charAt(end + 1) == '"')
+                        {
+                            end += 2;
+                            continue;
+                        }
+                        end++;
+                        break;
+                    }
+                    end++;
+                }
+            }
+            else
+            {
+                while (end < text.length() && !Character.isWhitespace(text.charAt(end)))
+                {
+                    end++;
+                }
+            }
+            if (out == null)
+            {
+                out = new StringBuilder(text.length());
+            }
+            out.append(text, copied, start).append(MARKER);
+            copied = end;
+            from = Math.max(end, matcher.end());
+        }
+        if (out == null)
+        {
+            return text;
+        }
+        return out.append(text, copied, text.length()).toString();
     }
 
     /**

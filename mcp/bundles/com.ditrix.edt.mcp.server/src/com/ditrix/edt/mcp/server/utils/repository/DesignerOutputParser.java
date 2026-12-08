@@ -32,7 +32,7 @@ final class DesignerOutputParser
 
     /** {@code Object is locked for editing by another user: Справочник.Справочник1 (admin)}. */
     private static final Pattern LOCKED_BY_OTHER = Pattern.compile(
-        "Object is locked for editing by another user:\\s*(\\S+?)\\s*\\((.*)\\)[.;!]?"); //$NON-NLS-1$
+        "Object is locked for editing by another user:\\s*(\\S+?)\\s*\\(((?:[^()]++|\\([^()]*+\\))*+)\\)[.;!]?"); //$NON-NLS-1$
 
     /** {@code Object is not changed}, optionally followed by one object address: {@code : Catalog.Products}. */
     private static final Pattern NOT_CHANGED = Pattern.compile("Object is not changed(?::\\s*[^\\s:]+)?[.;!]?"); //$NON-NLS-1$
@@ -148,9 +148,21 @@ final class DesignerOutputParser
      */
     static DesignerOutcome startedButUnread(String detail)
     {
+        return startedButUnread(detail, false);
+    }
+
+    /**
+     * @param detail the scrubbed failure
+     * @param childMayRun whether waiting failed with the parent gone, so that a child of it could have outlived the
+     *     launch (it was stopped if it was seen, but it may not have been seen)
+     */
+    static DesignerOutcome startedButUnread(String detail, boolean childMayRun)
+    {
         return new DesignerOutcome(DesignerOutcome.Status.UNKNOWN, -1, false, List.of(), false, false, List.of(),
             "Designer was started, but its result could not be read (" + detail + "); the repository may have " //$NON-NLS-1$ //$NON-NLS-2$
-                + "been changed, so read its state again before the next change."); //$NON-NLS-1$
+                + "been changed, so read its state again before the next change." //$NON-NLS-1$
+                + (childMayRun ? " A Designer child process may still be running; the repository state is unknown." //$NON-NLS-1$
+                    : ""));
     }
 
     private static String failureReason(int exitCode, int lockedCount, boolean infobaseBusy, boolean notChanged)
@@ -184,7 +196,7 @@ final class DesignerOutputParser
             for (String line : text.split("\\R")) //$NON-NLS-1$
             {
                 String stripped = line.strip();
-                if (!stripped.isEmpty() && stripped.charAt(0) == '﻿')
+                if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF')
                 {
                     stripped = stripped.substring(1).strip();
                 }

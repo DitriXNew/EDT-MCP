@@ -452,6 +452,19 @@ public class DesignerBatchRunnerTest
         DesignerCommand command = DesignerCommand.of(RepositoryOperation.COMMIT);
         assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "line one\nline two")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "/L")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "-force")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "bad\ud800")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "\udc00bad")); //$NON-NLS-1$ //$NON-NLS-2$
+        command.option("-comment", "emoji \ud83d\ude00 ok"); //$NON-NLS-1$ //$NON-NLS-2$
+        // The same rule for a free-text argument; a path argument is exempt (a POSIX path starts with '/').
+        DesignerCommand report = DesignerCommand.of(RepositoryOperation.REPORT);
+        assertThrows(IllegalArgumentException.class, () -> report.argument("/tmp/out.mxl")); //$NON-NLS-1$
+        assertThrows(IllegalArgumentException.class, () -> report.argument("-x")); //$NON-NLS-1$
+        report.pathArgument("/tmp/out.mxl"); //$NON-NLS-1$
+        IllegalArgumentException badName = assertThrows(IllegalArgumentException.class,
+            () -> command.option("-secret-name!")); //$NON-NLS-1$
+        assertFalse(badName.getMessage(), badName.getMessage().contains("secret-name")); //$NON-NLS-1$
+        assertThrows(IllegalArgumentException.class, () -> DesignerInfobase.server("srv\\evil", "ib")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("-comment", "say \"hi\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("-Objects", "x.xml")); //$NON-NLS-1$ //$NON-NLS-2$
         assertThrows(IllegalArgumentException.class, () -> command.option("/ConfigurationRepositoryP")); //$NON-NLS-1$
@@ -468,6 +481,8 @@ public class DesignerBatchRunnerTest
         DesignerOutcome outcome = runner(designer).run(lock(List.of("Catalog.Products"))); //$NON-NLS-1$
         assertEquals(DesignerOutcome.Status.UNKNOWN, outcome.status());
         assertTrue(outcome.reason(), outcome.reason().contains("may have been changed")); //$NON-NLS-1$
+        assertTrue(outcome.reason(), outcome.reason().contains(
+            "Designer child process may still be running; the repository state is unknown")); //$NON-NLS-1$
         assertFalse(outcome.reason(), outcome.reason().contains(USER));
         assertNoBatchFiles();
     }

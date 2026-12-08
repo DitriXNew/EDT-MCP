@@ -144,7 +144,7 @@ public final class DesignerBatchFiles
             return null;
         }
         String text = new String(bytes, StandardCharsets.UTF_8);
-        if (!text.isEmpty() && text.charAt(0) == '﻿')
+        if (!text.isEmpty() && text.charAt(0) == '\uFEFF')
         {
             text = text.substring(1);
         }

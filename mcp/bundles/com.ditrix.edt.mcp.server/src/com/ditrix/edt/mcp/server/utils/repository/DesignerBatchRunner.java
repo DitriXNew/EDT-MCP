@@ -110,7 +110,7 @@ public final class DesignerBatchRunner
      * @throws RepositoryOperationLock.Busy when another operation held the infobase for the whole wait
      * @throws InterruptedException when interrupted; the process was stopped and the files deleted
      * @throws DesignerRunException when the files cannot be written or the process cannot be started; Designer did
-     *     not run
+     *     not run. A failure after it ran (waiting, reading or parsing the output) is an UNKNOWN outcome instead
      */
     public DesignerOutcome run(Request request) throws InterruptedException, DesignerRunException
     {
@@ -135,8 +135,8 @@ public final class DesignerBatchRunner
                     objectList = DesignerBatchFiles.create(privateDirectory, id + "-objects.xml", //$NON-NLS-1$
                         command.objectListContent());
                 }
-                List<DesignerCommand.Parameter> parameters = command.parameters(request.infobase(), request.credentials(), objectList,
-                    log);
+                List<DesignerCommand.Parameter> parameters = command.parameters(request.infobase(),
+                    request.credentials(), objectList, log);
                 requireEnglish(parameters);
                 parameterFile = DesignerBatchFiles.create(privateDirectory, id + ".params", //$NON-NLS-1$
                     DesignerCommand.parameterFile(parameters));
@@ -151,19 +151,21 @@ public final class DesignerBatchRunner
                 }
                 catch (DesignerProcessLauncher.StartedButUnreadException e)
                 {
-                    return DesignerOutputParser.startedButUnread(scrubber.describe(e.getCause()));
+                    return DesignerOutputParser.startedButUnread(scrubber.describe(e.getCause()), true);
                 }
+                // From here Designer has run: whatever fails now says nothing about the repository, so the outcome is
+                // UNKNOWN, never a DesignerRunException (which means "Designer did not run").
                 try
                 {
                     text = DesignerBatchFiles.readLog(log);
+                    return DesignerOutputParser.parse(result.exitCode(), result.timedOut(),
+                        text == null ? null : text.text(), text != null && text.cut(), processOutput(result),
+                        scrubber);
                 }
-                catch (IOException | RuntimeException e)
+                catch (Exception e)
                 {
                     return DesignerOutputParser.startedButUnread(scrubber.describe(e));
                 }
-                return DesignerOutputParser.parse(result.exitCode(), result.timedOut(),
-                    text == null ? null : text.text(), text != null && text.cut(), processOutput(result),
-                    scrubber);
             }
             catch (InterruptedException e)
             {

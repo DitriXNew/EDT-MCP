@@ -60,6 +60,11 @@ public final class DesignerInfobase
             throw new IllegalArgumentException("The repository infobase server or infobase name is empty."); //$NON-NLS-1$
         }
         DesignerCommand.checkedValue(cluster, "The repository infobase server"); //$NON-NLS-1$
+        if (cluster.indexOf('\\') >= 0)
+        {
+            throw new IllegalArgumentException("The repository infobase server holds a backslash, which separates " //$NON-NLS-1$
+                + "the server from the infobase name; pass the name separately."); //$NON-NLS-1$
+        }
         DesignerCommand.checkedValue(reference, "The repository infobase name"); //$NON-NLS-1$
         return new DesignerInfobase(true, cluster.strip() + "\\" + reference.strip(), null, null); //$NON-NLS-1$
     }

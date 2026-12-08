@@ -129,14 +129,32 @@ public final class DesignerCommand
     }
 
     /**
-     * Adds a positional argument right after the command switch, e.g. the output file of the history report.
+     * Adds a free-text positional argument right after the command switch. Like an option value, it must not start
+     * with {@code /} or {@code -}, which Designer could read as a switch. For a file path use
+     * {@link #pathArgument(String)}.
      *
      * @param value the value
      * @return this command
      */
     public DesignerCommand argument(String value)
     {
-        arguments.add(checkedValue(value, "A command argument")); //$NON-NLS-1$
+        arguments.add(checkedText(value, "A command argument")); //$NON-NLS-1$
+        return this;
+    }
+
+    /**
+     * Adds a file path as a positional argument, e.g. the output file of the history report. A path may start with
+     * {@code /} (POSIX) and is always written quoted, so the leading-character rule of free text does not apply.
+     * <p>
+     * NOTE: that a quoted value that starts with {@code /} is read as a value on a real {@code 1cv8} is not yet
+     * verified; check it live.
+     *
+     * @param path the path
+     * @return this command
+     */
+    public DesignerCommand pathArgument(String path)
+    {
+        arguments.add(checkedValue(path, "A command path argument")); //$NON-NLS-1$
         return this;
     }
 
@@ -158,14 +176,7 @@ public final class DesignerCommand
     public DesignerCommand option(String name, String value)
     {
         checkedName(name);
-        String checked = checkedValue(value, "The value of " + name); //$NON-NLS-1$
-        if (checked.startsWith("/")) //$NON-NLS-1$
-        {
-            // Designer could read it as a switch: a comment "/L" would override /L en. The quotes are not proven to
-            // prevent that on a real 1cv8, so it is refused.
-            throw new IllegalArgumentException("The value of " + name + " starts with '/', which Designer would " //$NON-NLS-1$ //$NON-NLS-2$
-                + "read as a switch; pass it without the leading slash."); //$NON-NLS-1$
-        }
+        String checked = checkedText(value, "The value of " + name); //$NON-NLS-1$
         options.add(Parameter.key(name));
         options.add(Parameter.value(checked));
         return this;
@@ -305,6 +316,12 @@ public final class DesignerCommand
                 throw new IllegalArgumentException(what + " holds a line break or another control character; the " //$NON-NLS-1$
                     + "Designer parameter file is one line, so remove it."); //$NON-NLS-1$
             }
+            if (Character.isHighSurrogate(c) ? i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(++i))
+                : Character.isLowSurrogate(c))
+            {
+                throw new IllegalArgumentException(what + " holds an unpaired surrogate character, which cannot be " //$NON-NLS-1$
+                    + "written as UTF-8; remove it."); //$NON-NLS-1$
+            }
             if (c == '"')
             {
                 throw new IllegalArgumentException(what + " holds a double quote, which the Designer parameter file " //$NON-NLS-1$
@@ -314,12 +331,30 @@ public final class DesignerCommand
         return value;
     }
 
+    /**
+     * The check of a free-text value (a comment, a name, a login): {@link #checkedValue} and no leading {@code /} or
+     * {@code -}. Designer could read such a value as a switch - a comment {@code /L} would override {@code /L en} -
+     * and the quotes are not proven to prevent that on a real 1cv8, so it is refused. Paths ({@code /F}, {@code /Out},
+     * the {@code -Objects} file, the batch directory) are exempt: on POSIX they start with {@code /} and are always
+     * quoted; they do not go through this check.
+     */
+    static String checkedText(String value, String what)
+    {
+        checkedValue(value, what);
+        if (value.startsWith("/") || value.startsWith("-")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            throw new IllegalArgumentException(what + " starts with '/' or '-', which Designer could read as a " //$NON-NLS-1$
+                + "switch; pass it without the leading character."); //$NON-NLS-1$
+        }
+        return value;
+    }
+
     private static String checkedName(String name)
     {
         if (name == null || !OPTION_NAME.matcher(name).matches()
             || RESERVED_OPTIONS.contains(name.toLowerCase(Locale.ROOT)))
         {
-            throw new IllegalArgumentException("'" + name + "' is not an option this command may set: " //$NON-NLS-1$ //$NON-NLS-2$
+            throw new IllegalArgumentException("The option name is not one this command may set: " //$NON-NLS-1$
                 + "use a dash and letters (e.g. -force); -Objects is set through the object list."); //$NON-NLS-1$
         }
         return name;
