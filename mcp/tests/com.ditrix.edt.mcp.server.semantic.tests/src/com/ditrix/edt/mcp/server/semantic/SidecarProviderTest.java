@@ -219,6 +219,47 @@ public class SidecarProviderTest {
         }
     }
 
+    @Test public void supersededQueryGivesUpOnTheLeaseAndBeforeSending() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("superseded");
+        var executor = Executors.newSingleThreadExecutor();
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            var hold = warmLease(provider);
+            // The fake writes its pid on the first request.
+            assertArrayEquals(new float[]{1, 0}, provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY).get(0), 0);
+            long child = pid(marker), generation = provider.queryGeneration();
+            var superseded = new AtomicBoolean();
+            var waiting = new CountDownLatch(1);
+            Future<EmbeddingProvider.QueryNotReady> waiter;
+            try {
+                waiter = executor.submit(() -> {
+                    waiting.countDown();
+                    return assertThrows(EmbeddingProvider.QueryNotReady.class,
+                        () -> provider.beginQuery(Duration.ofSeconds(30), superseded::get));
+                });
+                assertTrue(waiting.await(5, TimeUnit.SECONDS));
+                superseded.set(true);
+                // Answered while the first lease is still held, long before the 30 s budget.
+                assertTrue(waiter.get(10, TimeUnit.SECONDS).getMessage().contains("superseded"));
+            } finally { hold.run(); }
+            var late = new AtomicBoolean();
+            var lease = provider.beginQuery(Duration.ofSeconds(15), late::get);
+            try {
+                late.set(true);
+                var stale = assertThrows(EmbeddingProvider.QueryNotReady.class,
+                    () -> provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY));
+                assertTrue(stale.getMessage(), stale.getMessage().contains("superseded"));
+            } finally { lease.run(); }
+            lease = provider.beginQuery(Duration.ofSeconds(15));
+            try { assertArrayEquals(new float[]{1, 0}, provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY).get(0), 0); }
+            finally { lease.run(); }
+            assertEquals(child, pid(marker));
+            assertEquals(generation, provider.queryGeneration());
+            assertEquals(0, failures(provider));
+        } finally { executor.shutdownNow(); }
+    }
+
     @Test public void fourSecondCallsFitTenSecondBudget() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("four-seconds");

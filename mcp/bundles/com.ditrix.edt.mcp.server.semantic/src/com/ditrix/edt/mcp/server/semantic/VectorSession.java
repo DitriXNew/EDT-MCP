@@ -94,14 +94,25 @@ final class VectorSession {
     }
 
     float[] documentQuery(String text, String generationIdentity, String generationCanaries) throws IOException {
-        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.DOCUMENT);
+        return documentQuery(text, generationIdentity, generationCanaries, () -> false);
+    }
+
+    float[] documentQuery(String text, String generationIdentity, String generationCanaries,
+        java.util.function.BooleanSupplier superseded) throws IOException {
+        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.DOCUMENT, superseded);
     }
 
     float[] query(String text, String generationIdentity, String generationCanaries) throws IOException {
-        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.QUERY);
+        return query(text, generationIdentity, generationCanaries, () -> false);
     }
 
-    private float[] embedQuery(String text, String generationIdentity, String generationCanaries, EmbeddingProvider.Role role) throws IOException {
+    float[] query(String text, String generationIdentity, String generationCanaries,
+        java.util.function.BooleanSupplier superseded) throws IOException {
+        return embedQuery(text, generationIdentity, generationCanaries, EmbeddingProvider.Role.QUERY, superseded);
+    }
+
+    private float[] embedQuery(String text, String generationIdentity, String generationCanaries, EmbeddingProvider.Role role,
+        java.util.function.BooleanSupplier superseded) throws IOException {
         var failed = queryFailure;
         if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
             throw new IOException(failed.reason() + "; query retry cooldown");
@@ -109,7 +120,7 @@ final class VectorSession {
         try {
             var current = validatedQueryHeader(generationIdentity, generationCanaries);
             boolean leased = provider.queryLifecycleLease();
-            var release = leased ? provider.beginQuery(queryTimeout) : (Runnable) () -> {};
+            var release = leased ? provider.beginQuery(queryTimeout, superseded) : (Runnable) () -> {};
             try {
                 // A generation must remain stable across both canaries and the returned vector.
                 // Providers without a lifecycle lease get a separate budget per phase.
@@ -117,7 +128,7 @@ final class VectorSession {
                     String validated = generationIdentity + "#" + provider.queryGeneration();
                     if (!validated.equals(queryValidated)) {
                         queryValidated = null;
-                        var validation = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout);
+                        var validation = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
                         try {
                             provider.validateIdentity();
                             if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
@@ -129,7 +140,7 @@ final class VectorSession {
                         }
                         queryValidated = validated;
                     }
-                    var embedding = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout);
+                    var embedding = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
                     float[] result;
                     try {
                         result = (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);

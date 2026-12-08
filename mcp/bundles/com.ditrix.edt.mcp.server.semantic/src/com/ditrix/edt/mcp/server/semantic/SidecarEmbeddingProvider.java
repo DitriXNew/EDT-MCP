@@ -33,7 +33,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         r -> SidecarProcess.daemon(r, "EDT sidecar parent"));
     private final ExecutorService queryStarter = Executors.newSingleThreadExecutor(
         r -> SidecarProcess.daemon(r, "EDT query sidecar startup"));
-    private record QueryLease(long deadline, Duration budget) {}
+    private record QueryLease(long deadline, Duration budget, BooleanSupplier superseded) {}
     private final ThreadLocal<QueryLease> queryLease = new ThreadLocal<>();
     // Guarded by the query slot lock. The startup owns its own cancellation/timeout.
     private volatile CompletableFuture<Void> queryStartup;
@@ -164,13 +164,17 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     @Override public boolean queryLifecycleLease() { return true; }
 
     @Override public Runnable beginQuery(Duration timeout) throws IOException {
+        return beginQuery(timeout, () -> false);
+    }
+
+    @Override public Runnable beginQuery(Duration timeout, BooleanSupplier superseded) throws IOException {
         long deadline = nanoClock.getAsLong() + timeout.toNanos();
         // Waiting for startup is never part of a leased inference budget.
         var startup = queryStartup;
         if (startup != null && !startup.isDone()) {
             throw startupOutcome(startup, deadline);
         }
-        lockQuery(deadline);
+        lockQuery(deadline, superseded);
         boolean leased = false;
         try {
             if (closed) { throw new QueryNotReady("Embedding stopped"); }
@@ -180,7 +184,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (preparing) { throw new ModelStore.ModelUnavailable("Model download in progress"); }
             if (query.process != null && query.process.alive() && (queryStartup == null || queryStartup.isDone())) {
                 requireQueryBudget(deadline);
-                queryLease.set(new QueryLease(deadline, timeout));
+                queryLease.set(new QueryLease(deadline, timeout, superseded));
                 leased = true;
                 return () -> {
                     queryLease.remove();
@@ -230,9 +234,10 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return nanos;
     }
 
-    private void lockQuery(long deadline) throws IOException {
+    private void lockQuery(long deadline, BooleanSupplier superseded) throws IOException {
         try {
             while (!query.lock.tryLock(Math.min(remaining(deadline), STARTUP_POLL.toNanos()), TimeUnit.NANOSECONDS)) {
+                if (superseded.getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
                 var startup = queryStartup;
                 if (startup != null && !startup.isDone()) { throw startupOutcome(startup, deadline); }
                 if (deadline - nanoClock.getAsLong() <= 0) { throw new QueryNotReady("Query sidecar busy; retry later"); }
@@ -347,6 +352,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                         reply = process.call("embed", params, Duration.ofSeconds(120), stop);
                     } else {
                         requireQueryBudget(deadline);
+                        // A leftover was drained above; a superseded caller sends nothing new.
+                        if (lease.superseded().getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
                         Duration stall = lease.budget().multipliedBy(QUERY_STALL_BUDGET_MULTIPLIER);
                         if (stall.compareTo(MIN_QUERY_STALL) < 0) { stall = MIN_QUERY_STALL; }
                         slot.pending = process.send("embed", params, stall, nanoClock);

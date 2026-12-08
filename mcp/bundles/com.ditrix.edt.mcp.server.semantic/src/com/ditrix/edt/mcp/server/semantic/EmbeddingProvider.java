@@ -23,6 +23,10 @@ interface EmbeddingProvider {
     // HTTP providers use separate budgets for the validation and embedding phases.
     default boolean queryLifecycleLease() { return false; }
     default Runnable beginQuery(java.time.Duration timeout) throws IOException { return () -> {}; }
+    // A superseded caller gives up while waiting for the lease and before sending a request.
+    default Runnable beginQuery(java.time.Duration timeout, java.util.function.BooleanSupplier superseded) throws IOException {
+        return beginQuery(timeout);
+    }
 
     // Waiting for a resident query process is not a failed embedding request.
     final class QueryNotReady extends IOException {

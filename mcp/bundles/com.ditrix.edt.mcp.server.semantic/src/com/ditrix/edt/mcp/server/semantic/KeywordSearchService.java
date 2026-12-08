@@ -1062,16 +1062,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         String generation = manifest.data().get("vectorIdentity");
                         if (!vectors.storedGenerationValid(generation, manifest.data().get("canaries"))) { queryVector = null; }
                         if (queryVector == null) {
-                            queryVector = vectors.documentQuery(request.query(), generation, manifest.data().get("canaries"));
+                            queryVector = vectors.documentQuery(request.query(), generation, manifest.data().get("canaries"), superseded);
                         }
                         hybrid = false;
                     } else {
-                        queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"));
+                        queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
                     }
                     route = (hybrid ? "Hybrid (RRF)" : "Dense (KNN)") + "; query script " + script + ", code script " + codeScript;
                     queryProblems.remove(base);
                 } catch (IOException e) {
                     if (Thread.currentThread().isInterrupted()) { throw new java.util.concurrent.CancellationException(); }
+                    checkSuperseded(superseded);
                     route = "Keyword-only (BM25): " + reason(e) + "; query script " + script + ", code script " + codeScript
                         + "; requested route " + (hybrid ? "hybrid" : "dense");
                     queryProblems.put(base, route);
