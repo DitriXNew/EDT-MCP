@@ -50,11 +50,15 @@ File link/stamp checks run before and after a read and at final reconciliation. 
 are cached within each run's pre-read, post-read and final-recheck phases, not repeated for each file.
 This keeps accidental links out of the index but cannot stop a concurrent writer that swaps a parent
 folder for a link mid-read: configure only folders that other OS users cannot write to.
-A changed or vanished file or a recognized sharing/lock violation gets one automatic retry for the same
-problem-file set. If the retry still fails and its end walk observes a different stamp for a problem file,
+A changed or vanished file or a recognized sharing/lock violation (including English and Russian
+Windows messages) gets one automatic retry for the same problem-file set. If the retry still fails and
+its end walk observes a different stamp for a problem file,
 a subsequent walk matching that end stamp can schedule a further attempt to index the settled file.
+A confirmed deletion in the retry's end walk triggers a subsequent run to drop stale chunks.
 A later observed stamp change can also trigger a run; an unchanged, persistent sharing or lock violation
-does not repeatedly retry. Folder-triggered automatic jobs (including retries) are limited to one per
+does not repeatedly retry. A configured folder whose stored indexing configuration (including the chunker
+version) no longer matches is rebuilt automatically even when file stamps are unchanged.
+Folder-triggered automatic jobs (including retries and configuration mismatches) are limited to one per
 configuration base per 30 minutes within the service session; method/model-triggered or explicit jobs
 are unaffected. Stable read failures such as access denied or unreadable placeholders retain previous
 chunks until a clean read or confirmed deletion; an incompletely walked subtree also retains prior chunks.
@@ -65,6 +69,9 @@ reading/hashing an unchanged size/mtime with verified prior chunks; same-size ed
 (or fall within its resolution) can therefore be missed. Explicit start reads and hashes every eligible readable
 file, including those with unchanged stamps, and reuses chunks by content hash where possible.
 Folder churn does not invalidate a method checkpoint.
+Markdown front matter is omitted when a bounded initial delimited block matches the YAML key heuristic.
+Leading comment lines are allowed if the first key has a nonempty value; a heading followed by a bare
+key-like line and a list is kept as Markdown instead.
 Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
 at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
 Document and test chunks use their own stored script for hybrid versus dense routing.

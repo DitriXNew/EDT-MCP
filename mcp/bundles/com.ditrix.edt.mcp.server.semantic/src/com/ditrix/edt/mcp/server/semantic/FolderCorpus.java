@@ -166,7 +166,9 @@ final class FolderCorpus {
             if (reason.contains("sharing violation") || reason.contains("lock violation")
                 || reason.contains("error_sharing_violation") || reason.contains("error_lock_violation")
                 || reason.contains("being used by another process") || reason.contains("in use by another process")
-                || reason.contains("locked by another process") || reason.contains("another process has locked")) {
+                || reason.contains("locked by another process") || reason.contains("another process has locked")
+                || reason.contains("\u0437\u0430\u043d\u044f\u0442 \u0434\u0440\u0443\u0433\u0438\u043c \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u043c")
+                || reason.contains("\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430 \u0434\u0440\u0443\u0433\u0438\u043c \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u043c")) {
                 prefix = "sharing or lock violation: ";
             }
         }

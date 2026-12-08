@@ -41,6 +41,27 @@ public class FolderChunkerTest {
             && c.text().contains("Requirements:\n- JDK 17\n- Maven\n---")));
     }
 
+    @Test public void spacedThematicBreakEndsListParagraphBeforeSetext() {
+        for (String rule : List.of("* * *", "- - -", "_ _ _")) {
+            for (String prefix : List.of("", "- item\ncontinued\n")) {
+                var chunks = FolderChunker.markdown("P", "folder", "a.md",
+                    prefix + rule + "\nTitle\n-----\nbody");
+                assertEquals(rule, 2, chunks.size());
+                assertEquals(List.of("a.md", "Title"), chunks.get(1).headings());
+                assertEquals("Title\n-----\nbody", chunks.get(1).text());
+            }
+        }
+    }
+
+    @Test public void frontMatterWithLeadingCommentsAndValuedKeyIsStripped() {
+        var chunks = FolderChunker.markdown("P", "folder", "a.md",
+            "---\n# comment\n# another comment\n\ntitle: x\n---\n# Body\ntext");
+        assertEquals(1, chunks.size());
+        assertEquals(List.of("a.md", "Body"), chunks.get(0).headings());
+        assertEquals(7, chunks.get(0).start());
+        assertEquals("# Body\ntext", chunks.get(0).text());
+    }
+
     @Test public void listContinuationFollowedByThematicBreakIsNotSetext() {
         for (String continuation : List.of("  continued", "continued")) {
             var chunks = FolderChunker.markdown("P", "folder", "a.md", "- item\n" + continuation + "\n---");

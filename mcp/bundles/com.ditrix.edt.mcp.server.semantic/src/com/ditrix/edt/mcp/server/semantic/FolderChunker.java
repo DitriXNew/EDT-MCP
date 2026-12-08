@@ -8,11 +8,12 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "4";
+    static final String VERSION = "5";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
     private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,}).*");
+    private static final Pattern THEMATIC_BREAK = Pattern.compile(" {0,3}([-*_])(?:[ \t]*\\1){2,}[ \t]*");
     private static final String FEATURE = "Feature|Business Need|Ability|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u044f|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b\\u044c\\u043d\\u043e\\u0441\\u0442\\u044c|\\u0424\\u0438\\u0447\\u0430|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b|\\u0421\\u0432\\u043e\\u0439\\u0441\\u0442\\u0432\\u043e";
     private static final String RULE = "Rule|\\u041f\\u0440\\u0430\\u0432\\u0438\\u043b\\u043e";
     private static final String SCENARIO = "Scenario Outline|Scenario Template|Scenario|Example|\\u0421\\u0442\\u0440\\u0443\\u043a\\u0442\\u0443\\u0440\\u0430 \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0428\\u0430\\u0431\\u043b\\u043e\\u043d \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0421\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u0439|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440";
@@ -130,12 +131,21 @@ final class FolderChunker {
         int start = 0;
         if (lines.length > 0 && lines[0].equals("---")) {
             boolean key = false;
+            boolean leadingComment = false;
             for (int i = 1; i < lines.length && i < 100; i++) {
                 if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
-                if (lines[i].isBlank() || key && lines[i].stripLeading().startsWith("#")) { continue; }
+                if (lines[i].isBlank()) { continue; }
+                if (lines[i].stripLeading().startsWith("#")) {
+                    if (!key) { leadingComment = true; }
+                    continue;
+                }
                 if (key && (lines[i].startsWith(" ") || lines[i].startsWith("\t")
                     || lines[i].matches("-[ \t]+.*"))) { continue; }
                 if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
+                // A leading YAML comment is indistinguishable from an ATX heading.
+                // Require a nonempty first key value in that case rather than
+                // treating a heading followed by "Requirements:" and a list as YAML.
+                if (!key && leadingComment && lines[i].substring(lines[i].indexOf(':') + 1).isBlank()) { break; }
                 key = true;
             }
         }
@@ -158,13 +168,14 @@ final class FolderChunker {
             }
             var heading = HEADING.matcher(lines[i]);
             boolean atx = heading.matches();
+            boolean thematic = THEMATIC_BREAK.matcher(lines[i]).matches();
             // A list item's paragraph may have lazy, even unindented continuation
             // lines. A thematic break after it is not a setext underline.
             if (fence == null) {
-                if (lines[i].isBlank() || atx || lines[i].strip().matches("[-=]+")) { listParagraph = false; }
+                if (lines[i].isBlank() || atx || thematic || lines[i].strip().matches("[-=]+")) { listParagraph = false; }
                 else if (lines[i].matches(" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+.*")) { listParagraph = true; }
             }
-            boolean setext = !atx && !listParagraph && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
+            boolean setext = !atx && !thematic && !listParagraph && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
                 && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
                 && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
             if (fence == null && (atx || setext)) {

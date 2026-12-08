@@ -327,6 +327,87 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void retryFindingFileDeletedAfterEnumerationDropsIt() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        var doc = java.nio.file.Files.writeString(docs.resolve("deleted.md"), "deletedneedle");
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var opens = new AtomicInteger();
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        FolderCorpus.Opener opener = (file, options) -> {
+            int n = opens.incrementAndGet();
+            if (n == 2) { java.nio.file.Files.writeString(file, "changed during the second start"); }
+            if (n == 3) { java.nio.file.Files.delete(file); }
+            return java.nio.file.Files.newInputStream(file, options);
+        };
+        try (var service = new KeywordSearchService(host, root, settings, clock::get,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, service.search(folderRequest("deletedneedle")).total());
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(2, opens.get());
+            assertEquals(1, service.search(folderRequest("deletedneedle")).total());
+            awaitFolderRefresh(service);
+            assertEquals(3, opens.get());
+            assertFalse(java.nio.file.Files.exists(doc));
+            assertEquals(3, host.modules.get());
+            awaitFolderRefresh(service);
+            assertEquals(3, host.modules.get()); // Still rate limited.
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
+            awaitFolderRefresh(service);
+            awaitFolderRefresh(service);
+            assertEquals(0, service.search(folderRequest("deletedneedle")).total());
+            assertEquals(0, service.status("base").coverage().sources().get(1).indexed());
+            assertEquals(4, host.modules.get());
+            for (int tick = 0; tick < 3; tick++) {
+                clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
+                awaitFolderRefresh(service);
+            }
+            assertEquals(3, opens.get());
+            assertEquals(4, host.modules.get());
+        }
+    }
+
+    @Test public void oldFolderConfigTriggersRateLimitedAutomaticRebuild() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        java.nio.file.Files.writeString(docs.resolve("guide.md"), "upgradeneedle");
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        try (var service = new KeywordSearchService(host, root, settings, clock::get,
+            new ProviderFactory.Selection(null, "none"))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            assertEquals(1, service.search(folderRequest("upgradeneedle")).total());
+            var index = new KeywordIndex(root, "base");
+            for (int round = 0; round < 2; round++) {
+                var data = new java.util.HashMap<>(index.manifest().data());
+                data.put("documentation:config", "old-config");
+                try (var build = index.new Build(true)) { build.checkpoint(data); }
+                assertEquals(0, service.search(folderRequest("upgradeneedle")).total());
+                if (round == 1) {
+                    awaitFolderRefresh(service);
+                    assertEquals(2, host.modules.get());
+                    assertEquals(0, service.search(folderRequest("upgradeneedle")).total());
+                    clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
+                }
+                awaitFolderRefresh(service);
+                assertEquals(1, service.search(folderRequest("upgradeneedle")).total());
+                assertEquals(round + 2, host.modules.get());
+            }
+            clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
+            awaitFolderRefresh(service);
+            assertEquals(3, host.modules.get());
+        }
+    }
+
     @Test public void folderChurnIsRateLimitedButMethodRefreshIsNot() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
@@ -352,34 +433,55 @@ public class KeywordSearchServiceTest
     @Test public void sharingViolationGetsBoundedAutomaticRetry() throws Exception {
         for (String reason : List.of("The process cannot access the file because it is being used by another process",
             "The process cannot access the file because another process has locked a portion of the file")) {
-            for (boolean settles : List.of(true, false)) {
-                var host = new Host(false);
-                host.family = List.of("base");
-                host.methodModules = 0;
-                var docs = temp.newFolder().toPath();
-                java.nio.file.Files.writeString(docs.resolve("locked.md"), "recoveredneedle");
-                var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
-                    "EDT_MCP_SEMANTIC_PROVIDER", "none"));
-                var clock = new java.util.concurrent.atomic.AtomicLong();
-                var opens = new AtomicInteger();
-                FolderCorpus.Opener opener = (file, options) -> {
-                    if (opens.incrementAndGet() == 1 || !settles) {
-                        throw new java.nio.file.FileSystemException(file.toString(), null, reason);
-                    }
-                    return java.nio.file.Files.newInputStream(file, options);
-                };
-                try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, clock::get,
-                    new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
-                    assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
-                    awaitFolderRefresh(service);
-                    assertEquals(2, opens.get());
-                    assertEquals(settles ? 1 : 0, service.search(folderRequest("recoveredneedle")).total());
-                    for (int tick = 0; tick < 3; tick++) {
-                        clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
-                        awaitFolderRefresh(service);
-                    }
-                    assertEquals(2, opens.get());
+            sharingViolationGetsBoundedAutomaticRetry(reason);
+        }
+    }
+
+    @Test public void russianSharingViolationGetsBoundedAutomaticRetry() throws Exception {
+        sharingViolationGetsBoundedAutomaticRetry("\u041f\u0440\u043e\u0446\u0435\u0441\u0441 \u043d\u0435 \u043c\u043e\u0436\u0435\u0442 "
+            + "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u0434\u043e\u0441\u0442\u0443\u043f \u043a "
+            + "\u0444\u0430\u0439\u043b\u0443, \u0442\u0430\u043a \u043a\u0430\u043a \u044d\u0442\u043e\u0442 "
+            + "\u0444\u0430\u0439\u043b \u0437\u0430\u043d\u044f\u0442 \u0434\u0440\u0443\u0433\u0438\u043c "
+            + "\u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u043c");
+    }
+
+    @Test public void russianLockViolationGetsBoundedAutomaticRetry() throws Exception {
+        sharingViolationGetsBoundedAutomaticRetry("\u041f\u0440\u043e\u0446\u0435\u0441\u0441 \u043d\u0435 \u043c\u043e\u0436\u0435\u0442 "
+            + "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u0434\u043e\u0441\u0442\u0443\u043f \u043a "
+            + "\u0444\u0430\u0439\u043b\u0443, \u0442\u0430\u043a \u043a\u0430\u043a \u0447\u0430\u0441\u0442\u044c "
+            + "\u044d\u0442\u043e\u0433\u043e \u0444\u0430\u0439\u043b\u0430 "
+            + "\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430 "
+            + "\u0434\u0440\u0443\u0433\u0438\u043c \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u043c");
+    }
+
+    private void sharingViolationGetsBoundedAutomaticRetry(String reason) throws Exception {
+        for (boolean settles : List.of(true, false)) {
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 0;
+            var docs = temp.newFolder().toPath();
+            java.nio.file.Files.writeString(docs.resolve("locked.md"), "recoveredneedle");
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+                "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+            var clock = new java.util.concurrent.atomic.AtomicLong();
+            var opens = new AtomicInteger();
+            FolderCorpus.Opener opener = (file, options) -> {
+                if (opens.incrementAndGet() == 1 || !settles) {
+                    throw new java.nio.file.FileSystemException(file.toString(), null, reason);
                 }
+                return java.nio.file.Files.newInputStream(file, options);
+            };
+            try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, clock::get,
+                new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+                assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+                awaitFolderRefresh(service);
+                assertEquals(2, opens.get());
+                assertEquals(settles ? 1 : 0, service.search(folderRequest("recoveredneedle")).total());
+                for (int tick = 0; tick < 3; tick++) {
+                    clock.addAndGet(TimeUnit.MINUTES.toMillis(30));
+                    awaitFolderRefresh(service);
+                }
+                assertEquals(2, opens.get());
             }
         }
     }

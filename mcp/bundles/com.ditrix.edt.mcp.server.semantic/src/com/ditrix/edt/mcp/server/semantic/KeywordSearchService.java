@@ -745,7 +745,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             // invalidating the starting stamp. Observe the final walk, but only
             // adopt its stamp if nothing outside this changed-file set moved.
             var end = FolderCorpus.scan(host, job.family, source, configuredFolders(source), job::stopping, folderWalker);
-            if (!job.stopping() && scan.stampIgnoring(retry).equals(end.stampIgnoring(retry))) {
+            var endAddresses = end.files().stream().map(FolderCorpus.FileEntry::address)
+                .collect(java.util.stream.Collectors.toSet());
+            // Do not hide a confirmed deletion behind the exhausted retry set.
+            // Keep the starting stamp so the next rate-limited walk drops its chunks.
+            boolean vanished = retry.stream().anyMatch(a -> !endAddresses.contains(a) && !end.incomplete(a, source));
+            if (!job.stopping() && !vanished && scan.stampIgnoring(retry).equals(end.stampIgnoring(retry))) {
                 manifest.put(source + ":stamp", end.stamp());
                 // fileStamp records the attempted stamp, not the end observation.
                 // If the latter still matches on a later walk, the file may
@@ -1069,9 +1074,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     var manifest = index(base).summary();
                     if (manifest == null) { continue; }
                     for (Source source : List.of(Source.documentation, Source.tests)) {
-                        var scan = FolderCorpus.scan(host, family, source, configuredFolders(source), () -> folderRefreshStopping(base), folderWalker);
+                        var configured = configuredFolders(source);
+                        var scan = FolderCorpus.scan(host, family, source, configured, () -> folderRefreshStopping(base), folderWalker);
                         if (folderRefreshStopping(base)) { break; }
-                        boolean changed = !scan.stamp().equals(manifest.data().get(source + ":stamp"));
+                        boolean changed = !scan.stamp().equals(manifest.data().get(source + ":stamp"))
+                            || !configured.isEmpty() && !folderConfig(source, family).equals(manifest.data().get(source + ":config"));
                         boolean retry = !manifest.data().getOrDefault(source + ":retrySet",
                             sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty();
                         boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
