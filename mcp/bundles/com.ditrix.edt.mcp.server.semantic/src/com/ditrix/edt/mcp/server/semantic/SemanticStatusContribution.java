@@ -24,9 +24,14 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         var canvas = new Canvas(container, SWT.NONE);
         var data = new GridData(SWT.FILL, SWT.FILL, false, true);
         data.widthHint = 220;
+        // An empty Canvas prefers 64x64; the status trim then grows past the window and the
+        // centred text lands below the visible strip. Ask for one text line instead.
+        var measure = new org.eclipse.swt.graphics.GC(canvas);
+        try { data.heightHint = measure.getFontMetrics().getHeight(); } finally { measure.dispose(); }
         canvas.setLayoutData(data);
         canvas.addPaintListener(e -> {
             var summary = summary();
+            e.gc.setForeground(canvas.getForeground());
             var extent = e.gc.textExtent(summary);
             e.gc.drawText(summary, 2, Math.max(0, (canvas.getClientArea().height - extent.y) / 2), true);
         });

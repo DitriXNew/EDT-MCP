@@ -398,7 +398,11 @@ public class SemanticWidgetsTest {
             var status = indicator.build(shell, false);
             assertFalse(status.isDisposed());
             assertEquals(1, ((Composite)status).getChildren().length);
-            assertNotNull(((Composite)status).getChildren()[0].getLayoutData());
+            var indicatorData = (org.eclipse.swt.layout.GridData) ((Composite)status).getChildren()[0].getLayoutData();
+            assertNotNull(indicatorData);
+            // One text line, never the 64 px default of an empty Canvas that overflows the status trim.
+            assertTrue(String.valueOf(indicatorData.heightHint), indicatorData.heightHint > 0 && indicatorData.heightHint < 64);
+            assertEquals(indicatorData.heightHint, ((Composite)status).computeSize(SWT.DEFAULT, SWT.DEFAULT).y);
         } finally {
             view.dispose();
             indicator.dispose();
