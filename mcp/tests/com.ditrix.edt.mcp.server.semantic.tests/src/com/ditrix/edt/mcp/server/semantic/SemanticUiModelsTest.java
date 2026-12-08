@@ -186,7 +186,13 @@ public class SemanticUiModelsTest {
                     && interrupt.group(1).equals("previewTask"));
             }
             assertTrue(name + " must use noninterrupting query cancellation", source.contains("SemanticUi.cancelSearch("));
+            assertTrue(name + " must pass a superseded guard into search", source.contains("superseded") || source.contains("abandoned::get"));
         }
+        String ui = java.nio.file.Files.readString(directory.resolve("SemanticUi.java"));
+        var helper = java.util.regex.Pattern.compile("static\\s+void\\s+cancelSearch\\s*\\([^)]*\\)\\s*\\{([^}]*)\\}").matcher(ui);
+        assertTrue("SemanticUi.cancelSearch not found", helper.find());
+        String body = helper.group(1).replaceAll("\\s+", "");
+        assertTrue("SemanticUi.cancelSearch must not interrupt: " + body, body.contains(".cancel(false)") && !body.contains(".cancel(true)"));
     }
 
     @Test public void projectIndexClearOnlyDispatchesAfterConfirmation() {

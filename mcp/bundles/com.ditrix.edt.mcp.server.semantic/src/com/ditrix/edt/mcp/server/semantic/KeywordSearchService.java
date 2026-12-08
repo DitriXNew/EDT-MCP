@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
@@ -709,15 +710,29 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     @Override public SearchResult search(SearchRequest request)
     {
-        return search(request, null);
+        return search(request, null, () -> false);
     }
 
     @Override public SearchResult similar(SearchRequest request, Location selection) {
-        return search(request, selection);
+        return search(request, selection, () -> false);
     }
 
-    private SearchResult search(SearchRequest request, Location selection)
+    /** UI search that gives up before taking the query slot once {@code superseded} turns true. */
+    SearchResult search(SearchRequest request, BooleanSupplier superseded) {
+        return search(request, null, superseded);
+    }
+
+    SearchResult similar(SearchRequest request, Location selection, BooleanSupplier superseded) {
+        return search(request, selection, superseded);
+    }
+
+    private static void checkSuperseded(BooleanSupplier superseded) {
+        if (superseded.getAsBoolean()) { throw new java.util.concurrent.CancellationException("Search superseded"); }
+    }
+
+    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded)
     {
+        checkSuperseded(superseded);
         var family = host.configurationProjects(request.projectName());
         String base = family.get(0);
         Job job = coverageJob(base);
@@ -744,6 +759,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 hybrid = script.equals(codeScript);
                 try {
                     cache.register(root);
+                    // A superseded UI search must not compete with the fresh one for the single query slot.
+                    checkSuperseded(superseded);
                     if (selected != null) {
                         synchronized (ioLock) {
                             var fresh = index.summary();

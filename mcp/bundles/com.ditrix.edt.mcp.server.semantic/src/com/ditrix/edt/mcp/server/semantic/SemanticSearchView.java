@@ -25,7 +25,8 @@ public final class SemanticSearchView extends ViewPart {
     private DebouncedQuery debounce;
     private Future<?> queryTask, previewTask;
     private long previewGeneration;
-    private boolean programmatic, disposed;
+    private boolean programmatic;
+    private volatile boolean disposed;
     private String lastQueryStatus;
     private Location similarLocation;
     private ISelectionListener selectionListener;
@@ -177,7 +178,8 @@ public final class SemanticSearchView extends ViewPart {
         readiness.setText(text("searching"));
         queryTask = submitQuery(id, () -> {
             try {
-                var result = similar == null ? service.search(request) : service.similar(request, similar);
+                java.util.function.BooleanSupplier superseded = () -> disposed || debounce.generation() != id;
+                var result = similar == null ? service.search(request, superseded) : service.similar(request, similar, superseded);
                 display.asyncExec(() -> {
                     if (disposed || query.isDisposed() || debounce.generation() != id) { return; }
                     if (previewTask != null) { previewTask.cancel(true); }

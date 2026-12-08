@@ -31,7 +31,8 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
                 .allMatch(s -> s.indexed() == 0)) {
                 return new QuickAccessElement[] { new Element(project, filter, 0, null) };
             }
-            var task = SemanticUi.WORK.submit(() -> service.search(SemanticUi.request(project, filter, 10)));
+            var abandoned = new java.util.concurrent.atomic.AtomicBoolean();
+            var task = SemanticUi.WORK.submit(() -> service.search(SemanticUi.request(project, filter, 10), abandoned::get));
             SearchResult result;
             try {
                 while (true) {
@@ -40,7 +41,7 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
                     catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
                 }
             } catch (java.util.concurrent.ExecutionException e) { return computeElements(); }
-            finally { if (!task.isDone()) { SemanticUi.cancelSearch(task); } }
+            finally { if (!task.isDone()) { abandoned.set(true); SemanticUi.cancelSearch(task); } }
             if (monitor.isCanceled()) { return computeElements(); }
             var elements = new QuickAccessElement[result.hits().size()];
             for (int i = 0; i < elements.length; i++) { elements[i] = new Element(project, filter, i, result.hits().get(i)); }

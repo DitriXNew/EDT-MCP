@@ -164,6 +164,32 @@ public class KeywordSearchServiceTest
             assertEquals("The shared daily maintenance slot is already used", oversized, java.nio.file.Files.size(pack));
         }
     }
+    @Test public void supersededSearchNeverReachesTheQueryProvider() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var provider = new VectorLayerTest.Provider();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            provider.observed.clear();
+            assertThrows(java.util.concurrent.CancellationException.class, () -> service.search(request(), () -> true));
+            assertThrows(java.util.concurrent.CancellationException.class,
+                () -> service.similar(request(), new Location("base", "x", 1, 1), () -> true));
+            assertTrue("A superseded search must not embed: " + provider.observed, provider.observed.isEmpty());
+            // Superseded after the keyword phase began: still before the query slot.
+            var calls = new AtomicInteger();
+            assertThrows(java.util.concurrent.CancellationException.class,
+                () -> service.search(request(), () -> calls.incrementAndGet() > 1));
+            assertEquals(2, calls.get());
+            assertTrue(provider.observed.toString(), provider.observed.isEmpty());
+            var current = service.search(request(), () -> false);
+            assertTrue(current.coverage().message(), current.coverage().message().contains("Hybrid (RRF)") || current.coverage().message().contains("Dense (KNN)"));
+            assertFalse("The current search embeds its query", provider.observed.isEmpty());
+        }
+    }
+
     @Test public void retryingIncompleteDownloadsNeverOpensSidecarBreaker() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         var requests = new AtomicInteger();
