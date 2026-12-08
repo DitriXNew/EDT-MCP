@@ -26,7 +26,7 @@ public final class MetadataDeleteBatch
     public static final String OPERATIONS = "operations";
     public static final String ATOMIC = "atomic";
     public static final int MAX_OPERATIONS = 100;
-    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force");
+    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force", WriteReadinessWait.KEY);
 
     public final List<Operation> operations = new ArrayList<>();
     public final List<Map<String, Object>> errors = new ArrayList<>();
@@ -73,6 +73,11 @@ public final class MetadataDeleteBatch
             {
                 batch.error(-1, "invalidNow", "Parameter '" + key + "' must be a boolean; pass true or false.");
             }
+        }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError != null)
+        {
+            batch.error(-1, "invalidNow", waitError);
         }
         if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get("force")))
         {

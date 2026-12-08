@@ -428,7 +428,7 @@ public final class ProjectLifecycle
     }
 
     /** Whether the calling thread is the SWT UI thread; never on a headless host or without a usable SWT. */
-    static boolean onUiThread()
+    public static boolean onUiThread()
     {
         if (HostKind.current() == HostKind.HEADLESS)
         {

@@ -37,6 +37,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
@@ -277,6 +278,11 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction. Every
         // project the call writes is gated (#1154: a cross-project clone's destination too).
         List<String> gated = lifecycleGatedProjects(params);
+        String notReady = awaitReadyOrRefusal(params, projectName, gated);
+        if (notReady != null)
+        {
+            return notReady;
+        }
         String lifecycle = lifecycleRefusalOrNull(gated);
         if (lifecycle != null)
         {
@@ -296,10 +302,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // on the calling thread before marshalling onto the UI thread.
         // Note: this pre-UI derived-data gate covers projectName only; the UI-thread lifecycle re-check later
         // covers every gated project (the clone destination too).
-        String building = writeGateError(requiresFullDerivedData(),
-            () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-            () -> ProjectStateChecker.buildingErrorOrNull(projectName),
-            () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
+        String building = buildingRefusalOrNull(projectName);
         if (building != null)
         {
             return preMutationRefusal(building);
@@ -313,6 +316,65 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
             () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget));
+    }
+
+    /** The derived-data build gate of the project the call names (#922): a refusal text, or {@code null} when open; a test seam. */
+    protected String buildingRefusalOrNull(String projectName)
+    {
+        return writeGateError(requiresFullDerivedData(),
+            () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
+            () -> ProjectStateChecker.buildingErrorOrNull(projectName),
+            () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
+    }
+
+    /**
+     * Optional wait for the write gates to open (#582, {@code waitForReadySeconds}): zero (the default) leaves the
+     * gates to refuse at once, exactly as without the feature.
+     *
+     * @param params the tool parameters, already validated
+     * @return the wait in milliseconds, {@code 0} for none
+     */
+    protected long waitForReadyMs(Map<String, String> params)
+    {
+        return 0L;
+    }
+
+    /** Test seam: the quiet period a gate must stay open before the wait ends. */
+    protected long waitForReadyQuietMs()
+    {
+        return WriteReadinessWait.QUIET_MS;
+    }
+
+    /** Test seam: whether the caller is the SWT thread, which never waits. */
+    protected boolean onUiThreadForWait()
+    {
+        return ProjectLifecycle.onUiThread();
+    }
+
+    /**
+     * Waits - off the UI thread, before the pre-flight and any change - for the lifecycle and build gates to open.
+     * Returns {@code null} to go on (no wait asked, the SWT thread, or ready); the ordinary gates that follow then
+     * decide as always. Otherwise the refusal those gates would give, naming the wait.
+     */
+    private String awaitReadyOrRefusal(Map<String, String> params, String projectName, List<String> gated)
+    {
+        long waitMs = waitForReadyMs(params);
+        if (waitMs <= 0L || onUiThreadForWait())
+        {
+            return null;
+        }
+        AtomicReference<String> last = new AtomicReference<>();
+        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(() -> {
+            String refusal = lifecycleRefusalOrNull(gated);
+            if (refusal == null)
+            {
+                refusal = buildingRefusalOrNull(projectName);
+            }
+            last.set(refusal);
+            return refusal;
+        }, waitMs, waitForReadyQuietMs());
+        return outcome == WriteReadinessWait.Outcome.READY ? null
+            : WriteReadinessWait.refusal(last.get(), outcome, (int)(waitMs / 1000L));
     }
 
     private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,

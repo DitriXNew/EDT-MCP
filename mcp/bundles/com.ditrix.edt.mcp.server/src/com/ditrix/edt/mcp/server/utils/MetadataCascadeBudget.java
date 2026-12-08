@@ -192,6 +192,22 @@ public final class MetadataCascadeBudget
     /** Preserve the old 420s default only when it fits the complete delete wait budget. */
     public static final int DEFAULT_DELETE_TIMEOUT_SECONDS = Math.min(420, MAX_DELETE_TIMEOUT_SECONDS);
 
+    /**
+     * Largest {@code waitForReadySeconds} of a delete (#582). The wait is taken from the same HTTP call budget as the
+     * delete bound ({@link #operationSecondsAfterReadyWait}), so it may use all of it except the smallest accepted bound.
+     */
+    public static final int MAX_READY_WAIT_SECONDS = MAX_DELETE_TIMEOUT_SECONDS - Path.DELETE_CONFIRM.minSeconds;
+
+    /**
+     * The delete bound that still fits the call after a {@code waitForReadySeconds} wait: {@code operationSeconds}
+     * itself when no wait is asked, otherwise at most what is left of {@link #MAX_DELETE_TIMEOUT_SECONDS}. Every
+     * other phase is unchanged, so wait + phases stay within the 570s deadline on both hosts.
+     */
+    public static int operationSecondsAfterReadyWait(int operationSeconds, int readyWaitSeconds)
+    {
+        return Math.min(operationSeconds, MAX_DELETE_TIMEOUT_SECONDS - Math.max(0, readyWaitSeconds));
+    }
+
     private MetadataCascadeBudget()
     {
     }
