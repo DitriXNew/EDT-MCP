@@ -287,6 +287,9 @@ OPTIONAL_FIXTURE_PROJECTS = (EXT_OBJECTS_PROJECT, SUPPORTED_PROJECT)
 # SKIP (E2ESkip) unless this is set, so a normal `run_all.py` stays green without an
 # infobase. Set EDT_MCP_LIVE_INFOBASE=1 (attended) to actually run them.
 LIVE_INFOBASE = os.environ.get("EDT_MCP_LIVE_INFOBASE", "").strip() not in ("", "0", "false", "no")
+# Set by the E2E 2026.2 (LanguageTool) workflow: LanguageTool is installed, so its not-available sentinel is a
+# failure there, not the no-LanguageTool branch of the translation tests.
+LANGUAGETOOL_EXPECTED = os.environ.get("EDT_MCP_LANGUAGETOOL_E2E", "").strip() not in ("", "0", "false", "no")
 # Launch configuration name the live suite drives (a runtime-client config that points
 # at the TestConfiguration infobase). Override with MCP_LIVE_LAUNCH_CONFIG.
 LIVE_LAUNCH_CONFIG = os.environ.get("MCP_LIVE_LAUNCH_CONFIG", "TestConfiguration Thin Client")
@@ -3652,6 +3655,71 @@ def assert_error_quality(err, names=None, suggests=None, ctx=""):
     for s in (suggests or []):
         if s.lower() not in low:
             _fail("error must be actionable / mention %r [%s]: %s" % (s, ctx, e[:300]))
+
+
+def languagetool_unavailable_sentinel(r):
+    """The server's own "LanguageTool I...Api is not available. Install ..." answer, not a relayed
+    LanguageTool error that happens to contain the phrase."""
+    return r.is_error and r.error_text().startswith("LanguageTool ") and "is not available" in r.error_text()
+
+
+def languagetool_installed(project):
+    """get_translation_project_info, a LanguageTool API, answers with its info document (its FrontMatter tag and
+    its Storages section). Any other answer (the sentinel, a missing project, a transport error, a partial
+    document) counts as not installed: fail closed."""
+    info = call("get_translation_project_info", {"projectName": project})
+    return (not info.is_error and "tool: get_translation_project_info" in info.text
+            and "\n## Storages\n" in info.text)
+
+
+# LanguageTool 1.11's refusal of the e2e fixture for each action, as the LanguageTool workflow's EDT log records it.
+LANGUAGETOOL_1_11_REFUSAL = {
+    "Translate configuration": 'Project "{project}" is not translatable.',
+    "Generate translation strings": "None of specified languages found in the project: {project}",
+}
+
+
+def assert_languagetool_error(r, action, api, project):
+    """The error answer of translate_configuration or generate_translation_strings on the e2e fixture.
+
+    Without LanguageTool only the server's not-available sentinel for the action's API is right. In the
+    LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E, LanguageTool 1.11 pinned) only that version's refusal of
+    the fixture is, relayed as "<action> failed: <reason>". Outside that workflow, with LanguageTool installed, a
+    relayed reason that contains the project name passes.
+    """
+    err = r.error_text()
+    if err == "LanguageTool %s is not available. Install LanguageTool in EDT." % api:
+        if LANGUAGETOOL_EXPECTED:
+            raise E2EAssertion("this run installs LanguageTool (EDT_MCP_LANGUAGETOOL_E2E), so the not-available "
+                               "sentinel means it did not load: %r" % err)
+        return
+    if not languagetool_installed(project):
+        raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
+                           "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
+    prefix = action + " failed: "
+    if LANGUAGETOOL_EXPECTED:
+        want = prefix + LANGUAGETOOL_1_11_REFUSAL[action].format(project=project)
+        if err != want:
+            raise E2EAssertion("this run installs LanguageTool 1.11, so the answer must be %r, got: %r"
+                               % (want, err[:300]))
+        return
+    if not err.startswith(prefix) or project not in err[len(prefix):]:
+        raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"
+                           % (prefix, project, err[:300]))
+    assert_error_quality(err[len(prefix):], names=[], suggests=[],
+                         ctx="the reason LanguageTool gave after '%s'" % prefix)
+
+
+def assert_languagetool_success_allowed(project):
+    """A success answer of translate_configuration or generate_translation_strings on the e2e fixture fails in
+    the LanguageTool workflow, whose pinned LanguageTool 1.11 refuses the fixture, and wherever the probe says
+    LanguageTool is not usable; elsewhere it passes on to the success assertions."""
+    if LANGUAGETOOL_EXPECTED:
+        raise E2EAssertion("this run installs LanguageTool 1.11, which refuses the e2e fixture, so a success "
+                           "answer means the refusal was lost")
+    if not languagetool_installed(project):
+        raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
+                           "usable here and a success answer is wrong")
 
 
 def poll_diff_contains(substr, timeout=10, ctx=""):

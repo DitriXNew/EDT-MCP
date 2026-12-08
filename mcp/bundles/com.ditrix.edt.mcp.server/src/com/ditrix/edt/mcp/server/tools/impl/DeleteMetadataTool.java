@@ -820,7 +820,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         try
         {
             if (FormElementWriter.parse(normFqn) != null
-                || FormElementWriter.parseFormObjectCreate(normFqn) != null
+                || FormElementWriter.parseOwnedFormObject(normFqn) != null
                 || XdtoWriter.parseMemberRef(normFqn) != null
                 || PredefinedWriter.parseRef(normFqn) != null)
             {
@@ -907,7 +907,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         // owned BasicForm is removed by cascade through its owner's 'forms' collection, not by the
         // md-refactoring service (it is not a top object, so resolveExisting / the delete refactoring see
         // nothing here). A CommonForm (2 parts) is NOT matched - it is a real top object handled below.
-        FormElementWriter.FormObjectRef formObjectRef = FormElementWriter.parseFormObjectCreate(normFqn);
+        FormElementWriter.FormObjectRef formObjectRef = FormElementWriter.parseOwnedFormObject(normFqn);
         if (formObjectRef != null)
         {
             return deleteFormObject(ctx, normFqn, formObjectRef, confirm);
@@ -3655,20 +3655,34 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
 
         // Reuse create_metadata's owner + owned-form resolution so create/delete address the SAME object. The
         // resolver expects the 'forms' shape: Type.Object.forms.FormName (FormElementWriter owns it).
-        String formPath = FormElementWriter.formPathOf(ref.ownerType, ref.ownerName, ref.formName);
-        OwnedFormTarget target = readPreparation(project, () -> {
-            MetadataScope current = preparationScope(ctx);
-            MdObject mdForm = FormStructureReader.resolveMdForm(current, formPath);
-            if (mdForm == null) return new OwnedFormTarget(null, null, null, null, null,
-                formObjectNotFoundError(current, ref));
-            if (!(mdForm instanceof IBmObject)) return new OwnedFormTarget(null, null, null, null, null,
-                ToolResult.error("Form is not a BM object").toJson());
-            EObject owner = mdForm.eContainer();
-            String ownerFqn = owner instanceof IBmObject ? ((IBmObject)owner).bmGetFqn() : ref.ownerFqn();
-            return new OwnedFormTarget(FormElementWriter.editContextFor(project, mdForm),
-                mdForm.eClass().getName(), ownerFqn, mdForm.getName(),
-                owner instanceof MdObject ? ((MdObject)owner).getName() : null, null);
-        });
+        String formPath = ref.formPath();
+        OwnedFormTarget target;
+        try
+        {
+            target = readPreparation(project, () -> {
+                MetadataScope current = preparationScope(ctx);
+                MdObject mdForm = FormStructureReader.resolveMdForm(current, formPath);
+                if (mdForm == null) return new OwnedFormTarget(null, null, null, null, null, null,
+                    formObjectNotFoundError(current, ref));
+                if (!(mdForm instanceof IBmObject)) return new OwnedFormTarget(null, null, null, null, null, null,
+                    ToolResult.error("Form is not a BM object").toJson());
+                EObject owner = mdForm.eContainer();
+                // The .mdo that registers the form. Every form owner is a top object (an EDS DimensionTable
+                // too: DT.mdo), so this is the DIRECT owner's FQN, and the folder cleanup's presence check
+                // (formPresenceInModel -> getTopObjectByFqn) reads the direct owner's forms, not an ancestor's.
+                String exportFqn = owner == null ? ref.ownerFqn() : FormElementWriter.exportFqnOf(owner);
+                // A nested owner's folder is built from the model's own address, not the caller's spelling.
+                String nestedOwner = ref.isNested() && owner instanceof MdObject
+                    ? MetadataNodeResolver.addressOf((MdObject)owner) : null;
+                return new OwnedFormTarget(FormElementWriter.editContextFor(project, mdForm),
+                    mdForm.eClass().getName(), exportFqn, mdForm.getName(),
+                    owner instanceof MdObject ? ((MdObject)owner).getName() : null, nestedOwner, null);
+            });
+        }
+        catch (MetadataNodeResolver.AmbiguousAddressException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
         if (target.error != null) return target.error;
 
         if (!confirm)
@@ -3727,7 +3741,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
      * @return the tool's JSON result
      */
     private record OwnedFormTarget(FormElementWriter.FormEditContext context, String kind,
-        String ownerFqn, String formName, String ownerName, String error) { }
+        String ownerFqn, String formName, String ownerName, String nestedOwnerAddress, String error) { }
 
     private String performFormObjectDelete(IProject project, String normFqn,
         FormElementWriter.FormObjectRef ref, OwnedFormTarget target)
@@ -3774,7 +3788,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         // mid-DeleteVisitor). A workspace job does the delete instead, and awaitDiskExport reports it. The
         // job is scheduled HERE, not by awaitDiskExport, because a call that timed out never reaches it
         // while its UI work still commits the model delete - the folder must go either way.
-        String folderRel = formResourceFolderPathOrLog(ref.ownerType, ownerNameOnDisk, formNameOnDisk);
+        String folderRel = target.nestedOwnerAddress != null
+            ? MetadataPathResolver.resolveFormFolderPath(target.nestedOwnerAddress + ".forms." + formNameOnDisk) //$NON-NLS-1$
+            : formResourceFolderPathOrLog(ref.ownerType, ownerNameOnDisk, formNameOnDisk);
         FolderRemoval removal = folderRel == null ? null
             : formFolderCleanup.start(project, folderRel, ownerFqn, formNameOnDisk);
 
@@ -3805,11 +3821,16 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     private static String formObjectNotFoundError(MetadataScope scope, FormElementWriter.FormObjectRef ref)
     {
         // Distinguish a missing owner from a missing form for a sharper message.
-        MdObject owner = scope.findObject(ref.ownerType, ref.ownerName);
+        MdObject owner = ref.isNested()
+            ? MetadataNodeResolver.resolveUniqueAddress(scope, ref.ownerFqn(), false)
+            : scope.findObject(ref.ownerType, ref.ownerName);
         if (owner == null)
         {
             return ToolResult.error("Owner object not found: " + ref.ownerFqn() + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                + "Use get_metadata_objects to list available objects." //$NON-NLS-1$
+                + (ref.isNested()
+                    ? "External data source members cannot be listed by get_metadata_objects; use " //$NON-NLS-1$
+                        + "get_metadata_details on the data source to see its tables and cubes." //$NON-NLS-1$
+                    : "Use get_metadata_objects to list available objects.") //$NON-NLS-1$
                 + readPreparation(scope.project(), () -> scope.addressingHint(ref.ownerFqn()))).toJson();
         }
         return ToolResult.error("Form '" + ref.formName + "' not found on " + ref.ownerFqn() //$NON-NLS-1$ //$NON-NLS-2$

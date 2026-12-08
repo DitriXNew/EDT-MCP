@@ -752,6 +752,10 @@ public final class EditorScreenshotHelper
     {
         boolean formRequested = formPath != null && !formPath.isEmpty();
         Object editorPage;
+        if (formRequested && FormAddress.isNestedForm(MetadataTypeUtils.normalizeFqn(formPath)))
+        {
+            return FormEditorTarget.failed(FormAddress.notSupportedYet("the " + product)); //$NON-NLS-1$
+        }
         if (formRequested)
         {
             OpenFormResult openResult = openForm(projectName, formPath);

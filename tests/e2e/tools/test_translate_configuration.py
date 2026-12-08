@@ -37,12 +37,15 @@ test below isolates exactly ONE bad field):
   8. happy: synchronizeProject(...) -> waitForDerivedData -> FrontMatter status: success
 
 ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_project_info):
-  This action REQUIRES EDT with LanguageTool installed. In THIS EDT LanguageTool
-  is NOT installed, so Activator.getSynchronizeProjectApi() returns null and the
+  This action REQUIRES EDT with LanguageTool installed. Without it (the standard
+  E2E 2026.2 workflow) Activator.getSynchronizeProjectApi() returns null and the
   happy call returns the clear, actionable "not available" sentinel (guard #7).
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
-    - the real success contract (LanguageTool present), OR
+    - the real success contract (LanguageTool installed, outside the LanguageTool workflow), OR
+    - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present; in the
+      LanguageTool workflow, which pins 1.11, exactly its 'Project "TestConfiguration" is not translatable.'
+      and never success), OR
     - the LanguageTool-unavailable sentinel (LanguageTool absent),
   asserting the contract of whichever branch the live server actually took. Both
   branches are mutation-sensitive (a no-op / wrong document fails success; a
@@ -51,8 +54,8 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
 ACTION-TOOL SAFETY (why there is no "real mutating happy path" here):
   Even WITH LanguageTool, translate_configuration regenerates *translated
   artifacts* from dictionary storages bound to the project. The TestConfiguration
-  fixture has NO dictionary storage attached (same as get_translation_project_info,
-  storagesCount: 0), so there is nothing to translate; a real run does not write a
+  fixture has NO dictionary storage attached (get_translation_project_info lists only
+  LanguageTool's built-in storages), so there is nothing to translate; a real run does not write a
   deterministic, fixture-committed change we could assert without first corrupting
   the fixture by attaching a storage. Therefore EVERY test here asserts
   assert_no_diff() on TestConfiguration: the action must NOT alter the committed
@@ -74,6 +77,8 @@ from harness import (
     assert_no_diff,
     e2e_test,
     PROJECT,
+    assert_languagetool_error,
+    assert_languagetool_success_allowed,
 )
 
 
@@ -88,11 +93,15 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
       - WITH LanguageTool installed: synchronizeProject runs and the tool returns
         the FrontMatter success document (tool/project/targetLanguages tags +
         status: success + the "completed" line).
-      - WITHOUT LanguageTool (this EDT): getSynchronizeProjectApi() is null and the
+      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): getSynchronizeProjectApi() is null and the
         tool returns the CLEAR, ACTIONABLE "LanguageTool ... is not available.
         Install LanguageTool in EDT." sentinel.
+      - WITH LanguageTool installed, refusing the fixture by its own check ("Project
+        ... is not translatable"), or failing: the relayed error names the failed action.
+        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
+        exactly that refusal, and a success answer fails.
 
-    Assert the REAL observed branch — both are mutation-sensitive. Either way the
+    Assert the REAL observed branch — each is mutation-sensitive. Either way the
     action must NOT touch the committed project source on disk.
     """
     r = call("translate_configuration", {
@@ -100,13 +109,10 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
         "targetLanguages": ["en"],
     })
     if r.is_error:
-        # LanguageTool absent: the sentinel must name LanguageTool and tell the
-        # user how to fix it (install). A blank/generic error fails this branch.
-        err = r.error_text()
-        assert_error_quality(err, names=["LanguageTool"], suggests=["Install"],
-                             ctx="LanguageTool-unavailable sentinel is clear and actionable")
+        assert_languagetool_error(r, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
     else:
-        # LanguageTool installed: assert the FrontMatter success contract.
+        # LanguageTool installed, outside the LanguageTool workflow: assert the FrontMatter success contract.
+        assert_languagetool_success_allowed(PROJECT)
         assert_ok(r, "translate_configuration happy path")
         # FrontMatter must tag the producing tool — a tool that emitted a generic
         # or wrong document (or copied another tool's FrontMatter) would fail here.
