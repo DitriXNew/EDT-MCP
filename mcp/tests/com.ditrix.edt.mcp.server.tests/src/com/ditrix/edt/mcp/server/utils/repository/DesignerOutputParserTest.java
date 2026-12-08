@@ -162,6 +162,20 @@ public class DesignerOutputParserTest
     }
 
     @Test
+    public void paddedSecretAtALineBoundaryIsScrubbedBeforeTheLineIsStripped()
+    {
+        SecretScrubber scrubber = new SecretScrubber(List.of("padded-password ")); //$NON-NLS-1$
+        DesignerOutcome outcome = DesignerOutputParser.parse(0, false, "Credentials: padded-password \n", false, //$NON-NLS-1$
+            "\t padded-password\r\n", scrubber); //$NON-NLS-1$
+        assertEquals(2, outcome.unrecognizedLines().size());
+        for (String line : outcome.unrecognizedLines())
+        {
+            assertFalse(line, line.contains("padded-password")); //$NON-NLS-1$
+        }
+        assertEquals("Credentials: " + SecretScrubber.MARKER, outcome.unrecognizedLines().get(0)); //$NON-NLS-1$
+    }
+
+    @Test
     public void objectListIsCanonicalEnglishWithRootWithoutChildren()
     {
         List<String> canonical = ObjectListFile.canonical(List.of(CATALOG_RU + ".Товары", //$NON-NLS-1$

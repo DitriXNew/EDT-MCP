@@ -55,9 +55,19 @@ public final class SecretScrubber
     public SecretScrubber(Collection<String> secrets)
     {
         Set<String> variants = new LinkedHashSet<>();
+        Set<String> candidates = new LinkedHashSet<>();
         for (String secret : secrets)
         {
-            if (secret == null || secret.isEmpty())
+            if (secret != null)
+            {
+                candidates.add(secret);
+                // A text is often read with its blanks trimmed: the trimmed form is a secret of its own.
+                candidates.add(secret.strip());
+            }
+        }
+        for (String secret : candidates)
+        {
+            if (secret.isEmpty())
             {
                 continue;
             }

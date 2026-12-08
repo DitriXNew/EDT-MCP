@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils.repository;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
@@ -53,6 +54,32 @@ public class DesignerProcessLauncherTest
             Thread.sleep(50);
         }
         assertFalse("the child Designer process was left running", child.isPresent() && child.get().isAlive()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void childSurvivingANormalExitIsStoppedAndNotASuccess() throws Exception
+    {
+        Assume.assumeTrue(Files.isExecutable(Path.of("/bin/sh"))); //$NON-NLS-1$
+        Path pidFile = temp.getRoot().toPath().resolve("child.pid"); //$NON-NLS-1$
+        // The child has its streams redirected, so the reader finishes and the parent exits 0: only the survivor shows.
+        List<String> argv = List.of("/bin/sh", "-c", //$NON-NLS-1$ //$NON-NLS-2$
+            "sleep 60 >/dev/null 2>&1 </dev/null & echo $! > '" + pidFile + "'; sleep 0.5; exit 0"); //$NON-NLS-1$ //$NON-NLS-2$
+        DesignerProcessLauncher.StartedButUnreadException failure = assertThrows(
+            DesignerProcessLauncher.StartedButUnreadException.class,
+            () -> DesignerProcessLauncher.PROCESS.run(argv, 30_000));
+        assertTrue(failure.getCause().getMessage(), failure.getCause().getMessage().contains("child process")); //$NON-NLS-1$
+        long pid = Long.parseLong(Files.readString(pidFile).strip());
+        Optional<ProcessHandle> child = ProcessHandle.of(pid);
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (child.isPresent() && child.get().isAlive() && System.nanoTime() < deadline)
+        {
+            Thread.sleep(50);
+        }
+        assertFalse("the child process was left running", child.isPresent() && child.get().isAlive()); //$NON-NLS-1$
+        // The runner maps this exception to UNKNOWN with the child-process phrase.
+        DesignerOutcome outcome = DesignerOutputParser.startedButUnread(failure.getCause().getMessage(), true);
+        assertEquals(DesignerOutcome.Status.UNKNOWN, outcome.status());
+        assertTrue(outcome.reason().contains("A Designer child process may still be running")); //$NON-NLS-1$
     }
 
     @Test

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.utils.ExternalProcess;
 
@@ -52,20 +53,34 @@ interface DesignerProcessLauncher
         Awaiter awaiter) throws Exception
     {
         ProcessWatch watch = starter.start(argv);
+        ExternalProcess.Result result;
         try
         {
-            return awaiter.await(watch.process(), timeoutMs, child -> child.getOutputStream().close());
+            result = awaiter.await(watch.process(), timeoutMs, child -> child.getOutputStream().close());
         }
         catch (InterruptedException e)
         {
             watch.stopChildren();
+            watch.close();
             throw e;
         }
         catch (Exception e)
         {
             // E.g. an output reader that did not finish after the process exited: Designer ran, its result is unread.
             watch.stopChildren();
+            watch.close();
             throw new StartedButUnreadException(e);
+        }
+        try
+        {
+            // The parent exited normally, but a child may outlive it with its streams closed or redirected: the
+            // result would read as a success while Designer still works on the repository.
+            if (!result.timedOut() && watch.stopChildren())
+            {
+                throw new StartedButUnreadException(new IllegalStateException(
+                    "a Designer child process was still running when the main process exited")); //$NON-NLS-1$
+            }
+            return result;
         }
         finally
         {
@@ -76,7 +91,8 @@ interface DesignerProcessLauncher
     /** A started process and the descendants seen while it ran. */
     final class ProcessWatch implements AutoCloseable
     {
-        private static final long POLL_MS = 100;
+        private static final long POLL_MS = 20;
+        private static final long STOP_WAIT_MS = 1000;
 
         private final Process process;
         private final Set<ProcessHandle> seen = ConcurrentHashMap.newKeySet();
@@ -102,17 +118,46 @@ interface DesignerProcessLauncher
             return process;
         }
 
-        /** Stops every descendant seen so far that is still alive (the process itself is stopped by the awaiter). */
-        void stopChildren()
+        /**
+         * Stops every descendant seen so far that is still alive (the process itself is stopped by the awaiter): a
+         * polite stop, a bounded wait, then a forced one.
+         *
+         * @return whether any of them was alive
+         */
+        boolean stopChildren()
         {
             collect();
-            for (ProcessHandle handle : seen)
+            List<ProcessHandle> alive = seen.stream().filter(ProcessHandle::isAlive).toList();
+            for (ProcessHandle handle : alive)
+            {
+                handle.destroy();
+            }
+            long deadline = System.nanoTime() + STOP_WAIT_MS * 1_000_000L;
+            for (ProcessHandle handle : alive)
+            {
+                try
+                {
+                    handle.onExit().get(Math.max(1, (deadline - System.nanoTime()) / 1_000_000L),
+                        TimeUnit.MILLISECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                catch (Exception e)
+                {
+                    // Still alive after the wait: forced below.
+                }
+            }
+            for (ProcessHandle handle : alive)
             {
                 if (handle.isAlive())
                 {
                     handle.destroyForcibly();
                 }
             }
+            return !alive.isEmpty();
         }
 
         private void poll()
