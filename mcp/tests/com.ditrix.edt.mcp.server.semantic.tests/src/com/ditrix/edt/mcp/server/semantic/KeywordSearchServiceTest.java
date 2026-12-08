@@ -2507,6 +2507,8 @@ public class KeywordSearchServiceTest
                 assertEquals(Long.valueOf(4), coverage.vectorProgress().estimatedRemainingDocuments());
                 assertTrue(coverage.vectorProgress().embeddedDocuments() + coverage.vectorProgress().estimatedRemainingDocuments() <= 260);
                 assertTrue(message, message.contains("256/256 documents have vectors (in progress)"));
+                assertTrue(message, message.contains("Keyword-only (BM25) until the running job publishes vectors"));
+                assertFalse(message, message.contains("start indexing"));
                 assertTrue(message, message.contains("0/260 methods have vectors"));
                 assertTrue(s.await(id, 0).progress().stream().anyMatch(p ->
                     p.message().contains("256/256 documents have vectors (in progress)")));
@@ -2534,6 +2536,166 @@ public class KeywordSearchServiceTest
                 assertTrue(c.message(), c.message().contains("Not indexed with vectors; start indexing"));
                 assertEquals("Not indexed with vectors; start indexing", c.vectorProgress().state());
             }
+        }
+    }
+
+    @Test public void recoveredSelectedProviderReplacesItsUnavailableReason() throws Exception {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var unavailable = new VectorLayerTest.Provider() {
+            @Override public String unavailableReason() { return "Model not installed"; }
+            @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws java.io.IOException {
+                throw new java.io.IOException(unavailableReason());
+            }
+        };
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(unavailable, ""))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            assertEquals("Model not installed", s.status("base").coverage().vectorProgress().state());
+        }
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            var c = s.status("base").coverage();
+            assertEquals("Not indexed with vectors; start indexing", c.vectorProgress().state());
+            assertFalse(c.message(), c.message().contains("Model not installed"));
+        }
+    }
+
+    @Test public void newFolderKeepsVectorWorkRemainingAfterPriorModules() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = temp.newFolder().toString();
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 256;
+        var initial = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cache));
+        try (var s = new KeywordSearchService(host, root, initial, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+        }
+        var folder = temp.newFolder().toPath();
+        for (int i = 0; i < 4; i++) {
+            java.nio.file.Files.writeString(folder.resolve("doc" + i + ".md"), "# Guide\nDocument " + i);
+        }
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cache,
+            "EDT_MCP_SEMANTIC_DOC_DIRS", folder.toString()));
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""), java.nio.file.Files::walkFileTree,
+            (path, options) -> {
+                blocked.countDown();
+                try { if (!release.await(30, TimeUnit.SECONDS)) { throw new java.io.IOException("test timeout"); } }
+                catch (InterruptedException e) { throw new java.io.IOException(e); }
+                return java.nio.file.Files.newInputStream(path, options);
+            })) {
+            String id = s.start("base");
+            try {
+                assertTrue(blocked.await(30, TimeUnit.SECONDS));
+                var c = s.status("base").coverage();
+                assertEquals(Long.valueOf(4), c.keywordProgress().estimatedRemainingDocuments());
+                assertEquals(Long.valueOf(4), c.vectorProgress().estimatedRemainingDocuments());
+                assertNotEquals("Checkpointing", c.vectorProgress().state());
+            } finally { release.countDown(); }
+            assertEquals(State.DONE, s.await(id, 30000).state());
+            assertTrue(s.status("base").coverage().message().contains("260/260 documents have vectors"));
+        }
+    }
+
+    @Test public void changedFolderConfigDiscardsEvenMatchingFilePriorCounts() throws Exception {
+        var root = temp.newFolder().toPath();
+        var cache = temp.newFolder().toString();
+        var oldFolder = temp.newFolder().toPath();
+        var addedFolder = temp.newFolder().toPath();
+        var oldFile = oldFolder.resolve("guide.md");
+        String text = "# Guide\n" + "a long paragraph ".repeat(200);
+        java.nio.file.Files.writeString(oldFile, text);
+        java.nio.file.Files.writeString(addedFolder.resolve("new.md"), "# New\nNew content");
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var initial = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cache,
+            "EDT_MCP_SEMANTIC_DOC_DIRS", oldFolder.toString()));
+        try (var s = new KeywordSearchService(host, root, initial, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            assertTrue(s.status("base").coverage().sources().stream()
+                .anyMatch(c -> c.source() == Source.documentation && c.indexed() > 2));
+        }
+        var current = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cache,
+            "EDT_MCP_SEMANTIC_DOC_DIRS", oldFolder + java.io.File.pathSeparator + addedFolder));
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var s = new KeywordSearchService(host, root, current, System::currentTimeMillis,
+            new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""), java.nio.file.Files::walkFileTree,
+            (file, options) -> {
+                blocked.countDown();
+                try { if (!release.await(30, TimeUnit.SECONDS)) { throw new java.io.IOException("test timeout"); } }
+                catch (InterruptedException e) { throw new java.io.IOException(e); }
+                return java.nio.file.Files.newInputStream(file, options);
+            })) {
+            String id = s.start("base");
+            try {
+                assertTrue(blocked.await(30, TimeUnit.SECONDS));
+                assertEquals(Long.valueOf(2), s.status("base").coverage().keywordProgress().estimatedRemainingDocuments());
+            } finally { release.countDown(); }
+            assertEquals(State.DONE, s.await(id, 30000).state());
+        }
+    }
+
+    @Test public void scopeChangeDiscardsOldFilteredDocumentCounts() throws Exception {
+        for (String oldScope : List.of("exported", "default")) {
+            var root = temp.newFolder().toPath();
+            var cache = temp.newFolder().toString();
+            var host = new Host(false);
+            host.family = List.of("base");
+            host.methodModules = 3;
+            host.customSource = "Procedure FindProduct() Export\nEndProcedure\nProcedure InternalProduct()\nEndProcedure\n";
+            try (var s = new KeywordSearchService(host, root, SemanticSettings.from(Map.of(
+                "EDT_MCP_SEMANTIC_CACHE_DIR", cache, "EDT_MCP_SEMANTIC_SCOPES", oldScope)),
+                System::currentTimeMillis, new ProviderFactory.Selection(null, "none"))) {
+                assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+            }
+            var current = new Host(true);
+            current.family = host.family;
+            current.methodModules = 3;
+            current.customSource = host.customSource;
+            current.blockAt = 2;
+            try (var s = new KeywordSearchService(current, root, SemanticSettings.from(Map.of(
+                "EDT_MCP_SEMANTIC_CACHE_DIR", cache, "EDT_MCP_SEMANTIC_SCOPES", "all")),
+                System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+                String id = s.start("base");
+                try {
+                    assertTrue(current.blocked.await(30, TimeUnit.SECONDS));
+                    assertEquals(Long.valueOf(4), s.status("base").coverage().keywordProgress().estimatedRemainingDocuments());
+                } finally { current.resume.countDown(); }
+                assertEquals(State.DONE, s.await(id, 30000).state());
+            }
+        }
+    }
+
+    @Test public void availableProviderPreservesPersistedCanaryFailure() throws Exception {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws java.io.IOException {
+                throw new java.io.IOException("Canary rejected: HTTP 401");
+            }
+        };
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
+        }
+        try (var s = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(provider, ""))) {
+            var c = s.status("base").coverage();
+            assertTrue(c.message(), c.message().contains("Canary rejected: HTTP 401"));
+            assertTrue(c.vectorProgress().state(), c.vectorProgress().state().contains("Canary rejected: HTTP 401"));
         }
     }
 
@@ -2588,10 +2750,24 @@ public class KeywordSearchServiceTest
             var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
             try (var s = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
                 new ProviderFactory.Selection(provider, ""))) {
+                var gate = java.nio.file.Path.of(marker + ".slow-start");
+                host.onLoad = n -> {
+                    try { java.nio.file.Files.createFile(gate); }
+                    catch (java.io.IOException e) { throw new AssertionError(e); }
+                };
                 assertEquals(State.DONE, s.await(s.start("base"), 30000).state());
-                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-                while (!provider.status().contains("query resident") && System.nanoTime() < until) { Thread.sleep(20); }
-                assertTrue(provider.status(), provider.status().contains("query resident"));
+                var release = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try { java.nio.file.Files.deleteIfExists(gate); }
+                    catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                }, java.util.concurrent.CompletableFuture.delayedExecutor(9, TimeUnit.SECONDS));
+                // Job completion and pre-warm dispatch share the service's
+                // monitor; the DONE latch alone can precede dispatch.
+                synchronized (s) { /* Wait for dispatch. */ }
+                try {
+                    SidecarProviderTest.awaitStartup(provider);
+                    assertTrue(provider.status(), provider.status().contains("query resident"));
+                } finally { release.get(30, TimeUnit.SECONDS); }
+                host.onLoad = n -> {};
                 provider.beginQuery(Duration.ofSeconds(10)).run();
                 for (int i = 0; i < 3; i++) {
                     assertEquals(State.DONE, s.await(s.autoRefresh("base"), 30000).state());
@@ -2608,7 +2784,9 @@ public class KeywordSearchServiceTest
         var archive = new java.io.ByteArrayOutputStream();
         try (var zip = new java.util.zip.ZipOutputStream(archive)) {
             zip.putNextEntry(new java.util.zip.ZipEntry("rcore-sidecar.exe"));
-            zip.write(new byte[] {1, 2, 3}); zip.closeEntry();
+            byte[] payload = new byte[512 * 1024];
+            new java.util.Random(1129).nextBytes(payload);
+            zip.write(payload); zip.closeEntry();
         }
         byte[] bytes = archive.toByteArray();
         var path = temp.newFile().toPath();
@@ -2631,7 +2809,7 @@ public class KeywordSearchServiceTest
                     exchange.getResponseBody().write(bytes, half, bytes.length - half);
                 } else {
                     exchange.sendResponseHeaders(200, ModelStore.ASSETS.get(0).size());
-                    exchange.getResponseBody().write(new byte[32]);
+                    exchange.getResponseBody().write(new byte[256 * 1024]);
                     exchange.getResponseBody().flush();
                     modelEntered.countDown();
                     releaseModel.await(20, TimeUnit.SECONDS);
@@ -2655,16 +2833,22 @@ public class KeywordSearchServiceTest
             String id = s.start("base");
             try {
                 assertTrue(sidecarEntered.await(20, TimeUnit.SECONDS));
-                String sidePhase = awaitDownloadProgress(s, "sidecar.zip", bytes.length / 2, bytes.length);
+                String sidePhase;
+                try { sidePhase = awaitDownloadProgress(s, "sidecar.zip", bytes.length / 2, bytes.length); }
+                catch (AssertionError e) { sidePhase = e.getMessage(); }
                 String sideJob = s.await(id, 0).progress().toString();
                 releaseSidecar.countDown();
                 assertTrue(modelEntered.await(20, TimeUnit.SECONDS));
                 var modelAsset = ModelStore.ASSETS.get(0);
-                String modelPhase = awaitDownloadProgress(s, modelAsset.name(), 32, modelAsset.size());
+                String modelPhase;
+                try { modelPhase = awaitDownloadProgress(s, modelAsset.name(), 256 * 1024, modelAsset.size()); }
+                catch (AssertionError e) { modelPhase = e.getMessage(); }
+                assertFalse(sidePhase + "; " + modelPhase,
+                    sidePhase.startsWith("No download progress") || modelPhase.startsWith("No download progress"));
                 String modelJob = s.await(id, 0).progress().toString();
                 assertTrue(sidePhase, sidePhase.contains("downloading sidecar.zip: " + bytes.length / 2 + "/" + bytes.length + " bytes"));
-                assertTrue(sideJob, sideJob.contains("downloading sidecar.zip:"));
-                assertTrue(modelPhase, modelPhase.contains("downloading " + modelAsset.name() + ": 32/" + modelAsset.size() + " bytes"));
+                assertTrue(sideJob, sideJob.contains(sidePhase));
+                assertTrue(modelPhase, modelPhase.contains("downloading " + modelAsset.name() + ": " + (256 * 1024) + "/" + modelAsset.size() + " bytes"));
                 assertTrue(modelJob, modelJob.contains(modelPhase));
             } finally { releaseSidecar.countDown(); releaseModel.countDown(); }
             assertEquals(State.DONE, s.await(id, 30000).state());

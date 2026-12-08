@@ -240,6 +240,10 @@ public class SidecarStoreTest {
         assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16));
         info.addProperty("fallback_reason", "No hardware");
         assertTrue(SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16).contains("No hardware"));
+        String lowMemory = "Intel(R) UHD Graphics has 128 MB dedicated video memory; auto requires 2 GB; set device=gpu to use it";
+        info.addProperty("fallback_reason", lowMemory);
+        assertEquals("CPU, 2 threads; fallback: " + lowMemory,
+            SidecarEmbeddingProvider.validateDevice(info, "auto", 4, 2, 16));
         assertThrows(IOException.class, () -> SidecarEmbeddingProvider.validateDevice(info, "dml", 4, 2, 16));
         info.remove("fallback_reason"); info.addProperty("device", "dml");
         info.addProperty("sessions", 1); info.addProperty("inference_batch_size", 16);

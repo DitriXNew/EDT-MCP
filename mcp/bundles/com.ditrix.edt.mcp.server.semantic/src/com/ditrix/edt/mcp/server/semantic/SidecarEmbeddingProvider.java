@@ -247,7 +247,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     }
 
     // Both paths share the same guarded future and slot. A speculative startup
-    // must never compete with an admitted query or count as an inference failure.
+    // must never compete with an admitted query or count its own launch failure.
     @Override public void prewarmQuery() {
         if (closed || preparing) { return; }
         var startup = queryStartup;
@@ -292,7 +292,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             refreshBreaker();
             if (breaker != null) { throw new BreakerOpen(breaker); }
             if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
-            connect(query, true, stop, trigger, countFailures);
+            connect(query, true, stop, trigger);
             state = "ready";
             startup.complete(null);
         } catch (IOException e) {
@@ -377,7 +377,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 String trigger = finalEmbedding ? (forQuery ? "query" : "embedding") : "canary";
                 Boolean explicit = download.get();
                 if (explicit != null && !forQuery) { trigger += explicit ? " (explicit indexing)" : " (automatic refresh)"; }
-                var process = deadline == null ? connect(slot, forQuery, stop, trigger, true) : slot.process;
+                var process = deadline == null ? connect(slot, forQuery, stop, trigger) : slot.process;
                 notice = "";
                 var result = new ArrayList<float[]>();
                 for (var chunk : SidecarProtocol.chunks(texts, 32, s -> notice = s)) {
@@ -447,12 +447,13 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         }
     }
 
-    private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop, String trigger,
-        boolean countFailures) throws IOException {
+    private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop, String trigger) throws IOException {
         if (slot.process != null && slot.process.alive()) { return slot.process; }
         if (slot.process != null) {
             slot.close();
-            if (countFailures) { failure("Sidecar crashed"); }
+            // Speculation exempts its own launch failure, not the crash of
+            // an already resident process discovered by that launch.
+            failure("Sidecar crashed");
             if (breaker != null) { throw new BreakerOpen(breaker); }
         }
         if (sidecarStore != null) {

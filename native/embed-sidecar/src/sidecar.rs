@@ -142,8 +142,19 @@ fn resolve_device(
         })
         .max_by_key(|a| (a.vram, std::cmp::Reverse(a.index)))
         .cloned();
-    if windows && adapter.is_some() {
-        return Ok((adapter, None));
+    if windows {
+        if let Some(adapter) = adapter {
+            const AUTO_MIN_VRAM: u64 = 2 * 1024 * 1024 * 1024;
+            if requested == Device::Auto && adapter.vram < AUTO_MIN_VRAM {
+                // The best hardware adapter is already below the floor, so
+                // none of the remaining adapters can qualify for auto.
+                return Ok((None, Some(format!(
+                    "{} has {} MB dedicated video memory; auto requires 2 GB; set device=gpu to use it",
+                    adapter.name, adapter.vram / (1024 * 1024)
+                ))));
+            }
+            return Ok((Some(adapter), None));
+        }
     }
     let reason = if windows {
         "No hardware DirectX 12 adapter found"
@@ -859,8 +870,8 @@ mod tests {
             make(0, "Microsoft Basic Render Driver", 100, false, true),
             make(1, "Software", 200, true, true),
             make(2, "Old", 300, false, false),
-            make(3, "GPU", 12, false, true),
-            make(4, "GPU2", 8, false, true),
+            make(3, "GPU", 4 * 1024 * 1024 * 1024, false, true),
+            make(4, "GPU2", 2 * 1024 * 1024 * 1024, false, true),
         ];
         assert_eq!(
             resolve_device(Device::Auto, &adapters, true)
@@ -887,11 +898,51 @@ mod tests {
     }
 
     #[test]
+    fn auto_requires_two_gib_dedicated_vram_but_explicit_dml_does_not() {
+        let integrated = Adapter {
+            index: 0,
+            name: "Intel(R) UHD Graphics".into(),
+            vram: 128 * 1024 * 1024,
+            software: false,
+            d3d12: true,
+        };
+        let (adapter, reason) = resolve_device(Device::Auto, &[integrated.clone()], true).unwrap();
+        assert!(adapter.is_none());
+        let reason = reason.unwrap();
+        assert!(reason.contains("Intel(R) UHD Graphics"));
+        assert!(reason.contains("128 MB"));
+        assert!(reason.contains("2 GB"));
+        assert!(reason.contains("device=gpu"));
+        assert_eq!(
+            resolve_device(Device::Dml, &[integrated.clone()], true)
+                .unwrap()
+                .0
+                .unwrap()
+                .index,
+            0
+        );
+        let eligible = Adapter {
+            index: 1,
+            name: "Discrete".into(),
+            vram: 2 * 1024 * 1024 * 1024,
+            ..integrated.clone()
+        };
+        assert_eq!(
+            resolve_device(Device::Auto, &[integrated, eligible], true)
+                .unwrap()
+                .0
+                .unwrap()
+                .index,
+            1
+        );
+    }
+
+    #[test]
     fn auto_retries_cpu_on_directml_initialization_failure() {
         let adapter = Adapter {
             index: 0,
             name: "GPU".into(),
-            vram: 12,
+            vram: 2 * 1024 * 1024 * 1024,
             software: false,
             d3d12: true,
         };

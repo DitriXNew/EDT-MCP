@@ -94,11 +94,14 @@ The default model is PruhaNLP/USER2-1C-code, upstream revision
 `b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4`, rowwise int8 ONNX and 256 output
 components. Java applies the document/query templates. The CPU engine uses
 512 tokens and singleton inference. Windows auto mode selects a hardware DirectX 12 adapter
-with the most dedicated VRAM, using DirectML; if unavailable or initialization fails, it
-falls back to CPU and reports the reason. Auto also switches subsequent bulk launches
-to CPU for the rest of the EDT session after a DirectML inference error; the failed
+with the most dedicated VRAM, using DirectML, only if it has at least 2 GiB of
+dedicated video memory. Shared system memory does not count toward this floor.
+If no adapter qualifies or initialization fails, auto falls back to CPU and
+reports the reason (including the adapter name and dedicated memory when below the floor).
+Auto also switches subsequent bulk launches to CPU for the rest of the EDT session after a DirectML inference error; the failed
 batch can be retried without tripping the breaker for that error.
-Explicit GPU mode fails instead of falling back. Query sidecars always use CPU.
+Explicit GPU mode selects the best hardware adapter regardless of the 2 GiB floor
+and fails instead of falling back. Query sidecars always use CPU.
 Linux is CPU-only. Status reports the bulk and query devices and adapter/VRAM when applicable.
 The embedding identity is independent of device and GPU batch size, so switching
 devices does not invalidate cached vectors or indexes; the cosine canary still
@@ -157,7 +160,8 @@ that the model was modified by conversion to ONNX int8.
 The engine runs separate bulk and query sidecars, unloaded after the idle
 interval. After a successful explicit vector indexing job, query-sidecar startup
 is requested in the background; automatic, cancelled or unsuccessful vector jobs
-do not pre-warm it. Pre-warm failures do not count toward the breaker.
+do not pre-warm it. A speculative launch failure does not count toward the breaker;
+a crash of an existing resident process does count, even if discovered by pre-warm.
 The query process has one session and at most two threads. A query
 waiting for a cold start polls startup for at most 200 ms and falls back to BM25
 while the sidecar starts; a fresh query can lease it. The `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS`

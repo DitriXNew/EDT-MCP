@@ -319,7 +319,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         // prior count; their actual size becomes known at extraction.
         Map<String, Long> priorCounts = new HashMap<>();
         if (previousManifest != null && Boolean.parseBoolean(previousManifest.data().get("complete"))
-            && !previousManifest.data().containsKey("detailsProblem")) {
+            && !previousManifest.data().containsKey("detailsProblem")
+            && settings.scope().name().equals(previousManifest.data().get("scope"))) {
             var prior = previousManifest.data();
             for (var entry : projects.entrySet()) {
                 for (String path : entry.getValue().paths()) {
@@ -328,8 +329,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     }
                 }
             }
-            for (var scan : folders.values()) {
-                for (var file : scan.files()) { rememberCount(prior, priorCounts, "fileDocs:" + file.address()); }
+            if (FolderChunker.VERSION.equals(prior.get("folderChunkerVersion"))) {
+                for (var entry : folders.entrySet()) {
+                    String config = entry.getKey() + ":config";
+                    if (!manifest.get(config).equals(prior.get(config))) { continue; }
+                    for (var file : entry.getValue().files()) {
+                        rememberCount(prior, priorCounts, "fileDocs:" + file.address());
+                    }
+                }
             }
         }
         job.rate = new IndexRate(clock, total + folderTotal, priorCounts.isEmpty() ? null : priorCounts);
@@ -337,12 +344,25 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             || previousManifest.data().containsKey("detailsProblem"));
         var target = existing ? published.staging() : published;
         VectorCache.Run cacheRun = null;
+        // The keyword checkpoint before explicit model preparation is also
+        // intentionally built without an available vector provider.
+        job.vectorUnavailable = vectors == null || job.vectorError != null;
         if (vectors != null) {
             try {
                 cacheRun = cache.beginRun();
                 cache.register(root);
                 if (job.vectorError == null) {
-                    vectors.check();
+                    String unavailableBeforeCheck = vectors.provider.unavailableReason();
+                    try { vectors.check(); }
+                    catch (IOException e) {
+                        // Do not classify a failure that occurred during the
+                        // check (e.g. HTTP 401 or a crashing sidecar) as a
+                        // previously unavailable provider, even if it opened
+                        // the breaker.
+                        job.vectorUnavailable = unavailableBeforeCheck != null
+                            && (e instanceof ModelStore.ModelUnavailable || unavailableBeforeCheck.equals(reason(e)));
+                        throw e;
+                    }
                     manifest.put("vectorIdentity", vectors.generationIdentity());
                     manifest.put("vectorStorage", "half16");
                     manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
@@ -990,8 +1010,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         manifest.put("vectorCount", Long.toString(job.vectorCount));
         manifest.put("cacheHits", Long.toString(job.cacheHits));
         manifest.put("embedded", Long.toString(job.embedded));
-        if (job.vectorError != null) { manifest.put("vectorReason", job.vectorError); }
+        recordVectorReason(manifest, job);
         return true;
+    }
+
+    private static void recordVectorReason(Map<String, String> manifest, Job job) {
+        if (job.vectorError != null) {
+            manifest.put("vectorReason", job.vectorError);
+            if (job.vectorUnavailable) { manifest.put("vectorReasonKind", "unavailable"); }
+            else { manifest.remove("vectorReasonKind"); }
+        }
     }
 
     private void checkpoint(KeywordIndex.Build build, Map<String, String> manifest, Job job,
@@ -1001,7 +1029,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
             catch (IOException e) { job.vectorError = reason(e); }
         }
-        if (job.vectorError != null) { manifest.put("vectorReason", job.vectorError); }
+        recordVectorReason(manifest, job);
         manifest.put("processed", Integer.toString(processed));
         manifest.put("skipped", Integer.toString(skipped));
         manifest.put("complete", Boolean.toString(complete));
@@ -1361,10 +1389,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         String providerUnavailable = vectors == null || route != null ? null : vectors.provider.unavailableReason();
         String vectorReason = providerUnavailable != null ? providerUnavailable
             : vectors != null && !data.containsKey("vectorIdentity") ? "Not indexed with vectors; start indexing"
+                + (data.containsKey("vectorReason") && !"unavailable".equals(data.get("vectorReasonKind"))
+                    ? "; last attempt: " + data.get("vectorReason") : "")
             : data.getOrDefault("vectorReason", data.containsKey("vectorIdentity") ? "Checkpointed" : "Not indexed");
+        boolean runningVectorJob = job != null && job.state == State.RUNNING && !job.clear && vectors != null;
         String mode = route != null ? route : providerUnavailable != null ? "Keyword-only (BM25): " + providerUnavailable
             : vectors == null ? "Keyword-only (BM25): " + providerReason
-            : !data.containsKey("vectorIdentity") ? "Keyword-only (BM25): " + vectorReason
+            : !data.containsKey("vectorIdentity") ? runningVectorJob
+                ? job.vectorError == null ? "Keyword-only (BM25) until the running job publishes vectors"
+                    : "Keyword-only (BM25) while indexing is running: " + job.vectorError
+                : "Keyword-only (BM25): " + vectorReason
             : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
             : data.containsKey("vectorReason") && Long.parseLong(data.getOrDefault("vectorCount", "0")) == 0
                 ? "Keyword-only (BM25): " + vectorReason
@@ -1471,6 +1505,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile IndexRate rate;
         volatile IndexRate vectorRate;
         volatile String vectorError;
+        boolean vectorUnavailable;
         volatile long vectorCount, embedded, cacheHits;
         KeywordIndex.PriorVectors priorVectors;
 

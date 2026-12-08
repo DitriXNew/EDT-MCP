@@ -8,6 +8,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
 
 final class PinnedDownload {
@@ -96,9 +97,9 @@ final class PinnedDownload {
     private void transfer(InputStream in, Path partial, ModelStore.Asset asset, long offset, long start,
         BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
         var executor = Executors.newSingleThreadExecutor(r -> SidecarProcess.daemon(r, "EDT " + label + " download"));
+        var transferred = new AtomicLong(offset);
         var transfer = executor.submit(() -> {
             long done = offset;
-            long lastUpdate = 0;
             try (var out = Files.newOutputStream(partial, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 offset == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND)) {
                 byte[] buffer = new byte[65536];
@@ -107,26 +108,36 @@ final class PinnedDownload {
                     done += n;
                     if (done > asset.size()) { throw new IOException(title + " download exceeds pinned size"); }
                     out.write(buffer, 0, n);
-                    long now = System.nanoTime();
-                    // Publish first bytes, periodic updates and the final byte count.
-                    if (lastUpdate == 0 || now - lastUpdate >= TimeUnit.SECONDS.toNanos(1) || done == asset.size()) {
-                        lastUpdate = now;
-                        long rate = (long)((done - offset) / Math.max(0.001, (now - start) / 1e9));
-                        progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
-                            + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
-                    }
+                    transferred.set(done);
                 }
             }
             return null;
         });
         try {
+            long lastUpdate = 0;
+            long published = offset;
             while (true) {
                 ModelStore.checkCancelled(cancelled);
                 if (System.nanoTime() - start > Duration.ofMinutes(30).toNanos()) {
                     throw new IOException(title + " download timed out; retry to resume");
                 }
-                try { transfer.get(100, TimeUnit.MILLISECONDS); return; }
-                catch (TimeoutException e) { /* Check stop and timeout. */ }
+                boolean finished = false;
+                try { transfer.get(100, TimeUnit.MILLISECONDS); finished = true; }
+                catch (TimeoutException e) { /* Check stop, timeout and pending progress. */ }
+                long now = System.nanoTime();
+                long done = transferred.get();
+                // Publish pending bytes even when the next read is blocked.
+                // The waiter is the only publisher; preserve the first and
+                // final byte counts as well as the one-second throttle.
+                if (done != published && (lastUpdate == 0 || finished || done == asset.size()
+                    || now - lastUpdate >= TimeUnit.SECONDS.toNanos(1))) {
+                    lastUpdate = now;
+                    published = done;
+                    long rate = (long)((done - offset) / Math.max(0.001, (now - start) / 1e9));
+                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
+                        + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
+                }
+                if (finished) { return; }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); throw new IOException(title + " download stopped");

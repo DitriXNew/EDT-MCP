@@ -107,7 +107,7 @@ public class SidecarProviderTest {
                                 batch.find();
                                 cfg = cfg.replace("\\"device\\":\\"cpu\\"", "\\"device\\":\\"dml\\"")
                                     .replace("\\"inference_batch_size\\":1", "\\"inference_batch_size\\":" + batch.group(1));
-                                cfg = cfg.substring(0, cfg.length()-1) + ",\\"adapter_name\\":\\"Fake GPU\\",\\"dedicated_vram\\":1073741824}";
+                                cfg = cfg.substring(0, cfg.length()-1) + ",\\"adapter_name\\":\\"Fake GPU\\",\\"dedicated_vram\\":2147483648}";
                             }
                             System.out.println(prefix + cfg.substring(0, cfg.length()-1) + ",\\"sessions\\":" + sessions.group(1) + "}}");
                         } else {
@@ -1294,6 +1294,42 @@ public class SidecarProviderTest {
         }
     }
 
+
+    @Test public void prewarmCountsCrashOfResidentQuerySidecar() throws Exception {
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("prewarm-crash");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            provider.prewarmQuery();
+            awaitStartup(provider);
+            var lock = queryLock(provider);
+            lock.lock(); lock.unlock();
+            assertTrue(provider.status(), provider.status().contains("query resident"));
+            // Kill and wait on the very Process owned by the resident slot,
+            // not a PID observation which can complete before Process.isAlive().
+            var queryField = SidecarEmbeddingProvider.class.getDeclaredField("query");
+            queryField.setAccessible(true);
+            var slot = queryField.get(provider);
+            var sidecarField = slot.getClass().getDeclaredField("process");
+            sidecarField.setAccessible(true);
+            var sidecar = (SidecarProcess) sidecarField.get(slot);
+            var processField = SidecarProcess.class.getDeclaredField("process");
+            processField.setAccessible(true);
+            var child = (Process) processField.get(sidecar);
+            child.destroyForcibly();
+            assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            assertFalse(sidecar.alive());
+            assertTrue("dead resident query generation", provider.queryGeneration() < 0);
+            // Guarantee that prewarm installs the new future before awaiting
+            // it, rather than deferring dispatch on contention with idle unload.
+            lock.lock();
+            try { provider.prewarmQuery(); } finally { lock.unlock(); }
+            awaitStartup(provider);
+            assertEquals(2, Files.readAllLines(Path.of(marker + ".launches")).size());
+            assertEquals(1, provider.recentFailureCount());
+            assertTrue(provider.status(), provider.status().contains("query resident"));
+        }
+    }
 
     @Test public void failedSpeculativeStartupDoesNotCountAndIdleUnloadStillApplies() throws Exception {
         var store = fixture();

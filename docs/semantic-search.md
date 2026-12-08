@@ -123,8 +123,11 @@ Open **Preferences > MCP Server > Semantic search**:
   takes precedence over the managed sidecar. A self-provided model folder
   is also supported; the plugin does not download into or modify it.
   Use device `auto` (default), `cpu` or `gpu`. Windows 10/11 GPU inference
-  uses DirectML and requires a DirectX 12 GPU; auto falls back to CPU
-  with a reported reason, whereas explicit GPU mode fails if unavailable.
+  uses DirectML and requires a DirectX 12 GPU. Auto requires at least 2 GiB
+  of dedicated video memory (not shared memory), otherwise it falls back to CPU
+  with a reported reason (naming the best adapter and its memory if below the floor).
+  Explicit GPU mode selects the best hardware adapter regardless of the memory floor
+  and fails if unavailable.
   Linux supports CPU only.
 - **OpenAI-compatible**: use an embeddings server, either local or remote.
   Configure its endpoint, model and any required API key. No sidecar
@@ -257,7 +260,7 @@ Configure only trusted folders and endpoints.
 | Sidecar release not yet published | Set a self-provided `EDT_MCP_SEMANTIC_SIDECAR_DIR` or choose another provider. |
 | Sidecar download failed | Check the Eclipse proxy, JVM truststore and release availability; retry or supply a local sidecar directory. |
 | Built-in engine not available on ... | Use OpenAI-compatible or Keyword only. |
-| CPU, ... threads; fallback: (reason) | Auto mode could not use DirectML. Check Windows version, DirectX 12 GPU and drivers; CPU inference remains available. |
+| CPU, ... threads; fallback: (reason) | Auto mode could not use DirectML. Check the reported reason, Windows version, DirectX 12 GPU, drivers and the 2 GiB dedicated-memory floor; CPU inference remains available. Explicit GPU mode can opt into a below-floor adapter. |
 | Not indexed with vectors; start indexing / Model missing | Start indexing explicitly; monitor keyword and vector progress separately. |
 | Model download failed / Model release or asset missing | Check the Eclipse proxy, JVM truststore and pinned mirror; retry to resume or configure a complete local model folder. |
 | Cannot configure embedding provider / Embedding endpoint unavailable | Check the endpoint, model, credentials, dimensions and connectivity. |

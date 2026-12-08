@@ -59,6 +59,33 @@ public class IndexRateTest
         assertEquals("Embedding", phase.state());
     }
 
+    @Test public void partialPriorEstimatesUnknownWorkAfterKnownModules() {
+        var rate = new IndexRate(() -> 0L, 5, java.util.Map.of("docs:a", 2L, "docs:b", 4L));
+        assertEquals(Long.valueOf(15), rate.estimatedTotalDocuments());
+        rate.resume("docs:a", 2);
+        rate.moduleCompleted("docs:b", 4);
+        assertEquals(Long.valueOf(9), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("fileDocs:new1", 3);
+        assertEquals(Long.valueOf(6), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("fileDocs:new2", 3);
+        assertEquals(Long.valueOf(3), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("fileDocs:new3", 3);
+        assertEquals(Long.valueOf(0), rate.snapshot().estimatedRemainingDocuments());
+    }
+
+    @Test public void partialPriorPreservesFractionalDensityAndAvoidsFalseCheckpointing() {
+        var rate = new IndexRate(() -> 0L, 6, java.util.Map.of("a", 0L, "b", 1L, "c", 0L));
+        rate.moduleCompleted("a", 0);
+        rate.moduleCompleted("b", 1);
+        rate.moduleCompleted("c", 0);
+        assertEquals(Long.valueOf(1), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("unknown1", 0);
+        rate.moduleCompleted("unknown2", 0);
+        assertEquals(Long.valueOf(1), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("unknown3", 0);
+        assertEquals(Long.valueOf(0), rate.snapshot().estimatedRemainingDocuments());
+    }
+
     @Test public void priorDensityAndResumedFilesKeepAConsistentTotal() {
         var clock = new AtomicLong();
         var rate = new IndexRate(clock::get, 6, java.util.Map.of(

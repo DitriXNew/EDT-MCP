@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.function.LongSupplier;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress;
 
-/** Use prior document counts for known work; only a first generation extrapolates density. */
+/** Use prior counts for known work and extrapolate density for paths without a matching prior. */
 final class IndexRate
 {
     private static final long WARMUP_MS = 30_000;
@@ -56,8 +56,15 @@ final class IndexRate
     private Long remainingDocuments() {
         long remainingModules = Math.max(0, totalModules - processedModules);
         if (remainingModules == 0) { return 0L; }
-        if (prior != null) { return priorRemaining; }
-        return processedModules == 0 ? null : Math.round((double) documents / processedModules * remainingModules);
+        long remainingPriorKeys = prior == null ? 0 : prior.size();
+        long unknown = Math.max(0, remainingModules - remainingPriorKeys);
+        if (unknown == 0) { return priorRemaining; }
+        if (processedModules == 0 && remainingPriorKeys == 0) { return null; }
+        double density = processedModules == 0 ? (double) priorRemaining / remainingPriorKeys
+            : (double) documents / processedModules;
+        // A zero-density sample cannot establish that unobserved paths are
+        // empty. Never report checkpointing while unknown work remains.
+        return priorRemaining + Math.max(1L, Math.round(density * unknown));
     }
 
     synchronized Long estimatedTotalDocuments() {
