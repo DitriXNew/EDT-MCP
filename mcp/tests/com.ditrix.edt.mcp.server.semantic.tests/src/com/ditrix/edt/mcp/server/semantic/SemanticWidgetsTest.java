@@ -231,7 +231,7 @@ public class SemanticWidgetsTest {
             var children = content.getChildren();
             var project = (Combo)children[1];
             var query = (Text)children[3];
-            var follow = (Button)((Composite)children[4]).getChildren()[0];
+            var follow = (Button)((Composite)children[5]).getChildren()[0];
             var base = bslEditor("base");
             var ext = bslEditor("ext");
             var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
@@ -388,6 +388,13 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
             assertTrue(content.getChildren().length >= 6);
+            // Project and query share one row: a compact selector, the query takes the rest.
+            assertEquals(5, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
+            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[1].getLayoutData();
+            assertFalse(projectData.grabExcessHorizontalSpace);
+            assertEquals(200, projectData.widthHint);
+            assertTrue(((org.eclipse.swt.layout.GridData) content.getChildren()[3].getLayoutData()).grabExcessHorizontalSpace);
+            assertEquals(UiMessages.text("start"), ((Button) content.getChildren()[4]).getText());
             var status = indicator.build(shell, false);
             assertFalse(status.isDisposed());
             assertEquals(1, ((Composite)status).getChildren().length);

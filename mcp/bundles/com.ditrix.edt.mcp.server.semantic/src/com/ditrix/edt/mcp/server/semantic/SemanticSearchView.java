@@ -16,7 +16,7 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 public final class SemanticSearchView extends ViewPart {
     private Text query, preview, readiness;
     private Combo project;
-    private Button follow, deprecated;
+    private Button follow, deprecated, index;
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
     private final Map<ModuleKind, Button> kinds = new EnumMap<>(ModuleKind.class);
     private org.eclipse.swt.widgets.List hits;
@@ -74,27 +74,33 @@ public final class SemanticSearchView extends ViewPart {
     }
     void build(Composite parent) { build(parent, SemanticUi.projects()); }
     void build(Composite parent, java.util.List<String> projects) {
-        parent.setLayout(new GridLayout(2, false));
+        // One row: a compact project selector, the query, then Start/Stop indexing.
+        parent.setLayout(new GridLayout(5, false));
         new Label(parent, SWT.NONE).setText(text("project"));
         project = new Combo(parent, SWT.READ_ONLY);
-        project.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        var projectData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
+        projectData.widthHint = 200;
+        project.setLayoutData(projectData);
         project.setItems(projects.toArray(String[]::new));
         if (project.getItemCount() > 0) { project.select(0); }
         new Label(parent, SWT.NONE).setText(text("query"));
         query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
         query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        index = new Button(parent, SWT.PUSH);
+        index.setText(text("start"));
+        index.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
         var filters = new Composite(parent, SWT.NONE);
-        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 5, 1));
         filters.setLayout(new RowLayout(SWT.HORIZONTAL));
         follow = button(filters, "follow", false);
         deprecated = button(filters, "includeDeprecated", true);
         for (Source source : Source.values()) { sources.put(source, button(filters, source.name(), source == Source.methods)); }
         for (ModuleKind kind : ModuleKind.values()) { kinds.put(kind, button(filters, kind.name(), true)); }
         readiness = new Text(parent, SWT.READ_ONLY | SWT.WRAP | SWT.MULTI | SWT.V_SCROLL);
-        var readyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1);
+        var readyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 5, 1);
         readyData.heightHint = 64; readiness.setLayoutData(readyData);
         var sash = new SashForm(parent, SWT.VERTICAL);
-        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
+        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 5, 1));
         hits = new org.eclipse.swt.widgets.List(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
         preview = new Text(sash, SWT.READ_ONLY | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
         preview.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
@@ -106,6 +112,7 @@ public final class SemanticSearchView extends ViewPart {
         });
         query.addModifyListener(e -> { if (!programmatic) { schedule(query.getText(), false); } });
         project.addListener(SWT.Selection, e -> { filtersChanged(); showStatus(); });
+        index.addListener(SWT.Selection, e -> toggleIndexing());
         deprecated.addListener(SWT.Selection, e -> filtersChanged());
         sources.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
         kinds.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
@@ -227,7 +234,20 @@ public final class SemanticSearchView extends ViewPart {
         query.setMessage(comment == null ? text("similar") : "");
         execute(debounce.generation(), similarLocation);
     }
+    private void toggleIndexing() {
+        var service = SemanticUi.service();
+        String name = project.getText();
+        if (service == null || name.isEmpty()) { return; }
+        boolean stop = running();
+        SemanticUi.async(index, () -> { if (stop) { service.stop(name); } else { service.start(name); } });
+    }
+    private boolean running() {
+        return status.stream().anyMatch(r -> r.project().equals(project.getText()) && r.status() != null && r.status().jobId() != null);
+    }
     private void showStatus() {
+        index.setText(text(running() ? "stop" : "start"));
+        index.setEnabled(project.getItemCount() > 0);
+        index.getParent().layout();
         status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r -> {
             String current = r.status() == null ? r.error() : UiState.detail(r.status().coverage());
             readiness.setText(lastQueryStatus != null && r.status() != null && r.status().jobId() == null

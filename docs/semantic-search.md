@@ -189,7 +189,7 @@ reported and keyword search remains available.
   coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Select a project, type a query and filter by sources, module kinds and
+  Select a project (Start indexing / Stop indexing sits right of the query), type a query and filter by sources, module kinds and
   deprecated status. Methods are selected initially. Select a result for
   a preview; double-click to navigate. Enable **Follow selection** to use
   selected text in a BSL editor as the query.
