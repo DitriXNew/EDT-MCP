@@ -218,19 +218,11 @@ def test_empty_string_application_id_errors_clearly():
 
 
 @e2e_test(tool="stop_profiling", kind="read")
-def test_unexpected_extra_argument_is_ignored():
-    """Alongside the declared applicationId/name parameters, an unknown extra
-    argument (alongside a valid applicationId) must be IGNORED, not cause a failure, and
-    the benign "nothing to stop" snapshot must be unchanged. A tool that rejected /
-    crashed on an unknown key would be a robustness regression caught here.
-
-    This pairs the extra arg with a valid id (the arg is required), so the call still
-    reaches the idempotent not-active branch and we assert the SAME benign envelope.
-    """
-    app_id = PROJECT
-    r = call("stop_profiling", {"applicationId": app_id, "bogusUnknownArg_e2e": "x"})
-    assert_ok(r, "an unexpected extra arg must be ignored, not error")
-
-    # The extra arg changed nothing: still the benign not-active envelope for our id.
-    _benign_not_active_envelope(r, app_id, "extra-arg envelope")
-    assert_no_diff("an ignored-arg call must not touch the project on disk")
+def test_unknown_argument_is_refused_before_any_action():
+    """stop_profiling can toggle profiling, so an argument it does not declare (#1137) is refused
+    before it runs instead of being ignored; nothing changes."""
+    r = call("stop_profiling", {"applicationId": PROJECT, "bogusUnknownArg_e2e": "x"})
+    e = assert_error(r, "an unknown argument of a tool that is not read-only")
+    assert_error_quality(e, names=["bogusUnknownArg_e2e", "applicationId"], suggests=[],
+                         ctx="the refusal names the unknown key and lists the accepted ones")
+    assert_no_diff("a refused call must not touch the project on disk")

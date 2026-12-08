@@ -14,6 +14,14 @@ Before setting a ScheduledJob's `methodName` or an EventSubscription's `handler`
 - An EMPTY value is NOT validated by this guard (it falls through to the standard "a property needs a non-empty value" rejection - modify_metadata never clears a property on an empty value).
 - This guard applies only to `ScheduledJob.methodName` and `EventSubscription.handler`.
 
+## Setting a ScheduledJob schedule (schedule)
+`{name: 'schedule', value: {...}}` on `ScheduledJob.<Name>` sets the job's schedule (`src/ScheduledJobs/<Name>/Schedule.schedule`, created when absent, exported with the job) in the call's transaction.
+- The value REPLACES the schedule: EDT's default (all weekdays and months, `weeksPeriod` 1, the rest empty/0) plus the given keys; `{}` resets. Keys are case-insensitive.
+- Dates `YYYY-MM-DD`; times `H:MM[:SS]` (`beginTime`, `endTime`, `completionTime`); seconds >= 0 (`completionInterval`, `repeatPeriodInDay`, `repeatPause`); `daysRepeatPeriod`, `weeksPeriod` >= 0; `dayInMonth` -31..31, `weekDayInMonth` -7..7 (negative = from the end).
+- `weekDays` 1..7 (1 = Monday) or names (`Mon`, `Пн`); `months` 1..12 or names (`Jan`, `Янв`); omitted = all, `[]` stays empty. `dailySchedules`: objects with the time keys above.
+- No `periodicity` key: daily = `daysRepeatPeriod: 1`, weekly = `weeksPeriod` + `weekDays`, monthly = `months` + `dayInMonth`/`weekDayInMonth`. Example: `{daysRepeatPeriod: 1, beginTime: '08:00', weekDays: [1,2,3,4,5]}`.
+- `get_metadata_details` `assignable: true` shows the schedule in this grammar (non-default keys); feeding it back changes nothing. Errors name the key; nothing is written. Adopted jobs are refused.
+
 ## Parameter details
 - `projectName` (required) - EDT project name.
 - `fqn` (required) - full-name FQN of the node; `Configuration` is the configuration root itself (see "Configuration root"); nested subsystem: `Subsystem.<Parent>.Subsystem.<Child>`. External data source structure: create_metadata.

@@ -81,6 +81,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.RoleRightsReader;
+import com.ditrix.edt.mcp.server.utils.ScheduledJobScheduleSupport;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -1303,6 +1304,12 @@ public class GetMetadataDetailsTool implements IMcpTool
         {
             return true;
         }
+        if (ScheduledJobScheduleSupport.isFeature(feature))
+        {
+            // The schedule is a separate top object and the job's reference may be an unresolved proxy
+            // (also one the write path attaches), so "set" means a resolved Schedule exists (issue #1145).
+            return ScheduledJobScheduleSupport.hasSchedule(holder);
+        }
         try
         {
             if (holder.eIsSet(feature))
@@ -1490,21 +1497,16 @@ public class GetMetadataDetailsTool implements IMcpTool
     }
 
     /**
-     * Returns whether the job has an EXPLICITLY-configured Schedule, via EMF {@code eIsSet} on the
-     * {@code SCHEDULED_JOB__SCHEDULE} feature. This deliberately does NOT use {@code getSchedule() != null}:
-     * a {@code create_metadata}-made job carries a non-null DEFAULT schedule, so a null-check would
-     * always report "set". {@code eIsSet} needs only the EMF feature literal, so it avoids importing the
-     * {@code com._1c.g5.v8.dt.schedule.model} package (which this bundle's {@code MANIFEST.MF} does not
-     * declare) and needs no reflection.
+     * Returns whether the job has an EXPLICITLY-configured Schedule, via
+     * {@link ScheduledJobScheduleSupport#hasSchedule} (a resolved, non-proxy Schedule). This deliberately
+     * does NOT use {@code getSchedule() != null} or {@code eIsSet}: a {@code create_metadata}-made job can
+     * carry a non-null DEFAULT schedule, and a reference may be set to a proxy of a missing file.
      */
     private static boolean scheduledJobHasSchedule(ScheduledJob job)
     {
-        // eIsSet (EXPLICITLY configured), NOT getSchedule() != null: a create_metadata-made job
-        // carries a non-null DEFAULT schedule, so a plain null-check would always render "set".
-        // eIsSet is true only once a schedule is actually assigned - and it takes the EMF feature
-        // literal, so it needs no import of the schedule model package (which this bundle does not
-        // declare in its MANIFEST).
-        return job.eIsSet(MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE);
+        // A resolved Schedule, the same rule as isSet(): a create_metadata-made job's default schedule or
+        // a proxy to a missing file is not an explicitly configured schedule.
+        return ScheduledJobScheduleSupport.hasSchedule(job);
     }
 
     /**

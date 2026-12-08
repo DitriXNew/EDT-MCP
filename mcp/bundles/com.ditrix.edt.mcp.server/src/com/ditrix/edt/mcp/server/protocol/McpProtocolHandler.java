@@ -534,6 +534,18 @@ public class McpProtocolHandler
                 capabilities.plainTextModeOr(isPlainTextMode()), requestId, extractToolParams(request), capabilities);
         }
 
+        // A top-level argument the schema does not declare is a typo the tool's reader would never see: a tool that
+        // can change anything is refused before it runs, a read-only one runs and says what it ignored.
+        List<String> unknown = UnknownArguments.find(tool.getName(), tool.getInputSchema(), request.getArguments());
+        if (!unknown.isEmpty() && !UnknownArguments.isReadOnly(tool))
+        {
+            Activator.logInfo("Refused tools/call " + tool.getName() + ": unknown arguments"); //$NON-NLS-1$ //$NON-NLS-2$
+            return buildToolCallResponse(tool,
+                ToolResult.error(UnknownArguments.refusal(tool.getName(), tool.getInputSchema(), unknown)).toJson(),
+                null, capabilities.plainTextModeOr(isPlainTextMode()), requestId, extractToolParams(request),
+                capabilities);
+        }
+
         Activator.logInfo("Processing tools/call: " + tool.getName()); //$NON-NLS-1$
 
         // Extract parameters from request arguments
@@ -552,6 +564,12 @@ public class McpProtocolHandler
             // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
             // returns the same reference otherwise, so output stays byte-identical.
             result = PiiRedactor.redactIfEnabled(tool, params, result);
+
+            if (!unknown.isEmpty())
+            {
+                result = UnknownArguments.annotate(result, tool.getResponseType(params), tool.getName(),
+                    tool.getInputSchema(), unknown);
+            }
 
             // Check if user sent a signal during execution
             UserSignal signal = null;

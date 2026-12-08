@@ -80,6 +80,8 @@ Whatever a tool's normal output format above, it reports a **failure** the same 
 
 A call that ends without its tool's result for a reason outside the tool - the tool is disabled or needs a windowed EDT, the headless host is shutting down, EDT is not reachable or busy, the call did not start, or its outcome is unknown - carries the message as its only text, flagged `isError`, without `structuredContent`, whatever the tool's format: over HTTP, IPC, the stdio bridge and the Multi-EDT proxy alike. Invalid arguments are the tool's own failure and use the payload above.
 
+A top-level argument the tool's `inputSchema` does not declare (a typo such as `ful` for `full`, `locaton` for `location`) is never silently dropped. A tool that is not read-only (`readOnlyHint: false` in `tools/list`) refuses the call before anything runs: the error names the unknown key, the closest declared parameter and the accepted ones, and says "Nothing ran." A read-only tool runs, and its answer names the keys it ignored: an `ignoredArguments` array in a JSON answer (also in an error payload), a one-line warning after a text, Markdown or YAML answer. `_meta` is protocol-level and never counts as unknown.
+
 `tools/call` with absent, null or blank `params.name` returns JSON-RPC `-32602` with a
 `tools/list` hint; a nonblank unknown name returns `-32601`.
 

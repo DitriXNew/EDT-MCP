@@ -572,6 +572,26 @@ public class GetMetadataDetailsToolTest
     }
 
     @Test
+    public void testScheduleIsSetWhenAResolvedScheduleExistsNotByEIsSet()
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob job =
+            com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createScheduledJob();
+        EStructuralFeature schedule = com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE;
+        assertFalse("no schedule file: a default", GetMetadataDetailsTool.isSet(job, schedule));
+        job.eSet(schedule, com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
+        assertTrue("a real Schedule is not a default", GetMetadataDetailsTool.isSet(job, schedule));
+        com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob proxied =
+            com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createScheduledJob();
+        com._1c.g5.v8.dt.schedule.model.Schedule proxy =
+            com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule();
+        ((org.eclipse.emf.ecore.InternalEObject)proxy).eSetProxyURI(
+            com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule"));
+        proxied.eSet(schedule, proxy);
+        assertTrue(proxied.eIsSet(schedule));
+        assertFalse("a proxy of a missing file is a default", GetMetadataDetailsTool.isSet(proxied, schedule));
+    }
+
+    @Test
     public void testAPropertyIsCalledADefaultOnlyWhenItsHolderSaysSo()
     {
         EObject root = syntheticFormRoot();
@@ -920,6 +940,18 @@ public class GetMetadataDetailsToolTest
         // never a raw toString() dump of an absent/unresolvable cross-model object.
         assertTrue("an unset Schedule must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| Schedule | - |")); //$NON-NLS-1$
+        // A reference set to a proxy of a missing file (eIsSet true) is not a schedule either.
+        com._1c.g5.v8.dt.schedule.model.Schedule proxy =
+            com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule();
+        ((org.eclipse.emf.ecore.InternalEObject)proxy).eSetProxyURI(
+            com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule")); //$NON-NLS-1$ //$NON-NLS-2$
+        job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
+        assertTrue("a proxy of a missing file renders as the dash placeholder", //$NON-NLS-1$
+            GetMetadataDetailsTool.formatTypeSpecificProperties(job, false).contains("| Schedule | - |")); //$NON-NLS-1$
+        job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE,
+            com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
+        assertTrue("a resolved Schedule renders as set", //$NON-NLS-1$
+            GetMetadataDetailsTool.formatTypeSpecificProperties(job, false).contains("| Schedule | set |")); //$NON-NLS-1$
     }
 
     /**

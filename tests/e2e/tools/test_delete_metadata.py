@@ -367,15 +367,33 @@ def test_batch_unknown_fields_refused_before_mutation():
     operations[1]["unknownOperationField"] = True
     r = call("delete_metadata", {
         "projectName": PROJECT, "operations": operations,
-        "unknownTopLevelField": True, "confirm": True,
+        "confirm": True,
     })
     assert_error(r, "unknown batch parameters")
     data = r.structured
-    assert len(data["errors"]) == 2, data
+    assert len(data["errors"]) == 1, data
     errors = " ".join(entry["error"] for entry in data["errors"])
-    assert_error_quality(errors, names=["unknownTopLevelField", "unknownOperationField"],
+    assert_error_quality(errors, names=["unknownOperationField"],
                          suggests=["Use only action and fqn"])
     assert data["applied"] == [] and data["committed"] is False, data
+    assert_no_diff()
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_unknown_argument_top_level_refused_before_mutation():
+    # #1137: a top-level key the schema does not declare is refused by the shared check, before the tool.
+    operations = _batch_operations("Group.FormCommandBar", "Command.Anything")
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                 "unknownTopLevelField": True, "confirm": True})
+    message = assert_error(r, "unknown top-level argument")
+    assert_error_quality(message, names=["unknownTopLevelField", "Nothing ran."],
+                         suggests=["Accepted top-level parameters"])
+    assert_no_diff()
+    # An argument no delete_metadata mode has (here one a batch caller might guess) is refused the same way.
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                 "continueOnError": True, "confirm": True})
+    assert_error_quality(assert_error(r, "unknown top-level argument"), names=["continueOnError", "Nothing ran."],
+                         suggests=["Accepted top-level parameters"])
     assert_no_diff()
 
 
@@ -391,7 +409,7 @@ def test_batch_rejects_unsupported_modes_and_create_modify_chain():
     for entry in r.structured["errors"]:
         assert entry["reason"] == "unsupportedBatch", entry
         assert_error_quality(entry["error"], names=["action"], suggests=["create_metadata", "modify_metadata"])
-    for extra in ({"atomic": False}, {"force": True}, {"timeout": 600}, {"continueOnError": True},
+    for extra in ({"atomic": False}, {"force": True}, {"timeout": 600},
                   {"fqn": "Catalog.Catalog"}):
         r = call("delete_metadata", {"projectName": PROJECT, "operations": _batch_operations("Command.A"),
                                      "confirm": True, **extra})
