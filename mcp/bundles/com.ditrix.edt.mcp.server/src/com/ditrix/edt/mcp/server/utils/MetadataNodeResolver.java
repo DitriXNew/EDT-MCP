@@ -860,7 +860,11 @@ public final class MetadataNodeResolver
             SubsystemHit hit = resolveSubsystemChain(scope, fqn, yoFallback);
             return hit == null ? null : hit.leaf;
         }
-        String formPath = FormElementWriter.parseFormPath(fqn);
+        // Top-level forms only (#1149): the ~15 resolveAddress callers (clone, ordering, membership,
+        // navigation, vendor guard...) have not been checked against forms of external data source
+        // tables / cubes, so those stay unresolved here; the in-scope tools use resolveUniqueAddress.
+        FormAddress formAddress = FormAddress.ofFqn(fqn);
+        String formPath = formAddress != null && !formAddress.isNested() ? formAddress.formPath() : null;
         if (formPath != null)
         {
             MdObject form = FormStructureReader.resolveMdForm(scope, formPath);

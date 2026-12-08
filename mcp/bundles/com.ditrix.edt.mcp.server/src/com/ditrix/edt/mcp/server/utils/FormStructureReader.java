@@ -244,6 +244,20 @@ public final class FormStructureReader
             return findOwnedForm(owner, parts[3]);
         }
 
+        // ExternalDataSource.E.Table.T.forms.F / ...Cube.C.forms.F / ...Cube.C.DimensionTable.DT.forms.F.
+        // An ambiguous owner address throws IllegalArgumentException (AmbiguousAddressException); every
+        // tool entry point catches it into a structured error.
+        FormAddress address = FormAddress.ofPath(formPath);
+        if (address != null && address.isNested())
+        {
+            MdObject owner = MetadataNodeResolver.resolveUniqueAddress(scope, address.ownerFqn(), false);
+            if (owner == null || FormGenerationSupport.nestedOwnerKind(owner) == null)
+            {
+                return null;
+            }
+            return findOwnedForm(owner, address.formName);
+        }
+
         return null;
     }
 

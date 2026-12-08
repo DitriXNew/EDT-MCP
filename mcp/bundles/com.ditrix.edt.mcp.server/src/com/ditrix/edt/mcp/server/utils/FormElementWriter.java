@@ -433,22 +433,13 @@ public final class FormElementWriter
             return null;
         }
         String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        String formPath;
-        int rem; // index where the kind/name remainder begins
-        if (p.length >= 6 && isFormToken(p[2]))
-        {
-            formPath = formPathOf(p[0], p[1], p[3]);
-            rem = 4;
-        }
-        else if (p.length >= 4 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
-        {
-            formPath = p[0] + "." + p[1]; //$NON-NLS-1$
-            rem = 2;
-        }
-        else
+        FormAddress address = FormAddress.ofPrefix(normFqn, 2);
+        if (address == null)
         {
             return null;
         }
+        String formPath = address.formPath();
+        int rem = address.partCount; // index where the kind/name remainder begins
         int tail = p.length - rem;
         if (tail == 2)
         {
@@ -548,13 +539,7 @@ public final class FormElementWriter
      */
     private static boolean isNestedKind(String token, String canonicalEnglish)
     {
-        if (token == null)
-        {
-            return false;
-        }
-        MetadataTypeUtils.NestedKindInfo info =
-            MetadataTypeUtils.resolveNestedKind(token.trim());
-        return info != null && canonicalEnglish.equals(info.getEnglish());
+        return FormAddress.isKind(token, canonicalEnglish);
     }
 
     /**
@@ -566,20 +551,8 @@ public final class FormElementWriter
      */
     public static String parseFormPath(String normFqn)
     {
-        if (normFqn == null)
-        {
-            return null;
-        }
-        String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        if (p.length == 4 && isFormToken(p[2]))
-        {
-            return formPathOf(p[0], p[1], p[3]);
-        }
-        if (p.length == 2 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
-        {
-            return p[0] + "." + p[1]; //$NON-NLS-1$
-        }
-        return null;
+        FormAddress address = FormAddress.ofFqn(normFqn);
+        return address == null ? null : address.formPath();
     }
 
     /** A parsed form-OBJECT create FQN: the owner type/name + the new form's Name. */
@@ -620,6 +593,12 @@ public final class FormElementWriter
         public boolean isNested()
         {
             return nestedOwnerFqn != null;
+        }
+
+        /** The internal form path {@code <owner>.forms.<Form>} (the owner has 2, 4 or 6 parts). */
+        public String formPath()
+        {
+            return ownerFqn() + ".forms." + formName; //$NON-NLS-1$
         }
     }
 
@@ -674,6 +653,26 @@ public final class FormElementWriter
         }
         String owner = String.join(".", Arrays.copyOfRange(p, 0, p.length - 2)); //$NON-NLS-1$
         return new FormObjectRef(p[0], p[1], p[p.length - 1], owner);
+    }
+
+    /**
+     * If {@code normFqn} addresses a form OBJECT owned by a top-level object OR by a nested external
+     * data source object ({@code Type.Obj.Form.F}, {@code ...Table.T.Form.F}, {@code ...Cube.C.Form.F},
+     * {@code ...Cube.C.DimensionTable.DT.Form.F}), returns the parsed reference; otherwise {@code null}.
+     * The "is an owned form root" predicate of the read / modify / delete tools; unlike
+     * {@link #parseFormObjectCreate} it also accepts the nested shapes.
+     */
+    public static FormObjectRef parseOwnedFormObject(String normFqn)
+    {
+        FormAddress address = FormAddress.ofFqn(normFqn);
+        if (address == null || !address.isOwned())
+        {
+            return null;
+        }
+        return address.isNested()
+            ? new FormObjectRef(address.ownerParts.get(0), address.ownerParts.get(1), address.formName,
+                address.ownerFqn())
+            : new FormObjectRef(address.ownerParts.get(0), address.ownerParts.get(1), address.formName);
     }
 
     // Russian kind / form tokens, built from code points so this source stays pure ASCII (the same
