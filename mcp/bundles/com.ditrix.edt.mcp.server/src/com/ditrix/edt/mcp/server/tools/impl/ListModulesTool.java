@@ -460,7 +460,8 @@ public class ListModulesTool implements IMcpTool
         info.modulePath = modulePath;
         info.moduleType = moduleType;
         info.parentType = parentType;
-        info.parentName = parentName;
+        String nested = nestedFormAddress(modulePath);
+        info.parentName = nested != null ? nested : parentName;
         modules.add(info);
     }
 
@@ -547,8 +548,35 @@ public class ListModulesTool implements IMcpTool
         info.modulePath = modulePath;
         info.moduleType = moduleType;
         info.parentType = parentType;
-        info.parentName = parentName;
+        String nested = nestedFormAddress(modulePath);
+        info.parentName = nested != null ? nested : parentName;
         modules.add(info);
+    }
+
+    /**
+     * The full form address of a {@code Module.bsl} of a form owned by an external data source Table, Cube
+     * or cube DimensionTable - {@code ExternalDataSources/E/Tables/T/Forms/F/Module.bsl} gives
+     * {@code ExternalDataSource.E.Table.T.Form.F} - or {@code null} for every other module. Such a module
+     * is a form module of that form, not the {@code Module} of the source (#1149).
+     */
+    static String nestedFormAddress(String modulePath)
+    {
+        String[] s = modulePath.split("/"); //$NON-NLS-1$
+        if (s.length < 7 || !"ExternalDataSources".equals(s[0]) || !"Module.bsl".equals(s[s.length - 1]) //$NON-NLS-1$ //$NON-NLS-2$
+            || !"Forms".equals(s[s.length - 3])) //$NON-NLS-1$
+        {
+            return null;
+        }
+        StringBuilder address = new StringBuilder("ExternalDataSource.").append(s[1]); //$NON-NLS-1$
+        for (int i = 2; i + 1 < s.length - 3; i += 2)
+        {
+            if (!"Tables".equals(s[i]) && !"Cubes".equals(s[i]) && !"DimensionTables".equals(s[i])) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                return null;
+            }
+            address.append('.').append(s[i], 0, s[i].length() - 1).append('.').append(s[i + 1]);
+        }
+        return address.append(".Form.").append(s[s.length - 2]).toString(); //$NON-NLS-1$
     }
 
     /**
@@ -579,7 +607,9 @@ public class ListModulesTool implements IMcpTool
         // "Module.bsl" in Forms subfolder → FormModule
         if (MODULE.equals(baseName))
         {
-            if (relativePath.startsWith("Forms/")) //$NON-NLS-1$
+            // Top level: Forms/<F>/Module.bsl; external data source Table / Cube / DimensionTable:
+            // Tables/<T>[...]/Forms/<F>/Module.bsl (#1149)
+            if (relativePath.startsWith("Forms/") || relativePath.contains("/Forms/")) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 return "FormModule"; //$NON-NLS-1$
             }
