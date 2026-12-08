@@ -17,6 +17,7 @@ import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.ditrix.edt.mcp.server.utils.GuideSections.Section;
+import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
 
 /**
  * Serves the on-demand how-to guide for any registered tool: its
@@ -28,6 +29,10 @@ import com.ditrix.edt.mcp.server.utils.GuideSections.Section;
  * {@code getDescription()} / {@code getInputSchema()} / {@code getGuide()}, so it
  * stays in sync with the tool automatically. The same content is also reachable as
  * the resource {@code guide://<toolName>}.
+ * <p>
+ * The default answer is {@link GuideRenderer#renderDefault}: the whole guide, or for a guide that declares a
+ * {@code ## Topics on request} heading its core plus a table of topic selectors. {@code mode=full} returns the whole
+ * guide, cut at the output cap with advice when it is larger.
  * <p>
  * Read-only: the {@code get_} name prefix lets the central
  * {@code ToolAnnotationClassifier} mark this tool read-only and idempotent.
@@ -71,7 +76,7 @@ public class GetToolGuideTool implements IMcpTool
                 "The exact name of the tool to document, as it appears in tools/list (e.g. 'read_module_source').", //$NON-NLS-1$
                 true)
             .enumProperty(KEY_MODE,
-                "summary: parameters and ## headings; full: default. Use only one of mode, section, query.", //$NON-NLS-1$
+                "summary: parameters and ## headings; full: the whole guide (default: a large guide's core and topic index). Use only one of mode, section, query.", //$NON-NLS-1$
                 MODE_FULL, MODE_SUMMARY)
             .stringProperty(KEY_SECTION, "Heading or #anchor; ignores case, backticks and heading markers.") //$NON-NLS-1$
             .stringProperty(KEY_QUERY, "Literal search, ignoring case and Russian yo/ye; 2+ characters, up to 20 lines of 200 characters.") //$NON-NLS-1$
@@ -133,12 +138,19 @@ public class GetToolGuideTool implements IMcpTool
                 + "Pass a longer literal search term or omit query for the full guide.").toJson(); //$NON-NLS-1$
         }
 
-        String markdown = GuideRenderer.render(tool);
         if (section == null && query == null && !MODE_SUMMARY.equals(mode))
         {
-            // Preserve the full renderer output verbatim, including its line endings.
-            return markdown;
+            if (MODE_FULL.equals(mode))
+            {
+                // The whole guide; a large one is cut with advice that names the selectors that avoid the cut.
+                return OutputSizeGuard.cap(GuideRenderer.render(tool), OutputSizeGuard.MAX_CONTENT_CHARS,
+                    "fetch one part with section=<heading|#anchor>, search with query=<text>, " //$NON-NLS-1$
+                        + "or read the whole guide, not capped, from the resource guide://" + toolName + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            // Preserve the default renderer output verbatim, including its line endings.
+            return GuideRenderer.renderDefault(tool);
         }
+        String markdown = GuideRenderer.render(tool);
         GuideSections sections = GuideSections.parse(markdown);
         if (section != null)
         {

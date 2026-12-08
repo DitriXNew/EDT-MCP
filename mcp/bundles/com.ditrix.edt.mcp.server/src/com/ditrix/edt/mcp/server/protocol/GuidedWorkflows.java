@@ -211,7 +211,7 @@ final class GuidedWorkflows
         {
             throw missing("Guide resource is unavailable: " + rawUri + ". Complete guideName or use resources/list.");
         }
-        return content(rawUri, GuideRenderer.render(tool));
+        return content(rawUri, GuideRenderer.renderDefault(tool));
     }
 
     private JsonObject complete(JsonObject params)

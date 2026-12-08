@@ -26,6 +26,24 @@ from harness import (
 TARGET_TOOL = "read_module_source"
 
 
+class _FullText:
+    """The whole guide text, with the .text attribute the assertions read."""
+
+    def __init__(self, text):
+        self.text = text
+
+
+def _resource_text(tool_name):
+    """The whole guide (not capped, not the topic view) from resources/read guide://<tool>."""
+    resource = _post("resources/read", {"uri": "guide://" + tool_name})
+    if "error" in resource:
+        _fail("resources/read guide://%s failed: %r" % (tool_name, resource))
+    contents = (resource.get("result") or {}).get("contents") or []
+    if len(contents) != 1 or not contents[0].get("text"):
+        _fail("resources/read must return exactly one non-empty guide body: %r" % resource)
+    return contents[0]["text"]
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy paths
 # ──────────────────────────────────────────────────────────────────────────────
@@ -240,8 +258,7 @@ def test_unknown_mode_and_blank_query_are_actionable_errors():
 @e2e_test(tool="get_tool_guide", kind="read")
 def test_large_modify_metadata_summary_is_small_and_lists_every_h2():
     """The real large guide exposes all H2 headings, parameters and the full resource."""
-    full = call("get_tool_guide", {"toolName": "modify_metadata"})
-    assert_ok(full, "full modify_metadata guide")
+    full = _FullText(_resource_text("modify_metadata"))
     assert_contains(full.text, "# modify_metadata", "full guide identifies the real tool")
     headings = [line[3:] for line in full.text.splitlines() if line.startswith("## ")]
     for heading in ("Parameters", "Setting role access rights", "Vendor support", "Additional columns"):
@@ -264,8 +281,7 @@ def test_large_modify_metadata_summary_is_small_and_lists_every_h2():
 @e2e_test(tool="get_tool_guide", kind="read")
 def test_broad_modify_metadata_query_caps_lines_with_an_exact_remainder():
     """An independently counted broad query cannot return neighbouring tens of KB."""
-    full = call("get_tool_guide", {"toolName": "modify_metadata"})
-    assert_ok(full, "independent source for the matching-line count")
+    full = _FullText(_resource_text("modify_metadata"))
     query = "type"
     count = sum(query in line.lower() for line in full.text.splitlines())
     if count <= 20:
@@ -289,8 +305,7 @@ def test_broad_modify_metadata_query_caps_lines_with_an_exact_remainder():
 @e2e_test(tool="get_tool_guide", kind="read")
 def test_nested_heading_accepts_pasted_markers_and_unquoted_title():
     """A real H3 can be selected with pasted Markdown markers and no backticks."""
-    full = call("get_tool_guide", {"toolName": "modify_metadata"})
-    assert_ok(full, "full guide for the independent H3 span")
+    full = _FullText(_resource_text("modify_metadata"))
     heading = "### Adjustable flags (`view` / `edit` / `userVisible` / `use`)\n"
     start = full.text.index(heading)
     end = full.text.index("### Use always", start)
@@ -366,3 +381,46 @@ def test_late_credentials_query_keeps_the_match_in_its_bounded_snippet():
     if len(hits) != 1 or len(hits[0].split("): ", 1)[1]) > 202:
         _fail("the query must return one snippet of at most 200 code points plus two cut markers")
     assert_no_diff("querying credentials instructions must not change the fixture")
+
+
+@e2e_test(tool="get_tool_guide", kind="read")
+def test_large_modify_metadata_default_is_core_with_topic_table():
+    """The default answer of the large guide is the core plus a table of topic selectors, under 80k."""
+    default = call("get_tool_guide", {"toolName": "modify_metadata"})
+    assert_ok(default, "default modify_metadata guide")
+    if len(default.text) >= 80_000:
+        _fail("the default answer must stay under 80000 characters: %d" % len(default.text))
+    assert_not_contains(default.text, "OUTPUT TRUNCATED", "the default answer is not cut")
+    assert_contains(default.text, "\n## Topics on request\n", "the default answer names its topics heading")
+    assert_contains(default.text, "| Topic | Fetch with |", "the default answer lists the topics")
+    assert_contains(default.text, "## Reverting (no undo)", "the core is in the default answer")
+    anchors = [line.split("section=", 1)[1].rstrip(" |") for line in default.text.splitlines()
+               if line.startswith("| ") and "| section=#" in line]
+    if len(anchors) < 10:
+        _fail("the topic table must list the topics: %r" % anchors)
+    assert_contains(default.text, "| Additional columns | section=#additional-columns |", "a trailing topic is listed")
+    resource = _resource_text("modify_metadata")
+    for anchor in (anchors[0], anchors[-1], "#setting-role-access-rights"):
+        r = call("get_tool_guide", {"toolName": "modify_metadata", "section": anchor})
+        assert_ok(r, "topic " + anchor)
+        assert_contains(resource, r.text, "the topic is a span of the whole guide")
+        assert_not_contains(default.text, r.text, "the topic body is not in the default answer")
+    assert_no_diff("reading the default guide must not change the fixture")
+
+
+@e2e_test(tool="get_tool_guide", kind="read")
+def test_explicit_full_of_a_large_tool_guide_is_cut_with_selector_advice():
+    """mode=full is the whole guide, or cut at the cap with a notice that names the selectors."""
+    resource = _resource_text("modify_metadata")
+    r = call("get_tool_guide", {"toolName": "modify_metadata", "mode": "full"})
+    assert_ok(r, "explicit full modify_metadata guide")
+    if len(resource) <= 100_000:
+        if r.text != resource:
+            _fail("a guide within the cap must be returned whole by mode=full")
+    else:
+        assert_contains(r.text, "[OUTPUT TRUNCATED]", "mode=full of a guide over the cap is cut")
+        assert_contains(r.text, "section=<heading|#anchor>", "the cut names section=")
+        assert_contains(r.text, "guide://modify_metadata", "the cut names the uncapped resource")
+        if len(r.text) > 100_000:
+            _fail("the cut answer must stay within the cap: %d" % len(r.text))
+    assert_no_diff("reading the full guide must not change the fixture")
