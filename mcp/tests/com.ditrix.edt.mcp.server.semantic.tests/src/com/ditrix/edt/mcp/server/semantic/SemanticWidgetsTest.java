@@ -228,20 +228,74 @@ public class SemanticWidgetsTest {
             assertEquals("The best hit is selected", 0, view.selectedHit());
             tree.setSelection(stock.getItem(1));
             assertEquals(2, view.selectedHit());
+            var preview = controls(content).filter(org.eclipse.swt.custom.StyledText.class::isInstance)
+                .map(org.eclipse.swt.custom.StyledText.class::cast).findFirst().orElseThrow();
+            preview.setText("leaf source");
             tree.setSelection(tree.getItem(0));
             assertEquals("A group is not a hit", -1, view.selectedHit());
             tree.notifyListeners(SWT.Selection, new Event());
+            assertEquals("A group clears the leaf's preview", "", preview.getText());
             assertFalse("Nothing to copy for a group", view.copyInfo.isEnabled());
             tree.setSelection(stock.getItem(0));
             tree.notifyListeners(SWT.Selection, new Event());
             assertTrue(view.copyCall.isEnabled());
             assertTrue(view.copyPath.isEnabled());
             assertTrue(view.copyInfo.isEnabled());
+            assertEquals(UiMessages.text("copyCallLabel"), view.copyCall.getText());
+            assertEquals(UiMessages.text("copyCall"), view.copyCall.getToolTipText());
+            assertNotNull("Groups carry the metadata icon when EDT's icons are installed",
+                org.eclipse.core.runtime.Platform.getBundle(SemanticUi.MD_ICONS) == null ? "absent" : tree.getItem(0).getImage());
             assertEquals(UiMessages.text("methods") + " (3)", methodsFilter.getText());
+            // Options and sources on the first row, module kinds on the second; every option has an icon.
+            var filterRows = ((Composite) content.getChildren()[3]).getChildren();
+            assertEquals(2, filterRows.length);
+            assertSame(filterRows[0], methodsFilter.getParent());
+            for (var row : filterRows) {
+                for (var option : ((Composite) row).getChildren()) { assertNotNull(((Button) option).getText(), ((Button) option).getImage()); }
+            }
+            assertEquals(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind.values().length, ((Composite) filterRows[1]).getChildren().length);
             view.showHits(java.util.List.of());
             assertEquals(UiMessages.text("methods"), methodsFilter.getText());
             assertEquals(0, tree.getItemCount());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void modelHintsFollowTheFactoryOverInheritedDimensions() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        try {
+            // A known model's own output dimension wins over an inherited OUTPUT_DIM, as in ProviderFactory.
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1024", "EDT_MCP_SEMANTIC_TRUNCATE_DIM", "512"));
+            assertEquals("768", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("Valid for USER2: the inherited value is in effect", "512", field(root, "TRUNCATE_DIM").getMessage());
+            field(root, "MODEL").setText("intfloat/multilingual-e5-small");
+            assertEquals("384", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("512 exceeds e5's 384: Apply would drop it", "384", field(root, "TRUNCATE_DIM").getMessage());
+            field(root, "MODEL").setText("my-endpoint-model");
+            assertEquals("1024", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("512", field(root, "TRUNCATE_DIM").getMessage());
+        } finally { page.dispose(); shell.dispose(); }
+        shell = new Shell(display);
+        page = new SemanticPreferencePage();
+        try {
+            // Inherited e5 drops TRUNCATE_DIM=512; switching the form to USER2 makes it valid again.
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_MODEL", "intfloat/multilingual-e5-small", "EDT_MCP_SEMANTIC_OUTPUT_DIM", "1024",
+                    "EDT_MCP_SEMANTIC_TRUNCATE_DIM", "512"));
+            assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
+            assertEquals("384", field(root, "OUTPUT_DIM").getMessage());
+            field(root, "MODEL").setText(ProviderDescriptor.USER2.model());
+            assertEquals("512", field(root, "TRUNCATE_DIM").getMessage());
+            assertEquals("768", field(root, "OUTPUT_DIM").getMessage());
+            page.performDefaults();
+            assertEquals("Defaults use the same precedence", "384", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
+        } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
     @Test public void statusPanelButtonsFollowTheSelectedProject() throws Exception {
@@ -370,7 +424,7 @@ public class SemanticWidgetsTest {
             var children = content.getChildren();
             var project = (Combo)children[2];
             var query = (Text)children[0];
-            var follow = (Button)((Composite)children[3]).getChildren()[0];
+            var follow = (Button)((Composite)((Composite)children[3]).getChildren()[0]).getChildren()[0];
             var base = bslEditor("base");
             var ext = bslEditor("ext");
             var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
@@ -611,7 +665,7 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
-            assertTrue(content.getChildren().length >= 6);
+            assertEquals("Query, project label and selector, filters, results", 5, content.getChildren().length);
             // One row: the query takes the width (a hint, no title), a compact project selector on the right; no indexing button.
             assertEquals(3, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
             var query = (Text) content.getChildren()[0];

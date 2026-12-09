@@ -286,13 +286,20 @@ public class SemanticUiModelsTest {
         var manager = method("AccumulationRegisters/R5020B/ManagerModule.bsl", "Total");
         var form = method("Documents/Order/Forms/ItemForm/Module.bsl", "OnOpen");
         var app = method("Configuration/ManagedApplicationModule.bsl", "OnStart");
-        assertEquals(List.of("CommonModules", "Stock", "Balance \u2014 Returns stock."), SemanticUi.treePath(common));
-        assertEquals(List.of("AccumulationRegisters", "R5020B (ManagerModule)", "Total \u2014 Returns stock."), SemanticUi.treePath(manager));
-        assertEquals(List.of("Documents", "Order.Forms.ItemForm", "OnOpen \u2014 Returns stock."), SemanticUi.treePath(form));
+        assertEquals(List.of("CommonModules", "Stock", "Balance() \u2014 Returns stock."), SemanticUi.treePath(common));
+        assertEquals(List.of("AccumulationRegisters", "R5020B (ManagerModule)", "Total() \u2014 Returns stock."), SemanticUi.treePath(manager));
+        assertEquals(List.of("Documents", "Order.Forms.ItemForm", "OnOpen() \u2014 Returns stock."), SemanticUi.treePath(form));
         assertEquals("Configuration", SemanticUi.treePath(app).get(0));
         assertEquals("ManagedApplicationModule", SemanticUi.treePath(app).get(1));
+        assertEquals(List.of("md/common_module", "md/common_module"), SemanticUi.groupIcons(common));
+        assertEquals(List.of("md/accumulation_register", "md/accumulation_register"), SemanticUi.groupIcons(manager));
+        assertEquals("A form module shows the form icon", List.of("md/document", "md/form"), SemanticUi.groupIcons(form));
+        var withParameters = new MethodHit(new Location("P", "CommonModules/Stock/Module.bsl", 3, 5), "Get", 0, "h", false, false,
+            "Function Get(Val Ref, Name = \"\") Export", "Stock.Get; exported");
+        assertEquals("The tree shows the parameters", "Get(Ref, Name)", SemanticUi.treePath(withParameters).get(2));
         var docs = new DocumentationHit(new Location("P", "D:/docs/guide.md", 1, 2), List.of("Guide", "Stock"), "text");
         assertEquals(List.of(UiMessages.text("documentation"), "guide.md", "Guide > Stock"), SemanticUi.treePath(docs));
+        assertEquals(List.of("icons/hit-doc.png", "icons/hit-doc.png"), SemanticUi.groupIcons(docs));
         var counts = SemanticUi.counts(List.of(common, manager, form, app, docs));
         assertEquals(Integer.valueOf(4), counts.get("methods"));
         assertEquals(Integer.valueOf(1), counts.get("documentation"));
@@ -326,6 +333,9 @@ public class SemanticUiModelsTest {
         assertEquals("Object modules are called without a prefix", "Check()", SemanticUi.callText(object));
         var docs = new DocumentationHit(new Location("P", "D:/WS/P/docs/guide.md", 1, 2), List.of("Guide"), "text");
         assertNull(SemanticUi.callText(docs));
+        var helper = new MethodHit(new Location("P", "CommonModules/Stock/Module.bsl", 40, 50), "Helper", 1, "h", false, false,
+            "Procedure Helper(Value)", "Stock.Helper; non-exported\nInternal.");
+        assertEquals("A non-exported method is not callable through its module", "Helper(Value)", SemanticUi.callText(helper));
         var project = java.nio.file.Path.of("D:/WS/P");
         assertEquals("src/CommonModules/Stock/Module.bsl", SemanticUi.relativePath(common, project));
         assertEquals("docs/guide.md", SemanticUi.relativePath(docs, project));

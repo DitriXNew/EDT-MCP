@@ -17,7 +17,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticSearchView extends ViewPart {
-    private Text query, readiness;
+    private Text query;
     private StyledText preview;
     ToolItem copyCall, copyPath, copyInfo;
     private Combo project;
@@ -25,6 +25,8 @@ public final class SemanticSearchView extends ViewPart {
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
     private final Map<ModuleKind, Button> kinds = new EnumMap<>(ModuleKind.class);
     private Tree hits;
+    private org.eclipse.jface.resource.LocalResourceManager resources;
+    private final Map<String, Image> images = new HashMap<>();
     private final Map<Source, Image> icons = new EnumMap<>(Source.class);
     private java.util.List<Hit> results = java.util.List.of();
     private java.util.List<StatusWatcher.Row> status = java.util.List.of();
@@ -33,7 +35,6 @@ public final class SemanticSearchView extends ViewPart {
     private long previewGeneration;
     private boolean programmatic;
     private volatile boolean disposed;
-    private String lastQueryStatus;
     private Location similarLocation;
     private ISelectionListener selectionListener;
     private IPartListener2 activationListener;
@@ -86,6 +87,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     void build(Composite parent) { build(parent, SemanticUi.projects()); }
     void build(Composite parent, java.util.List<String> projects) {
+        resources = new org.eclipse.jface.resource.LocalResourceManager(org.eclipse.jface.resource.JFaceResources.getResources(), parent);
         // One row: the query takes the width, a compact project selector sits on the right.
         parent.setLayout(new GridLayout(3, false));
         query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
@@ -100,20 +102,27 @@ public final class SemanticSearchView extends ViewPart {
         if (project.getItemCount() > 0) { project.select(0); }
         var filters = new Composite(parent, SWT.NONE);
         filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
-        filters.setLayout(new RowLayout(SWT.HORIZONTAL));
-        follow = button(filters, "follow", false);
-        deprecated = button(filters, "includeDeprecated", true);
+        // Two wrapping rows: search options and sources, then module kinds; every option has an icon.
+        var filtersLayout = new GridLayout(1, false); filtersLayout.marginWidth = 0; filtersLayout.marginHeight = 0; filtersLayout.verticalSpacing = 0;
+        filters.setLayout(filtersLayout);
+        var options = row(filters);
+        var modules = row(filters);
+        follow = button(options, "follow", false);
+        follow.setImage(image("icons/opt-follow.png"));
+        deprecated = button(options, "includeDeprecated", true);
+        deprecated.setImage(image("icons/opt-deprecated.png"));
         for (Source source : Source.values()) {
-            var image = SemanticUi.image(parent, SemanticUi.iconPath(source));
+            var image = image(SemanticUi.iconPath(source));
             if (image != null) { icons.put(source, image); }
-            var b = button(filters, source.name(), source == Source.methods);
-            if (image != null) { b.setImage(image); }
+            var b = button(options, source.name(), source == Source.methods);
+            b.setImage(image);
             sources.put(source, b);
         }
-        for (ModuleKind kind : ModuleKind.values()) { kinds.put(kind, button(filters, kind.name(), true)); }
-        readiness = new Text(parent, SWT.READ_ONLY | SWT.WRAP | SWT.MULTI | SWT.V_SCROLL);
-        var readyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1);
-        readyData.heightHint = 40; readiness.setLayoutData(readyData);
+        for (ModuleKind kind : ModuleKind.values()) {
+            var b = button(modules, kind.name(), true);
+            b.setImage(image("icons/kind-" + kind.name() + ".png"));
+            kinds.put(kind, b);
+        }
         var sash = new SashForm(parent, SWT.VERTICAL);
         sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
         hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
@@ -121,8 +130,8 @@ public final class SemanticSearchView extends ViewPart {
         var bottom = new Composite(sash, SWT.NONE);
         var bottomLayout = new GridLayout(1, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
         bottom.setLayout(bottomLayout);
-        var actions = new ToolBar(bottom, SWT.FLAT | SWT.HORIZONTAL);
-        copyCall = copyItem(actions, SemanticUi.image(parent, SemanticUi.iconPath(Source.methods)), "copyCall",
+        var actions = new ToolBar(bottom, SWT.FLAT | SWT.HORIZONTAL | SWT.RIGHT);
+        copyCall = copyItem(actions, image(SemanticUi.iconPath(Source.methods)), "copyCall",
             () -> SemanticUi.callText(results.get(selectedHit())));
         copyPath = copyItem(actions, sharedImage(ISharedImages.IMG_OBJ_FILE), "copyPath",
             () -> { var hit = results.get(selectedHit()); return SemanticUi.relativePath(hit, SemanticUi.projectLocation(hit.location().projectName())); });
@@ -148,6 +157,22 @@ public final class SemanticSearchView extends ViewPart {
             if (i >= 0 && i < results.size()) { SemanticUi.open(getSite().getWorkbenchWindow(), results.get(i)); }
         });
     }
+    // One image per icon key for the view's lifetime; null when the icon is absent.
+    private Image image(String key) {
+        return images.computeIfAbsent(key, k -> {
+            var url = SemanticUi.iconUrl(k);
+            if (url == null) { return null; }
+            try { return resources.createImage(org.eclipse.jface.resource.ImageDescriptor.createFromURL(url)); }
+            catch (RuntimeException e) { return null; }
+        });
+    }
+    private static Composite row(Composite parent) {
+        var row = new Composite(parent, SWT.NONE);
+        row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        var layout = new RowLayout(SWT.HORIZONTAL); layout.marginTop = 0; layout.marginBottom = 0; layout.center = true;
+        row.setLayout(layout);
+        return row;
+    }
     private static Button button(Composite parent, String key, boolean value) {
         var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value); return b;
     }
@@ -164,7 +189,6 @@ public final class SemanticSearchView extends ViewPart {
     }
     void resetSearch() {
         debounce.reset();
-        lastQueryStatus = null;
         similarLocation = null;
         query.setMessage("");
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
@@ -187,7 +211,6 @@ public final class SemanticSearchView extends ViewPart {
         similarLocation = null;
         query.setMessage("");
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
-        lastQueryStatus = null;
         if (!selection && value.strip().length() < 3) {
             if (previewTask != null) { previewTask.cancel(true); }
             previewGeneration++;
@@ -214,7 +237,6 @@ public final class SemanticSearchView extends ViewPart {
         var request = new SearchRequest(project.getText(), query.getText().strip(), selectedKinds, Visibility.all,
             deprecated.getSelection(), selectedSources, 100, 0);
         var display = query.getDisplay();
-        readiness.setText(text("searching"));
         queryTask = submitQuery(id, () -> {
             try {
                 java.util.function.BooleanSupplier superseded = () -> disposed || debounce.generation() != id;
@@ -224,15 +246,15 @@ public final class SemanticSearchView extends ViewPart {
                     if (previewTask != null) { previewTask.cancel(true); }
                     previewGeneration++;
                     showHits(result.hits());
-                    lastQueryStatus = UiState.summary(result.coverage());
-                    readiness.setText(lastQueryStatus);
-                    readiness.setToolTipText(UiState.detail(result.coverage()));
+                    if (hits.getItemCount() > 0) { preview(); return; }
+                    // Nothing found: say why in the preview area (not indexed, indexing, a folder source's problem).
+                    var why = new StringBuilder(text("noResults")).append("\n").append(UiState.summary(result.coverage()));
                     for (var source : result.coverage().sources()) {
                         if (source.source() != Source.methods && request.sources().contains(source.source())) {
-                            readiness.append("\n" + text(source.source().name()) + ": " + source.detail());
+                            why.append("\n").append(text(source.source().name())).append(": ").append(source.detail());
                         }
                     }
-                    if (hits.getItemCount() > 0) { preview(); }
+                    preview.setText(why.toString());
                 });
             } catch (Exception e) {
                 display.asyncExec(() -> {
@@ -240,7 +262,7 @@ public final class SemanticSearchView extends ViewPart {
                         if (previewTask != null) { previewTask.cancel(true); }
                         previewGeneration++;
                         showHits(java.util.List.of());
-                        readiness.setText(String.valueOf(e.getMessage()));
+                        preview.setText(String.valueOf(e.getMessage()));
                     }
                 });
             }
@@ -256,20 +278,16 @@ public final class SemanticSearchView extends ViewPart {
         selectProject(projectName);
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         debounce.reset();
-        lastQueryStatus = null;
         similarLocation = comment == null ? location : null;
         setQuery(comment == null ? "" : comment);
         query.setMessage(comment == null ? text("similar") : "");
         execute(debounce.generation(), similarLocation);
     }
-    // One short line; the full diagnostics stay in the tooltip.
+    // With no results the preview area shows the project's state in one line, so an empty view explains itself.
     private void showStatus() {
-        status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r -> {
-            String current = r.status() == null ? r.error() : UiState.summary(r.status().coverage());
-            readiness.setText(lastQueryStatus != null && r.status() != null && r.status().jobId() == null
-                ? current + "\n" + text("lastQuery") + ": " + lastQueryStatus : current);
-            readiness.setToolTipText(r.status() == null ? null : UiState.detail(r.status().coverage()));
-        });
+        if (!results.isEmpty()) { return; }
+        status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r ->
+            preview.setText(r.status() == null ? String.valueOf(r.error()) : UiState.summary(r.status().coverage())));
     }
     // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
     void showHits(java.util.List<Hit> found) {
@@ -287,6 +305,8 @@ public final class SemanticSearchView extends ViewPart {
                 if (node == null) {
                     node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
                     node.setText(path.get(level));
+                    var keys = SemanticUi.groupIcons(found.get(i));
+                    node.setImage(image(keys.get(Math.min(level, keys.size() - 1))));
                     nodes.put(key, node);
                 }
                 parent = node;
@@ -313,7 +333,8 @@ public final class SemanticSearchView extends ViewPart {
     }
     private ToolItem copyItem(ToolBar bar, Image image, String key, java.util.function.Supplier<String> text) {
         var item = new ToolItem(bar, SWT.PUSH);
-        if (image != null) { item.setImage(image); } else { item.setText(text(key)); }
+        item.setImage(image);
+        item.setText(text(key + "Label"));
         item.setToolTipText(text(key));
         item.setEnabled(false);
         item.addListener(SWT.Selection, e -> {
@@ -338,10 +359,11 @@ public final class SemanticSearchView extends ViewPart {
         return selection.length == 1 && selection[0].getData() instanceof Integer i ? i : -1;
     }
     private void preview() {
-        int i = selectedHit();
-        if (i < 0 || i >= results.size()) { return; }
+        // Invalidate the pending preview first: a group selection must not keep or receive a leaf's source.
         if (previewTask != null) { previewTask.cancel(true); }
         long id = ++previewGeneration;
+        int i = selectedHit();
+        if (i < 0 || i >= results.size()) { preview.setText(""); return; }
         Hit hit = results.get(i);
         var display = preview.getDisplay();
         previewTask = SemanticUi.WORK.submit(() -> {

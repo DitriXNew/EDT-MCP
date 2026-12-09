@@ -192,10 +192,14 @@ reported and keyword search remains available.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
   Type a query (the project selector sits right of it) and filter by sources, module kinds and
   deprecated status; after a search each filter shows its hit count. Methods are selected initially.
-  Results form a tree by metadata type and object, ordered by each group's best hit, with an icon per
-  source (code, documentation, feature file). Select a result for a highlighted preview that starts
-  with the method's comment; double-click to navigate. The status line is a one-line summary; hover
-  it for the full diagnostics. Enable **Follow selection** to use selected text in a BSL editor as the query.
+  Results form a tree by metadata type and object (EDT's metadata icons), ordered by each group's best
+  hit; each method shows its parameters and an icon per source (code, documentation, feature file).
+  Select a result for a highlighted preview that starts with the method's comment; double-click to
+  navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported
+  method of a common or manager module; otherwise `Method(parameters)`), **Path** copies the file path
+  relative to the project, and **For AI** copies key: value details (project, paths, lines, call,
+  declaration). With no results the preview explains why (not indexed, indexing progress). Enable
+  **Follow selection** to use selected text in a BSL editor as the query.
 - **Quick Access** (Ctrl+3): type a query of at least three characters
   for a small result list; if the project needs an index, a start action
   can be offered.

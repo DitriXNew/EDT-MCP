@@ -146,6 +146,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         warningLabel = new Label(root, SWT.WRAP);
         warningLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         refreshWarnings(settings);
+        refreshModelHints();
         refresh();
         return root;
     }
@@ -198,18 +199,23 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             default -> hint(id, settings.environment());
         };
     }
-    // Mirrors ProviderFactory.create: a known model brings its own templates, chain and dimensions.
+    // Mirrors ProviderFactory.create over validated settings: a set value wins, except that a known
+    // model always brings its own output dimension.
     static String hint(String id, Map<String, String> environment) {
         String model = environment.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model());
         var known = java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
             .filter(d -> d.model().equals(model)).findFirst();
+        String set = environment.get(SemanticPreferences.PREFIX + id);
+        if (id.equals("OUTPUT_DIM")) {
+            return known.map(d -> Integer.toString(d.outputDim())).orElse(set != null ? set : "1536");
+        }
+        if (set != null) { return set; }
         return switch (id) {
             case "URL" -> "http://localhost:1234/v1";
             case "MODEL" -> ProviderDescriptor.USER2.model();
             case "QUERY_TEMPLATE" -> known.map(ProviderDescriptor::queryTemplate).orElse(text("templateHint"));
             case "DOCUMENT_TEMPLATE" -> known.map(ProviderDescriptor::documentTemplate).orElse(text("templateHint"));
             case "CHAIN" -> known.map(ProviderDescriptor::chain).orElse("endpoint");
-            case "OUTPUT_DIM" -> known.map(d -> Integer.toString(d.outputDim())).orElse("1536");
             case "TRUNCATE_DIM" -> known.map(d -> Integer.toString(d.truncateDim()))
                 .orElse(environment.getOrDefault(SemanticPreferences.PREFIX + "OUTPUT_DIM", "1536"));
             case "REVISION" -> text("revisionHint");
@@ -217,15 +223,21 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         };
     }
     private static final List<String> MODEL_HINTS = List.of("QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM");
-    // The model-dependent hints follow the form as typed, over the inherited values.
+    // The model-dependent hints follow the form as typed: the raw environment and system properties plus
+    // the form, validated afresh as Apply would, so a dimension invalid for the typed model is dropped.
     private void refreshModelHints() {
-        var environment = new HashMap<>(inherited.environment());
+        var prefixed = new HashMap<String, String>();
         fields.forEach((id, field) -> {
-            if (!field.getText().isBlank()) { environment.put(SemanticPreferences.PREFIX + id, field.getText().strip()); }
+            if (!field.getText().isBlank() && !id.endsWith("_DIRS")) { prefixed.put(SemanticPreferences.PREFIX + id, field.getText().strip()); }
         });
+        // These hints describe the OpenAI-compatible tab, whose values apply only to that provider.
+        prefixed.put(SemanticPreferences.PREFIX + "PROVIDER", "openai");
+        Map<String, String> environment;
+        try { environment = SemanticSettings.from(env, SemanticPreferences.explicit(prefixed)).environment(); }
+        catch (RuntimeException e) { environment = inherited.environment(); }
         for (String id : MODEL_HINTS) {
             var field = fields.get(id);
-            String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, environment));
+            String hint = hint(id, environment);
             field.setMessage(hint);
             field.setToolTipText(hint.isEmpty() ? null : hint);
         }
@@ -318,6 +330,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setMessage(hint);
             field.setToolTipText(hint.isEmpty() ? null : hint);
         });
+        refreshModelHints();
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
         updateZones();
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));

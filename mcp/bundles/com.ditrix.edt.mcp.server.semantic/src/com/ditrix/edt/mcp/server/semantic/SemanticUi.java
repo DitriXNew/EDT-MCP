@@ -137,13 +137,33 @@ final class SemanticUi {
             case tests -> "icons/hit-feature.png";
         };
     }
-    // Bundle images, disposed with the owner control; null outside OSGi.
-    static org.eclipse.swt.graphics.Image image(Control owner, String path) {
-        var bundle = org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
-        var url = bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
-        if (url == null) { return null; }
-        var resources = new org.eclipse.jface.resource.LocalResourceManager(org.eclipse.jface.resource.JFaceResources.getResources(), owner);
-        return resources.createImage(org.eclipse.jface.resource.ImageDescriptor.createFromURL(url));
+    static final String MD_ICONS = "com._1c.g5.v8.dt.md.ui.shared";
+    // An icon key: "md/<name>" is EDT's metadata icon, anything else a path in this bundle; null when absent.
+    static java.net.URL iconUrl(String key) {
+        boolean md = key.startsWith("md/");
+        var bundle = md ? Platform.getBundle(MD_ICONS) : org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
+        String path = md ? "icons/obj16/" + key.substring(3) + ".png" : key;
+        return bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
+    }
+    private static final Map<String, String> TYPE_ICONS = Map.ofEntries(
+        Map.entry("AccumulationRegisters", "accumulation_register"), Map.entry("AccountingRegisters", "accounting_register"),
+        Map.entry("BusinessProcesses", "business_process"), Map.entry("CalculationRegisters", "calculation_register"),
+        Map.entry("Catalogs", "catalog"), Map.entry("ChartsOfAccounts", "chart_of_accounts"),
+        Map.entry("ChartsOfCalculationTypes", "chart_of_calculation_types"),
+        Map.entry("ChartsOfCharacteristicTypes", "chart_of_characteristic_types"), Map.entry("CommonCommands", "common_command"),
+        Map.entry("CommonForms", "common_form"), Map.entry("CommonModules", "common_module"), Map.entry("Configuration", "configuration"),
+        Map.entry("Constants", "constant"), Map.entry("DataProcessors", "data_processor"), Map.entry("DocumentJournals", "document_journal"),
+        Map.entry("Documents", "document"), Map.entry("Enums", "enum"), Map.entry("ExchangePlans", "exchange_plan"),
+        Map.entry("FilterCriteria", "filter_criterion"), Map.entry("InformationRegisters", "information_register"),
+        Map.entry("Reports", "report"), Map.entry("SettingsStorages", "settings_storage"), Map.entry("Tasks", "task"),
+        Map.entry("WebServices", "web_service"), Map.entry("HTTPServices", "http"), Map.entry("ExternalDataSources", "external_data_source"));
+    // Icon keys for the tree's group levels: the metadata type, then the object (a form shows the form icon).
+    static List<String> groupIcons(Hit hit) {
+        if (!(hit instanceof MethodHit)) { return List.of(iconPath(hit.source()), iconPath(hit.source())); }
+        var path = treePath(hit);
+        String type = "md/" + TYPE_ICONS.getOrDefault(path.get(0), "common");
+        boolean form = path.get(0).equals("CommonForms") || path.get(1).contains(".Forms.");
+        return List.of(type, form ? "md/form" : type);
     }
     // Tree position: metadata type, object (with a non-default module), then the hit; folder hits by source and file.
     static List<String> treePath(Hit hit) {
@@ -154,7 +174,8 @@ final class SemanticUi {
             String object = parts.length > 2 ? String.join(".", Arrays.asList(parts).subList(1, parts.length - 1)) : "";
             if (object.isEmpty()) { object = stem; }
             else if (!stem.equals("Module")) { object += " (" + stem + ")"; }
-            return List.of(parts.length > 1 ? parts[0] : stem, object, method.methodName() + hitSuffix(method));
+            return List.of(parts.length > 1 ? parts[0] : stem, object,
+                method.methodName() + "(" + String.join(", ", parameters(method.signature())) + ")" + hitSuffix(method));
         }
         String file = hit.location().path().replace('\\', '/');
         file = file.substring(file.lastIndexOf('/') + 1);
@@ -175,8 +196,10 @@ final class SemanticUi {
     static String callText(Hit hit) {
         if (!(hit instanceof MethodHit method)) { return null; }
         var kind = MethodExtractor.kind(hit.location().path());
-        String call = kind == ModuleKind.common || kind == ModuleKind.manager
-            ? method.text().split("\\R", 2)[0].split(";", 2)[0].strip() : method.methodName();
+        String head = method.text().split("\\R", 2)[0];
+        // Only an exported method of a common or manager module is callable through the module.
+        boolean qualified = (kind == ModuleKind.common || kind == ModuleKind.manager) && !head.contains("; non-exported");
+        String call = qualified ? head.split(";", 2)[0].strip() : method.methodName();
         return call + "(" + String.join(", ", parameters(method.signature())) + ")";
     }
     static List<String> parameters(String signature) {
