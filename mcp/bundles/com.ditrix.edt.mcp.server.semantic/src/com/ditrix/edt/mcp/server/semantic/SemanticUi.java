@@ -132,6 +132,11 @@ final class SemanticUi {
     // An icon key: "md/<name>" is EDT's metadata icon, "bsl/<path>" its BSL outline icon, anything else a path
     // in this bundle; null when absent.
     static java.net.URL iconUrl(String key) {
+        return iconLocator.apply(key);
+    }
+    // The documentation screenshots run without EDT's UI bundles and point this at an EDT install.
+    static java.util.function.Function<String, java.net.URL> iconLocator = SemanticUi::bundleIconUrl;
+    private static java.net.URL bundleIconUrl(String key) {
         boolean md = key.startsWith("md/"), bsl = key.startsWith("bsl/");
         var bundle = md ? Platform.getBundle(MD_ICONS) : bsl ? Platform.getBundle(BSL_ICONS)
             : org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);

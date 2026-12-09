@@ -24,8 +24,40 @@ public class SemanticScreenshotsTest {
     @Test public void renderDocumentationScreenshots() throws Exception {
         assumeTrue("Set EDT_MCP_DOC_SCREENSHOTS to render the documentation screenshots", OUT != null && !OUT.isBlank());
         var locale = java.util.Locale.getDefault();
+        var locator = SemanticUi.iconLocator;
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
-        try { render(); } finally { java.util.Locale.setDefault(locale); }
+        SemanticUi.iconLocator = edtIcons(locator);
+        try { render(); } finally { java.util.Locale.setDefault(locale); SemanticUi.iconLocator = locator; }
+    }
+
+    /** Metadata and method icons from the EDT install in EDT_MCP_DOC_EDT; the test runtime has no EDT UI bundles. */
+    private static java.util.function.Function<String, java.net.URL> edtIcons(java.util.function.Function<String, java.net.URL> fallback) throws Exception {
+        String edt = System.getenv("EDT_MCP_DOC_EDT");
+        if (edt == null || edt.isBlank()) { throw new AssertionError("Set EDT_MCP_DOC_EDT to an EDT install folder: the tree icons come from it"); }
+        var plugins = java.nio.file.Path.of(edt, "plugins");
+        java.nio.file.Path md = jar(plugins, SemanticUi.MD_ICONS), bsl = jar(plugins, SemanticUi.BSL_ICONS);
+        return key -> {
+            try {
+                if (key.startsWith("md/")) { return new java.net.URL("jar:" + md.toUri() + "!/icons/obj16/" + key.substring(3) + ".png"); }
+                if (key.startsWith("bsl/")) { return new java.net.URL("jar:" + bsl.toUri() + "!/icons/" + key.substring(4) + ".png"); }
+            } catch (java.net.MalformedURLException e) { throw new IllegalStateException(e); }
+            return fallback.apply(key);
+        };
+    }
+
+    private static java.nio.file.Path jar(java.nio.file.Path plugins, String bundle) throws Exception {
+        try (var files = java.nio.file.Files.list(plugins)) {
+            return files.filter(f -> f.getFileName().toString().startsWith(bundle + "_") && f.getFileName().toString().endsWith(".jar"))
+                .findFirst().orElseThrow(() -> new AssertionError(bundle + " is not in " + plugins));
+        }
+    }
+
+    /** Every tree row has its icon, so a documentation screenshot never shows a bare tree. */
+    private static void assertIcons(TreeItem[] items) {
+        for (var item : items) {
+            if (item.getImage() == null) { throw new AssertionError("No icon on the tree row " + item.getText()); }
+            assertIcons(item.getItems());
+        }
     }
 
     private static void render() throws Exception {
@@ -89,6 +121,7 @@ public class SemanticScreenshotsTest {
             var styles = SemanticSearchView.class.getDeclaredMethod("styles", String.class);
             styles.setAccessible(true);
             text.setStyleRanges((org.eclipse.swt.custom.StyleRange[]) styles.invoke(view, SOURCE));
+            assertIcons(find(content, Tree.class).getItems());
             save(display, shell, content, "semantic-search-view.png");
         } finally { view.dispose(); shell.dispose(); }
     }
