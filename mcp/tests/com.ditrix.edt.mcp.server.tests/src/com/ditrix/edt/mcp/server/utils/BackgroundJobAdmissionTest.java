@@ -252,4 +252,90 @@ public class BackgroundJobAdmissionTest
             assertTrue(clean.startExclusive(null, true, p -> null).admitted());
         }
     }
+
+    @Test
+    public void workInsideAJobJoinsItsReservationButOtherJobsStillRefuse() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            var writer = new BackgroundJobAdmission(jobs, "resync_to_disk", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            var clean = new BackgroundJobAdmission(jobs, "clean_project", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull("the test thread runs no job", BackgroundJobAdmission.heldByCurrentThread(jobs)); //$NON-NLS-1$
+            CountDownLatch otherClean = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicReference<String> own = new AtomicReference<>();
+            AtomicReference<BackgroundJobAdmission.Submission> underOwn = new AtomicReference<>();
+            AtomicReference<BackgroundJobAdmission.Submission> underOther = new AtomicReference<>();
+            String holder = writer.startProject("A", null, progress -> { //$NON-NLS-1$
+                BackgroundJobAdmission.Held held = BackgroundJobAdmission.heldByCurrentThread(jobs);
+                own.set(held.jobId());
+                underOwn.set(clean.reserveExclusiveUnder(held, "A", false)); //$NON-NLS-1$
+                assertTrue(otherClean.await(10, TimeUnit.SECONDS));
+                underOther.set(clean.reserveExclusiveUnder(held, "A", false)); //$NON-NLS-1$
+                release.await(10, TimeUnit.SECONDS);
+                return null;
+            }).job().getId();
+            try
+            {
+                for (int i = 0; i < 100 && underOwn.get() == null; i++)
+                {
+                    Thread.sleep(20);
+                }
+                assertEquals("the held reservation is the job's own", holder, own.get()); //$NON-NLS-1$
+                assertTrue("its own project key does not refuse it", underOwn.get().admitted()); //$NON-NLS-1$
+                assertEquals(holder, underOwn.get().job().getId());
+                // the clean key joined the holder: a clean of another project is refused by the holder
+                var refused = clean.startExclusive("B", false, p -> null); //$NON-NLS-1$
+                assertFalse(refused.admitted());
+                assertEquals(holder, refused.job().getId());
+            }
+            finally
+            {
+                otherClean.countDown();
+            }
+            for (int i = 0; i < 100 && underOther.get() == null; i++)
+            {
+                Thread.sleep(20);
+            }
+            assertTrue("the same holder may join twice", underOther.get().admitted()); //$NON-NLS-1$
+            release.countDown();
+            jobs.await(holder, 5000);
+            boolean freed = false;
+            for (int i = 0; i < 100 && !freed; i++)
+            {
+                freed = clean.startExclusive("B", false, p -> null).admitted(); //$NON-NLS-1$
+                Thread.sleep(freed ? 0 : 20);
+            }
+            assertTrue("the joined keys end with the holder", freed); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void workInsideAJobIsRefusedByAnotherJobsKey() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            var writer = new BackgroundJobAdmission(jobs, "resync_to_disk", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            var clean = new BackgroundJobAdmission(jobs, "clean_project", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            CountDownLatch release = new CountDownLatch(1);
+            String other = clean.startExclusive("B", false, p -> { //$NON-NLS-1$
+                release.await(10, TimeUnit.SECONDS);
+                return null;
+            }).job().getId();
+            try
+            {
+                String holder = writer.startProject("A", null, progress -> //$NON-NLS-1$
+                    clean.reserveExclusiveUnder(BackgroundJobAdmission.heldByCurrentThread(jobs), "A", false)) //$NON-NLS-1$
+                    .job().getId();
+                var result = (BackgroundJobAdmission.Submission)jobs.await(holder, 5000).getResult();
+                assertFalse("one clean per server: another clean job refuses it", result.admitted()); //$NON-NLS-1$
+                assertEquals(other, result.job().getId());
+            }
+            finally
+            {
+                release.countDown();
+                jobs.await(other, 5000);
+            }
+        }
+    }
 }

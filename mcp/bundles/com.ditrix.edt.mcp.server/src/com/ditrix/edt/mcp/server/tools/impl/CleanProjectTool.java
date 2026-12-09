@@ -372,7 +372,9 @@ public class CleanProjectTool implements IMcpTool
     public static String cleanProject(String projectName, long cleanTimeoutMs)
     {
         // The internal clean of resync_to_disk takes the same reservation as the tool, so it cannot run on top of a
-        // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning.
+        // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning. Called
+        // inside a job that already holds the project (resync_to_disk's waitForReadySeconds job), it runs inline
+        // under that job's reservation instead (cleanUnder).
         return cleanProject(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
             cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS + 5_000L);
     }
@@ -385,6 +387,11 @@ public class CleanProjectTool implements IMcpTool
     static String cleanProject(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
         long waitMs)
     {
+        BackgroundJobAdmission.Held held = BackgroundJobAdmission.heldByCurrentThread(registry);
+        if (held != null)
+        {
+            return cleanUnder(held, registry, runner, projectName, cleanTimeoutMs);
+        }
         String answer = submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
         try
         {
@@ -406,6 +413,61 @@ public class CleanProjectTool implements IMcpTool
             return answer;
         }
         return answer;
+    }
+
+    /**
+     * The clean of a caller that runs inside an admitted job (resync_to_disk revalidate=true in its
+     * waitForReadySeconds job, which already holds the project): the clean's keys join that job's reservation, so it
+     * is not refused by the caller's own hold while any OTHER job (a clean, a project job) still refuses it, and one
+     * clean per server still holds. The clean runs inline on the caller's worker - never as a second pool job that
+     * the worker would wait for - with the holder's commit, slot retention and progress; its budget runs from now.
+     */
+    private static String cleanUnder(BackgroundJobAdmission.Held held, BackgroundJobs registry, CleanRunner runner,
+        String projectName, long cleanTimeoutMs)
+    {
+        long budgetMs = cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS;
+        BackgroundJobAdmission.Submission submission = CleanProjectJobs.admission(registry, projectName, budgetMs)
+            .reserveExclusiveUnder(held, projectName, CleanProjectJobs.isAll(projectName));
+        if (!submission.admitted())
+        {
+            return CleanProjectJobs.refusal(submission, projectName);
+        }
+        ProgressReporter holder = held.progress();
+        holder.add(CleanProjectJobs.accepted(projectName) + " inside this job"); //$NON-NLS-1$
+        ProgressReporter inline = new ProgressReporter()
+        {
+            @Override
+            public void add(String message)
+            {
+                holder.add(NAME + ": " + message); //$NON-NLS-1$
+            }
+
+            @Override
+            public boolean tryCommit()
+            {
+                return holder.tryCommit();
+            }
+
+            @Override
+            public boolean isCancellationRequested()
+            {
+                return holder.isCancellationRequested();
+            }
+
+            @Override
+            public Runnable retainSlot()
+            {
+                return holder.retainSlot();
+            }
+        };
+        try
+        {
+            return String.valueOf(runJob(runner, projectName, cleanTimeoutMs, inline));
+        }
+        catch (MarkedFailure e)
+        {
+            return e.getMessage();
+        }
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */
