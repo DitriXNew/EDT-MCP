@@ -114,7 +114,10 @@ final class SemanticUi {
     // The feature header, the enclosing rule, then the whole scenario with its steps, read from the file.
     static String scenarioPreview(Hit hit) throws java.io.IOException {
         Path path = Path.of(hit.location().path());
-        if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return text("previewUnavailable") + "\n" + hit.text(); }
+        // The index stores real paths: a link anywhere on the way now points elsewhere, so show the indexed text.
+        if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !path.equals(path.toRealPath())) {
+            return text("previewUnavailable") + "\n" + hit.text();
+        }
         String content = java.nio.file.Files.readString(path, java.nio.charset.StandardCharsets.UTF_8);
         if (content.startsWith("\uFEFF")) { content = content.substring(1); }
         String shown = FolderChunker.scenarioPreview(content, hit.location().startLine(), hit.location().endLine());

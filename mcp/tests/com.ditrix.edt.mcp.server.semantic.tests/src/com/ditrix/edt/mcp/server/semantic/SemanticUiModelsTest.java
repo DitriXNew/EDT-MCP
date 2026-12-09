@@ -63,6 +63,24 @@ public class SemanticUiModelsTest {
         var gone = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
         assertTrue(SemanticUi.preview(gone).endsWith("\nexcerpt"));
     }
+    @Test public void aTestHitUnderALinkedFolderShowsTheIndexedText() throws Exception {
+        var root = java.nio.file.Files.createTempDirectory("preview").toRealPath();
+        var real = java.nio.file.Files.createDirectories(root.resolve("real"));
+        java.nio.file.Files.writeString(real.resolve("a.feature"), "Feature: Replaced\nScenario: S\n  Given a step\n");
+        var linked = root.resolve("linked");
+        try {
+            try { java.nio.file.Files.createSymbolicLink(linked, real); }
+            catch (UnsupportedOperationException | java.io.IOException e) { org.junit.Assume.assumeNoException("No symbolic links here", e); }
+            // The indexed path ran through a folder that is now a link to another one.
+            var hit = new TestHit(new Location("P", linked.resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            assertEquals(UiMessages.text("previewUnavailable") + "\nexcerpt", SemanticUi.preview(hit));
+        } finally {
+            java.nio.file.Files.deleteIfExists(linked);
+            java.nio.file.Files.delete(real.resolve("a.feature"));
+            java.nio.file.Files.delete(real);
+            java.nio.file.Files.delete(root);
+        }
+    }
     @Test public void debounceCancellationAndSelectionDedupe() {
         var pending = new ArrayList<Runnable>();
         int[] cancelled = {0};
