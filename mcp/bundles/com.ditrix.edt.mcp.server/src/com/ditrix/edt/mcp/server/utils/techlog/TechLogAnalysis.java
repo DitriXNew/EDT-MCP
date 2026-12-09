@@ -316,9 +316,13 @@ public final class TechLogAnalysis
         {
             if (index.manifest != null)
             {
-                profile = index.manifest.get("profile").getAsString();
-                index.manifest.getAsJsonArray("events").forEach(e -> enabled.add(e.getAsString()));
-                known = true;
+                String own = manifestProfile(index.manifest);
+                if (own != null)
+                {
+                    profile = own;
+                    index.manifest.getAsJsonArray("events").forEach(e -> enabled.add(e.getAsString()));
+                    known = true;
+                }
             }
         }
         catch (RuntimeException e) { /* Foreign/old manifest: do not invent enablement. */ }
@@ -348,25 +352,79 @@ public final class TechLogAnalysis
         return out.toString();
     }
 
+    /**
+     * The capture settings of a manifest, only as manage_tech_log writes them: the file sits next to any path a caller
+     * names, so a field that does not have the shape of that writer's value is left out rather than quoted.
+     */
     public static String captureSettings(com.google.gson.JsonObject m)
     {
         StringBuilder out = new StringBuilder();
-        for (String key : List.of("profile", "startTime", "stopTime", "status"))
-            if (m.has(key)) out.append(key).append('=').append(key.endsWith("Time")
-                ? localCaptureTime(m.get(key).getAsString()) : m.get(key).getAsString()).append("; ");
-        if (m.has("overrides")) m.getAsJsonObject("overrides").entrySet()
-            .forEach(e -> out.append(e.getKey()).append('=').append(e.getValue().isJsonPrimitive() ? e.getValue().getAsString() : e.getValue().toString()).append("; "));
+        String profile = manifestProfile(m);
+        if (profile != null) out.append("profile=").append(profile).append("; ");
+        for (String key : List.of("startTime", "stopTime"))
+        {
+            String time = localCaptureTime(m.get(key));
+            if (time != null) out.append(key).append('=').append(time).append("; ");
+        }
+        String status = string(m.get("status"));
+        if (status != null && CAPTURE_STATUSES.contains(status)) out.append("status=").append(status).append("; ");
+        com.google.gson.JsonElement overrides = m.get("overrides");
+        if (overrides != null && overrides.isJsonObject())
+            for (var e : overrides.getAsJsonObject().entrySet())
+            {
+                String value = overrideValue(e.getKey(), e.getValue());
+                if (value != null) out.append(e.getKey()).append('=').append(value).append("; ");
+            }
         return out.toString().trim();
     }
 
-    private static String localCaptureTime(String instant)
+    private static final Set<String> CAPTURE_STATUSES = Set.of("prepared", "config-written", "stopped");
+    private static final Set<String> NUMBER_OVERRIDES = Set.of("thresholdMs", "historyHours", "rotationMb");
+    private static final Set<String> FLAG_OVERRIDES = Set.of("plans", "dbmsLocks");
+
+    /** The manifest's profile when it is one of the known profiles, else {@code null}. */
+    static String manifestProfile(com.google.gson.JsonObject m)
     {
+        String profile = string(m.get("profile"));
+        return profile != null && TechLogKnowledge.entries("profiles").has(profile) ? profile : null;
+    }
+
+    private static String overrideValue(String key, com.google.gson.JsonElement value)
+    {
+        if (NUMBER_OVERRIDES.contains(key) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber())
+            return value.getAsJsonPrimitive().getAsString();
+        if (FLAG_OVERRIDES.contains(key) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean())
+            return value.getAsJsonPrimitive().getAsString();
+        if ("infobase".equals(key)) return string(value);
+        if ("extraEvents".equals(key) && value.isJsonArray())
+        {
+            List<String> events = new ArrayList<>();
+            for (var event : value.getAsJsonArray())
+            {
+                String name = string(event);
+                if (name == null || !name.matches("[A-Z0-9]{1,32}")) return null;
+                events.add(name);
+            }
+            return events.toString();
+        }
+        return null;
+    }
+
+    private static String string(com.google.gson.JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
+    }
+
+    private static String localCaptureTime(com.google.gson.JsonElement value)
+    {
+        String instant = string(value);
+        if (instant == null) return null;
         try
         {
             return java.time.Instant.parse(instant).atZone(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT));
         }
-        catch (java.time.format.DateTimeParseException e) { return instant + " (unrecognized capture time)"; }
+        catch (java.time.format.DateTimeParseException e) { return null; }
     }
 
     public static List<Event> details(Index index, String groupId)

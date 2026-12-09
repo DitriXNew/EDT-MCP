@@ -150,6 +150,28 @@ public class TechLogTest
         }
     }
 
+    /** #1182: a manifest that parses shows only fields shaped as manage_tech_log writes them, as input or sidecar. */
+    @Test public void aParsedManifestShowsOnlyCaptureFieldsItsWriterWrites() throws Exception
+    {
+        String crafted = "{\"profile\":\"profileQ7X\",\"status\":\"statusQ7X\",\"startTime\":\"timeQ7X\","
+            + "\"events\":[\"EXCP\"],\"overrides\":{\"apiKeyQ7X\":\"secretQ7X\",\"thresholdMs\":\"numQ7X\","
+            + "\"extraEvents\":[\"evQ7X\"],\"rotationMb\":64}}";
+        Path folder = temporary.newFolder().toPath();
+        Path manifest = folder.resolve("edt-mcp-capture.json");
+        Files.writeString(manifest, crafted, StandardCharsets.UTF_8);
+        Path rejected = folder.resolve("notes.log");
+        Files.writeString(rejected, "not-json\n", StandardCharsets.UTF_8);
+        for (Path path : List.of(manifest, rejected))
+        {
+            var index = TechLogReader.read(path, 1, 10, null, null);
+            String coverage = TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
+            for (String leak : List.of("Q7X", "apiKey"))
+                assertFalse(leak + " in " + coverage, coverage.contains(leak));
+            assertTrue(coverage, coverage.contains("rotationMb=64"));
+            assertTrue(coverage, coverage.contains("Absent, capture enablement unknown"));
+        }
+    }
+
     /** #1182: without the line, a rejection in a ZIP is located by its member, since offsets restart per member. */
     @Test public void aRejectionInAZipNamesItsMember() throws Exception
     {
