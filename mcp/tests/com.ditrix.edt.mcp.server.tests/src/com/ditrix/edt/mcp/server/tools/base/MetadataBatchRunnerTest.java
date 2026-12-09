@@ -38,6 +38,10 @@ public class MetadataBatchRunnerTest
     private final AtomicInteger commits = new AtomicInteger();
     private Function<String, String> answers = fqn -> "{\"success\":true,\"action\":\"done\",\"fqn\":\"" + fqn + "\"}";
     private ConsentDecision consent = ConsentDecision.ALLOW;
+    private final Map<String, Map<String, String>> paramsByFqn = new java.util.HashMap<>();
+    private final Map<String, com.ditrix.edt.mcp.server.utils.BatchConsentGrant> grantByTool = new java.util.HashMap<>();
+    private final List<String> grantlessTools = new ArrayList<>();
+    private com.ditrix.edt.mcp.server.utils.ConsentPreview lastConsent;
     private String notReady;
 
     @After
@@ -52,6 +56,7 @@ public class MetadataBatchRunnerTest
             : name.equals("modify_metadata") ? modify : delete;
         return new MetadataBatchRunner.Env(tools, name -> true, jobs, (tool, preview) -> {
             consents.incrementAndGet();
+            lastConsent = preview;
             return consent;
         }, (tool, params, run) -> {
             String fqn = params.get("fqn");
@@ -60,13 +65,26 @@ public class MetadataBatchRunnerTest
                 return "{\"success\":false,\"error\":\"cancelled. Nothing ran.\"}";
             }
             executed.add(tool.getName() + " " + fqn + ("false".equals(params.get("confirm")) ? " preview" : ""));
+            if (!"false".equals(params.get("confirm")))
+            {
+                paramsByFqn.put(fqn, new java.util.HashMap<>(params));
+                if (run.consentGrant() == null)
+                {
+                    grantlessTools.add(tool.getName());
+                }
+                else
+                {
+                    grantByTool.put(tool.getName(), run.consentGrant());
+                }
+            }
             return answers.apply(fqn);
         }, new MetadataBatchRunner.ModelReader()
         {
             @Override
-            public <T> T read(String projectName, Function<Function<String, Boolean>, T> work)
+            public <T> T read(String projectName,
+                Function<com.ditrix.edt.mcp.server.utils.MetadataBatchVirtualState.ModelLookup, T> work)
             {
-                return work.apply(fqn -> Boolean.valueOf(model.contains(fqn)));
+                return work.apply((fqn, yo) -> Boolean.valueOf(model.contains(fqn)));
             }
         }, (tool, params, waitMs, cancelled) -> notReady);
     }
@@ -224,7 +242,9 @@ public class MetadataBatchRunnerTest
         JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
         assertTrue(out.toString(), out.get("success").getAsBoolean());
         assertEquals(1, consents.get());
-        assertEquals(List.of("delete_metadata Catalog.Old", "create_metadata Catalog.N"), executed);
+        assertEquals("the confirm re-reads the delete preview, then runs the steps",
+            List.of("delete_metadata Catalog.Old preview", "delete_metadata Catalog.Old", "create_metadata Catalog.N"),
+            executed);
     }
 
     @Test
@@ -237,7 +257,7 @@ public class MetadataBatchRunnerTest
         consent = ConsentDecision.REJECT;
         JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
         assertEquals("consentDenied", out.get("reason").getAsString());
-        assertTrue(executed.isEmpty());
+        assertEquals("only the dry preview ran", List.of("delete_metadata Catalog.Old preview"), executed);
     }
 
     @Test
@@ -262,10 +282,16 @@ public class MetadataBatchRunnerTest
             assertEquals("running", pending.get("status").getAsString());
             BackgroundJobs.JobSnapshot done = jobs.await(pending.get("jobId").getAsString(), 10_000L);
             assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
-            assertEquals(inline, JsonParser.parseString(String.valueOf(done.getResult())).getAsJsonObject());
+            JsonObject polled = JsonParser.parseString(String.valueOf(done.getResult())).getAsJsonObject();
+            assertEquals(pending.get("jobId"), polled.get("jobId"));
+            inline.remove("jobId");
+            polled.remove("jobId");
+            assertEquals(inline, polled);
         }
         else
         {
+            inline.remove("jobId");
+            pending.remove("jobId");
             assertEquals("the job already ended: the answer is the same inline text", inline, pending);
         }
     }
@@ -319,6 +345,209 @@ public class MetadataBatchRunnerTest
         assertEquals("[0]", out.get("completedSteps").toString());
         assertEquals("[1,2,3]", out.get("notExecutedSteps").toString());
         assertEquals(1, executed.size());
+    }
+
+    // ----- review fixes (#582 PR-C) -----
+
+    @Test
+    public void stoppedBatchAfterAppliedStepsIsMarkedCommitted()
+    {
+        answers = fqn -> fqn.endsWith("W") ? "{\"success\":false,\"error\":\"bad property\"}" : "{\"success\":true}";
+        JsonObject out = run(CHAIN);
+        assertFalse(out.get("success").getAsBoolean());
+        assertTrue(out.toString(), out.get("mutationCommitted").getAsBoolean());
+        assertFalse(out.has("mutationOutcomeUnknown"));
+    }
+
+    @Test
+    public void unknownFirstStepIsMarkedUnknownAtTheTop()
+    {
+        answers = fqn -> "{\"success\":false,\"mutationOutcomeUnknown\":true,\"error\":\"?\"}";
+        JsonObject out = run(CHAIN);
+        assertEquals("stepOutcomeUnknown", out.get("reason").getAsString());
+        assertTrue(out.toString(), out.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(out.has("mutationCommitted"));
+    }
+
+    @Test
+    public void failedFirstStepCarriesNoMutationMarker()
+    {
+        answers = fqn -> "{\"success\":false,\"error\":\"bad\"}";
+        JsonObject out = run(CHAIN);
+        assertFalse(out.has("mutationCommitted"));
+        assertFalse(out.has("mutationOutcomeUnknown"));
+    }
+
+    @Test
+    public void appliedNotPersistedStepsHaveTheirOwnListAndAreNamedInTheError()
+    {
+        answers = fqn -> fqn.endsWith("A") ? "{\"success\":true,\"persisted\":false}" : "{\"success\":true}";
+        JsonObject out = run(CHAIN);
+        assertEquals("[0]", out.get("appliedNotPersistedSteps").toString());
+        assertEquals("[]", out.get("completedSteps").toString());
+        assertTrue(out.get("error").getAsString().contains("appliedNotPersistedSteps"));
+        assertTrue(out.get("mutationCommitted").getAsBoolean());
+    }
+
+    @Test
+    public void finalAnswerNamesItsJob()
+    {
+        JsonObject out = run("[{\"action\":\"create\",\"fqn\":\"Catalog.A\"}]");
+        assertTrue(out.toString(), out.has("jobId"));
+        assertEquals(out.toString(), String.valueOf(jobs.get(out.get("jobId").getAsString()).getResult()).length() > 0,
+            true);
+        assertEquals(JsonParser.parseString(String.valueOf(jobs.get(out.get("jobId").getAsString()).getResult())), out);
+    }
+
+    @Test
+    public void cancelJobAfterTheFirstWriteStopsBeforeTheNextStep() throws Exception
+    {
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        answers = fqn -> {
+            if (fqn.equals("Catalog.A"))
+            {
+                started.countDown();
+                try
+                {
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return "{\"success\":true}";
+        };
+        JsonObject pending = run(CHAIN, "waitSeconds", "0");
+        String jobId = pending.get("jobId").getAsString();
+        assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        BackgroundJobs.CancellationResult cancelled = jobs.cancel(jobId);
+        assertEquals(BackgroundJobs.CancellationOutcome.TERMINATION_REQUESTED, cancelled.getOutcome());
+        release.countDown();
+        BackgroundJobs.JobSnapshot done = jobs.await(jobId, 10_000L);
+        assertEquals(BackgroundJobs.Status.CANCELLED, done.getStatus());
+        JsonObject out = JsonParser.parseString(MetadataBatchRunner.answer(done, true)).getAsJsonObject();
+        assertEquals("stoppedBetweenSteps", out.get("reason").getAsString());
+        assertEquals("[0]", out.get("completedSteps").toString());
+        assertEquals("[1,2,3]", out.get("notExecutedSteps").toString());
+        assertEquals(jobId, out.get("jobId").getAsString());
+        assertEquals("the running step finished; no later step ran", List.of("create_metadata Catalog.A"), executed);
+    }
+
+    @Test
+    public void cancelledWithoutAccountAfterCommitIsNotNothingRan()
+    {
+        BackgroundJobs.JobSnapshot snapshot = jobs.start("apply_metadata_changes", 10_000L, "x", progress -> {
+            Thread.sleep(5_000L);
+            return null;
+        });
+        jobs.cancel(snapshot.getId());
+        BackgroundJobs.JobSnapshot done = jobs.await(snapshot.getId(), 5_000L);
+        assertEquals(BackgroundJobs.Status.CANCELLED, done.getStatus());
+        assertTrue(MetadataBatchRunner.answer(done, false).contains("before the first write"));
+        JsonObject after = JsonParser.parseString(MetadataBatchRunner.answer(done, true)).getAsJsonObject();
+        assertTrue(after.get("mutationOutcomeUnknown").getAsBoolean());
+        assertFalse(after.get("error").getAsString().contains("before the first write"));
+    }
+
+    @Test
+    public void previewWithAFailedDeletePreviewIsNotConfirmable()
+    {
+        model.add("Catalog.Old");
+        answers = fqn -> "{\"success\":false,\"error\":\"cannot read references\"}";
+        JsonObject out = run("[{\"action\":\"delete\",\"fqn\":\"Catalog.Old\"}]");
+        assertFalse(out.get("success").getAsBoolean());
+        assertEquals("previewFailed", out.get("reason").getAsString());
+        assertFalse(out.has("contentHash"));
+        assertEquals("previewFailed", out.getAsJsonArray("steps").get(0).getAsJsonObject().get("status").getAsString());
+    }
+
+    @Test
+    public void formMemberDeleteBindsItsPreviewScopeIntoTheHashAndPassesItToTheStep()
+    {
+        String member = "Catalog.A.Form.F.Attribute.X";
+        model.add(member);
+        String[] scope = {"s1"};
+        answers = fqn -> "{\"success\":true,\"contentHash\":\"" + scope[0] + "\"}";
+        String ops = "[{\"action\":\"delete\",\"fqn\":\"" + member + "\"}]";
+        String first = run(ops).get("contentHash").getAsString();
+        scope[0] = "s2"; // the form changed after the preview
+        executed.clear();
+        JsonObject stale = run(ops, "confirm", "true", "expectedHash", first);
+        assertEquals("hashMismatch", stale.get("reason").getAsString());
+        assertEquals(List.of("delete_metadata " + member + " preview"), executed);
+        String fresh = run(ops).get("contentHash").getAsString();
+        assertFalse(first.equals(fresh));
+        JsonObject out = run(ops, "confirm", "true", "expectedHash", fresh);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals("s2", paramsByFqn.get(member).get("expectedHash"));
+    }
+
+    @Test
+    public void formScopeIsNotPassedWhenAnEarlierStepChangesThatForm()
+    {
+        model.add("Catalog.A.Form.F.Attribute.X");
+        model.add("Catalog.A.Form.F.Attribute.Y");
+        answers = fqn -> "{\"success\":true,\"contentHash\":\"s1\"}";
+        String ops = "[{\"action\":\"delete\",\"fqn\":\"Catalog.A.Form.F.Attribute.Y\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.A.Form.F.Attribute.X\"}]";
+        String hash = run(ops).get("contentHash").getAsString();
+        JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals("s1", paramsByFqn.get("Catalog.A.Form.F.Attribute.Y").get("expectedHash"));
+        assertFalse(paramsByFqn.get("Catalog.A.Form.F.Attribute.X").containsKey("expectedHash"));
+    }
+
+    @Test
+    public void consentListsForceCountsBlockingReferencesAndRetype()
+    {
+        delete.schema.set(delete.schema.get().replace("\"confirm\":", "\"force\":{\"type\":\"boolean\"},\"confirm\":"));
+        model.add("Catalog.Old");
+        model.add("Catalog.A.Attribute.W");
+        answers = fqn -> fqn.equals("Catalog.Old")
+            ? "{\"success\":true,\"descendants\":[\"a\",\"b\"],\"blockingReferencesCount\":2}"
+            : "{\"success\":true}";
+        String ops = "[{\"action\":\"modify\",\"fqn\":\"Catalog.A.Attribute.W\",\"properties\":[{\"name\":\"type\","
+            + "\"value\":\"Number(10,3)\"}]},{\"action\":\"delete\",\"fqn\":\"Catalog.Old\",\"force\":true}]";
+        String hash = run(ops).get("contentHash").getAsString();
+        run(ops, "confirm", "true", "expectedHash", hash);
+        List<String> names = lastConsent.getTopNames();
+        assertTrue(names.toString(), names.get(0).startsWith("modify Catalog.A.Attribute.W (retype"));
+        assertEquals("delete Catalog.Old (force=true, 3 item(s), 2 blocking reference(s))", names.get(1));
+    }
+
+    @Test
+    public void consentGrantGoesToTheStepsOfTheConsentedTools()
+    {
+        model.add("Catalog.Old");
+        model.add("Catalog.M");
+        String ops = "[{\"action\":\"modify\",\"fqn\":\"Catalog.M\"},{\"action\":\"delete\",\"fqn\":\"Catalog.Old\"},"
+            + "{\"action\":\"create\",\"fqn\":\"Catalog.N\"}]";
+        String hash = run(ops).get("contentHash").getAsString();
+        JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        com.ditrix.edt.mcp.server.utils.BatchConsentGrant grant = grantByTool.get("delete_metadata");
+        assertEquals("delete_metadata", grant.toolName());
+        assertEquals(hash, grant.hash());
+        assertEquals(List.of("Catalog.Old"), grant.targets());
+        assertEquals(List.of("Catalog.M"), grantByTool.get("modify_metadata").targets());
+        assertEquals("a create step gets no grant", List.of("create_metadata"), grantlessTools);
+    }
+
+    @Test
+    public void stepToolMustBeAvailableOnThisHost()
+    {
+        Function<String, IMcpTool> registered = name -> name.equals("gone") ? null : create;
+        java.util.function.Predicate<String> windowed = MetadataBatchRunner.stepToolEnabled(registered,
+            name -> !name.equals("off"), () -> com.ditrix.edt.mcp.server.HostKind.WINDOWED, name -> true);
+        assertTrue(windowed.test("create_metadata"));
+        assertFalse(windowed.test("off"));
+        assertFalse(windowed.test("gone"));
+        java.util.function.Predicate<String> headless = MetadataBatchRunner.stepToolEnabled(registered,
+            name -> false, () -> com.ditrix.edt.mcp.server.HostKind.HEADLESS, name -> !name.equals("windowedOnly"));
+        assertTrue("a headless host serves every registered tool", headless.test("create_metadata"));
+        assertFalse("a windowed-only tool is refused under a headless host", headless.test("windowedOnly"));
     }
 
     private static Object invoke(MetadataBatchRunner.Env env, MetadataChangeBatch batch,

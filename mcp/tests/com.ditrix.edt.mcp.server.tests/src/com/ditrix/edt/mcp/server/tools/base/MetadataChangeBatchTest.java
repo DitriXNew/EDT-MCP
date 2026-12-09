@@ -185,4 +185,17 @@ public class MetadataChangeBatchTest
         }
         assertFalse(parse(many.append("]").toString()).errors().isEmpty());
     }
+
+    @Test
+    public void previewScopeTokensAreBoundIntoTheHashByStep()
+    {
+        MetadataChangeBatch batch = parse("[{\"action\":\"delete\",\"fqn\":\"Catalog.A.Form.F.Attribute.X\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.A.Form.F.Attribute.Y\"}]");
+        assertEquals(batch.contentHash(), batch.contentHash(java.util.Map.of()));
+        String one = batch.contentHash(java.util.Map.of(0, "s1"));
+        assertFalse(one.equals(batch.contentHash()));
+        assertFalse("the token is bound to its step", one.equals(batch.contentHash(java.util.Map.of(1, "s1"))));
+        assertFalse("length-prefixed: no token can imitate a split", batch.contentHash(java.util.Map.of(0, "s1", 1, "s2"))
+            .equals(batch.contentHash(java.util.Map.of(0, "s1scope1:12:s2"))));
+    }
 }

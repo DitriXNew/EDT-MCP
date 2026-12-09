@@ -417,12 +417,43 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         AtomicReference<String> resultRef = new AtomicReference<>();
         // Created only after the preflight phase returned: the two phases never share a deadline.
         ConsentOperationBudget budget = consentOperationBudget(params);
-        WriteScope scope = new WriteScope();
-        scope.setConsentGrant(run.consentGrant());
+        WriteScope scope = scopeFor(run);
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
             () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget, run));
+    }
+
+    /**
+     * The write scope of one call: a batch step's scope carries the batch consent of that step (#582), so the grant
+     * is bound exactly while the step's work runs in it and never outside.
+     *
+     * @param run the drive of this call
+     * @return the new, unbound scope
+     */
+    static WriteScope scopeFor(WriteRun run)
+    {
+        WriteScope scope = new WriteScope();
+        scope.setConsentGrant(run.consentGrant());
+        return scope;
+    }
+
+    /**
+     * The hand-off gate of a job-driven call (#582): its {@code beforeHandOff} is asked right before the UI-thread
+     * hand-off and decides whether the hand-off happens at all.
+     *
+     * @param toolName the tool's name
+     * @param run the drive of this call
+     * @return the refusal (nothing ran) when the hand-off is not allowed, else {@code null}
+     */
+    static String handOffRefusalOrNull(String toolName, WriteRun run)
+    {
+        if (run.beforeHandOff().getAsBoolean())
+        {
+            return null;
+        }
+        return ToolResult.error(toolName + " was cancelled or ran out of its job budget before the write. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
     }
 
     /** The derived-data build gate of the project the call names (#922): a refusal text, or {@code null} when open; a test seam. */
@@ -519,10 +550,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
             // #582: the irreversible step of a background job. Its tryCommit is asked HERE, immediately before the
             // hand-off, and its answer decides whether the hand-off happens at all (the direct call always may).
-            if (!run.beforeHandOff().getAsBoolean())
+            String handOffRefusal = handOffRefusalOrNull(getName(), run);
+            if (handOffRefusal != null)
             {
-                return preMutationRefusal(getName() + " was cancelled or ran out of its job budget before the " //$NON-NLS-1$
-                    + "write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE); //$NON-NLS-1$
+                return preMutationRefusal(handOffRefusal);
             }
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)

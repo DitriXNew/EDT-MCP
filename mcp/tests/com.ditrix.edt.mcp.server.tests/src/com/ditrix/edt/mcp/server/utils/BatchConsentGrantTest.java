@@ -10,7 +10,8 @@ import org.junit.Test;
 /** The batch consent grant is bound only around one step and covers only its own tool (#582). */
 public class BatchConsentGrantTest
 {
-    private static final BatchConsentGrant GRANT = new BatchConsentGrant("b1", "hash", "delete_metadata");
+    private static final BatchConsentGrant GRANT = new BatchConsentGrant("b1", "hash", "delete_metadata",
+        java.util.List.of("Catalog.Old"));
 
     @Test
     public void noScopeMeansNoGrant()
@@ -53,5 +54,23 @@ public class BatchConsentGrantTest
         BatchConsentGrant[] seen = new BatchConsentGrant[1];
         BatchConsentGrant.runWith(null, () -> seen[0] = BatchConsentGrant.coveringOrNull("delete_metadata"));
         assertNull(seen[0]);
+    }
+
+    @Test
+    public void aNestedScopeWithoutAGrantDoesNotInheritTheOuterOneAndTheOuterComesBack()
+    {
+        BatchConsentGrant[] seen = new BatchConsentGrant[2];
+        BatchConsentGrant.runWith(GRANT, () -> {
+            BatchConsentGrant.runWith(null, () -> seen[0] = BatchConsentGrant.coveringOrNull("delete_metadata"));
+            seen[1] = BatchConsentGrant.coveringOrNull("delete_metadata");
+        });
+        assertNull("a nested scope bound without a grant must not see the outer grant", seen[0]);
+        assertNotNull("the outer grant is restored after the nested scope", seen[1]);
+    }
+
+    @Test
+    public void grantCarriesItsStepTargets()
+    {
+        org.junit.Assert.assertEquals(java.util.List.of("Catalog.Old"), GRANT.targets());
     }
 }

@@ -305,7 +305,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         if (grant != null)
         {
             Activator.logInfo("Destructive-consent gate: covered by apply_metadata_changes consent " //$NON-NLS-1$
-                + grant.hash() + " (batch " + grant.batchId() + ") for '" + toolName + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + grant.hash() + " (batch " + grant.batchId() + ") for '" + toolName + "' on " + grant.targets()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             return ConsentDecision.ALLOW;
         }
         HostKind host = HostKind.current();

@@ -149,6 +149,10 @@ def test_apply_metadata_changes_failure_at_step_three_reports_completed_failed_a
     assert data["notExecutedSteps"] == [3], data
     assert [s["status"] for s in data["steps"]] == ["applied", "applied", "failed", "notExecuted"], data
     assert data["retry"]["safe"] is True and data["retry"]["remainingOperations"] == steps[2:], data
+    assert data.get("mutationCommitted") is True, "applied steps 0-1 are a commit: %r" % (data,)
+    assert "mutationOutcomeUnknown" not in data, data
+    assert data.get("jobId"), "the final answer names its job for the retry check: %r" % (data,)
+    assert data.get("appliedNotPersistedSteps") == [], data
     poll_disk_contains(_mdo(top), "<name>Weight</name>", ctx="steps 0-1 stay applied on disk")
     text = _catalogs()
     assert top in text and "E2EBatchNeverRuns" not in text, text
@@ -230,4 +234,5 @@ def test_apply_metadata_changes_wait_seconds_zero_returns_job_and_get_job_status
     assert "action" not in s, "the pending answer is accepted-only: %r" % (s,)
     result = _job_result(_poll_job(s["jobId"], "job round trip"), "job round trip")
     assert result.get("success") is True and result["completedSteps"] == [0], result
+    assert result.get("jobId") == s["jobId"], "the polled answer names the same job: %r" % (result,)
     poll_disk_contains(_mdo(top), "<name>%s</name>" % top, ctx="the job's create must be on disk")

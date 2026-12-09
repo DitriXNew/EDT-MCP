@@ -30,7 +30,21 @@ public final class MetadataBatchVirtualState
     /** The step fails because an earlier step of the batch deleted what it needs. */
     public static final String DEPENDS_ON_PRIOR = "dependsOnPriorOperation"; //$NON-NLS-1$
 
-    private final Function<String, Boolean> modelHas;
+    /** The real model behind the state. */
+    @FunctionalInterface
+    public interface ModelLookup
+    {
+        /**
+         * Whether the model holds {@code fqn}.
+         *
+         * @param fqn the canonical English FQN
+         * @param normalizeYo whether the step reads yo as ye (its tool's yo fallback)
+         * @return {@code TRUE}, {@code FALSE}, or {@code null} when the lookup cannot tell
+         */
+        Boolean has(String fqn, boolean normalizeYo);
+    }
+
+    private final ModelLookup modelHas;
     private final Map<String, Boolean> overlay = new HashMap<>();
     private final Map<String, Integer> deletedBy = new HashMap<>();
     private final Map<String, Boolean> modelCache = new HashMap<>();
@@ -42,11 +56,22 @@ public final class MetadataBatchVirtualState
      */
     public MetadataBatchVirtualState(Function<String, Boolean> modelHas)
     {
+        this((fqn, yo) -> modelHas.apply(fqn));
+    }
+
+    /**
+     * @param modelHas the real model, asked with the step's yo reading
+     */
+    public MetadataBatchVirtualState(ModelLookup modelHas)
+    {
         this.modelHas = modelHas;
     }
 
     /**
-     * The comparison key of an FQN: lower-case, and the letter yo folded to ye when the step normalises it.
+     * The comparison key of an FQN: lower-case, and the letter yo folded to ye when asked. A created target is
+     * recorded under the name its tool stores (folded when that step normalises yo, exact otherwise); a later step
+     * finds it the way its own tool would: by the exact spelling, then - when that step reads yo as ye - by the
+     * folded one. Every record (created, deleted, the delete's look-back) goes through that one rule.
      *
      * @param canonicalFqn the canonical English FQN
      * @param normalizeYo whether the step's tool folds yo
@@ -75,8 +100,9 @@ public final class MetadataBatchVirtualState
             return new Problem(INVALID_NOW, "step " + step + " (create): " + fqn + " already exists. If an earlier "
                 + "run of this batch created it, check that job with get_job_status before sending the batch again.");
         }
-        overlay.put(key(fqn, normalizeYo), Boolean.TRUE);
-        createdBy.put(key(fqn, normalizeYo), step);
+        String stored = key(fqn, normalizeYo);
+        overlay.put(stored, Boolean.TRUE);
+        createdBy.put(stored, step);
         return null;
     }
 
@@ -90,14 +116,25 @@ public final class MetadataBatchVirtualState
         return null;
     }
 
-    /** The step deletes {@code fqn} and everything under it. */
+    /** The step deletes {@code fqn} and everything under it (the delete tool reads yo as ye when exact misses). */
     public Problem delete(int step, String fqn)
     {
-        if (Boolean.FALSE.equals(present(fqn, false)))
+        return delete(step, fqn, true);
+    }
+
+    /** The step deletes {@code fqn} and everything under it, with the step's yo reading. */
+    public Problem delete(int step, String fqn, boolean normalizeYo)
+    {
+        if (Boolean.FALSE.equals(present(fqn, normalizeYo)))
         {
-            return absent(step, "delete", fqn, fqn, fqn, false);
+            return absent(step, "delete", fqn, fqn, fqn, normalizeYo);
         }
-        String key = key(fqn, false);
+        String key = recordKey(fqn, normalizeYo);
+        if (!overlay.containsKey(key) && !deletedBy.containsKey(key) && normalizeYo
+            && !Boolean.TRUE.equals(modelHas(fqn, false)))
+        {
+            key = key(fqn, true); // the model holds it under its yo-folded name
+        }
         overlay.put(key, Boolean.FALSE);
         deletedBy.put(key, step);
         return null;
@@ -111,7 +148,7 @@ public final class MetadataBatchVirtualState
      */
     public Integer createdByStep(String fqn)
     {
-        String key = key(fqn, true);
+        String key = recordKey(fqn, true);
         return Boolean.TRUE.equals(overlay.get(key)) ? createdBy.get(key) : null;
     }
 
@@ -132,8 +169,9 @@ public final class MetadataBatchVirtualState
     {
         for (String candidate = fqn; candidate != null; candidate = ownerOf(candidate))
         {
-            Integer by = deletedBy.get(key(candidate, normalizeYo));
-            if (by != null && !Boolean.TRUE.equals(overlay.get(key(candidate, normalizeYo))))
+            String key = recordKey(candidate, normalizeYo);
+            Integer by = deletedBy.get(key);
+            if (by != null && !Boolean.TRUE.equals(overlay.get(key)))
             {
                 return by;
             }
@@ -144,8 +182,7 @@ public final class MetadataBatchVirtualState
     /** Whether {@code fqn} exists after the steps so far; {@code null} when it cannot be told. */
     private Boolean present(String fqn, boolean normalizeYo)
     {
-        String key = key(fqn, normalizeYo);
-        Boolean own = overlay.get(key);
+        Boolean own = overlay.get(recordKey(fqn, normalizeYo));
         if (own != null)
         {
             return own;
@@ -153,12 +190,30 @@ public final class MetadataBatchVirtualState
         // Whatever sits under a deleted owner is gone with it; a re-created owner is a new, empty one.
         for (String owner = ownerOf(fqn); owner != null; owner = ownerOf(owner))
         {
-            if (deletedBy.containsKey(key(owner, normalizeYo)))
+            if (deletedBy.containsKey(recordKey(owner, normalizeYo)))
             {
                 return Boolean.FALSE;
             }
         }
-        return modelCache.computeIfAbsent(key, k -> modelHas.apply(fqn));
+        return modelHas(fqn, normalizeYo);
+    }
+
+    private Boolean modelHas(String fqn, boolean normalizeYo)
+    {
+        return modelCache.computeIfAbsent(key(fqn, false) + (normalizeYo ? "|yo" : "|exact"), //$NON-NLS-1$ //$NON-NLS-2$
+            k -> modelHas.has(fqn, normalizeYo));
+    }
+
+    /** The record key a step finds {@code fqn} under: the exact spelling, else the folded one when it reads yo. */
+    private String recordKey(String fqn, boolean normalizeYo)
+    {
+        String exact = key(fqn, false);
+        if (!normalizeYo || overlay.containsKey(exact) || deletedBy.containsKey(exact))
+        {
+            return exact;
+        }
+        String folded = key(fqn, true);
+        return overlay.containsKey(folded) || deletedBy.containsKey(folded) ? folded : exact;
     }
 
     /** The owner of an address: the address without its last two segments, or {@code null} for a top object. */

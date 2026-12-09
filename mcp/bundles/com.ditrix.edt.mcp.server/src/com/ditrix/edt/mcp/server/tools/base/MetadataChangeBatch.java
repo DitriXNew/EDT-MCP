@@ -289,11 +289,30 @@ public final class MetadataChangeBatch
      */
     public String contentHash()
     {
-        StringBuilder canonical = new StringBuilder(projectName).append('\n');
+        return contentHash(Map.of());
+    }
+
+    /**
+     * {@link #contentHash()} that also binds the scope a delete step's own preview reported (its form-scope
+     * {@code contentHash}), so a confirm of a batch whose form changed since the preview is refused (#582). Every
+     * part of the canonical text is length-prefixed: no key or value can imitate a separator.
+     *
+     * @param scopeHashes the preview scope tokens by step index; empty for none
+     * @return lower-case hex
+     */
+    public String contentHash(Map<Integer, String> scopeHashes)
+    {
+        StringBuilder canonical = new StringBuilder();
+        field(canonical, projectName);
         for (Step step : steps)
         {
-            canonical.append(canonical(step.sent())).append('\n');
+            field(canonical, canonical(step.sent()));
         }
+        new TreeMap<>(scopeHashes).forEach((index, scope) -> {
+            canonical.append("scope"); //$NON-NLS-1$
+            field(canonical, String.valueOf(index));
+            field(canonical, scope);
+        });
         try
         {
             byte[] digest = MessageDigest.getInstance("SHA-256") //$NON-NLS-1$
@@ -311,6 +330,11 @@ public final class MetadataChangeBatch
         }
     }
 
+    private static StringBuilder field(StringBuilder out, String value)
+    {
+        return out.append(value.length()).append(':').append(value);
+    }
+
     private static String canonical(JsonElement element)
     {
         if (element.isJsonObject())
@@ -324,7 +348,7 @@ public final class MetadataChangeBatch
                     : canonical(value));
             }
             StringBuilder out = new StringBuilder("{"); //$NON-NLS-1$
-            sorted.forEach((key, value) -> out.append(key).append('=').append(value).append(';'));
+            sorted.forEach((key, value) -> field(field(out, key), value));
             return out.append('}').toString();
         }
         if (element.isJsonArray())
@@ -332,7 +356,7 @@ public final class MetadataChangeBatch
             StringBuilder out = new StringBuilder("["); //$NON-NLS-1$
             for (JsonElement item : element.getAsJsonArray())
             {
-                out.append(canonical(item)).append(',');
+                field(out, canonical(item));
             }
             return out.append(']').toString();
         }

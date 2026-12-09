@@ -96,15 +96,16 @@ public class ApplyMetadataChangesTool implements IMcpTool
             .stringProperty(McpKeys.ACTION, "'preview', 'executed' or 'stopped'") //$NON-NLS-1$
             .stringProperty("reason", "Why the batch was refused or ended early: invalidBatch, hashMismatch, " //$NON-NLS-1$ //$NON-NLS-2$
                 + "consentDenied, notReady, stepFailed, stepOutcomeUnknown, persistenceIncomplete, " //$NON-NLS-1$
-                + "stoppedBetweenSteps") //$NON-NLS-1$
+                + "stoppedBetweenSteps, previewFailed") //$NON-NLS-1$
             .stringProperty("contentHash", "Preview token; pass as expectedHash with confirm=true") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("stepCount", "Number of steps in the batch") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("errors", "Every error of a refused batch: operationIndex, reason, error") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("steps", "Per step: index, action, fqn, status (applied, failed, outcomeUnknown, " //$NON-NLS-1$ //$NON-NLS-2$
-                + "appliedNotPersisted, notExecuted, previewed, checked) and result = that tool's own answer") //$NON-NLS-1$
+                + "appliedNotPersisted, notExecuted, previewed, previewFailed, checked) and result = that tool's own answer") //$NON-NLS-1$
             .integerArrayProperty("completedSteps", "Indexes of the applied steps") //$NON-NLS-1$ //$NON-NLS-2$
             .integerArrayProperty("notExecutedSteps", "Indexes of the steps left unexecuted") //$NON-NLS-1$ //$NON-NLS-2$
             .integerArrayProperty("outcomeUnknownSteps", "Indexes of steps that may or may not be applied") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerArrayProperty("appliedNotPersistedSteps", "Indexes of steps applied in the model but not on disk") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("failedStep", "The step that stopped the batch: index, action, fqn, reason, message") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("persistenceState", "Worst state over the applied steps: unchanged, persisted, " //$NON-NLS-1$ //$NON-NLS-2$
                 + "exportPending, unknown") //$NON-NLS-1$

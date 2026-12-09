@@ -16,6 +16,7 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.HostKind;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
@@ -38,6 +40,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataBatchVirtualState;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.WriteOutcome;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
@@ -88,7 +91,7 @@ public final class MetadataBatchRunner
     /** Reads the model once for the virtual-state check: the work gets a lookup (TRUE, FALSE, or null = cannot tell). */
     interface ModelReader
     {
-        <T> T read(String projectName, Function<Function<String, Boolean>, T> work);
+        <T> T read(String projectName, Function<MetadataBatchVirtualState.ModelLookup, T> work);
     }
 
     /** Runs one step through its tool's full pipeline. */
@@ -125,15 +128,15 @@ public final class MetadataBatchRunner
     {
         McpToolRegistry registry = McpToolRegistry.getInstance();
         return new Env(registry::getTool,
-            tool -> registry.getTool(tool) != null
-                && (HostKind.current() == HostKind.HEADLESS || registry.isToolEnabled(tool)),
+            stepToolEnabled(registry::getTool, registry::isToolEnabled, HostKind::current,
+                HostToolCapabilities::availableOnCurrentHost),
             BackgroundJobs.shared(),
             (tool, preview) -> DestructiveConsentGate.getInstance().requireConsent(tool, preview),
             (tool, params, run) -> ((AbstractMetadataWriteTool)tool).executeStep(params, run),
             new ModelReader()
             {
                 @Override
-                public <T> T read(String projectName, Function<Function<String, Boolean>, T> work)
+                public <T> T read(String projectName, Function<MetadataBatchVirtualState.ModelLookup, T> work)
                 {
                     return liveRead(registry.getTool("delete_metadata"), projectName, work); //$NON-NLS-1$
                 }
@@ -146,7 +149,19 @@ public final class MetadataBatchRunner
             });
     }
 
-    private static <T> T liveRead(IMcpTool tool, String projectName, Function<Function<String, Boolean>, T> work)
+    /**
+     * Whether a step may use {@code tool}: registered, switched on (a headless host serves every registered tool),
+     * and available on this host (a windowed-only tool is refused under a headless host, like its direct call).
+     */
+    static Predicate<String> stepToolEnabled(Function<String, IMcpTool> registered, Predicate<String> switchedOn,
+        Supplier<HostKind> host, Predicate<String> onThisHost)
+    {
+        return tool -> registered.apply(tool) != null
+            && (host.get() == HostKind.HEADLESS || switchedOn.test(tool))
+            && onThisHost.test(tool);
+    }
+
+    private static <T> T liveRead(IMcpTool tool, String projectName, Function<MetadataBatchVirtualState.ModelLookup, T> work)
     {
         AbstractMetadataWriteTool writer = (AbstractMetadataWriteTool)tool;
         AbstractMetadataWriteTool.ProjectContext ctx = writer.resolveProjectAndScope(projectName);
@@ -156,29 +171,75 @@ public final class MetadataBatchRunner
         }
         return AbstractMetadataWriteTool.readPreparation(ctx.project, () -> {
             MetadataScope scope = AbstractMetadataWriteTool.preparationScope(ctx);
-            return work.apply(fqn -> modelHas(scope, fqn));
+            return work.apply((fqn, yo) -> modelHas(scope, fqn, yo));
         });
     }
 
-    /** Whether the model holds the address; {@code null} for an address this lookup cannot judge (form members). */
-    private static Boolean modelHas(MetadataScope scope, String fqn)
+    /**
+     * Whether the model holds the address. {@code FALSE} only when that is certain: the top object is missing, or
+     * every kind token on the path is one of the containment grammar's own ({@code childFeature}) and the path does
+     * not resolve. Anything else - a top-level token that is no object type ({@code Configuration}), a kind the
+     * grammar does not walk (forms, command interfaces, predefined items, XDTO members, form members), a malformed
+     * address or a failed read - is {@code null}: "cannot tell", the step's own pre-flight decides. With
+     * {@code normalizeYo} the address is looked up the way the step's tool does, retrying yo as ye.
+     */
+    static Boolean modelHas(MetadataScope scope, String fqn, boolean normalizeYo)
     {
-        String[] segments = fqn.split("\\.", -1); //$NON-NLS-1$
-        for (int i = 2; i < segments.length; i += 2)
+        try
         {
-            if ("Form".equalsIgnoreCase(segments[i])) //$NON-NLS-1$
+            MetadataNodeResolver.MetadataNode node = normalizeYo
+                ? MetadataNodeResolver.resolveExistingWithYoFallback(scope, fqn).node
+                : MetadataNodeResolver.resolveExisting(scope, fqn);
+            if (node != null || MetadataNodeResolver.resolveNestedSubsystem(scope, fqn, normalizeYo).node != null)
+            {
+                return Boolean.TRUE;
+            }
+            String[] parts = MetadataTypeUtils.normalizeFqn(fqn).split("\\.", -1); //$NON-NLS-1$
+            if (parts.length < 2 || !MetadataNodeResolver.isValidArity(parts.length))
             {
                 return null;
             }
-        }
-        try
-        {
-            return Boolean.valueOf(MetadataNodeResolver.resolveExisting(scope, fqn) != null);
+            List<? extends com._1c.g5.v8.dt.metadata.mdclass.MdObject> tops = scope.objects(parts[0]);
+            if (tops == null)
+            {
+                return null; // not an object type of this root: nothing to judge by
+            }
+            com._1c.g5.v8.dt.metadata.mdclass.MdObject top = findTop(scope, parts[0], parts[1], normalizeYo);
+            if (top == null)
+            {
+                return Boolean.FALSE;
+            }
+            org.eclipse.emf.ecore.EClass type = top.eClass();
+            for (int i = 2; i + 1 < parts.length; i += 2)
+            {
+                org.eclipse.emf.ecore.EReference feature = MetadataNodeResolver.childFeature(type, parts[i]);
+                if (feature == null)
+                {
+                    return null; // a kind the containment grammar does not walk
+                }
+                type = feature.getEReferenceType();
+            }
+            return Boolean.FALSE;
         }
         catch (RuntimeException e)
         {
             return null;
         }
+    }
+
+    private static com._1c.g5.v8.dt.metadata.mdclass.MdObject findTop(MetadataScope scope, String type, String name,
+        boolean normalizeYo)
+    {
+        com._1c.g5.v8.dt.metadata.mdclass.MdObject top = scope.findObject(type, name);
+        if (top == null && normalizeYo)
+        {
+            String retry = MetadataNodeResolver.yoRetryFqn(name);
+            if (retry != null)
+            {
+                top = scope.findObject(type, retry);
+            }
+        }
+        return top;
     }
 
     // ----- the call -----
@@ -224,7 +285,10 @@ public final class MetadataBatchRunner
         boolean preview = Boolean.FALSE.equals(confirmed) || confirmed == null && batch.hasDelete();
         String hash = batch.contentHash();
         String expected = params.get(KEY_EXPECTED_HASH);
-        if (!preview && (batch.hasDelete() && expected == null || expected != null && !expected.equals(hash)))
+        // A batch whose delete steps reach into forms has a hash that also binds each such preview's scope: it is
+        // known only once the job has read the model, so that comparison runs there (before anything is written).
+        if (!preview && (batch.hasDelete() && expected == null
+            || expected != null && !hasScopedDelete(batch) && !expected.equals(hash)))
         {
             return hashMismatch(batch, expected, hash);
         }
@@ -257,10 +321,12 @@ public final class MetadataBatchRunner
         TimeoutMessages messages = new TimeoutMessages(beforeCommit, "The batch job ran out of its budget after the " //$NON-NLS-1$
             + "first write; it stops before the next step and reports what was done. Poll get_job_status."); //$NON-NLS-1$
         BackgroundJobAdmission admission = new BackgroundJobAdmission(env.jobs(), NAME, accepted, budgetMs, messages);
+        AtomicBoolean stop = new AtomicBoolean();
+        AtomicBoolean committed = new AtomicBoolean();
         try
         {
             BackgroundJobAdmission.Submission submission = admission.startProject(projectName, null,
-                progress -> run(env, params, batch, preview, hash, readyMs, progress));
+                stopCapability(stop), progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop));
             if (!submission.admitted())
             {
                 return MetadataWriteJobs.busy(NAME, "project '" + projectName + "' is held by another job", //$NON-NLS-1$ //$NON-NLS-2$
@@ -274,7 +340,7 @@ public final class MetadataBatchRunner
                     + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " Inspect the targets before retrying.") //$NON-NLS-1$
                     .put(KEY_JOB_ID, jobId).toJson();
             }
-            return answer(latest);
+            return answer(latest, committed.get());
         }
         catch (RejectedExecutionException e)
         {
@@ -283,8 +349,34 @@ public final class MetadataBatchRunner
         }
     }
 
-    /** The answer for a job snapshot: its result when DONE (the same text a poller gets), else failure or pending. */
+    /** What {@code cancel_job} does to a batch after its first write (DESIGN-C section 3.8). */
+    static final String STOP_WARNING = "Stops before the next step; the running step finishes and stays applied."; //$NON-NLS-1$
+
+    /**
+     * The committed-work cancellation of a batch: {@code cancel_job} after the first write asks the batch to stop
+     * before its next step. The running step is never interrupted (a BM transaction is not stopped halfway), so the
+     * stop is reported as initiated; the job then ends cancelled with the batch's own final answer as its result.
+     */
+    static BackgroundJobs.CancellationCapability stopCapability(AtomicBoolean stop)
+    {
+        return BackgroundJobs.CancellationCapability.of(STOP_WARNING, () -> {
+            stop.set(true);
+            return BackgroundJobs.CommittedCancellation.stopInitiated(NAME + ": " + STOP_WARNING //$NON-NLS-1$
+                + " get_job_status gives the batch's final answer: the applied steps and the steps left.", null); //$NON-NLS-1$
+        });
+    }
+
+    /** {@link #answer(JobSnapshot, boolean)} for a job that never handed a write to EDT. */
     static String answer(JobSnapshot latest)
+    {
+        return answer(latest, false);
+    }
+
+    /**
+     * The answer for a job snapshot: its result when DONE or stopped by {@code cancel_job} (the same text a poller
+     * gets), else failure or pending.
+     */
+    static String answer(JobSnapshot latest, boolean committed)
     {
         String jobId = latest.getId();
         switch (latest.getStatus())
@@ -302,14 +394,26 @@ public final class MetadataBatchRunner
             }
             return latest.getErrorMarker() == null ? failed : ToolResult.markErrorWithUnknownMutationOutcome(failed);
         case CANCELLED:
+            if (latest.getResult() != null)
+            {
+                return String.valueOf(latest.getResult()); // the batch's own final answer, stopped between steps
+            }
+            if (committed)
+            {
+                return ToolResult.errorWithUnknownMutationOutcome(NAME + " job " + jobId + " was stopped after its " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "first write and left no account of its steps: the steps before the stop stay applied. " //$NON-NLS-1$
+                    + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " Inspect the targets with get_metadata_details " //$NON-NLS-1$
+                    + "before sending any step again.").put(KEY_JOB_ID, jobId).toJson(); //$NON-NLS-1$
+            }
             return ToolResult.error(NAME + " job was cancelled before the first write. " //$NON-NLS-1$
                 + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).put(KEY_JOB_ID, jobId).toJson();
         default:
             return ToolResult.success().put(KEY_JOB_ID, jobId).put(KEY_STATUS, latest.getStatus().value())
                 .put(McpKeys.MESSAGE, NAME + " is running as job " + jobId //$NON-NLS-1$
                     + ": accepted, not finished - nothing is reported done yet. Poll get_job_status with this " //$NON-NLS-1$
-                    + "jobId for the final answer; do not repeat the call while it runs. cancel_job stops it " //$NON-NLS-1$
-                    + "before the first write.") //$NON-NLS-1$
+                    + "jobId for the final answer; do not repeat the call while it runs. cancel_job before the " //$NON-NLS-1$
+                    + "first write stops it with nothing written; after it, the batch stops before its next step " //$NON-NLS-1$
+                    + "(the running step finishes and stays applied).") //$NON-NLS-1$
                 .toJson();
         }
     }
@@ -319,16 +423,21 @@ public final class MetadataBatchRunner
     /** Test seam: the job's work for an already checked batch, with the given reporter (a write, no readiness wait). */
     static Object runForTest(Env env, MetadataChangeBatch batch, BackgroundJobs.ProgressReporter progress)
     {
-        return work(env, batch, false, batch.contentHash(), 0L, progress, new AtomicBoolean());
+        return work(env, batch, false, batch.contentHash(), batch.contentHash(), 0L, progress, new AtomicBoolean(),
+            new AtomicBoolean());
     }
 
     private static Object run(Env env, Map<String, String> params, MetadataChangeBatch batch, boolean preview,
-        String hash, long readyMs, BackgroundJobs.ProgressReporter progress) throws BackgroundJobs.MarkedFailure
+        String hash, long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed,
+        AtomicBoolean stop) throws BackgroundJobs.MarkedFailure
     {
-        AtomicBoolean committed = new AtomicBoolean();
         try
         {
-            return work(env, batch, preview, hash, readyMs, progress, committed);
+            String answer = withJobId(work(env, batch, preview, hash, params.get(KEY_EXPECTED_HASH), readyMs, progress,
+                committed, stop), progress.jobId());
+            // A batch stopped by cancel_job ends cancelled: this hands it the same final answer.
+            progress.cancellationResult(answer);
+            return answer;
         }
         catch (RuntimeException | Error e)
         {
@@ -349,11 +458,22 @@ public final class MetadataBatchRunner
         }
     }
 
-    private static String work(Env env, MetadataChangeBatch batch, boolean preview, String hash, long readyMs,
-        BackgroundJobs.ProgressReporter progress, AtomicBoolean committed)
+    /** The final answer naming its job, so an inline answer and the polled result are the same text. */
+    static String withJobId(String answer, String jobId)
+    {
+        JsonObject json = jobId == null ? null : WriteOutcome.parse(answer);
+        if (json == null)
+        {
+            return answer;
+        }
+        json.addProperty(KEY_JOB_ID, jobId);
+        return com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(json);
+    }
+
+    private static String work(Env env, MetadataChangeBatch batch, boolean preview, String hash, String expected,
+        long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop)
     {
         List<MetadataChangeBatch.Step> steps = batch.steps();
-        AtomicBoolean stop = new AtomicBoolean();
         BooleanSupplier cancelled = () -> committed.get()
             ? stop.get() || progress.remainingMillis() <= 0L
             : progress.isCancellationRequested() || progress.remainingMillis() <= 0L;
@@ -384,21 +504,37 @@ public final class MetadataBatchRunner
         }
         if (preview)
         {
-            return previewAnswer(env, batch, hash, createdEarlier, cancelled);
+            return previewAnswer(env, batch, createdEarlier, cancelled);
         }
+        Map<Integer, String> scopeHashes = Map.of();
         if (batch.hasDelete())
         {
-            ConsentDecision decision = env.consent().apply(NAME, consentPreview(batch));
+            Map<Integer, String> previews = deletePreviews(env, batch, createdEarlier, cancelled);
+            Integer failed = failedPreview(previews);
+            if (failed != null)
+            {
+                return stopped(batch, "previewFailed", "The preview of delete step " + failed + " failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                    + MetadataChangeBatch.messageOf(previews.get(failed)) + " " + McpConstants.NOTHING_RAN); //$NON-NLS-1$
+            }
+            scopeHashes = scopeHashes(previews);
+            String current = batch.contentHash(scopeHashes);
+            if (!current.equals(expected))
+            {
+                return hashMismatch(batch, expected, current);
+            }
+            hash = current;
+            ConsentDecision decision = env.consent().apply(NAME, consentPreview(batch, previews, createdEarlier));
             if (decision != ConsentDecision.ALLOW)
             {
                 return stopped(batch, "consentDenied", DestructiveConsentGate.consentDeniedMessage(decision, NAME) //$NON-NLS-1$
                     + " " + McpConstants.NOTHING_RAN); //$NON-NLS-1$
             }
         }
-        return runSteps(env, batch, hash, readyMs, progress, committed, stop, cancelled);
+        return runSteps(env, batch, hash, scopeHashes, readyMs, progress, committed, stop, cancelled);
     }
 
-    private static String runSteps(Env env, MetadataChangeBatch batch, String hash, long readyMs,
+    private static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
+        long readyMs,
         BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop,
         BooleanSupplier cancelled)
     {
@@ -419,13 +555,19 @@ public final class MetadataBatchRunner
                 break;
             }
             BatchConsentGrant grant = batch.hasDelete() && !"create_metadata".equals(step.toolName()) //$NON-NLS-1$
-                ? new BatchConsentGrant(batchId, hash, step.toolName()) : null;
+                ? new BatchConsentGrant(batchId, hash, step.toolName(), canonicalTargets(step)) : null;
             AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
                 () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
             String answer;
             try
             {
-                answer = env.steps().execute(env.tools().apply(step.toolName()), stepParams(batch, step, true), run);
+                Map<String, String> stepParams = stepParams(batch, step, true);
+                String scope = scopeHashes.get(step.index());
+                if (scope != null && !formTouchedEarlier(batch, step))
+                {
+                    stepParams.put(KEY_EXPECTED_HASH, scope); // the delete's own form-scope guard, as previewed
+                }
+                answer = env.steps().execute(env.tools().apply(step.toolName()), stepParams, run);
             }
             catch (RuntimeException e)
             {
@@ -521,7 +663,7 @@ public final class MetadataBatchRunner
     // ----- the virtual-state check -----
 
     private static List<Map<String, Object>> virtualProblems(MetadataChangeBatch batch,
-        Function<String, Boolean> lookup, Set<Integer> deleteOfCreated)
+        MetadataBatchVirtualState.ModelLookup lookup, Set<Integer> deleteOfCreated)
     {
         MetadataBatchVirtualState state = new MetadataBatchVirtualState(lookup);
         List<Map<String, Object>> problems = new ArrayList<>();
@@ -545,7 +687,7 @@ public final class MetadataBatchRunner
                     {
                         deleteOfCreated.add(step.index());
                     }
-                    problem = state.delete(step.index(), fqn);
+                    problem = state.delete(step.index(), fqn, yo);
                     break;
                 }
                 if (problem != null)
@@ -660,7 +802,8 @@ public final class MetadataBatchRunner
         String message = expected == null
             ? "A batch with a delete step needs confirm=true AND expectedHash from its preview. Call without confirm " //$NON-NLS-1$
                 + "to get the preview and its contentHash."  //$NON-NLS-1$
-            : "expectedHash does not match these operations (they changed since the preview). Preview again."; //$NON-NLS-1$
+            : "expectedHash does not match these operations, or the forms their delete steps reach into (one of " //$NON-NLS-1$
+                + "them changed since the preview). Preview again."; //$NON-NLS-1$
         return stopped(batch, "hashMismatch", message + " " + McpConstants.NOTHING_RAN); //$NON-NLS-1$
     }
 
@@ -714,6 +857,15 @@ public final class MetadataBatchRunner
         }
         out.put("outcomeUnknownSteps", uncertain && failure.kind == WriteOutcome.Kind.OUTCOME_UNKNOWN //$NON-NLS-1$
             ? List.of(failedStep.index()) : List.of());
+        List<Integer> notPersisted = new ArrayList<>();
+        for (Map<String, Object> entry : entries)
+        {
+            if ("appliedNotPersisted".equals(entry.get(KEY_STATUS))) //$NON-NLS-1$
+            {
+                notPersisted.add((Integer)entry.get("index")); //$NON-NLS-1$
+            }
+        }
+        out.put("appliedNotPersistedSteps", notPersisted); //$NON-NLS-1$
         out.put("notExecutedSteps", notExecuted); //$NON-NLS-1$
         out.put("steps", entries); //$NON-NLS-1$
         String persistence = persistence(entries, failure);
@@ -730,16 +882,30 @@ public final class MetadataBatchRunner
                 out.put("failedStep", failedStep(failedStep, failure.reason, failure.message)); //$NON-NLS-1$
             }
             out.put(KEY_REASON, failure.reason);
-            out.put(ToolResult.KEY_ERROR, summary(completed, failedStep, failure, notExecuted));
+            out.put(ToolResult.KEY_ERROR, summary(completed, failedStep, failure, notExecuted, notPersisted));
             out.put("retry", retry(!uncertain, retryInstruction(completed, failedStep, uncertain, failure), remaining)); //$NON-NLS-1$
         }
-        return com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
+        String json = com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
+        if (ok)
+        {
+            return json;
+        }
+        // The batch's own marker, by the strongest known state: an applied step (on disk or not) is a commit, which
+        // outranks an unknown outcome; an unknown first step with nothing applied before it is an unknown outcome.
+        if (!completed.isEmpty() || !notPersisted.isEmpty())
+        {
+            return ToolResult.markErrorAfterMutation(json);
+        }
+        return failure.kind == WriteOutcome.Kind.OUTCOME_UNKNOWN ? ToolResult.markErrorWithUnknownMutationOutcome(json)
+            : json;
     }
 
     private static String summary(List<Integer> completed, MetadataChangeBatch.Step failedStep, BatchStop failure,
-        List<Integer> notExecuted)
+        List<Integer> notExecuted, List<Integer> notPersisted)
     {
         return "The batch stopped: steps " + completed + " applied; " //$NON-NLS-1$ //$NON-NLS-2$
+            + (notPersisted.isEmpty() ? "" : "steps " + notPersisted + " applied in the model but NOT on disk " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "(appliedNotPersistedSteps); ") //$NON-NLS-1$
             + (failedStep == null ? "no step failed" : "step " + failedStep.index() + " (" + failedStep.action() + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 + failedStep.fqn() + ") " + failure.reason + ": " + failure.message) //$NON-NLS-1$ //$NON-NLS-2$
             + "; steps " + notExecuted + " are unexecuted."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -757,7 +923,7 @@ public final class MetadataBatchRunner
                 + "excludes it; send those as a new batch only after that check."; //$NON-NLS-1$
         }
         return applied + " Fix the cause, then send retry.remainingOperations as a new batch. Before any retry " //$NON-NLS-1$
-            + "check this job with get_job_status."; //$NON-NLS-1$
+            + "check this job (jobId of this answer) with get_job_status."; //$NON-NLS-1$
     }
 
     private static String persistence(List<Map<String, Object>> entries, BatchStop failure)
@@ -809,9 +975,10 @@ public final class MetadataBatchRunner
 
     // ----- preview and consent -----
 
-    private static String previewAnswer(Env env, MetadataChangeBatch batch, String hash, Set<Integer> deleteOfCreated,
+    private static String previewAnswer(Env env, MetadataChangeBatch batch, Set<Integer> deleteOfCreated,
         BooleanSupplier cancelled)
     {
+        Map<Integer, String> previews = deletePreviews(env, batch, deleteOfCreated, cancelled);
         List<Map<String, Object>> entries = new ArrayList<>();
         for (MetadataChangeBatch.Step step : batch.steps())
         {
@@ -827,14 +994,27 @@ public final class MetadataBatchRunner
             }
             else
             {
-                Map<String, String> params = stepParams(batch, step, false);
-                params.put(KEY_CONFIRM, "false"); //$NON-NLS-1$
-                AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(0L, () -> true,
-                    cancelled, () -> null);
-                entries.add(entry(step, "previewed", env.steps().execute(env.tools().apply(step.toolName()), params, run))); //$NON-NLS-1$
+                String answer = previews.get(step.index());
+                entries.add(entry(step, ToolResult.isErrorPayload(answer) ? "previewFailed" : "previewed", answer)); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
+        Integer failed = failedPreview(previews);
         Map<String, Object> out = new LinkedHashMap<>();
+        if (failed != null)
+        {
+            // A delete that cannot even be previewed must not be confirmable: no hash, nothing to confirm.
+            out.put(KEY_SUCCESS, false);
+            out.put(McpKeys.ACTION, "preview"); //$NON-NLS-1$
+            out.put(KEY_REASON, "previewFailed"); //$NON-NLS-1$
+            out.put(ToolResult.KEY_ERROR, "The preview of delete step " + failed + " failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                + MetadataChangeBatch.messageOf(previews.get(failed)) + " Nothing changed; correct that step and " //$NON-NLS-1$
+                + "preview the batch again."); //$NON-NLS-1$
+            out.put("stepCount", batch.steps().size()); //$NON-NLS-1$
+            out.put("steps", entries); //$NON-NLS-1$
+            out.put(KEY_PERSISTENCE, "unchanged"); //$NON-NLS-1$
+            return com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
+        }
+        String hash = batch.contentHash(scopeHashes(previews));
         out.put(KEY_SUCCESS, true);
         out.put(McpKeys.ACTION, "preview"); //$NON-NLS-1$
         out.put("contentHash", hash); //$NON-NLS-1$
@@ -846,22 +1026,229 @@ public final class MetadataBatchRunner
         return com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
     }
 
-    private static ConsentPreview consentPreview(MetadataChangeBatch batch)
+    /** The delegated delete preview of every delete step whose target exists before the batch, by step index. */
+    private static Map<Integer, String> deletePreviews(Env env, MetadataChangeBatch batch, Set<Integer> deleteOfCreated,
+        BooleanSupplier cancelled)
     {
-        List<String> names = new ArrayList<>();
+        Map<Integer, String> previews = new LinkedHashMap<>();
         for (MetadataChangeBatch.Step step : batch.steps())
         {
-            if (!MetadataChangeBatch.ACTION_CREATE.equals(step.action()))
+            if (MetadataChangeBatch.ACTION_DELETE.equals(step.action()) && !deleteOfCreated.contains(step.index()))
             {
-                for (String target : step.targets())
+                Map<String, String> params = stepParams(batch, step, false);
+                params.put(KEY_CONFIRM, "false"); //$NON-NLS-1$
+                AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(0L, () -> true,
+                    cancelled, () -> null);
+                previews.put(step.index(), env.steps().execute(env.tools().apply(step.toolName()), params, run));
+            }
+        }
+        return previews;
+    }
+
+    /** The first delete step whose preview is an error, or {@code null}. */
+    private static Integer failedPreview(Map<Integer, String> previews)
+    {
+        for (Map.Entry<Integer, String> preview : previews.entrySet())
+        {
+            if (ToolResult.isErrorPayload(preview.getValue()) || WriteOutcome.parse(preview.getValue()) == null)
+            {
+                return preview.getKey();
+            }
+        }
+        return null;
+    }
+
+    /** The form-scope token ({@code contentHash}) of each delete preview that has one, by step index. */
+    static Map<Integer, String> scopeHashes(Map<Integer, String> previews)
+    {
+        Map<Integer, String> hashes = new java.util.TreeMap<>();
+        previews.forEach((index, answer) -> {
+            JsonObject json = WriteOutcome.parse(answer);
+            if (json != null && json.has("contentHash") && json.get("contentHash").isJsonPrimitive()) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                hashes.put(index, json.get("contentHash").getAsString()); //$NON-NLS-1$
+            }
+        });
+        return hashes;
+    }
+
+    /** Whether a delete step of the batch reaches into a form (its preview then carries a scope token). */
+    static boolean hasScopedDelete(MetadataChangeBatch batch)
+    {
+        for (MetadataChangeBatch.Step step : batch.steps())
+        {
+            if (MetadataChangeBatch.ACTION_DELETE.equals(step.action())
+                && canonicalTargets(step).stream().anyMatch(fqn -> formPathOf(fqn) != null))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The form an address reaches INTO ({@code CommonForm.F} or {@code Type.Owner.Form.F}), or {@code null}. */
+    static String formPathOf(String canonicalFqn)
+    {
+        String[] parts = canonicalFqn.split("\\.", -1); //$NON-NLS-1$
+        if ("CommonForm".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+        {
+            return parts.length > 2 ? parts[0] + '.' + parts[1] : null;
+        }
+        for (int i = 2; i + 2 < parts.length; i += 2)
+        {
+            if ("Form".equalsIgnoreCase(parts[i])) //$NON-NLS-1$
+            {
+                return String.join(".", java.util.Arrays.copyOfRange(parts, 0, i + 2)); //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether an earlier step of the batch targets the form this step reaches into: that step changes the form, so
+     * its scope token from before the batch no longer describes it and is not passed to this step.
+     */
+    private static boolean formTouchedEarlier(MetadataChangeBatch batch, MetadataChangeBatch.Step step)
+    {
+        for (String target : canonicalTargets(step))
+        {
+            String form = formPathOf(target);
+            if (form == null)
+            {
+                continue;
+            }
+            String key = MetadataBatchVirtualState.key(form, true);
+            for (MetadataChangeBatch.Step earlier : batch.steps())
+            {
+                if (earlier.index() >= step.index())
                 {
-                    names.add(step.action() + " " + MetadataDeleteBatch.canonicalFqn(target)); //$NON-NLS-1$
+                    break;
+                }
+                for (String other : canonicalTargets(earlier))
+                {
+                    String otherKey = MetadataBatchVirtualState.key(other, true);
+                    if (otherKey.equals(key) || otherKey.startsWith(key + '.') || key.startsWith(otherKey + '.'))
+                    {
+                        return true;
+                    }
                 }
             }
         }
+        return false;
+    }
+
+    private static List<String> canonicalTargets(MetadataChangeBatch.Step step)
+    {
+        List<String> targets = new ArrayList<>();
+        step.targets().forEach(target -> targets.add(MetadataDeleteBatch.canonicalFqn(target)));
+        return targets;
+    }
+
+    /**
+     * The one consent of a batch (DESIGN-C section 3.6): every delete step with its {@code force} and what its preview
+     * counted (items, blocking references), and every modify step, marked when it retypes stored data.
+     */
+    static ConsentPreview consentPreview(MetadataChangeBatch batch, Map<Integer, String> previews,
+        Set<Integer> deleteOfCreated)
+    {
+        List<String> names = new ArrayList<>();
+        int deletes = 0;
+        int retypes = 0;
+        for (MetadataChangeBatch.Step step : batch.steps())
+        {
+            if (MetadataChangeBatch.ACTION_DELETE.equals(step.action()))
+            {
+                deletes++;
+                names.add("delete " + String.join(", ", canonicalTargets(step)) + " (" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + deleteFacts(step, previews.get(step.index()), deleteOfCreated.contains(step.index())) + ")"); //$NON-NLS-1$
+            }
+            else if (MetadataChangeBatch.ACTION_MODIFY.equals(step.action()))
+            {
+                boolean retype = retypes(step);
+                retypes += retype ? 1 : 0;
+                names.add("modify " + String.join(", ", canonicalTargets(step)) //$NON-NLS-1$ //$NON-NLS-2$
+                    + (retype ? " (retype: stored values may be dropped on the next database update)" : "")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
         return new ConsentPreview("Apply " + batch.steps().size() + " metadata changes", //$NON-NLS-1$ //$NON-NLS-2$
-            "The batch deletes and modifies objects of project " + batch.projectName() //$NON-NLS-1$
+            "The batch of project " + batch.projectName() + " deletes " + deletes + " target(s)" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (retypes > 0 ? " and retypes data in " + retypes + " step(s)" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "; steps run in order and stop at the first failure.", //$NON-NLS-1$
             names.size(), names.size() > 20 ? names.subList(0, 20) : names);
+    }
+
+    private static String deleteFacts(MetadataChangeBatch.Step step, String preview, boolean createdEarlier)
+    {
+        StringBuilder facts = new StringBuilder("force=" //$NON-NLS-1$
+            + "true".equalsIgnoreCase(step.arguments().get("force"))); //$NON-NLS-1$ //$NON-NLS-2$
+        if (createdEarlier)
+        {
+            return facts.append(", created by an earlier step of this batch").toString(); //$NON-NLS-1$
+        }
+        JsonObject json = preview == null ? null : WriteOutcome.parse(preview);
+        if (json == null)
+        {
+            return facts.toString();
+        }
+        if (json.has("descendants") && json.get("descendants").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            facts.append(", ").append(1 + json.getAsJsonArray("descendants").size()).append(" item(s)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        if (json.has("blockingReferencesCount") && json.get("blockingReferencesCount").isJsonPrimitive()) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            facts.append(", ").append(json.get("blockingReferencesCount").getAsInt()) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(" blocking reference(s)"); //$NON-NLS-1$
+        }
+        return facts.toString();
+    }
+
+    /** Whether a modify step sets a type (a retype of stored data, which its tool asks consent for). */
+    private static boolean retypes(MetadataChangeBatch.Step step)
+    {
+        String properties = step.arguments().get("properties"); //$NON-NLS-1$
+        if (properties == null)
+        {
+            return false;
+        }
+        try
+        {
+            JsonElement parsed = JsonParser.parseString(properties);
+            List<JsonElement> items = new ArrayList<>();
+            if (parsed.isJsonArray())
+            {
+                parsed.getAsJsonArray().forEach(items::add);
+            }
+            else if (parsed.isJsonObject())
+            {
+                JsonObject object = parsed.getAsJsonObject();
+                for (String key : object.keySet())
+                {
+                    if (isTypeKey(key))
+                    {
+                        return true;
+                    }
+                }
+            }
+            for (JsonElement item : items)
+            {
+                if (item.isJsonObject() && item.getAsJsonObject().has("name") //$NON-NLS-1$
+                    && item.getAsJsonObject().get("name").isJsonPrimitive() //$NON-NLS-1$
+                    && isTypeKey(item.getAsJsonObject().get("name").getAsString())) //$NON-NLS-1$
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    private static boolean isTypeKey(String key)
+    {
+        String lower = key.toLowerCase(Locale.ROOT);
+        return "type".equals(lower) || "valuetype".equals(lower) || "\u0442\u0438\u043f".equals(lower) || "\u0442\u0438\u043f\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f".equals(lower); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 }

@@ -464,6 +464,17 @@ public final class BackgroundJobs implements AutoCloseable
         {
             return Long.MAX_VALUE;
         }
+
+        /**
+         * The id of the job this work runs as, so that a final answer can name it (inline and polled answers are
+         * then the same text).
+         *
+         * @return the job id, or {@code null} for a reporter that is not registry-backed
+         */
+        default String jobId()
+        {
+            return null;
+        }
     }
 
     /** Who owns a job's work, and therefore its admission slot. */
@@ -812,6 +823,24 @@ public final class BackgroundJobs implements AutoCloseable
         TimeoutMessages messages, JobWork work)
     {
         return start(owningTool, timeoutMs, Integer.MAX_VALUE, initialProgress, null, messages, work);
+    }
+
+    /**
+     * {@link #startWithTimeoutMessages(String, long, String, TimeoutMessages, JobWork)} for an owner that also
+     * declares a committed-work cancellation capability.
+     *
+     * @param owningTool MCP tool that creates and owns the job
+     * @param timeoutMs total job budget in milliseconds
+     * @param initialProgress first domain-specific progress message
+     * @param cancellation owner-declared committed-work cancellation capability, or {@code null}
+     * @param messages owner-specific deadline wording
+     * @param work work to execute off the caller thread
+     * @return initial snapshot
+     */
+    public JobSnapshot startWithTimeoutMessages(String owningTool, long timeoutMs, String initialProgress,
+        CancellationCapability cancellation, TimeoutMessages messages, JobWork work)
+    {
+        return start(owningTool, timeoutMs, Integer.MAX_VALUE, initialProgress, cancellation, messages, work);
     }
 
     private JobSnapshot start(String owningTool, long timeoutMs, int maxRunning,
@@ -1195,6 +1224,12 @@ public final class BackgroundJobs implements AutoCloseable
                 public void add(String message)
                 {
                     record.addProgress(message);
+                }
+
+                @Override
+                public String jobId()
+                {
+                    return record.id;
                 }
 
                 @Override

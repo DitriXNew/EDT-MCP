@@ -102,4 +102,28 @@ public class MetadataBatchVirtualStateTest
         assertNull(state.modify(0, "Catalog.X.Form.F.Item.I", true));
         assertNull(state.delete(1, "Catalog.X.Form.F.Item.I"));
     }
+
+    @Test
+    public void createdDeletedAndLookBackUseOneKeyRule()
+    {
+        MetadataBatchVirtualState state = new MetadataBatchVirtualState(fqn -> Boolean.FALSE);
+        assertNull(state.create(0, "Catalog.\u0401\u043b\u043a\u0430", true)); // Ёлка, stored as Елка
+        org.junit.Assert.assertEquals("the delete look-back finds it by the yo spelling", Integer.valueOf(0),
+            state.createdByStep("Catalog.\u0401\u043b\u043a\u0430"));
+        org.junit.Assert.assertEquals(Integer.valueOf(0), state.createdByStep("Catalog.\u0415\u043b\u043a\u0430"));
+        assertNull(state.delete(1, "Catalog.\u0401\u043b\u043a\u0430", true));
+        MetadataBatchVirtualState.Problem problem = state.modify(2, "Catalog.\u0415\u043b\u043a\u0430", false);
+        org.junit.Assert.assertEquals(MetadataBatchVirtualState.DEPENDS_ON_PRIOR, problem.reason());
+    }
+
+    @Test
+    public void theModelIsAskedWithTheStepsYoReading()
+    {
+        String yo = "Catalog.\u0401\u043b\u043a\u0430";
+        MetadataBatchVirtualState state = new MetadataBatchVirtualState(
+            (MetadataBatchVirtualState.ModelLookup)(fqn, normalizeYo) -> Boolean.valueOf(normalizeYo));
+        assertNull("the yo-reading step finds the ye-stored object", state.modify(0, yo, true));
+        org.junit.Assert.assertEquals("the exact-reading step does not",
+            MetadataBatchVirtualState.INVALID_NOW, state.modify(1, yo, false).reason());
+    }
 }
