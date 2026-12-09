@@ -944,6 +944,7 @@ _JOB_ID_RE = re.compile(r"^\| jobId \| ([^|]+) \|\s*$", re.MULTILINE)
 _JOB_FRONT_MATTER_ID_RE = re.compile(r"^jobId: ([^\r\n]+)$", re.MULTILINE)
 _JOB_STATUS_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
 _JOB_RESULT_MARKER = "\n## Result\n\n"
+_JOB_MARKER_RE = re.compile(r"^\| (mutationCommitted|mutationOutcomeUnknown) \| true \|\s*$", re.MULTILINE)
 _JOB_ERROR_MARKER = "\n## Error\n\n"
 _JOB_POLL_WAIT_SECONDS = 45
 
@@ -1000,7 +1001,10 @@ def follow_pending(result, ctx=""):
                 payload = None
             return _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
         if state == "failed" and _JOB_ERROR_MARKER in status.text:
-            return _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
+            failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
+            # The mutation markers live in the job's summary table, not in its Error text.
+            failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
+            return failed
         _fail("%s: background job %s ended without a Result or an Error:\n%s"
               % (ctx or "follow_pending", job_id, status.text))
 
@@ -1030,6 +1034,25 @@ def export_call(arguments):
             raise E2ECallTimeout("Export owner ended with an unknown outcome; preserve outputPath: " + result.text)
     if key:
         _UNSETTLED_EXPORT_OUTPUTS.discard(key)
+    return result
+
+
+def import_xml_call(arguments):
+    """call("import_configuration_from_xml", arguments), followed to its domain answer.
+
+    An import that outlives waitSeconds answers Pending with a jobId; every e2e that imports XML
+    goes through here, so a slow runner is a longer wait, not a red test - and an import whose
+    outcome is unknown stops the run instead of letting the next test start on a dirty EDT."""
+    result = follow_pending(call("import_configuration_from_xml", arguments), "import_configuration_from_xml")
+    if result.is_error:
+        try:
+            payload = json.loads(result.text)
+        except ValueError:
+            payload = None
+        unknown = isinstance(payload, dict) and payload.get("mutationOutcomeUnknown") is True
+        if unknown or "mutationOutcomeUnknown" in getattr(result, "job_error_markers", ()):
+            raise E2ECallTimeout("Import owner ended with an unknown outcome; the workspace may hold "
+                                 "a half-imported project: " + result.text)
     return result
 
 
