@@ -1032,6 +1032,9 @@ public class KeywordSearchServiceTest
         var nested = java.nio.file.Files.createDirectory(dir.resolve("nested"));
         java.nio.file.Files.writeString(nested.resolve("Good.MARKDOWN"), "\uFEFF# Heading\nsearchneedle");
         java.nio.file.Files.writeString(nested.resolve("Acceptance.FEATURE"), "Feature: Inventory\nScenario: Verify\n  searchneedle description\nGiven stock");
+        // Above the Markdown limit: a feature keeps only its titles, so it is still read.
+        java.nio.file.Files.writeString(nested.resolve("Large.feature"), "Feature: Load\nScenario: largeneedle import\n"
+            + "Given a row\n".repeat(FolderCorpus.MAX_BYTES / 10));
         java.nio.file.Files.writeString(dir.resolve("not-markdown.txt"), "unwantedword");
         java.nio.file.Files.write(dir.resolve("bad.md"), new byte[] {(byte) 0xff});
         try (var big = new java.io.RandomAccessFile(dir.resolve("large.md").toFile(), "rw")) {
@@ -1076,6 +1079,10 @@ public class KeywordSearchServiceTest
             assertEquals(coverage.detail(), 5 + links, coverage.skipped());
             assertTrue(coverage.detail().contains("node_modules"));
             assertTrue(coverage.detail().contains("files above 2 MB: 1"));
+            var tests = testResult.coverage().sources().get(2);
+            assertTrue(tests.detail(), tests.detail().contains("files above 32 MB: 0"));
+            assertEquals(1, service.search(new SearchRequest(Set.of(), "largeneedle", Set.of(), Visibility.all,
+                true, Set.of(Source.tests), 10, 0)).total());
             assertTrue(coverage.detail().contains("UTF-8 decode failures: 1"));
             assertEquals(0, service.search(new SearchRequest(Set.of(), "unwantedword", Set.of(), Visibility.all,
                 true, Set.of(Source.documentation), 10, 0)).total());

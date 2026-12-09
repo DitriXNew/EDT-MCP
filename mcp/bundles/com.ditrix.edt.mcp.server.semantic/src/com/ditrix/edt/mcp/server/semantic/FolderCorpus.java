@@ -12,6 +12,9 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 /** Enumerate fully before publication. No paths originate in a tool request. */
 final class FolderCorpus {
     static final int MAX_BYTES = 2 * 1024 * 1024;
+    /** A .feature keeps only its titles and comments, so a large file costs a read, not index size. */
+    static final int MAX_FEATURE_BYTES = 32 * 1024 * 1024;
+    static int maxBytes(Source source) { return source == Source.tests ? MAX_FEATURE_BYTES : MAX_BYTES; }
     // Only Windows reports cloud/dedup reparse files as "other"; elsewhere that is a FIFO, socket or device.
     static final boolean OTHER_FILES = java.io.File.separatorChar == '\\';
     static boolean readable(BasicFileAttributes attrs) { return readable(attrs, OTHER_FILES); }
@@ -254,13 +257,14 @@ final class FolderCorpus {
     static Content read(FileEntry entry, Checks before, Checks after, Opener opener) throws IOException {
         String problem = before.recheck(entry);
         if (!problem.isEmpty()) { return new Content("", "", problem); }
-        if (entry.size() > MAX_BYTES) { return new Content("", "", "oversize"); }
+        int limit = maxBytes(entry.source());
+        if (entry.size() > limit) { return new Content("", "", "oversize"); }
         byte[] bytes;
         // NOFOLLOW_LINKS opens the reparse point itself on Windows, bypassing
         // cloud/dedup filters. The accepted nonredirecting isOther entry needs
         // an ordinary open, with the same post-read link/stamp validation.
         try (var in = entry.other() ? opener.open(entry.file()) : opener.open(entry.file(), LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes(MAX_BYTES + 1);
+            bytes = in.readNBytes(limit + 1);
         } catch (IOException | SecurityException e) { return new Content("", "", cause(e)); }
         problem = after.recheck(entry);
         if (!problem.isEmpty()) { return new Content("", "", problem); }

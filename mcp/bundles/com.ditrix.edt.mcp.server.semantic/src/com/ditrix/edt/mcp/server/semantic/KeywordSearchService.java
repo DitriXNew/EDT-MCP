@@ -1253,7 +1253,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
                 + sourceCount(data, source, "missingCount"),
             selection + "Indexed folders: " + data.get(source + ":searched") + "; matching files: " + sourceCount(data, source, "files") + "; excluded or incomplete entries: " + data.get(source + ":missing")
-                + "; files above 2 MB: " + oversized + "; UTF-8 decode failures: " + decode
+                + "; files above " + FolderCorpus.maxBytes(source) / (1024 * 1024) + " MB: " + oversized + "; UTF-8 decode failures: " + decode
                 + "; file problems: " + data.getOrDefault(source + ":problems", "[]")
                 + "; retained files in incomplete subtrees: " + sourceCount(data, source, "retainedFiles")
                 + "; processed files: " + (sourceCount(data, source, "processed") - sourceCount(data, source, "retainedFiles")) + "; pending files: " + pending

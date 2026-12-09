@@ -46,7 +46,7 @@ Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
 methods. A scenario is one document: its title, tags, description and comments plus the feature and rule
 headers; steps, tables and doc strings are left out (the line range covers the whole scenario), and
-scenarios tagged `@ExportScenarios` are skipped. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
+scenarios tagged `@ExportScenarios` are skipped. Hidden folders, .git, node_modules, symlinks, Markdown files larger than 2 MiB, .feature files larger than 32 MiB and invalid UTF-8 files
 are excluded; status counts excluded entries and reports up to the first ten paths and reasons per problem list (and the exact remaining count).
 Windows reparse points are excluded only if they redirect to another real path (junctions and mount points);
 non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliases are expanded for the comparison.
