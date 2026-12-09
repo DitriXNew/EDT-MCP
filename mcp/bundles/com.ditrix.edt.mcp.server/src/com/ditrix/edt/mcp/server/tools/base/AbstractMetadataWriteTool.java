@@ -34,6 +34,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BatchConsentGrant;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
@@ -320,9 +321,30 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed, nothing held.
      */
     record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
-        Supplier<Runnable> handOffHold)
+        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant)
     {
-        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null);
+        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null, null);
+
+        /** A run without a batch consent: the tool's own gate asks. */
+        WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+            Supplier<Runnable> handOffHold)
+        {
+            this(readyWaitMs, beforeHandOff, cancelled, handOffHold, null);
+        }
+    }
+
+    /**
+     * One step of an {@code apply_metadata_changes} batch (#582): the FULL pipeline of a direct call - readiness
+     * wait, gates, pre-flight, hand-off, export barrier, markers - under the batch's drive, finished like a direct
+     * call. The batch adds no gate of its own.
+     *
+     * @param params the step's parameters, {@code projectName} included
+     * @param run the batch's drive of this step
+     * @return the tool's own final answer
+     */
+    final String executeStep(Map<String, String> params, WriteRun run)
+    {
+        return finishAnswer(params, executeGated(params, run));
     }
 
     /**
@@ -396,6 +418,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // Created only after the preflight phase returned: the two phases never share a deadline.
         ConsentOperationBudget budget = consentOperationBudget(params);
         WriteScope scope = new WriteScope();
+        scope.setConsentGrant(run.consentGrant());
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
@@ -434,7 +457,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * open. Returns {@code null} to go on (ready); the ordinary gates that follow then decide as always. Otherwise
      * the refusal those gates would give, naming the wait (or the cancellation).
      */
-    private String awaitReadyOrRefusal(WriteRun run, String projectName, List<String> gated)
+    String awaitReadyOrRefusal(WriteRun run, String projectName, List<String> gated)
     {
         long waitMs = run.readyWaitMs();
         AtomicReference<String> last = new AtomicReference<>();

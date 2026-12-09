@@ -274,10 +274,8 @@ public final class MetadataDeleteBatch
         {
             return answer;
         }
-        boolean committed = isTrue(result.get(ToolResult.KEY_MUTATION_COMMITTED)) || isTrue(result.get("committed"))
-            || nonEmptyArray(result.get("applied"));
-        boolean unknown = isTrue(result.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN))
-            || nonEmptyArray(result.get("possibleApplied"));
+        boolean committed = WriteOutcome.committed(result);
+        boolean unknown = WriteOutcome.unknown(result);
         if (!result.has("failedOperation") || !result.get("failedOperation").isJsonObject())
         {
             String reason = string(result.get("reason"));
@@ -327,16 +325,6 @@ public final class MetadataDeleteBatch
             }
         }
         return GsonProvider.toJson(result);
-    }
-
-    private static boolean isTrue(JsonElement value)
-    {
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() && value.getAsBoolean();
-    }
-
-    private static boolean nonEmptyArray(JsonElement value)
-    {
-        return value != null && value.isJsonArray() && !value.getAsJsonArray().isEmpty();
     }
 
     /** Machine-readable retry advice that mirrors the free-text safeRetry. */

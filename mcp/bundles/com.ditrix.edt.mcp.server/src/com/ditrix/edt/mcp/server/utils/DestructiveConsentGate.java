@@ -162,6 +162,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         "clone_metadata_object",
         "clone_metadata_set",
         "delete_metadata", //$NON-NLS-1$
+        "apply_metadata_changes", //$NON-NLS-1$
         "rename_metadata_object", //$NON-NLS-1$
         "delete_project", //$NON-NLS-1$
         "delete_infobase", //$NON-NLS-1$
@@ -299,6 +300,14 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      */
     public ConsentDecision requireConsent(String toolName, ConsentPreview preview)
     {
+        // #582: a step of an apply_metadata_changes batch whose person already consented to exactly this tool.
+        BatchConsentGrant grant = BatchConsentGrant.coveringOrNull(toolName);
+        if (grant != null)
+        {
+            Activator.logInfo("Destructive-consent gate: covered by apply_metadata_changes consent " //$NON-NLS-1$
+                + grant.hash() + " (batch " + grant.batchId() + ") for '" + toolName + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ConsentDecision.ALLOW;
+        }
         HostKind host = HostKind.current();
         return ConsentOperationBudget.consent(() ->
             requireConsent(toolName, preview, host, host != HostKind.HEADLESS && isEnvAllow()));

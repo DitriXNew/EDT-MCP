@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IProject;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.BatchConsentGrant;
 
 /**
  * What a single write call says about WHERE it wrote - stated by the call itself, while it runs.
@@ -111,6 +112,9 @@ public final class WriteScope
     /** Projects this call wrote in. Insertion-ordered so the wait order is reproducible. */
     private final Set<String> written = new LinkedHashSet<>();
 
+    /** The batch consent covering this step's tool ({@code apply_metadata_changes}), or {@code null}. */
+    private BatchConsentGrant consentGrant;
+
     /** Projects the platform's cascade may have written in. */
     private final Set<String> cascadedInto = new LinkedHashSet<>();
 
@@ -157,7 +161,8 @@ public final class WriteScope
         BOUND.set(scope);
         try
         {
-            work.run();
+            // #582: the batch consent of this step lives exactly as long as its scope is bound.
+            BatchConsentGrant.runWith(scope.consentGrant, work);
         }
         finally
         {
@@ -170,6 +175,16 @@ public final class WriteScope
                 BOUND.set(previous);
             }
         }
+    }
+
+    /**
+     * Gives this scope the batch consent that covers its call; set once, before the scope is bound.
+     *
+     * @param grant the grant, may be {@code null}
+     */
+    void setConsentGrant(BatchConsentGrant grant)
+    {
+        this.consentGrant = grant;
     }
 
     /**
