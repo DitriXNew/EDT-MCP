@@ -373,6 +373,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
             manifest.put(source + ":files", Integer.toString(scan.files().size()));
             manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
+            manifest.put(source + ":ignored", Integer.toString(scan.ignored()));
         }
         int folderTotal = folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
         manifest.put("folderChunkerVersion", FolderChunker.VERSION);
@@ -1175,9 +1176,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             default -> null;
         };
         if (source == null) { return false; }
-        for (String folder : configuredFolders(source)) {
+        // A wildcard line's base folder is a superset: a false trigger only costs a refresh walk.
+        for (var include : FolderRules.parse(configuredFolders(source)).includes) {
             try {
-                Path path = Path.of(folder);
+                Path path = Path.of(include.base());
                 if (!path.isAbsolute()) { path = host.projectRoot(project).resolve(path); }
                 if (file.toAbsolutePath().normalize().startsWith(path.toAbsolutePath().normalize())) { return true; }
             } catch (RuntimeException e) { /* A missing/invalid root is reported by the reconciliation walk. */ }
@@ -1193,7 +1195,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
     private String folderConfig(Source source, List<String> projectNames, String version) {
         var resolved = new ArrayList<String>();
-        for (String folder : configuredFolders(source)) {
+        for (var include : FolderRules.parse(configuredFolders(source)).includes) {
+            String folder = include.base();
             try {
                 Path path = Path.of(folder);
                 if (path.isAbsolute()) { resolved.add(path.normalize().toString()); }
@@ -1253,6 +1256,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
                 + sourceCount(data, source, "missingCount"),
             selection + "Indexed folders: " + data.get(source + ":searched") + "; matching files: " + sourceCount(data, source, "files") + "; excluded or incomplete entries: " + data.get(source + ":missing")
+                + "; ignored by -: lines: " + sourceCount(data, source, "ignored")
                 + "; files above " + FolderCorpus.maxBytes(source) / (1024 * 1024) + " MB: " + oversized + "; UTF-8 decode failures: " + decode
                 + "; file problems: " + data.getOrDefault(source + ":problems", "[]")
                 + "; retained files in incomplete subtrees: " + sourceCount(data, source, "retainedFiles")

@@ -52,8 +52,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     List<String> documentationFolders() { return folders("DOC_DIRS"); }
     List<String> testFolders() { return folders("TEST_DIRS"); }
     private List<String> folders(String key) {
-        return java.util.Arrays.stream(environment.getOrDefault(PREFIX + key, "").split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-            .map(String::strip).filter(v -> !v.isEmpty()).toList();
+        return FolderRules.split(environment.getOrDefault(PREFIX + key, ""));
     }
     String providerKind() { return environment.getOrDefault(PREFIX + "PROVIDER", "builtin"); }
     String device() { return environment.getOrDefault(PREFIX + "DEVICE", "auto"); }

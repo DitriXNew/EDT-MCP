@@ -27,7 +27,8 @@ final class FolderCorpus {
         String stamp() { return address() + ":" + size + ":" + mtime; }
     }
     // otherKind: files of the other folder source (.feature under documentation folders, Markdown under test folders).
-    record Scan(List<FileEntry> files, List<String> searched, List<String> missing, List<Path> incomplete, String stamp, int otherKind) {
+    // ignored: folders and files skipped by -: lines.
+    record Scan(List<FileEntry> files, List<String> searched, List<String> missing, List<Path> incomplete, String stamp, int otherKind, int ignored) {
         String stampIgnoring(Set<String> addresses) {
             return scanStamp(searched, missing, files.stream().filter(f -> !addresses.contains(f.address())).toList());
         }
@@ -51,10 +52,14 @@ final class FolderCorpus {
         var roots = new LinkedHashMap<Path, String>();
         var missing = new ArrayList<String>();
         var incomplete = new ArrayList<Path>();
-        for (String folder : folders) {
+        var rules = FolderRules.parse(folders);
+        int[] ignored = {0};
+        for (var include : rules.includes) {
+            String folder = include.base();
+            var candidates = new LinkedHashMap<Path, String>();
             Path path;
             try { path = Path.of(folder); }
-            catch (InvalidPathException e) { missing.add(folder + " (invalid path)"); continue; }
+            catch (InvalidPathException e) { missing.add(include.line() + " (invalid path)"); continue; }
             if (path.isAbsolute()) {
                 Path root = path.toAbsolutePath().normalize();
                 String owner = "";
@@ -67,24 +72,30 @@ final class FolderCorpus {
                         }
                     } catch (RuntimeException unavailable) { /* Outside known project roots. */ }
                 }
-                roots.putIfAbsent(root, owner);
-                continue;
-            }
-            for (String project : projects) {
-                if (stopping.getAsBoolean()) { break; }
-                Path root;
-                try {
-                    Path location = host.projectRoot(project);
-                    if (location == null) {
-                        missing.add(project + "/" + folder + " (project location unavailable)");
+                candidates.put(root, owner);
+            } else {
+                for (String project : projects) {
+                    if (stopping.getAsBoolean()) { break; }
+                    Path root;
+                    try {
+                        Path location = host.projectRoot(project);
+                        if (location == null) {
+                            missing.add(project + "/" + folder + " (project location unavailable)");
+                            continue;
+                        }
+                        root = location.resolve(path);
+                    } catch (RuntimeException e) {
+                        missing.add(project + "/" + folder + " (" + cause(e) + ")");
                         continue;
                     }
-                    root = location.resolve(path);
-                } catch (RuntimeException e) {
-                    missing.add(project + "/" + folder + " (" + cause(e) + ")");
-                    continue;
+                    candidates.putIfAbsent(root.toAbsolutePath().normalize(), project);
                 }
-                roots.putIfAbsent(root.toAbsolutePath().normalize(), project);
+            }
+            for (var candidate : candidates.entrySet()) {
+                if (!include.wildcard()) { roots.putIfAbsent(candidate.getKey(), candidate.getValue()); continue; }
+                int found = expand(include, candidate.getKey(), rules, stopping, ignored,
+                    dir -> roots.putIfAbsent(dir, candidate.getValue()));
+                if (found == 0) { missing.add(candidate.getKey() + ": " + include.line() + " (no matching folder)"); }
             }
         }
         var searched = new ArrayList<String>();
@@ -115,7 +126,12 @@ final class FolderCorpus {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
                         try {
                             String reason = excluded(dir) ? "hidden or excluded directory" : linked(dir, attrs) ? "linked directory" : null;
-                            if (reason == null) { return FileVisitResult.CONTINUE; }
+                            if (reason == null) {
+                                // An indexed folder itself is never ignored: a +: line beats a -: line above it.
+                                if (dir.equals(folder) || rules.ignoredBy(folder, dir, true) == null) { return FileVisitResult.CONTINUE; }
+                                ignored[0]++;
+                                return FileVisitResult.SKIP_SUBTREE;
+                            }
                             missing.add(dir + " (" + reason + ")");
                         } catch (IOException | SecurityException e) {
                             failed(dir, e);
@@ -132,6 +148,7 @@ final class FolderCorpus {
                         boolean markdown = name.endsWith(".md") || name.endsWith(".markdown");
                         boolean allowed = source == Source.documentation ? markdown : name.endsWith(".feature");
                         if (source == Source.documentation ? name.endsWith(".feature") : markdown) { otherKind[0]++; }
+                        if (allowed && rules.ignoredBy(folder, file, false) != null) { ignored[0]++; return FileVisitResult.CONTINUE; }
                         try {
                             if (linked(file, attrs)) { missing.add(file + " (linked entry)"); }
                             else if (allowed && readable(attrs)) {
@@ -154,7 +171,29 @@ final class FolderCorpus {
         var sorted = files.values().stream().sorted(Comparator.comparing(f -> f.file().toString())).toList();
         missing.sort(String::compareTo);
         String stamp = scanStamp(searched, missing, sorted);
-        return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp, otherKind[0]);
+        return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp, otherKind[0], ignored[0]);
+    }
+
+    /** Adds the folders under {@code base} that a wildcard +: line selects; ignored and hidden folders are not entered. */
+    private static int expand(FolderRules.Include include, Path base, FolderRules rules, java.util.function.BooleanSupplier stopping,
+        int[] ignored, java.util.function.Consumer<Path> add) {
+        int[] found = {0};
+        int depth = include.depth();
+        try {
+            Files.walkFileTree(base, new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                    if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
+                    if (dir.equals(base)) { return FileVisitResult.CONTINUE; }
+                    if (excluded(dir) || linked(dir, attrs)) { return FileVisitResult.SKIP_SUBTREE; }
+                    if (rules.ignoredBy(base, dir, true) != null) { ignored[0]++; return FileVisitResult.SKIP_SUBTREE; }
+                    String relative = base.relativize(dir).toString().replace('\\', '/');
+                    if (include.below().matcher(relative).matches()) { add.accept(dir.toAbsolutePath().normalize()); found[0]++; return FileVisitResult.SKIP_SUBTREE; }
+                    return dir.getNameCount() - base.getNameCount() >= depth ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+                @Override public FileVisitResult visitFileFailed(Path file, IOException e) { return FileVisitResult.CONTINUE; }
+            });
+        } catch (IOException | SecurityException e) { /* An unreadable base finds nothing; reported as no matching folder. */ }
+        return found[0];
     }
     private static String scanStamp(List<String> searched, List<String> missing, List<FileEntry> files) {
         return SemanticHash.text(searched + "\n" + missing + "\n" + files.stream().map(FileEntry::stamp).toList());

@@ -296,7 +296,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         tip(new Label(parent, SWT.NONE), id).setText(text(id));
         var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
         var data = new GridData(SWT.FILL, SWT.CENTER, true, false);
-        if (multi) { data.heightHint = 52; }
+        if (multi) {
+            data.heightHint = 52;
+            // Paths and .gitignore patterns line up in a fixed-width font.
+            field.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
+        }
         field.setLayoutData(data);
         String value = values.getOrDefault(SemanticPreferences.PREFIX + id, "");
         field.setText(multi ? value.replace(java.io.File.pathSeparator, "\n") : value);

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import static org.junit.Assert.*;
+import java.nio.file.*;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
+
+public class FolderRulesTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    private static SemanticHost host(Path project) {
+        return (SemanticHost) java.lang.reflect.Proxy.newProxyInstance(SemanticHost.class.getClassLoader(),
+            new Class<?>[] {SemanticHost.class}, (object, method, args) -> {
+                if ("projectRoot".equals(method.getName())) { return project; }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    private static boolean ignored(String pattern, String relative, boolean directory) {
+        var rules = FolderRules.parse(List.of("root", "-:" + pattern));
+        Path root = Path.of("root").toAbsolutePath();
+        return rules.ignoredBy(root, root.resolve(relative), directory) != null;
+    }
+
+    @Test public void gitignorePatternSemantics() {
+        // No slash: a name at any depth.
+        assertTrue(ignored("External", "External", true));
+        assertTrue(ignored("External", "a/b/External", true));
+        assertTrue(ignored("External", "a/External", false));
+        assertFalse(ignored("External", "a/ExternalData", true));
+        // A trailing slash: only a folder.
+        assertTrue(ignored("External/", "a/External", true));
+        assertFalse(ignored("External/", "a/External", false));
+        // A leading or inner slash anchors at the indexed folder.
+        assertTrue(ignored("/External", "External", true));
+        assertFalse(ignored("/External", "a/External", true));
+        assertTrue(ignored("Internal/_9600*", "Internal/_9600 Smoke", true));
+        assertFalse(ignored("Internal/_9600*", "x/Internal/_9600 Smoke", true));
+        // * and ? stay within a name; ** crosses folders.
+        assertTrue(ignored("Import*.feature", "External/ImportData.feature", false));
+        assertFalse(ignored("a/*.feature", "a/b/c.feature", false));
+        assertTrue(ignored("a/**/c.feature", "a/b/x/c.feature", false));
+        assertTrue(ignored("a/**/c.feature", "a/c.feature", false));
+        assertTrue(ignored("**/c.feature", "a/b/c.feature", false));
+        assertTrue(ignored("a/**", "a/b/c.feature", false));
+        assertTrue(ignored("file?.md", "file1.md", false));
+        assertFalse(ignored("file?.md", "file12.md", false));
+        assertTrue(ignored("file[0-9].md", "file7.md", false));
+        assertFalse(ignored("file[!0-9].md", "file7.md", false));
+        assertEquals(java.io.File.separatorChar == '\\', ignored("external", "a/External", true));
+    }
+
+    @Test public void linesAreFoldersOrIgnoresAndBarePathsStayFolders() {
+        var rules = FolderRules.parse(List.of(" docs ", "+: D:\\wiki ", "-:External/", "-:", "+:features/*/Smoke*"));
+        assertEquals(List.of("docs", "D:\\wiki", "features"),
+            rules.includes.stream().map(FolderRules.Include::base).collect(Collectors.toList()));
+        assertFalse(rules.includes.get(0).wildcard());
+        assertTrue(rules.includes.get(2).wildcard());
+        assertEquals(2, rules.includes.get(2).depth());
+        assertEquals(List.of("-:External/"), rules.ignores.stream().map(FolderRules.Ignore::line).collect(Collectors.toList()));
+    }
+
+    @Test public void storedLinesKeepTheirPrefixOnEveryPathSeparator() {
+        String separator = java.io.File.pathSeparator;
+        assertEquals(List.of("docs", "-:External", "+:a"), FolderRules.split("docs" + separator + "-:External" + separator + "+:a"));
+        if (":".equals(separator)) {
+            assertEquals(List.of("/srv/docs", "-:External"), FolderRules.split("/srv/docs:-:External"));
+        }
+    }
+
+    @Test public void scanSkipsIgnoredFilesAndFoldersButKeepsAnExplicitFolder() throws Exception {
+        Path root = temp.newFolder("features").toPath();
+        Files.createDirectories(root.resolve("External/Landed"));
+        Files.createDirectories(root.resolve("Internal/_9600 Old"));
+        Files.writeString(root.resolve("External/Data.feature"), "Feature: a");
+        Files.writeString(root.resolve("External/Landed/Cost.feature"), "Feature: b");
+        Files.writeString(root.resolve("Internal/_9600 Old/Old.feature"), "Feature: c");
+        Files.writeString(root.resolve("Internal/ImportItems.feature"), "Feature: d");
+        Files.writeString(root.resolve("Internal/Sales.feature"), "Feature: e");
+        var scan = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of(root.toString(), "-:External/",
+            "-:Internal/_9600*", "-:**/Import*.feature", "+:" + root.resolve("External/Landed")));
+        assertEquals(List.of("Cost.feature", "Sales.feature"),
+            scan.files().stream().map(f -> f.file().getFileName().toString()).sorted().collect(Collectors.toList()));
+        assertEquals("External/, _9600 Old/ and ImportItems.feature", 3, scan.ignored());
+        assertTrue(scan.missing().toString(), scan.missing().isEmpty());
+    }
+
+    @Test public void wildcardFolderLinesAddEveryMatchingFolder() throws Exception {
+        Path project = temp.newFolder("project").toPath();
+        for (String dir : List.of("features/A/Smoke", "features/B/Smoke", "features/B/Other", "features/.hidden/Smoke")) {
+            Files.createDirectories(project.resolve(dir));
+            Files.writeString(project.resolve(dir).resolve("t.feature"), "Feature: x");
+        }
+        var scan = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features/*/Smoke", "-:B/"));
+        assertEquals(List.of(project.resolve("features/A/Smoke").toString()), scan.searched());
+        assertEquals("B is ignored while expanding the wildcard", 1, scan.ignored());
+        var deep = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("features/**/Other"));
+        assertEquals(List.of(project.resolve("features/B/Other").toString()), deep.searched());
+        var none = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("features/*/Nothing"));
+        assertTrue(none.missing().toString(), none.missing().stream().anyMatch(m -> m.contains("no matching folder")));
+    }
+}

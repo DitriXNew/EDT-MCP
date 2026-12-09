@@ -7,6 +7,7 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 final class UiState {
     // Parsed from KeywordSearchService.folderCoverage's detail.
     private static final java.util.regex.Pattern MATCHING_FILES = java.util.regex.Pattern.compile("; matching files: (\\d+);");
+    private static final java.util.regex.Pattern IGNORED = java.util.regex.Pattern.compile("; ignored by -: lines: (\\d+);");
     private static final java.util.regex.Pattern OTHER_KIND = java.util.regex.Pattern.compile("they hold (\\d+) (\\.feature|Markdown) files?:");
     static java.util.Set<String> projectFilter(org.eclipse.ui.IMemento memento) {
         var projects = new java.util.TreeSet<String>();
@@ -114,6 +115,7 @@ final class UiState {
             lines.add(text(s.source().name()) + ": " + counts
                 + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
                 + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
+                + (ignored(detail) > 0 ? ", " + text("briefIgnored", ignored(detail)) : "")
                 + (sourceSwapped ? " - " + text("foldersSwapped", other.group(1), other.group(2))
                     : s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : ""));
         }
@@ -125,5 +127,9 @@ final class UiState {
     }
     static String clearMessage(CacheStatus status) {
         return text("clearConfirm", status.vectorBytes(), status.registeredWorkspaces());
+    }
+    private static long ignored(String detail) {
+        var m = IGNORED.matcher(detail);
+        return m.find() ? Long.parseLong(m.group(1)) : 0;
     }
 }

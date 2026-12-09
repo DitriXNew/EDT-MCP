@@ -354,6 +354,11 @@ public class SemanticUiModelsTest {
             "ready", Map.of(), null, null, null);
         String detail = UiState.detail(both);
         assertTrue("Counts keep their digits: " + detail, detail.contains(UiMessages.text("foldersSwapped", "1340", ".feature")));
+        var ignoring = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.tests, "[f]", 40, 0, 0,
+            "Indexed folders: [f]; matching files: 9; excluded or incomplete entries: []; ignored by -: lines: 31; files above 32 MB: 0")),
+            "ready", Map.of(), null, null, null);
+        assertTrue(UiState.detail(ignoring), UiState.detail(ignoring).contains(UiMessages.text("tests") + ": "
+            + UiMessages.text("folderCounts", "9", "40") + ", " + UiMessages.text("briefIgnored", "31")));
         String fix = UiMessages.text("foldersSwappedFix");
         assertEquals("One fix line for two swapped sources: " + detail, detail.indexOf(fix), detail.lastIndexOf(fix));
         assertFalse("Not indexed yet: no counts to show", UiState.detail(new Coverage(Readiness.ready, List.of(
