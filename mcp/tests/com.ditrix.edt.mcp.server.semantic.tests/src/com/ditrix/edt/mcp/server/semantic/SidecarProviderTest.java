@@ -269,6 +269,8 @@ public class SidecarProviderTest {
     }
 
     @Test public void batchedDmlCanaryMismatchFallsBack() throws Exception {
+        // windows=true binds a Windows Job Object at spawn; DirectML is Windows-only too.
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
         var marker = temp.getRoot().toPath().resolve("batch");
         Files.createFile(Path.of(marker + ".batch-deviation"));
@@ -279,6 +281,8 @@ public class SidecarProviderTest {
     }
 
     @Test public void explicitGpuRefusalIsStickyAndDoesNotBlockQueries() throws Exception {
+        // windows=true binds a Windows Job Object at spawn; DirectML is Windows-only too.
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
         var marker = temp.getRoot().toPath().resolve("sticky");
         Files.createFile(Path.of(marker + ".strong"));
@@ -298,6 +302,8 @@ public class SidecarProviderTest {
     }
 
     @Test public void cpuCanaryStartupIsVisibleToConcurrentQuery() throws Exception {
+        // windows=true binds a Windows Job Object at spawn; DirectML is Windows-only too.
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
         var marker = temp.getRoot().toPath().resolve("cpu-start");
         var gate = Path.of(marker + ".slow-cpu");

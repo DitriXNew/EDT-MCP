@@ -2135,7 +2135,9 @@ public class KeywordSearchServiceTest
         fake.temp = temp;
         var store = fake.fixture();
         var marker = temp.getRoot().toPath().resolve("tokenizer");
-        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), true, store, 2, 1,
+        // The real platform: windows=true would bind a Windows Job Object on Linux CI.
+        boolean windows = System.getProperty("os.name").startsWith("Windows");
+        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), windows, store, 2, 1,
             Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
             s -> {}, System::currentTimeMillis, System::nanoTime, null, "auto", 4);
         var host = new Host(false);
