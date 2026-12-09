@@ -23,7 +23,8 @@ final class FolderCorpus {
         String address() { return source + ":" + file; }
         String stamp() { return address() + ":" + size + ":" + mtime; }
     }
-    record Scan(List<FileEntry> files, List<String> searched, List<String> missing, List<Path> incomplete, String stamp) {
+    // otherKind: files of the other folder source (.feature under documentation folders, Markdown under test folders).
+    record Scan(List<FileEntry> files, List<String> searched, List<String> missing, List<Path> incomplete, String stamp, int otherKind) {
         String stampIgnoring(Set<String> addresses) {
             return scanStamp(searched, missing, files.stream().filter(f -> !addresses.contains(f.address())).toList());
         }
@@ -86,6 +87,7 @@ final class FolderCorpus {
         var searched = new ArrayList<String>();
         var files = new LinkedHashMap<Path, FileEntry>();
         var realRoots = new HashSet<Path>();
+        int[] otherKind = {0};
         for (var entry : roots.entrySet()) {
             if (stopping.getAsBoolean()) { break; }
             Path folder = entry.getKey();
@@ -124,8 +126,9 @@ final class FolderCorpus {
                     @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
                         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-                        boolean allowed = source == Source.documentation ? name.endsWith(".md") || name.endsWith(".markdown")
-                            : name.endsWith(".feature");
+                        boolean markdown = name.endsWith(".md") || name.endsWith(".markdown");
+                        boolean allowed = source == Source.documentation ? markdown : name.endsWith(".feature");
+                        if (source == Source.documentation ? name.endsWith(".feature") : markdown) { otherKind[0]++; }
                         try {
                             if (linked(file, attrs)) { missing.add(file + " (linked entry)"); }
                             else if (allowed && readable(attrs)) {
@@ -148,7 +151,7 @@ final class FolderCorpus {
         var sorted = files.values().stream().sorted(Comparator.comparing(f -> f.file().toString())).toList();
         missing.sort(String::compareTo);
         String stamp = scanStamp(searched, missing, sorted);
-        return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp);
+        return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp, otherKind[0]);
     }
     private static String scanStamp(List<String> searched, List<String> missing, List<FileEntry> files) {
         return SemanticHash.text(searched + "\n" + missing + "\n" + files.stream().map(FileEntry::stamp).toList());

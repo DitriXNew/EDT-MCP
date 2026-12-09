@@ -25,7 +25,9 @@ final class IndexingStatusPanel {
         };
     }
 
+    static final int SUMMARY_LINES = 8;
     final Group group;
+    private final org.eclipse.swt.widgets.Composite actionsColumn;
     final Label state;
     final Button start, stop, reindex, open;
     private final Actions actions;
@@ -36,10 +38,23 @@ final class IndexingStatusPanel {
         group = new Group(parent, SWT.NONE);
         group.setText(text("indexingStatus"));
         group.setToolTipText(text("indexingStatusTip"));
-        group.setLayout(new GridLayout(4, false));
+        // Statistics on the left, the actions stacked on the right: the column of buttons uses the
+        // height the summary reserves.
+        group.setLayout(new GridLayout(2, false));
         state = new Label(group, SWT.WRAP);
-        state.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 4, 1));
+        var stateData = new GridData(SWT.FILL, SWT.TOP, true, false);
+        // Room for the longest summary (state, two phases, three sources, a reason, wrapping): the dialog is sized at
+        // creation, before the statistics arrive, and must not push the buttons out of view.
+        var gc = new org.eclipse.swt.graphics.GC(state);
+        try { stateData.heightHint = gc.getFontMetrics().getHeight() * SUMMARY_LINES; } finally { gc.dispose(); }
+        stateData.widthHint = 200;
+        state.setLayoutData(stateData);
         state.setText(text("unknown"));
+        actionsColumn = new org.eclipse.swt.widgets.Composite(group, SWT.NONE);
+        var column = new GridLayout(1, true);
+        column.marginWidth = 0; column.marginHeight = 0;
+        actionsColumn.setLayout(column);
+        actionsColumn.setLayoutData(new GridData(SWT.END, SWT.TOP, false, false));
         start = button("start", () -> run(actions::start));
         stop = button("stop", () -> run(actions::stop));
         reindex = button("reindex", () -> run(actions::reindex));
@@ -47,7 +62,8 @@ final class IndexingStatusPanel {
         update();
     }
     private Button button(String label, Runnable action) {
-        var b = new Button(group, SWT.PUSH);
+        var b = new Button(actionsColumn, SWT.PUSH);
+        b.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         b.setText(text(label));
         b.setToolTipText(text(label + "Tip"));
         b.addListener(SWT.Selection, e -> action.run());
@@ -64,7 +80,7 @@ final class IndexingStatusPanel {
         var row = selected();
         state.setText(row == null ? text("unknown")
             : row.status() == null ? SemanticStatusContribution.line(row) : UiState.detail(row.status().coverage()));
-        group.layout(true);
+        group.requestLayout();
         update();
     }
     StatusWatcher.Row selected() {

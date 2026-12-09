@@ -177,6 +177,18 @@ public class KeywordSearchServiceTest
             var tests = sources.stream().filter(c -> c.source() == Source.tests).findFirst().orElseThrow();
             assertTrue(documentation.detail(), documentation.detail().contains("No .md/.markdown files found in"));
             assertTrue(tests.detail(), tests.detail().contains("No .feature files found in"));
+            assertTrue(documentation.detail(), documentation.detail().contains("they hold 1 .feature files: the documentation and test folders settings look swapped"));
+            assertTrue(tests.detail(), tests.detail().contains("they hold 1 Markdown files: the documentation and test folders settings look swapped"));
+        }
+        // An empty folder is not called swapped.
+        var empty = temp.newFolder().toPath();
+        var plain = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", empty.toString(), "EDT_MCP_SEMANTIC_PROVIDER", "none",
+            "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), plain)) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var documentation = service.status().coverage().sources().stream().filter(c -> c.source() == Source.documentation).findFirst().orElseThrow();
+            assertTrue(documentation.detail(), documentation.detail().contains("check that the documentation folders setting"));
+            assertFalse(documentation.detail(), documentation.detail().contains("swapped"));
         }
     }
 

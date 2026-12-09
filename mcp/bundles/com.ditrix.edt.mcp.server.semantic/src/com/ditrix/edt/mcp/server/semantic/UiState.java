@@ -92,9 +92,12 @@ final class UiState {
             lines.add(text("vectorPhase", phase(c.vectorProgress())));
         }
         for (var s : c.sources()) {
+            String detail = s.detail() == null ? "" : s.detail();
             lines.add(text(s.source().name()) + ": " + s.indexed()
                 + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
-                + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : ""));
+                + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
+                + (detail.contains("settings look swapped") ? " - " + text("foldersSwapped")
+                    : s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : ""));
         }
         String reason = settingsReason(c);
         if (!reason.isEmpty()) { lines.add(reason.substring(3)); }

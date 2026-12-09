@@ -451,6 +451,45 @@ public class SemanticWidgetsTest {
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
+    @Test public void statusPanelKeepsItsButtonsVisibleWhenTheStatisticsArrive() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        try {
+            shell.setLayout(new org.eclipse.swt.layout.GridLayout());
+            var panel = new IndexingStatusPanel(shell, IndexingStatusPanel.of(() -> null), () -> {});
+            panel.group.setLayoutData(new org.eclipse.swt.layout.GridData(SWT.FILL, SWT.CENTER, true, false));
+            // A preference dialog is sized once, before the first status arrives.
+            shell.setSize(shell.computeSize(600, SWT.DEFAULT));
+            var coverage = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(
+                com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.indexing, java.util.List.of(
+                    new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.methods, "DEFAULT", 8014, 3, 1, ""),
+                    new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation, "[d]", 0, 0, 0,
+                        "No .md/.markdown files found in [d]; they hold 12 .feature files: the documentation and test folders settings look swapped. "),
+                    new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests, "[t]", 0, 0, 0,
+                        "No .feature files found in [t]; check that the test folders setting names the right folders. ")),
+                "indexing", java.util.Map.of(), new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress("Embedding", 10.0, 5L, 1L),
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress("Embedding", 10.0, 5L, 1L));
+            panel.show(java.util.List.of(new StatusWatcher.Row("workspace",
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job"), "")));
+            shell.layout(true, true);
+            String text = panel.state.getText();
+            assertTrue(text, text.contains(UiMessages.text("foldersSwapped")));
+            assertTrue(text, text.contains(UiMessages.text("noFolderFiles")));
+            var area = panel.group.getClientArea();
+            for (var button : java.util.List.of(panel.start, panel.stop, panel.reindex, panel.open)) {
+                var b = display.map(button.getParent(), panel.group, button.getBounds());
+                assertTrue(button.getText() + " " + b + " outside " + area, b.y + b.height <= area.y + area.height);
+            }
+            var stateBounds = panel.state.getBounds();
+            assertTrue("The summary is not clipped: " + stateBounds + " needs " + panel.state.computeSize(stateBounds.width, SWT.DEFAULT) + "|" + text, stateBounds.height >= panel.state.computeSize(stateBounds.width, SWT.DEFAULT).y);
+            var group = panel.group.getBounds();
+            assertTrue(group + " inside " + shell.getClientArea(), group.y + group.height <= shell.getClientArea().height);
+        } finally { shell.dispose(); if (own) { display.dispose(); } }
+    }
+
     @Test public void statusPanelButtonsFollowTheSelectedProject() throws Exception {
         assumeDisplay();
         Display display = Display.getCurrent();

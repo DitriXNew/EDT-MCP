@@ -224,7 +224,10 @@ and external-objects project in one index. Its first line is the state
 indexing it adds the keyword and vector phases with their progress. Then one
 line per source with the indexed count, plus the pending and skipped counts
 when they are not zero, and the reason when settings changed since the last
-pass.
+pass. A folder source that indexed nothing says why: no matching files in the
+configured folders, or the documentation and test folders look swapped (the
+documentation folders hold `.feature` files, or the test folders hold Markdown).
+The buttons sit to the right of the statistics.
 
 | Button | What it does |
 | --- | --- |

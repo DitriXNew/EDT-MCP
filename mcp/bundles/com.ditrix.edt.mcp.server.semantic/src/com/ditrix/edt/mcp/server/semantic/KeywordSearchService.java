@@ -365,6 +365,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             manifest.put(source + ":missing", summarize(scan.missing()));
             manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
             manifest.put(source + ":files", Integer.toString(scan.files().size()));
+            manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
         }
         int folderTotal = folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
         manifest.put("folderChunkerVersion", FolderChunker.VERSION);
@@ -1227,8 +1228,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long pending = Math.max(0, sourceCount(data, source, "files") - sourceCount(data, source, "processed"));
         // Zero matching files usually means swapped settings: Markdown under test folders or .feature under documentation.
         if (sourceCount(data, source, "files") == 0) {
-            selection += "No " + (source == Source.documentation ? ".md/.markdown" : ".feature") + " files found in "
-                + configured + "; check that the " + label + " folders setting names the right folders. ";
+            long other = sourceCount(data, source, "otherKind");
+            selection += "No " + (source == Source.documentation ? ".md/.markdown" : ".feature") + " files found in " + configured
+                + (other > 0 ? "; they hold " + other + (source == Source.documentation ? " .feature" : " Markdown")
+                    + " files: the documentation and test folders settings look swapped. "
+                    : "; check that the " + label + " folders setting names the right folders. ");
         }
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, "indexed"), pending,
             oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
