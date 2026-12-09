@@ -104,7 +104,30 @@ public class MetadataBatchRunnerTest
         {
             params.put(extra[i], extra[i + 1]);
         }
-        return JsonParser.parseString(MetadataBatchRunner.execute(env(), params)).getAsJsonObject();
+        // The previous call's job is DONE a moment before its worker returns the admission slot (the production
+        // contract: a project stays held until the job's platform work has ended). These tests have no platform
+        // work, so wait for that slot instead of racing it; a holder that never lets go still fails the test.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true)
+        {
+            JsonObject out = JsonParser.parseString(MetadataBatchRunner.execute(env(), params)).getAsJsonObject();
+            if (!out.has("blockingJobId") || System.nanoTime() > deadline)
+            {
+                return out;
+            }
+            awaitSlotReleased(out.get("blockingJobId").getAsString(), deadline);
+        }
+    }
+
+    private void awaitSlotReleased(String jobId, long deadlineNanos)
+    {
+        BackgroundJobs.JobSnapshot holder = jobs.get(jobId);
+        while (holder != null && holder.isSlotHeld() && System.nanoTime() < deadlineNanos)
+        {
+            Thread.onSpinWait();
+            Thread.yield();
+            holder = jobs.get(jobId);
+        }
     }
 
     private static final String CHAIN = "[{\"action\":\"create\",\"fqn\":\"Catalog.A\"},"
