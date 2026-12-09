@@ -142,6 +142,91 @@ server if you want vectors.
 Restart EDT after changing provider settings. Scope and folder settings take effect on the next indexing pass; until then, coverage shows an incomplete index. See
 [built-in embeddings and settings](semantic-embeddings.md#model-and-settings)
 for the settings table, model layout, download details and configuration precedence.
+Every control of the page is described in the [preferences reference](#preferences-reference).
+
+## Preferences reference
+
+**Preferences > MCP Server > Semantic search** holds every setting of the
+feature. The settings belong to the current workspace: another workspace
+can use another provider, scope and folders. Hover any control for a short
+explanation; this section is the long form. A blank field inherits its value
+from a JVM `-D` option or an `EDT_MCP_SEMANTIC_<FIELD>` environment
+variable, otherwise from the built-in default, and shows that value greyed;
+the tooltip names the source. The link at the top opens this page.
+
+The page has the **General** tab and one provider tab, which exists only
+while its provider is selected: **Built-in engine** or **OpenAI-compatible
+server**. The **Indexing status** panel at the bottom is shared by all tabs.
+
+### General tab
+
+![General tab](../img/semantic-preferences-general.png)
+
+| Control | What it sets and why |
+| --- | --- |
+| Embedding provider | Where vectors come from. **Built-in** runs a local engine: the first explicit indexing downloads the pinned sidecar and model once, and nothing leaves the machine. **OpenAI-compatible** sends method signatures and comments to an embeddings server. **Keyword only** builds no vectors; search uses the keyword (BM25) index. A provider change applies after an EDT restart. |
+| Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including private ones. A wider scope finds more and takes longer to index. |
+| Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path is resolved in every workspace project; an absolute path is scanned once. Empty: documentation is not indexed. |
+| Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: tests are not indexed. |
+| Hide matches below this % of the best score | The Semantic search view hides matches by meaning weaker than this share of the best match behind **Show all**; `0` hides nothing. Default 80. Agents are not affected. |
+| Shared vector cache | Size of the vector cache and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
+| Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
+| Clear shared cache | Delete the cache for all workspaces after a confirmation; the next indexing computes every vector again. The workspace index itself stays. |
+
+Scope and folder changes take effect on the next indexing pass. Until then
+the index is shown as incomplete, in the panel and in the status bar, so a
+stale index never looks finished.
+
+### Built-in engine tab
+
+![Built-in engine tab](../img/semantic-preferences-builtin.png)
+
+| Control | What it sets and why |
+| --- | --- |
+| Embedding device | `auto` (default) uses a DirectX 12 GPU with at least 1900 MiB of dedicated memory, otherwise the CPU; the page shows which adapter `auto` would take. `cpu` always uses the CPU. `gpu` takes the best GPU and fails if there is none. GPU inference is Windows-only. |
+| GPU micro-batch | How many documents one GPU inference call embeds (1..32, default 16). Lower it if the GPU runs out of memory. |
+| Bulk sessions | Parallel model sessions for bulk indexing on the CPU (1..4). More sessions index faster and use more memory. |
+| Intra threads | Threads inside one model session. Bulk sessions times intra threads should not exceed the number of CPU cores, or indexing competes with EDT. |
+| Self-provided sidecar folder | A folder with your own sidecar executable and its runtime files. When set, the plugin downloads no sidecar. |
+| Built-in model: Local folder | Checked: use the model files from **Local model folder** and never download or change them. Unchecked: the plugin downloads and verifies the pinned model. |
+| Local model folder | The folder with the model files (ONNX model, tokenizer, config); used only while **Local folder** is checked. |
+
+### OpenAI-compatible server tab
+
+![OpenAI-compatible server tab](../img/semantic-preferences-openai.png)
+
+| Control | What it sets and why |
+| --- | --- |
+| Endpoint URL | Base URL of the server (LM Studio, Ollama, vLLM, a cloud API); the plugin calls `<URL>/embeddings`. |
+| API key | Bearer key for the server. It is kept in Eclipse secure storage, never in plain preferences. Leave it empty for a local server without a key. |
+| Model | Model name sent to the server. A known model (USER2-1C-code, multilingual-e5-small) brings its own templates and dimensions, shown greyed. |
+| Timeout (seconds) | Per-request timeout of one indexing batch. |
+| Query template | Prefix added to a search query before embedding, as the model expects (for example `search_query: `). |
+| Document template | Prefix added to each indexed document before embedding (for example `search_document: `). |
+| Module chain | How the server output becomes one vector: `endpoint` uses it as returned, `mean+normalize` averages and normalizes it. |
+| Output dimension | Vector length the server returns. A known model sets it itself. |
+| Truncation dimension | Vector length kept in the index (at most the output dimension and at most 1024). Shorter vectors take less space and search faster. |
+| Pinned revision | Optional model revision. Changing it leaves the cached vectors of the old revision unused. |
+
+### Indexing status panel
+
+The panel shows the whole workspace index: every configuration, extension
+and external-objects project in one index. Its first line is the state
+(Ready, Indexing, Incomplete, Keyword only, an error with its reason); while
+indexing it adds the keyword and vector phases with their progress. Then one
+line per source with the indexed count, plus the pending and skipped counts
+when they are not zero, and the reason when settings changed since the last
+pass.
+
+| Button | What it does |
+| --- | --- |
+| Start indexing | Index what changed since the last pass, or everything on the first run. |
+| Stop indexing | Stop after the current module; what is already indexed stays searchable. |
+| Full reindex | Rebuild the whole index from scratch; vectors still come from the shared cache. |
+| Open Semantic search | Open the Semantic search view. |
+
+The same state is on the `Semantic:` indicator in the status bar; the full
+machine-readable report is `semantic_index action=status`.
 
 ## Indexing and maintenance
 
@@ -193,6 +278,8 @@ reported and keyword search remains available.
   summary: the state, progress while indexing, and the indexed count per source (the full report is
   `semantic_index action=status`); click it and choose Start indexing, Stop indexing, Full
   reindex, Clear workspace index and Open Semantic search. Green means complete coverage with vectors; keyword-only, incomplete, indexing and error states have distinct colors.
+![Semantic search view](../img/semantic-search-view.png)
+
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
   Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type and ranks by
   meaning. The toggle right of the query (two rings) switches to a hybrid search that also ranks by

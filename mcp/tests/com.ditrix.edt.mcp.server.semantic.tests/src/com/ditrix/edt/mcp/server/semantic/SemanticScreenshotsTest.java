@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import static org.junit.Assume.assumeTrue;
+
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.widgets.*;
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
+
+/** Renders the documentation screenshots; runs only when EDT_MCP_DOC_SCREENSHOTS names the output folder. */
+public class SemanticScreenshotsTest {
+    private static final String OUT = System.getenv("EDT_MCP_DOC_SCREENSHOTS");
+
+    @Test public void renderDocumentationScreenshots() throws Exception {
+        assumeTrue("Set EDT_MCP_DOC_SCREENSHOTS to render the documentation screenshots", OUT != null && !OUT.isBlank());
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
+        Display display = Display.getCurrent();
+        if (display == null) { display = new Display(); }
+        var coverage = new Coverage(Readiness.ready, List.of(
+            new SourceCoverage(Source.methods, "workspace", 8014, 0, 0, ""),
+            new SourceCoverage(Source.documentation, "docs", 312, 0, 0, ""),
+            new SourceCoverage(Source.tests, "features", 57, 0, 0, "")), "ready", Map.of("Base", "English", "Extension", "English"));
+        var row = new StatusWatcher.Row("workspace", new IndexStatus(coverage, null), "");
+        for (String provider : List.of("builtin", "openai")) {
+            Shell shell = shell(display, 720, 1000);
+            var page = new SemanticPreferencePage();
+            try {
+                var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>(Map.of("PROVIDER", provider))),
+                    "", k -> {}, "", Map.of());
+                page.status.show(List.of(row));
+                // As with a running index service; the test has none.
+                page.status.start.setEnabled(true);
+                page.status.reindex.setEnabled(true);
+                var cache = SemanticPreferencePage.class.getDeclaredField("cache");
+                cache.setAccessible(true);
+                ((Label) cache.get(page)).setText(UiMessages.text("cacheSize", 48234496L, 2));
+                var folder = find(root, TabFolder.class);
+                if (provider.equals("builtin")) {
+                    save(display, shell, root, "semantic-preferences-general.png");
+                }
+                folder.setSelection(1);
+                save(display, shell, root, "semantic-preferences-" + provider + ".png");
+            } finally { page.dispose(); shell.dispose(); }
+        }
+        Shell shell = shell(display, 1060, 640);
+        var view = new SemanticSearchView();
+        try {
+            var content = new Composite(shell, SWT.NONE);
+            view.build(content, List.of("Base", "Extension"));
+            find(content, Text.class).setText("reserve goods in stock");
+            view.showHits(List.of(
+                method("Base", "CommonModules/InventoryReservation/Module.bsl", "ReserveGoods", "0.86", "Reserves goods for a sales order."),
+                method("Extension", "CommonModules/ext_InventoryReservation/Module.bsl", "ext_ReserveGoods", "0.83", "Reserves goods, the extension's override."),
+                method("Base", "Documents/SalesOrder/ObjectModule.bsl", "FillReservation", "0.79", "Fills the order's reservation rows."),
+                method("Base", "AccumulationRegisters/GoodsInStock/ManagerModule.bsl", "FreeBalance", "0.74", "Returns the free balance of goods in stock.")));
+            var preview = SemanticSearchView.class.getDeclaredField("preview");
+            preview.setAccessible(true);
+            var text = (org.eclipse.swt.custom.StyledText) preview.get(view);
+            text.setText(SOURCE);
+            var styles = SemanticSearchView.class.getDeclaredMethod("styles", String.class);
+            styles.setAccessible(true);
+            text.setStyleRanges((org.eclipse.swt.custom.StyleRange[]) styles.invoke(view, SOURCE));
+            save(display, shell, content, "semantic-search-view.png");
+        } finally { view.dispose(); shell.dispose(); }
+    }
+
+    private static final String SOURCE = String.join("\n",
+        "// Reserves goods for a sales order in the free stock balance.",
+        "//",
+        "// Parameters:",
+        "//  Order - DocumentRef.SalesOrder - the order to reserve for.",
+        "//  Goods - ValueTable - the rows to reserve.",
+        "//",
+        "// Returns:",
+        "//  Boolean - True when every row is reserved.",
+        "//",
+        "Function ReserveGoods(Order, Goods) Export",
+        "\tBalance = FreeBalance(Goods);",
+        "\tFor Each Row In Goods Do",
+        "\t\tIf Balance.Get(Row.Item) < Row.Quantity Then",
+        "\t\t\tReturn False;",
+        "\t\tEndIf;",
+        "\tEndDo;",
+        "\tReturn True;",
+        "EndFunction");
+
+    private static MethodHit method(String project, String path, String name, String score, String summary) {
+        return new MethodHit(new Location(project, path, 12, 40), name, 0, "hash", false, false, name + "(Order, Goods)",
+            "X." + name + "; exported; KNN score: " + score + "\n" + summary);
+    }
+
+    private static Shell shell(Display display, int width, int height) {
+        Shell shell = new Shell(display);
+        shell.setLayout(new FillLayout());
+        shell.setSize(width, height);
+        return shell;
+    }
+
+    private static <T extends Control> T find(Composite root, Class<T> type) {
+        for (var child : root.getChildren()) {
+            if (type.isInstance(child)) { return type.cast(child); }
+            if (child instanceof Composite c) { var found = findOrNull(c, type); if (found != null) { return found; } }
+        }
+        throw new IllegalStateException(type.getSimpleName());
+    }
+
+    private static <T extends Control> T findOrNull(Composite root, Class<T> type) {
+        try { return find(root, type); } catch (IllegalStateException e) { return null; }
+    }
+
+    private static void save(Display display, Shell shell, Control control, String name) throws Exception {
+        // Fit the height to the content so the image has no empty tail.
+        var size = control.computeSize(shell.getClientArea().width, SWT.DEFAULT);
+        if (control instanceof Composite c && c.getLayout() != null && size.y < 2000) {
+            shell.setSize(shell.getSize().x, Math.max(size.y + shell.getSize().y - shell.getClientArea().height, 300));
+        }
+        shell.layout(true, true);
+        shell.open();
+        long until = System.currentTimeMillis() + 600;
+        while (System.currentTimeMillis() < until) { if (!display.readAndDispatch()) { Thread.sleep(20); } }
+        var bounds = control.getBounds();
+        Image image = new Image(display, bounds.width, bounds.height);
+        GC gc = new GC(image);
+        try { control.print(gc); } finally { gc.dispose(); }
+        try {
+            ImageData data = image.getImageData();
+            var loader = new ImageLoader();
+            loader.data = new ImageData[] { data };
+            var file = java.nio.file.Path.of(OUT, name);
+            java.nio.file.Files.createDirectories(file.getParent());
+            loader.save(file.toString(), SWT.IMAGE_PNG);
+        } finally { image.dispose(); }
+    }
+}

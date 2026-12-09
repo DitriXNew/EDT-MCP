@@ -14,7 +14,7 @@ unless an embeddings server is configured.
 The index and InstanceScope settings live under the current workspace’s `.metadata`. JVM `-D` and environment options provide machine/process-wide overrides of defaults. Model files and the vector cache remain shared under `~/.edt-mcp` by default; `MODEL_DIR` and `CACHE_DIR` override their locations. Model identity keys isolate cached vectors across workspaces.
 
 Open Preferences → MCP Server → Semantic search to choose a provider, scope,
-and local or managed model. The OpenAI-compatible option accepts a base URL,
+and local or managed model (every control, with screenshots: [preferences reference](semantic-search.md#preferences-reference)). The OpenAI-compatible option accepts a base URL,
 model, query/document prefixes, module chain, output and truncation dimensions,
 timeout and optional revision. The API key is kept in Eclipse secure storage,
 not ordinary preferences; if no secure key is saved, the environment key is used.
