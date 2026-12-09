@@ -95,6 +95,16 @@ public final class BackgroundJobAdmission
         return startResources(targets, cancellation, work);
     }
 
+    /**
+     * One job of this tool at a time, over one project or, when {@code allProjects}, over every project. The
+     * all-projects key conflicts with every project key (of any tool), so it is refused while they run and it refuses them while it runs.
+     */
+    public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
+    {
+        return startResources(List.of(new ToolTarget(owningTool, EXCLUSIVE),
+            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), work);
+    }
+
     /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
     private static Path realDestination(Path destination)
     {
@@ -123,6 +133,11 @@ public final class BackgroundJobAdmission
         if (requested instanceof Destination a && held instanceof Destination b)
         {
             return a.outputPath().startsWith(b.outputPath()) || b.outputPath().startsWith(a.outputPath());
+        }
+        if (requested instanceof AllProjects && (held instanceof ProjectTarget || held instanceof AllProjects)
+            || held instanceof AllProjects && requested instanceof ProjectTarget)
+        {
+            return true;
         }
         return requested.equals(held);
     }
@@ -163,6 +178,8 @@ public final class BackgroundJobAdmission
     private record ToolTarget(String tool, Object target) { }
     private record ProjectTarget(String projectName) { }
     private record Destination(Path outputPath) { }
+    private enum AllProjects { INSTANCE }
+    private static final Object EXCLUSIVE = new Object();
 
     public JobSnapshot await(String jobId, int waitSeconds)
     {

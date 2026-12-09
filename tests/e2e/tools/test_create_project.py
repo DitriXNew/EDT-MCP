@@ -38,6 +38,7 @@ import time
 import uuid
 
 from harness import (
+    clean_call,
     export_call, export_output_settled, import_xml_call,
     E2ESkip,
     call,
@@ -509,7 +510,7 @@ def _adopted_copy_path(directory, module):
 
 def _reimport(effective, ctx):
     """clean_project on the created extension - the deterministic re-import of its edited root - then settles."""
-    assert_ok(call("clean_project", {"projectName": effective}), "re-import the extension root " + ctx)
+    assert_ok(clean_call({"projectName": effective}), "re-import the extension root " + ctx)
     settle_or_fail("the extension after its root was re-imported " + ctx)
 
 
