@@ -1,6 +1,6 @@
 # import_configuration_from_xml
 
-Create an EDT project from exported 1C configuration XML files. Use platformVersion for the new project's runtime, derived from the dump by default (xmlVersion is a deprecated alias; conflicting values are refused). projectNature checks the dump kind and refuses mismatches. For extensions, pass baseProjectName; omit it for main configurations; optional for external objects. With a base, omit platformVersion and xmlVersion: the runtime is inherited. Parameters and examples: get_tool_guide('import_configuration_from_xml').
+Create an EDT project from exported 1C configuration XML files. Use platformVersion for the new project's runtime, derived from the dump by default (xmlVersion is a deprecated alias; conflicting values are refused). projectNature checks the dump kind and refuses mismatches. For extensions, pass baseProjectName; omit it for main configurations; optional for external objects. With a base, omit platformVersion and xmlVersion: the runtime is inherited. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('import_configuration_from_xml').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -12,6 +12,7 @@ Create an EDT project from exported 1C configuration XML files. Use platformVers
 | platformVersion | — | string | Runtime version of the NEW project, e.g. '8.3.24'; empty = derive from the XML dump; refused with baseProjectName. |
 | baseProjectName | — | string | Open configuration base: required for extensions, refused for main configurations, optional for external objects; the runtime is inherited. |
 | xmlVersion | — | string | Deprecated alias of platformVersion; omit it or pass the same value. |
+| waitSeconds | — | integer | Seconds this call may wait before returning the job; defaults to 20, accepts 0 to 45. |
 
 ## Guide
 Wraps the EDT "Import → Configuration from XML Files" action. It creates a brand-new EDT project in the workspace from a directory of XML source files. This is the inverse of `export_configuration_to_xml`.
@@ -29,6 +30,7 @@ Wraps the EDT "Import → Configuration from XML Files" action. It creates a bra
 - **platformVersion** (optional without a base): the NEW project's runtime version in `DT-INF/PROJECT.PMF`, e.g. `8.3.24`. This has the same meaning as `create_project.version`; it does not select an installed conversion platform as `import_project_from_file.platformVersion` does. Use three numeric components without a build number. Omit it or pass a blank string to derive the runtime from the dump. Malformed values are refused; when EDT's runtime registry is available, unsupported versions are refused with the supported list. With a base, omit both version arguments: the runtime is inherited from the base project.
 - **baseProjectName** (required for extension dumps, refused for main configurations, optional for external objects): an existing, open configuration project. Use `list_projects` to find it. Extensions and external-objects projects cannot be used as the base. The imported project inherits its runtime version; explicit `platformVersion` or `xmlVersion` is refused. If the base runtime cannot be read yet, the import is refused; retry when `list_projects` shows the base `ready`.
 - **projectNature** (optional): an assertion about the dump's EDT nature ID, never an override. Main configurations use `com._1c.g5.v8.dt.core.V8ConfigurationNature`; extensions use `com._1c.g5.v8.dt.core.V8ExtensionNature`; external-object dumps use `com._1c.g5.v8.dt.core.V8ExternalObjectsNature`. `Configuration.xml` with `ObjectBelonging=Adopted` identifies an extension; other readable configuration roots identify main configurations. An absent `Configuration.xml` identifies external objects. A mismatch is refused before importing. Omit it or pass a blank string to auto-detect.
+- **waitSeconds** (optional): how long this call waits for the background job, an integer from 0 to 45, default 20. `0` answers at once with the job's id. Anything else is refused before an import starts.
 - **xmlVersion** (deprecated): synonym of `platformVersion`, not an XML format selector. Existing callers may keep using it; new calls should use `platformVersion`. If both are non-blank they must match after trimming, otherwise the call is refused.
 
 | Dump kind | `baseProjectName` | New project's runtime |
@@ -57,6 +59,17 @@ Extension linked to an open main configuration project:
 {"importPath": "D:/dumps/MyExtension", "projectName": "MyExtension", "baseProjectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ExtensionNature"}
 ```
 
+## Background job
+
+The import runs as a background job, because a large configuration takes minutes to import and then up to 300 seconds more to start. The cheap checks (arguments, `importPath`, project name, dump kind, base project) answer synchronously and refuse exactly as before. Then the name is claimed together with the job, and the job re-checks that the project has not appeared meanwhile, resolves the EDT services, and enters the import.
+
+- **Finished within `waitSeconds`:** the call answers with the Markdown result described below, unchanged.
+- **Not finished:** the call answers **Pending** with a `jobId`. Poll `get_job_status` with that id until it is `done` or `failed`, and do not call `import_configuration_from_xml` again for the same project meanwhile. A second import of the same name (case variants included) is refused and names the running job's id.
+- **`done` is not `ready`.** A finished job means the import and the start request completed; its result says `state: ready` or `state: importing`. After `state: importing` the project is imported and EDT is still starting it: poll `list_projects` until it reports `ready`, and do not repeat the import.
+- **`cancel_job` works only until the import starts.** Before that the job ends `cancelled` and no project exists. Once the import is entered it cannot be taken back (the CLI API has no cancellation): `cancel_job` answers `alreadyCommitted` and the import and the start continue.
+- **Failures keep their markers.** A failed job carries `mutationOutcomeUnknown` (the import was entered and its outcome is not known) or `mutationCommitted` (the project exists), as the inline error answer would; `get_job_status` shows the same marker. A failure before the import starts carries none, and retrying is safe.
+- **A job that never finishes.** The import itself is not time-bounded: a hung CLI import leaves the job `running` with the phase "Importing XML files..." until EDT restarts. The job registry's own budget (10 minutes) covers only the queue and the checks before the import is entered.
+
 ## Notes
 
 - The Markdown answer includes the new project's actual `path` and state. Erasing an external destination requires `deleteExternalContent=true` in `delete_project`. An external XML source still gets an `outsideWorkspace` flag and trust note.
@@ -74,7 +87,7 @@ Extension linked to an open main configuration project:
 - **Unreadable and absent configuration roots differ.** An absent `Configuration.xml` is an external-object dump. If the file exists but cannot be parsed, a requested `projectNature` or `baseProjectName` is refused because the kind cannot be checked; pass the root dump directory produced by `export_configuration_to_xml`. Without either option, EDT decides whether it can import the dump. Correct or omit a mismatched `projectNature`.
 - **Requires the CLI API plugin.** Needs the EDT plugin `com._1c.g5.v8.dt.cli.api`; if it is not installed the tool returns an error instead of importing.
 - **A big configuration takes minutes to start.** The 300-second wait is not a bound on the import (that has already finished when the wait starts) - it is only how long this one call watches EDT start the project before answering `state: importing`.
-- **Budget the client-side call timeout.** The import itself is unbounded on the platform side (the CLI API offers no cancellation), and the post-import start wait adds up to 300 seconds on top of it. On a large dump one call can therefore run for many minutes; a client with a shorter transport timeout will drop the answer while the import keeps going.
+- **The call no longer holds the connection.** The import itself is unbounded on the platform side (the CLI API offers no cancellation), and the post-import start wait adds up to 300 seconds on top of it, but the call returns after `waitSeconds` with a job id; poll `get_job_status` instead of waiting on one request.
 
 ---
 *Generated from the live MCP server (`get_tool_guide`) by `docs/generate_tool_docs.py`. Do not edit this file. Edit the tool's description/schema in its Java source and its guide body in `mcp/bundles/com.ditrix.edt.mcp.server/guides/<tool>.md`.*
