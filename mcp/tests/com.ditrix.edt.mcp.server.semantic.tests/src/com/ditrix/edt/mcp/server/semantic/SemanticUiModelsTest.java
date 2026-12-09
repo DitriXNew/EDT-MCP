@@ -15,7 +15,7 @@ public class SemanticUiModelsTest {
         assertTrue(SemanticUi.hitLabel(docs).contains("File > Heading"));
         var test = new TestHit(location, TestKind.scenario, "Feature", "Scenario", List.of("@tag"),
             "Given stock", 0, List.of());
-        assertEquals("Given stock", SemanticUi.preview(test));
+        assertEquals("A missing feature file falls back to the indexed text", UiMessages.text("previewUnavailable") + "\nGiven stock", SemanticUi.preview(test));
         assertTrue(SemanticUi.hitLabel(test).contains("Feature > Scenario"));
     }
     @Test public void statesAndRateAndConfirmation() {
@@ -38,6 +38,30 @@ public class SemanticUiModelsTest {
         assertTrue(rendered.contains("ETA unavailable"));
         String confirm = UiState.clearMessage(new CacheStatus(48234496L, 3));
         assertTrue(confirm, confirm.contains("46.0 MiB") && confirm.contains("3"));
+    }
+    @Test public void thePreviewPaletteFollowsTheBackground() {
+        var white = new org.eclipse.swt.graphics.RGB(255, 255, 255);
+        var black = new org.eclipse.swt.graphics.RGB(30, 30, 30);
+        assertFalse(SemanticUi.dark(white));
+        assertTrue(SemanticUi.dark(black));
+        assertEquals(new org.eclipse.swt.graphics.RGB(0, 0, 255), SemanticUi.tokenColor(BslHighlighter.Kind.IDENTIFIER, false));
+        for (var kind : BslHighlighter.Kind.values()) {
+            var color = SemanticUi.tokenColor(kind, true);
+            // Every coloured token stays readable on a dark background; plain text keeps the theme colour.
+            if (color != null) { assertTrue(kind + " " + color, color.red * 299 + color.green * 587 + color.blue * 114 > 128_000); }
+        }
+        assertNull(SemanticUi.tokenColor(BslHighlighter.Kind.STRING, false));
+        assertEquals(new org.eclipse.swt.graphics.RGB(142, 142, 142), SemanticUi.muted(white, black));
+    }
+    @Test public void aTestHitPreviewReadsTheScenarioFromTheFile() throws Exception {
+        var file = java.nio.file.Files.createTempFile("preview", ".feature");
+        try {
+            java.nio.file.Files.writeString(file, "\uFEFFFeature: F\n\nScenario: S\n  Given a step\n");
+            var hit = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "S", 0, List.of());
+            assertEquals("Feature: F\n\nScenario: S\n  Given a step", SemanticUi.preview(hit));
+        } finally { java.nio.file.Files.delete(file); }
+        var gone = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+        assertTrue(SemanticUi.preview(gone).endsWith("\nexcerpt"));
     }
     @Test public void debounceCancellationAndSelectionDedupe() {
         var pending = new ArrayList<Runnable>();

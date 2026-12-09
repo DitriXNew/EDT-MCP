@@ -130,10 +130,10 @@ public class SemanticScreenshotsTest {
                 method("Base", "Catalogs/Products/ManagerModule.bsl", "Catalogs.Products.UnitOfMeasure",
                     "Function UnitOfMeasure(Product) Export", "0.52", "Returns the product's base unit of measure."),
                 new DocumentationHit(new Location("Base", "D:/Projects/Trade/docs/reservation.md", 12, 30), List.of("Reservation", "Free balance"),
-                    "Goods are reserved against the free balance of the warehouse."),
+                    "Goods are reserved against the free balance of the warehouse.", 0.81f),
                 new TestHit(new Location("Base", "D:/Projects/Trade/features/Reservation.feature", 5, 18), TestKind.scenario,
                     "Goods reservation", "Reserve goods for a sales order", List.of("@reservation"),
-                    "Scenario: Reserve goods for a sales order\n# Checks that the free balance covers every row.", 0, List.of())));
+                    "Scenario: Reserve goods for a sales order\n# Checks that the free balance covers every row.", 0, List.of(), 0.78f)));
             var preview = SemanticSearchView.class.getDeclaredField("preview");
             preview.setAccessible(true);
             var text = (org.eclipse.swt.custom.StyledText) preview.get(view);

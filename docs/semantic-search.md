@@ -192,7 +192,7 @@ The page has the **General** tab and, while **Built-in** or
 | Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including non-exported ones. A wider scope finds more and takes longer to index. |
 | Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path (`docs`) is looked up under the root of every workspace project; a project without it is listed in the status as a missing entry. An absolute path (`D:\wiki`) is scanned once; its hits carry the project that contains it, or none. Empty: the folders set by `EDT_MCP_SEMANTIC_DOC_DIRS` (environment or JVM property) apply, and with none documentation is not indexed. |
 | Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: `EDT_MCP_SEMANTIC_TEST_DIRS` applies, and with none tests are not indexed. |
-| Hide method matches below this % of the best (0..100) | The Semantic search view hides methods matched by meaning weaker than this share of the best one behind **Show weaker matches**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
+| Hide matches below this % of the best (0..100) | The Semantic search view hides matches by meaning weaker than this share of the best one behind **Show weaker matches**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
 | Shared vector cache | Size of the vector cache in MiB and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
 | Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
 | Clear shared cache | Delete the cache for all workspaces after a confirmation. Vectors already stored in a workspace index are kept and reused; only texts missing from it are embedded again. It frees disk space; it does not force fresh embeddings. |
@@ -371,15 +371,16 @@ reported and keyword search remains available.
   Results form a tree by project, then metadata type and object (EDT's metadata
   icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon
   (function or procedure, exported or not), other hits an icon per source (documentation, feature
-  file). The **Similarity** column shows each method matched by meaning relative to the best one (the best is
-  100%); a match found only by its words, documentation and tests have none. A search by meaning (hybrid off) always returns its nearest methods,
-  however far they are, so its methods below 80% of the best are hidden: **Show weaker matches (+N)**, right of the copy buttons, shows those
-  of the returned results greyed. A hybrid search fuses the keyword and vector rankings and hides nothing. The threshold is the "Hide method matches below this % of the best" setting
+  file). The **Similarity** column shows each match by meaning relative to the best one (the best is
+  100%), for methods, documentation and tests alike; a match found only by its words has none. A search by meaning (hybrid off) always returns its nearest methods,
+  however far they are, so its matches below 80% of the best are hidden: **Show weaker matches (+N)**, right of the copy buttons, shows those
+  of the returned results greyed. A hybrid search fuses the keyword and vector rankings and hides nothing. The threshold is the "Hide matches below this % of the best" setting
   on the preference page (`EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`; 0 hides nothing).
   Each method row reads `Method(parameters) — first line of its description`; an object's row names
   the module in parentheses, for example `SalesOrder (ObjectModule)`. The cross in the query field clears it.
-  Select a method for a highlighted preview of its saved source that starts with its comment; a documentation or
-  test result shows its indexed excerpt (up to 600 characters). Double-click to open the file there. Between the tree and the preview, **Copy call** copies `Module.Method(parameters)` (an exported
+  Select a method for a highlighted preview of its saved source that starts with its comment; a documentation
+  result shows its indexed excerpt (up to 600 characters); a test result shows the feature header, its rule
+  and the whole scenario with its steps, read from the file. Double-click to open the file there. Between the tree and the preview, **Copy call** copies `Module.Method(parameters)` (an exported
   method of a common or manager module; otherwise `Method(parameters)`), **Copy path** copies the file path
   relative to its project (absolute for a file outside every project), and **Copy for AI** copies key: value details (project, paths, lines, call,
   declaration). The first search after EDT starts loads the query model; the view waits for it (up to a

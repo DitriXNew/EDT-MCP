@@ -6,6 +6,79 @@ import java.util.List;
 import org.junit.Test;
 
 public class FolderChunkerTest {
+    @Test public void aTestPreviewShowsTheFeatureHeaderTheRuleAndTheWholeScenario() {
+        String feature = String.join("\n",
+            "# language: en",
+            "@orders",
+            "Feature: Orders",
+            "  Reserves goods for orders.",
+            "",
+            "Background:",
+            "  Given a stock",
+            "",
+            "Rule: Free balance",
+            "  Only free stock is reserved.",
+            "",
+            "  # Covers the shortage case.",
+            "  @shortage",
+            "  Scenario: Not enough stock",
+            "    Given an order for 5 items",
+            "    When I reserve it",
+            "    Then the reservation fails",
+            "",
+            "  Scenario: Enough stock",
+            "    Given an order for 1 item");
+        var scenario = FolderChunker.gherkin("P", "f", "a.feature", feature).get(0);
+        assertEquals(String.join("\n",
+            "# language: en",
+            "@orders",
+            "Feature: Orders",
+            "  Reserves goods for orders.",
+            "",
+            "Rule: Free balance",
+            "  Only free stock is reserved.",
+            "",
+            "  # Covers the shortage case.",
+            "  @shortage",
+            "  Scenario: Not enough stock",
+            "    Given an order for 5 items",
+            "    When I reserve it",
+            "    Then the reservation fails"), FolderChunker.scenarioPreview(feature, scenario.start(), scenario.end()));
+        assertNull(FolderChunker.scenarioPreview(feature, 99, 100));
+    }
+
+    @Test public void aRussianTestPreviewKeepsTheHeaderAndSteps() {
+        String feature = String.join("\n",
+            "#language: ru",
+            "\u0424\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b: \u0417\u0430\u043a\u0430\u0437\u044b",
+            "",
+            "\u0421\u0446\u0435\u043d\u0430\u0440\u0438\u0439: \u0420\u0435\u0437\u0435\u0440\u0432",
+            "  \u0414\u0430\u043d\u043e \u0437\u0430\u043a\u0430\u0437",
+            "  \u041a \u0442\u043e\u043c\u0443 \u0436\u0435 \u0441\u043a\u043b\u0430\u0434");
+        var scenario = FolderChunker.gherkin("P", "f", "a.feature", feature).get(0);
+        String shown = FolderChunker.scenarioPreview(feature, scenario.start(), scenario.end());
+        assertEquals(String.join("\n", "#language: ru",
+            "\u0424\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b: \u0417\u0430\u043a\u0430\u0437\u044b", "",
+            "\u0421\u0446\u0435\u043d\u0430\u0440\u0438\u0439: \u0420\u0435\u0437\u0435\u0440\u0432",
+            "  \u0414\u0430\u043d\u043e \u0437\u0430\u043a\u0430\u0437",
+            "  \u041a \u0442\u043e\u043c\u0443 \u0436\u0435 \u0441\u043a\u043b\u0430\u0434"), shown);
+        var tokens = FolderChunker.gherkinTokens(shown);
+        var keywords = tokens.stream().filter(t -> t.kind() == BslHighlighter.Kind.KEYWORD)
+            .map(t -> shown.substring(t.start(), t.start() + t.length())).toList();
+        assertEquals(List.of("\u0424\u0443\u043d\u043a\u0446\u0438\u043e\u043d\u0430\u043b:",
+            "\u0421\u0446\u0435\u043d\u0430\u0440\u0438\u0439:", "\u0414\u0430\u043d\u043e",
+            "\u041a \u0442\u043e\u043c\u0443 \u0436\u0435"), keywords);
+        assertEquals(BslHighlighter.Kind.COMMENT, tokens.get(0).kind());
+    }
+
+    @Test public void gherkinTokensMarkTagsTablesAndSkipDocStrings() {
+        String text = String.join("\n", "@smoke", "Scenario: A", "  Given rows", "    | a | b |", "    \"\"\"", "    # not a comment", "    \"\"\"", "  Examples:");
+        var tokens = FolderChunker.gherkinTokens(text);
+        var shown = tokens.stream().map(t -> t.kind() + ":" + text.substring(t.start(), t.start() + t.length())).toList();
+        assertEquals(List.of("PREPROCESSOR:@smoke", "KEYWORD:Scenario:", "KEYWORD:Given", "OPERATOR:|", "OPERATOR:|", "OPERATOR:|",
+            "KEYWORD:Examples:"), shown);
+    }
+
     @Test public void markdownHeadingsFrontMatterFencesAndCoordinates() {
         var chunks = FolderChunker.markdown("P", "folder", "sub/Guide.MD", """
             ---

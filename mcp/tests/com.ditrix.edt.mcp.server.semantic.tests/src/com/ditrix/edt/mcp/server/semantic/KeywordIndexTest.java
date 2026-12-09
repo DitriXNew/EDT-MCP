@@ -53,6 +53,32 @@ public class KeywordIndexTest
         }
     }
 
+    @Test public void aDenseSearchGivesFolderHitsTheirSimilarity() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        String folder = temp.getRoot().getPath();
+        try (var build = index.new Build()) {
+            for (var d : FolderChunker.markdown("base", folder, "guide.md", "# Reservation\nReserve goods for an order.\n")) {
+                build.add(d, new float[]{1,0}, "doc", "");
+            }
+            for (var d : FolderChunker.gherkin("base", folder, "orders.feature", "Feature: Orders\nScenario: Reserve goods\n  Given an order\n")) {
+                build.add(d, new float[]{0.6f,0.8f}, "test", "");
+            }
+            build.checkpoint(Map.of("generation", "test"));
+            var request = new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
+                Set.of(Source.documentation, Source.tests), 10, 0);
+            var dense = index.search(request, Set.of("base"), new float[]{1,0}, false);
+            assertEquals(2, dense.total());
+            for (var hit : dense.hits()) { assertNotNull(hit.toString(), SemanticUi.knnScore(hit)); }
+            assertEquals("100%", SemanticUi.confidence(dense.hits().get(0), SemanticUi.knnScore(dense.hits().get(0))));
+            assertTrue("The test hit is weaker than the document", SemanticUi.weak(dense.hits().get(1), SemanticUi.knnScore(dense.hits().get(0)), 80));
+            var hybrid = index.search(new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
+                Set.of(Source.documentation, Source.tests), 10, 0, true), Set.of("base"), new float[]{1,0}, true);
+            assertTrue(hybrid.total() > 0);
+            for (var hit : hybrid.hits()) { assertNull("A hybrid rank counts words too", SemanticUi.knnScore(hit)); }
+        }
+    }
+
     @Test public void hitTextNamesTheExportFlagOnlyWhereVisibilityDoesNot() throws Exception
     {
         var index = new KeywordIndex(temp.newFolder().toPath(), "base");

@@ -791,13 +791,15 @@ final class KeywordIndex
     {
             var doc = searcher.storedFields().document(score.doc);
             var location = new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end"));
+            // A hybrid rank also counts words, so only a pure dense search reports a folder hit's similarity.
+            Float dense = "KNN".equals(mode) ? score.score : null;
             if (Source.documentation.name().equals(doc.get("source"))) {
-                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description"))));
+                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description")), dense));
                 return;
             }
             if (Source.tests.name().equals(doc.get("source"))) {
                 hits.add(new TestHit(location, TestKind.scenario, doc.get("feature"), doc.get("scenario"),
-                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of()));
+                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of(), dense));
                 return;
             }
             String visibility = doc.get("visibility");

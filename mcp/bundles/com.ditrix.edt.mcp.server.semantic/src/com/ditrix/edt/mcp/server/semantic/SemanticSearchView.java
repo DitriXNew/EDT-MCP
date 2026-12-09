@@ -433,7 +433,9 @@ public final class SemanticSearchView extends ViewPart {
             leaf.setData(i);
             leaf.setText(1, SemanticUi.confidence(found.get(i), best));
             leaf.setImage(found.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(found.get(i).source()));
-            if (SemanticUi.weak(found.get(i), best, percent)) { leaf.setForeground(hits.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY)); }
+            if (SemanticUi.weak(found.get(i), best, percent)) {
+                leaf.setForeground(new Color(hits.getDisplay(), SemanticUi.muted(hits.getForeground().getRGB(), hits.getBackground().getRGB())));
+            }
             if (first == null) { first = leaf; }
         }
         nodes.values().forEach(node -> node.setExpanded(true));
@@ -493,23 +495,21 @@ public final class SemanticSearchView extends ViewPart {
                 if (!disposed && !preview.isDisposed() && id == previewGeneration) {
                     preview.setText(source);
                     if (hit instanceof MethodHit) { preview.setStyleRanges(styles(source)); }
+                    else if (hit instanceof TestHit) { preview.setStyleRanges(ranges(FolderChunker.gherkinTokens(source))); }
                 }
             });
         });
     }
-    // The 1C editor's classic palette.
-    private StyleRange[] styles(String source) {
+    private StyleRange[] styles(String source) { return ranges(BslHighlighter.tokens(source)); }
+    // The 1C editor's classic palette on a light background, a lighter one on a dark background;
+    // plain text keeps the theme's own colour.
+    private StyleRange[] ranges(java.util.List<BslHighlighter.Token> tokens) {
         var display = preview.getDisplay();
+        boolean dark = SemanticUi.dark(preview.getBackground().getRGB());
         var ranges = new ArrayList<StyleRange>();
-        for (var token : BslHighlighter.tokens(source)) {
-            var range = new StyleRange(token.start(), token.length(), switch (token.kind()) {
-                case KEYWORD, OPERATOR -> new Color(display, 255, 0, 0);
-                case IDENTIFIER -> new Color(display, 0, 0, 255);
-                case COMMENT -> new Color(display, 0, 128, 0);
-                case PREPROCESSOR -> new Color(display, 150, 50, 0);
-                case STRING, NUMBER -> new Color(display, 0, 0, 0);
-            }, null);
-            ranges.add(range);
+        for (var token : tokens) {
+            var rgb = SemanticUi.tokenColor(token.kind(), dark);
+            ranges.add(new StyleRange(token.start(), token.length(), rgb == null ? null : new Color(display, rgb), null));
         }
         return ranges.toArray(StyleRange[]::new);
     }

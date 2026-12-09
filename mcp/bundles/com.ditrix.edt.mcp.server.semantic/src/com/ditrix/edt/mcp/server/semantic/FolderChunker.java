@@ -192,13 +192,10 @@ final class FolderChunker {
     private record Title(int line, Kind kind, String name) {}
     private static final Pattern ANY_TITLE = title(FEATURE + "|" + RULE + "|" + BACKGROUND + "|" + SCENARIO, "");
 
-    /**
-     * One document per scenario: the feature and rule headers, the scenario title, tags, description
-     * and comments. Steps, tables and doc strings are not indexed; a hit's line range covers the whole
-     * scenario for the reader. Scenarios tagged {@value #EXPORT_SCENARIOS} are skipped.
-     */
-    static List<TextDocument> gherkin(String project, String folder, String relative, String content) {
-        var result = new ArrayList<TextDocument>();
+    private record Outline(String[] lines, boolean[] docString, List<Title> titles, int[] boundaries) {}
+
+    /** Titles of a feature file and where each one's block starts (its tags and comments above it). */
+    private static Outline outline(String content) {
         String[] lines = content.split("\\R", -1);
         String dialect = "";
         for (String line : lines) {
@@ -234,6 +231,85 @@ final class FolderChunker {
                 || lines[boundary - 1].stripLeading().startsWith("#") || lines[boundary - 1].isBlank())) { boundary--; }
             boundaries[t] = boundary;
         }
+        return new Outline(lines, docString, titles, boundaries);
+    }
+
+    /**
+     * What a test hit shows: the feature header, the enclosing rule header, then the scenario lines
+     * {@code startLine..endLine} (1-based) with their steps. Null when the range is outside the file.
+     */
+    static String scenarioPreview(String content, int startLine, int endLine) {
+        var outline = outline(content);
+        String[] lines = outline.lines();
+        int from = startLine - 1, to = Math.min(lines.length, endLine);
+        if (from < 0 || from >= to) { return null; }
+        String featureHeader = "", ruleHeader = "";
+        for (int t = 0; t < outline.titles().size() && outline.titles().get(t).line() < from; t++) {
+            int end = Math.min(from, t + 1 < outline.titles().size() ? outline.boundaries()[t + 1] : lines.length);
+            switch (outline.titles().get(t).kind()) {
+                case FEATURE -> { featureHeader = block(lines, outline.boundaries()[t], end); ruleHeader = ""; }
+                case RULE -> ruleHeader = block(lines, outline.boundaries()[t], end);
+                default -> { }
+            }
+        }
+        var parts = new ArrayList<String>();
+        for (String part : List.of(featureHeader, ruleHeader, block(lines, from, to))) { if (!part.isEmpty()) { parts.add(part); } }
+        return String.join("\n\n", parts);
+    }
+    private static String block(String[] lines, int from, int to) {
+        while (from < to && lines[from].isBlank()) { from++; }
+        while (to > from && lines[to - 1].isBlank()) { to--; }
+        return String.join("\n", java.util.Arrays.copyOfRange(lines, from, to));
+    }
+
+    private static final String AND_ALSO = "\u041a \u0442\u043e\u043c\u0443 \u0436\u0435";
+    /** Highlighting of Gherkin text: title and step keywords, tags and comments. */
+    static List<BslHighlighter.Token> gherkinTokens(String text) {
+        var tokens = new ArrayList<BslHighlighter.Token>();
+        int offset = 0;
+        String delimiter = null;
+        for (String line : text.split("\n", -1)) {
+            String strip = line.strip();
+            int lead = line.indexOf(strip.isEmpty() ? line : strip);
+            String open = docStringDelimiter(line);
+            if (delimiter != null) {
+                if (delimiter.equals(open)) { delimiter = null; }
+            } else if (open != null) {
+                delimiter = open;
+            } else if (strip.startsWith("#")) {
+                tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.COMMENT));
+            } else if (strip.startsWith("@")) {
+                tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.PREPROCESSOR));
+            } else if (ANY_TITLE.matcher(line).matches()) {
+                tokens.add(new BslHighlighter.Token(offset + lead, line.indexOf(':') + 1 - lead, BslHighlighter.Kind.KEYWORD));
+            } else if (STEP.matcher(line).matches()) {
+                int space = strip.indexOf(' ');
+                int length = strip.startsWith(AND_ALSO) ? AND_ALSO.length()
+                    : strip.indexOf(':') >= 0 && (space < 0 || strip.indexOf(':') < space) ? strip.indexOf(':') + 1
+                    : space < 0 ? strip.length() : space;
+                tokens.add(new BslHighlighter.Token(offset + lead, length, BslHighlighter.Kind.KEYWORD));
+            } else if (strip.startsWith("|")) {
+                for (int i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
+                    tokens.add(new BslHighlighter.Token(offset + i, 1, BslHighlighter.Kind.OPERATOR));
+                }
+            }
+            offset += line.length() + 1;
+        }
+        return tokens;
+    }
+
+    /**
+     * One document per scenario: the feature and rule headers, the scenario title, tags, description
+     * and comments. Steps, tables and doc strings are not indexed; a hit's line range covers the whole
+     * scenario for the reader. Scenarios tagged {@value #EXPORT_SCENARIOS} are skipped.
+     */
+    static List<TextDocument> gherkin(String project, String folder, String relative, String content) {
+        var result = new ArrayList<TextDocument>();
+        var outline = outline(content);
+        String[] lines = outline.lines();
+        boolean[] docString = outline.docString();
+        var titles = outline.titles();
+        int[] boundaries = outline.boundaries();
         String feature = "";
         String featureHeader = "", ruleHeader = "";
         List<String> featureTags = List.of(), ruleTags = List.of();

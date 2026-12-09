@@ -99,6 +99,7 @@ final class SemanticUi {
         return ResourcesPlugin.getWorkspace().getRoot().getProject(location.projectName()).getFile("src/" + location.path());
     }
     static String preview(Hit hit) throws Exception {
+        if (hit instanceof TestHit) { return scenarioPreview(hit); }
         if (!(hit instanceof MethodHit)) { return hit.text(); }
         var location = hit.location();
         var file = file(location);
@@ -109,6 +110,15 @@ final class SemanticUi {
             if (from >= lines.size() || location.endLine() > lines.size()) { return text("previewUnavailable") + "\n" + hit.text(); }
             return String.join("\n", lines.subList(withHeader(lines, from), Math.min(lines.size(), location.endLine())));
         }
+    }
+    // The feature header, the enclosing rule, then the whole scenario with its steps, read from the file.
+    static String scenarioPreview(Hit hit) throws java.io.IOException {
+        Path path = Path.of(hit.location().path());
+        if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return text("previewUnavailable") + "\n" + hit.text(); }
+        String content = java.nio.file.Files.readString(path, java.nio.charset.StandardCharsets.UTF_8);
+        if (content.startsWith("\uFEFF")) { content = content.substring(1); }
+        String shown = FolderChunker.scenarioPreview(content, hit.location().startLine(), hit.location().endLine());
+        return shown == null ? text("previewUnavailable") + "\n" + hit.text() : shown;
     }
     // The method's comment and annotations directly above its declaration.
     static int withHeader(List<String> lines, int from) {
@@ -159,9 +169,10 @@ final class SemanticUi {
         return List.of(exported ? "bsl/obj16/meth_exp_obj" : "bsl/obj16/meth_obj", function ? "bsl/ovr16/function_co" : "bsl/ovr16/procedure_co");
     }
     private static final java.util.regex.Pattern KNN_SCORE = java.util.regex.Pattern.compile("; KNN score: ([0-9.Ee+-]+)");
-    // The dense similarity the index reports for a method hit, or null (keyword, hybrid or folder hits).
+    // The dense similarity the index reports, or null (keyword or hybrid hits).
     static Double knnScore(Hit hit) {
-        if (!(hit instanceof MethodHit)) { return null; }
+        if (hit instanceof DocumentationHit documentation) { return documentation.similarity() == null ? null : documentation.similarity().doubleValue(); }
+        if (hit instanceof TestHit test) { return test.similarity() == null ? null : test.similarity().doubleValue(); }
         var match = KNN_SCORE.matcher(hit.text().split("\\R", 2)[0]);
         try { return match.find() ? Double.valueOf(match.group(1)) : null; } catch (NumberFormatException e) { return null; }
     }
@@ -171,6 +182,23 @@ final class SemanticUi {
         Double score = knnScore(hit);
         if (score == null || best == null || best <= 0) { return ""; }
         return Math.max(0, Math.round(score / best * 100)) + "%";
+    }
+    static boolean dark(org.eclipse.swt.graphics.RGB background) {
+        return background.red * 299 + background.green * 587 + background.blue * 114 < 128_000;
+    }
+    // Preview colours per token kind; null keeps the theme's text colour.
+    static org.eclipse.swt.graphics.RGB tokenColor(BslHighlighter.Kind kind, boolean dark) {
+        return switch (kind) {
+            case KEYWORD, OPERATOR -> dark ? new org.eclipse.swt.graphics.RGB(255, 128, 115) : new org.eclipse.swt.graphics.RGB(255, 0, 0);
+            case IDENTIFIER -> dark ? new org.eclipse.swt.graphics.RGB(120, 175, 255) : new org.eclipse.swt.graphics.RGB(0, 0, 255);
+            case COMMENT -> dark ? new org.eclipse.swt.graphics.RGB(120, 190, 110) : new org.eclipse.swt.graphics.RGB(0, 128, 0);
+            case PREPROCESSOR -> dark ? new org.eclipse.swt.graphics.RGB(220, 165, 105) : new org.eclipse.swt.graphics.RGB(150, 50, 0);
+            case STRING, NUMBER -> null;
+        };
+    }
+    // A weak hit's text: halfway between the tree's text and background, so it reads in light and dark themes.
+    static org.eclipse.swt.graphics.RGB muted(org.eclipse.swt.graphics.RGB text, org.eclipse.swt.graphics.RGB background) {
+        return new org.eclipse.swt.graphics.RGB((text.red + background.red) / 2, (text.green + background.green) / 2, (text.blue + background.blue) / 2);
     }
     // Only a pure dense hit can be weak: a hybrid hit also matched the query's words.
     static boolean weak(Hit hit, Double best, int percent) {

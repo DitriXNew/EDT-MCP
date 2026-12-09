@@ -322,8 +322,8 @@ public class SemanticWidgetsTest {
             view.showAll.notifyListeners(SWT.Selection, new Event());
             assertEquals(2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
             assertEquals("53%", tree.getItem(0).getItem(0).getItem(0).getItem(1).getText(1));
-            assertEquals("The weak hit is shown greyed", tree.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY),
-                tree.getItem(0).getItem(0).getItem(0).getItem(1).getForeground());
+            assertEquals("The weak hit is shown greyed", SemanticUi.muted(tree.getForeground().getRGB(), tree.getBackground().getRGB()),
+                tree.getItem(0).getItem(0).getItem(0).getItem(1).getForeground().getRGB());
             view.showAll.setSelection(false);
             view.cutoff = () -> 0;
             view.showHits(java.util.List.of(pause, close));

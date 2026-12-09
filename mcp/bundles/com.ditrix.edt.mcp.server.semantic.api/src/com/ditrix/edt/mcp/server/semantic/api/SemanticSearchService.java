@@ -128,16 +128,24 @@ public interface SemanticSearchService
         @Override public Source source() { return Source.methods; }
     }
 
-    record DocumentationHit(Location location, List<String> headings, String text) implements Hit
+    /** {@code similarity}: the dense similarity of a search by meaning (not hybrid), or null. */
+    record DocumentationHit(Location location, List<String> headings, String text, Float similarity) implements Hit
     {
         public DocumentationHit { headings = List.copyOf(headings); }
+        public DocumentationHit(Location location, List<String> headings, String text) { this(location, headings, text, null); }
         @Override public Source source() { return Source.documentation; }
     }
 
+    /** {@code similarity}: the dense similarity of a search by meaning (not hybrid), or null. */
     record TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
-        String text, int usageCount, List<Location> examples) implements Hit
+        String text, int usageCount, List<Location> examples, Float similarity) implements Hit
     {
         public TestHit { tags = List.copyOf(tags); examples = List.copyOf(examples); }
+        public TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
+            String text, int usageCount, List<Location> examples)
+        {
+            this(location, kind, feature, scenario, tags, text, usageCount, examples, null);
+        }
         @Override public Source source() { return Source.tests; }
     }
 
