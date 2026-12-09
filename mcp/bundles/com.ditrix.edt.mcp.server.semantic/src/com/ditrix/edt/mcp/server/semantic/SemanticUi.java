@@ -148,9 +148,14 @@ final class SemanticUi {
         String path = md ? "icons/obj16/" + key.substring(3) + ".png" : bsl ? "icons/" + key.substring(4) + ".png" : key;
         return bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
     }
+    // The index head says "private" for a plain non-exported method and "non-exported" for one in an API region.
+    static boolean exported(MethodHit method) {
+        var fields = java.util.Arrays.stream(method.text().split("\\R", 2)[0].split(";")).map(String::strip).toList();
+        return !fields.contains("private") && !fields.contains("non-exported");
+    }
     // The BSL outline's method icon: exported or not, with the function or procedure overlay.
     static List<String> methodIcon(MethodHit method) {
-        boolean exported = !method.text().split("\\R", 2)[0].contains("; non-exported");
+        boolean exported = exported(method);
         String declaration = method.signature() == null ? "" : method.signature().strip().toLowerCase(Locale.ROOT);
         for (String prefix : List.of("async ", "\u0430\u0441\u0438\u043d\u0445 ")) {
             if (declaration.startsWith(prefix)) { declaration = declaration.substring(prefix.length()).strip(); }
@@ -224,7 +229,7 @@ final class SemanticUi {
         var kind = MethodExtractor.kind(hit.location().path());
         String head = method.text().split("\\R", 2)[0];
         // Only an exported method of a common or manager module is callable through the module.
-        boolean qualified = (kind == ModuleKind.common || kind == ModuleKind.manager) && !head.contains("; non-exported");
+        boolean qualified = (kind == ModuleKind.common || kind == ModuleKind.manager) && exported(method);
         String call = qualified ? head.split(";", 2)[0].strip() : method.methodName();
         return call + "(" + String.join(", ", parameters(method.signature())) + ")";
     }

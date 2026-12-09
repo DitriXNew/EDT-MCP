@@ -63,6 +63,33 @@ public class KeywordIndexTest
         }
     }
 
+    @Test public void viewReadsTheExportStateFromIndexHits() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        try (var build = index.new Build()) {
+            build.add(new MethodDocument("base", "CommonModules/Test/Module.bsl", "Plain", 0, false, "Test.Plain",
+                IdentifierSplitter.words("Plain"), "Procedure Plain()", "plain words", "", "",
+                ModuleKind.common, false, false, List.of(), 1, 3, "hash", "English"), new float[]{1,0}, "a");
+            build.add(new MethodDocument("base", "CommonModules/Test/Module.bsl", "Shown", 1, false, "Test.Shown",
+                IdentifierSplitter.words("Shown"), "Procedure Shown() Export", "shown words", "", "",
+                ModuleKind.common, true, false, List.of(), 5, 7, "hash2", "English"), new float[]{1,0}, "b");
+            build.add(doc("Api", ModuleKind.common, false, true, "api words"), new float[]{1,0}, "c");
+            build.add(doc("Hidden", ModuleKind.common, false, false, "hidden words"), new float[]{1,0}, "d");
+            build.checkpoint(Map.of("generation", "test"));
+            var all = new SearchRequest("base", "words", Set.of(), Visibility.all, true, Set.of(Source.methods), 10, 0);
+            var hits = new java.util.HashMap<String, MethodHit>();
+            index.search(all, Set.of("base"), null, false).hits().forEach(h -> hits.put(((MethodHit)h).methodName(), (MethodHit)h));
+            assertEquals(hits.keySet().toString(), 4, hits.size());
+            assertEquals("bsl/obj16/meth_obj", SemanticUi.methodIcon(hits.get("Plain")).get(0));
+            assertEquals("A private common-module method is not called through its module", "Plain()", SemanticUi.callText(hits.get("Plain")));
+            assertEquals("bsl/obj16/meth_exp_obj", SemanticUi.methodIcon(hits.get("Shown")).get(0));
+            assertEquals("Test.Shown()", SemanticUi.callText(hits.get("Shown")));
+            assertEquals("bsl/obj16/meth_exp_obj", SemanticUi.methodIcon(hits.get("Api")).get(0));
+            assertEquals("bsl/obj16/meth_obj", SemanticUi.methodIcon(hits.get("Hidden")).get(0));
+            assertEquals("Hidden()", SemanticUi.callText(hits.get("Hidden")));
+        }
+    }
+
     @Test public void similarReusesStoredVectorAndExcludesOnlyItsOwnDeclaration() throws Exception {
         var index = new KeywordIndex(temp.newFolder().toPath(), "base");
         var selected = doc("Needle", ModuleKind.common, false, true, "meaning");
