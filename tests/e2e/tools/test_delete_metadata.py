@@ -25,6 +25,10 @@ Fixture inventory (TestConfiguration, English Names):
   SessionParameter.SessionParameter.
 """
 
+import json
+import re
+import time
+
 from harness import (
     call,
     assert_no_marker_fields,
@@ -337,6 +341,8 @@ def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
                                      "waitForReadySeconds": seconds})
         assert_ok(r, "preview with waitForReadySeconds=%s" % seconds)
         assert r.structured.get("action") == "preview", r.structured
+        # A ready project: the job (seconds > 0) ends within the default waitSeconds and answers inline.
+        assert "jobId" not in r.structured and "status" not in r.structured, r.structured
     assert_no_diff("a preview with waitForReadySeconds must not touch the project")
 
     r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
@@ -352,7 +358,7 @@ def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
 @e2e_test(tool="delete_metadata", kind="write-metadata")
 def test_wait_for_ready_invalid_values_refused_before_any_change():
     settle_or_fail("wait_for_ready invalid")
-    for bad in (-1, 100000, "soon", 1.5):
+    for bad in (-1, 901, 100000, "soon", 1.5):
         r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
                                      "waitForReadySeconds": bad})
         message = assert_error(r, "waitForReadySeconds=%r" % (bad,))
@@ -382,7 +388,80 @@ def test_wait_for_ready_batch_accepts_zero_and_small_value_and_refuses_invalid()
     assert_error(r, "batch with a negative waitForReadySeconds")
     assert any("waitForReadySeconds" in entry["error"] for entry in r.structured["errors"]), r.structured
     assert r.structured["applied"] == [] and r.structured["committed"] is False, r.structured
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations, "waitSeconds": 5})
+    assert_error(r, "batch with waitSeconds but no waitForReadySeconds")
+    assert any("waitSeconds applies only with" in entry["error"] for entry in r.structured["errors"]), r.structured
     assert_no_diff("the batch wait checks must not touch the project")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_wait_seconds_without_a_ready_wait_is_refused():
+    # #582: waitSeconds belongs to the job a positive waitForReadySeconds starts; never silently ignored.
+    settle_or_fail("wait_for_ready waitSeconds alone")
+    for args in ({"waitSeconds": 5}, {"waitSeconds": 5, "waitForReadySeconds": 0}):
+        r = call("delete_metadata", dict({"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True}, **args))
+        message = assert_error(r, "waitSeconds with %r" % (args,))
+        assert_contains(message, "waitSeconds applies only with waitForReadySeconds > 0", "the refusal names the rule")
+        assert "jobId" not in r.structured, r.structured
+    for bad in (-1, 46):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                     "waitForReadySeconds": 5, "waitSeconds": bad})
+        message = assert_error(r, "waitSeconds=%r" % (bad,))
+        assert_contains(message, "waitSeconds", "the refusal must name the parameter")
+        assert "jobId" not in r.structured, r.structured
+    assert_contains(_list_commonmodules(), "Calc", "refused calls must not delete CommonModule.Calc")
+    assert_no_diff("refused waitSeconds values must not touch the project")
+
+
+_JOB_STATE_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
+_JOB_RESULT_MARKER = "\n## Result\n\n"
+
+
+def _poll_delete_job(job_id, ctx):
+    """Poll get_job_status until the delete job is terminal; returns the status response."""
+    deadline = time.monotonic() + 300
+    while True:
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        assert_ok(status, ctx + ": poll the delete job")
+        state = _JOB_STATE_RE.search(status.text)
+        if (state.group(1) if state else "") != "running":
+            return status
+        assert time.monotonic() < deadline, "%s: delete job %s still running: %s" % (ctx, job_id, status.text)
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_job_round_trip_wait_seconds_zero_returns_job_id_then_the_preview():
+    # #582: waitSeconds=0 returns the pending jobId at once (accepted, nothing changed); get_job_status then
+    # carries the final preview answer verbatim. A second call while it runs gets the same jobId.
+    settle_or_fail("wait_for_ready job round trip")
+    args = {"projectName": PROJECT, "fqn": "CommonModule.Calc", "waitForReadySeconds": 30, "waitSeconds": 0}
+    r = call("delete_metadata", args)
+    assert_ok(r, "a zero-wait job start")
+    s = r.structured
+    job_id = s.get("jobId")
+    assert job_id, s
+    jobs = [job_id]
+    try:
+        assert s.get("status") == "running", "the start answer must really be the pending branch: %r" % (s,)
+        assert s.get("success") is True and "action" not in s, "pending = accepted, nothing deleted: %r" % (s,)
+        assert_contains(s.get("message") or "", "get_job_status", "the pending answer names the polling tool")
+        second = call("delete_metadata", args)
+        s2 = second.structured or {}
+        if s2.get("status") == "running":
+            jobs.append(s2["jobId"])  # the first job had already ended: a fresh job, polled below
+        else:
+            message = assert_error(second, "a second call while the job runs")
+            assert_contains(message, "owned by an active project job", "the duplicate names the running job")
+            assert s2.get("jobId") == job_id, "the duplicate must get the running jobId: %r" % (s2,)
+    finally:
+        statuses = [_poll_delete_job(j, "delete job round trip") for j in jobs]
+    status = statuses[0]
+    assert "# Background job: done" in status.text and _JOB_RESULT_MARKER in status.text, status.text
+    result = json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1])
+    assert result.get("success") is True and result.get("action") == "preview", result
+    assert result.get("fqn") == "CommonModule.Calc", result
+    assert_contains(_list_commonmodules(), "Calc", "a preview job must not delete CommonModule.Calc")
+    assert_no_diff("a preview job must not touch the project")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
