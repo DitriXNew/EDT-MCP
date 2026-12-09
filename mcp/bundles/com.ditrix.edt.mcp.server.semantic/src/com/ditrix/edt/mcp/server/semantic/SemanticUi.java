@@ -171,11 +171,11 @@ final class SemanticUi {
         try { return match.find() ? Double.valueOf(match.group(1)) : null; } catch (NumberFormatException e) { return null; }
     }
     // KNN always returns the nearest neighbours; hits far below the best one are the tail, not matches.
-    // The confidence column: the share of the best dense score, then the model's own similarity.
+    // The confidence column: the share of the best dense score.
     static String confidence(Hit hit, Double best) {
         Double score = knnScore(hit);
         if (score == null || best == null || best <= 0) { return ""; }
-        return String.format(Locale.ROOT, "%d%% (%.2f)", Math.round(score / best * 100), score);
+        return Math.round(score / best * 100) + "%";
     }
     static boolean weak(Hit hit, Double best, int percent) {
         Double score = knnScore(hit);

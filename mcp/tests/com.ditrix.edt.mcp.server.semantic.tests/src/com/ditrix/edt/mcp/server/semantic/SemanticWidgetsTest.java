@@ -92,7 +92,8 @@ public class SemanticWidgetsTest {
         try {
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "",
                 java.util.Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "2", "EDT_MCP_SEMANTIC_API_KEY", "env-secret"));
-            assertEquals("The stored value is the hint", "1", field(root, "BULK_SESSIONS").getMessage());
+            assertEquals("1", field(root, "BULK_SESSIONS").getText());
+            assertEquals("The hint is what applies once the stored value is cleared", "2", field(root, "BULK_SESSIONS").getMessage());
             page.performDefaults();
             assertEquals("", field(root, "BULK_SESSIONS").getText());
             assertEquals("Defaults show the inherited value", "2", field(root, "BULK_SESSIONS").getMessage());
@@ -253,11 +254,23 @@ public class SemanticWidgetsTest {
             int columns = ((org.eclipse.swt.layout.GridLayout) filters.getLayout()).numColumns;
             assertEquals(5, columns);
             assertEquals(2 * columns, options.length);
-            for (var option : options) { assertNotNull(((Button) option).getText(), ((Button) option).getImage()); }
+            for (var option : options) {
+                assertNotNull(((Button) option).getText(), ((Button) option).getImage());
+                assertNotNull("Every filter explains itself: " + ((Button) option).getText(), ((Button) option).getToolTipText());
+            }
             assertTrue(((org.eclipse.swt.layout.GridData) methodsFilter.getLayoutData()).widthHint > 0);
             filters.layout(true);
             for (int i = 0; i < columns; i++) { assertEquals("Column " + i + " is aligned", options[i].getLocation().x, options[i + columns].getLocation().x); }
             assertFalse("Nothing weak to show", view.showAll.isEnabled());
+            // A pending leaf preview never lands on replaced results.
+            tree.setSelection(stock.getItem(0));
+            tree.notifyListeners(SWT.Selection, new Event());
+            view.showHits(java.util.List.of());
+            long until = System.currentTimeMillis() + 1500;
+            while (System.currentTimeMillis() < until) {
+                if (!tree.getDisplay().readAndDispatch()) { try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+            }
+            assertEquals("", preview.getText());
             // Dense hits below the threshold share of the best score stay hidden until "Show all".
             view.cutoff = () -> 80;
             var pause = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "CommonModules/S/Module.bsl", 1, 2), "Pause", 0, "h", false, false,
@@ -267,8 +280,12 @@ public class SemanticWidgetsTest {
             view.showHits(java.util.List.of(pause, close));
             assertEquals(1, tree.getItem(0).getItem(0).getItemCount());
             assertEquals(2, tree.getColumnCount());
+            tree.getParent().setSize(400, 200);
+            tree.getParent().layout(true);
+            assertTrue("The confidence column is visible", tree.getColumn(0).getWidth() + tree.getColumn(1).getWidth() <= tree.getParent().getClientArea().width);
+            assertTrue(tree.getColumn(1).getWidth() > 0);
             assertEquals(UiMessages.text("confidence"), tree.getColumn(1).getText());
-            assertEquals("100% (0.60)", tree.getItem(0).getItem(0).getItem(0).getText(1));
+            assertEquals("100%", tree.getItem(0).getItem(0).getItem(0).getText(1));
             assertEquals(UiMessages.text("methods") + " (1)", methodsFilter.getText());
             assertTrue(view.showAll.isEnabled());
             assertEquals(UiMessages.text("showAllCount", 1), view.showAll.getText());
@@ -276,7 +293,7 @@ public class SemanticWidgetsTest {
             view.showAll.setSelection(true);
             view.showAll.notifyListeners(SWT.Selection, new Event());
             assertEquals(2, tree.getItem(0).getItem(0).getItemCount());
-            assertEquals("53% (0.31)", tree.getItem(0).getItem(0).getItem(1).getText(1));
+            assertEquals("53%", tree.getItem(0).getItem(0).getItem(1).getText(1));
             assertEquals("The weak hit is shown greyed", tree.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY),
                 tree.getItem(0).getItem(0).getItem(1).getForeground());
             view.showAll.setSelection(false);
@@ -290,6 +307,20 @@ public class SemanticWidgetsTest {
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
+    @Test public void anEmptyFieldHintsTheValueThatAppliesWithoutItsOverride() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        if (display == null) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        try {
+            var stored = new java.util.HashMap<String, String>(java.util.Map.of("MIN_RELATIVE_SCORE", "50", "GPU_BATCH", "8"));
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(stored), "", k -> {}, "", java.util.Map.of());
+            assertEquals("50", field(root, "MIN_RELATIVE_SCORE").getText());
+            assertEquals("Cleared, the default applies", "80", field(root, "MIN_RELATIVE_SCORE").getMessage());
+            assertEquals("16", field(root, "GPU_BATCH").getMessage());
+        } finally { page.dispose(); shell.dispose(); }
+    }
     @Test public void modelHintsFollowTheFactoryOverInheritedDimensions() {
         assumeDisplay();
         Display display = Display.getCurrent();

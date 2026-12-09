@@ -190,20 +190,37 @@ reported and keyword search remains available.
   coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Type a query (the project selector sits right of it) and filter by sources, module kinds and
-  deprecated status; after a search each filter shows its hit count. Methods are selected initially.
-  Results form a tree by metadata type and object (EDT's metadata icons), ordered by each group's best
-  hit; each method shows its parameters and an icon per source (code, documentation, feature file).
+  Type a query (the project selector sits right of it); the search runs as you type. After a search
+  each filter shows its hit count. Hover a filter for the same explanation as in the table below.
+
+  | Filter | What it does |
+  | --- | --- |
+  | Follow selection | Uses the text selected in a BSL editor as the query and switches to that editor's project. |
+  | Include deprecated | Also shows deprecated methods: a description comment marked deprecated, or a method in a `Deprecated` / `УстаревшиеПроцедурыИФункции` region. They are labelled `[deprecated]`. |
+  | Methods | Searches BSL methods by name, signature and description comment (not the body). |
+  | Documentation | Searches the documentation folders listed in Preferences > Semantic search. |
+  | Tests | Searches the Gherkin feature files in the test folders listed in Preferences > Semantic search. |
+  | Common | Methods of common modules. |
+  | Manager | Methods of manager modules (catalogs, documents, registers and so on). |
+  | Object | Methods of object, record set and value manager modules. |
+  | Other | Methods of every other module: commands, session, application, external connection and others. |
+  | Form | Methods of form modules; indexed only when the indexing scope includes them (Preferences > Semantic search > Scope). |
+
+  Only Methods is selected initially. Results form a tree by metadata type and object (EDT's metadata
+  icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon
+  (function or procedure, exported or not), other hits an icon per source (documentation, feature
+  file). The **Confidence** column shows each match by meaning as a share of the best one (the best is
+  100%); keyword and hybrid matches have none. A search by meaning always returns its nearest methods,
+  however far they are, so matches below 80% of the best are hidden: **Show all (+N)**, right of the
+  copy buttons, shows them greyed. The threshold is the "Hide matches below this % of the best" setting
+  on the preference page (`EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`; 0 hides nothing).
   Select a result for a highlighted preview that starts with the method's comment; double-click to
   navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported
   method of a common or manager module; otherwise `Method(parameters)`), **Path** copies the file path
   relative to the project, and **For AI** copies key: value details (project, paths, lines, call,
-  declaration). A **Confidence** column shows a dense match's share of the best one, with the model's
-  similarity in brackets. Dense matches below 80% of the best are hidden; **Show all (+N)**, right of
-  the copy buttons, shows them greyed (the threshold is `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`, also on
-  the preference page; 0 hides nothing). With no results the preview explains why (not indexed,
-  indexing progress). Enable
-  **Follow selection** to use selected text in a BSL editor as the query.
+  declaration). The first search after EDT starts loads the query model; the view waits for it (up to a
+  minute) instead of falling back to keyword search. With no results the preview explains why (not
+  indexed, indexing progress).
 - **Quick Access** (Ctrl+3): type a query of at least three characters
   for a small result list; if the project needs an index, a start action
   can be offered.

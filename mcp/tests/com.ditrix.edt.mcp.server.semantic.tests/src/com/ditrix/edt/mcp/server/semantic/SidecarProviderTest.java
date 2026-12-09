@@ -595,6 +595,22 @@ public class SidecarProviderTest {
         }
     }
 
+    @Test public void awaitQueryReadyWaitsForAStartingModel() throws Exception {
+        var store = fixture();
+        Path marker = temp.getRoot().toPath().resolve("await-start");
+        Path gate = Path.of(marker + ".slow-start");
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            assertFalse("Nothing is starting", provider.awaitQueryReady(Duration.ofSeconds(1), () -> false));
+            Files.createFile(gate);
+            assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(3)));
+            awaitMarker(Path.of(marker + ".starting"));
+            assertFalse("A superseded caller stops waiting", provider.awaitQueryReady(Duration.ofSeconds(30), () -> true));
+            assertFalse("The wait is bounded", provider.awaitQueryReady(Duration.ofMillis(300), () -> false));
+            Files.delete(gate);
+            assertTrue(provider.awaitQueryReady(Duration.ofSeconds(30), () -> false));
+        } finally { Files.deleteIfExists(gate); }
+    }
     @Test public void coldStartupOnlyPolls() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("poll-start");

@@ -133,7 +133,10 @@ public final class SemanticSearchView extends ViewPart {
         kinds.values().forEach(SemanticSearchView::reserveCount);
         var sash = new SashForm(parent, SWT.VERTICAL);
         sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
-        hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER | SWT.FULL_SELECTION);
+        var treeBox = new Composite(sash, SWT.NONE);
+        var columns = new org.eclipse.jface.layout.TreeColumnLayout();
+        treeBox.setLayout(columns);
+        hits = new Tree(treeBox, SWT.SINGLE | SWT.V_SCROLL | SWT.BORDER | SWT.FULL_SELECTION);
         hits.setHeaderVisible(true);
         var resultColumn = new TreeColumn(hits, SWT.LEFT);
         resultColumn.setText(text("resultColumn"));
@@ -141,8 +144,8 @@ public final class SemanticSearchView extends ViewPart {
         confidence.setText(text("confidence"));
         confidence.setToolTipText(text("confidenceTip"));
         confidence.pack();
-        // The result column takes the width the confidence column leaves.
-        hits.addListener(SWT.Resize, e -> resultColumn.setWidth(Math.max(120, hits.getClientArea().width - confidence.getWidth())));
+        columns.setColumnData(resultColumn, new org.eclipse.jface.viewers.ColumnWeightData(100, 120));
+        columns.setColumnData(confidence, new org.eclipse.jface.viewers.ColumnPixelData(Math.max(confidence.getWidth(), 60), true, false));
         // Copy actions between the results and the preview.
         var bottom = new Composite(sash, SWT.NONE);
         var bottomLayout = new GridLayout(2, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
@@ -212,6 +215,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     private static Button button(Composite parent, String key, boolean value) {
         var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value);
+        b.setToolTipText(text(key + "Tip"));
         b.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
         return b;
     }
@@ -346,6 +350,9 @@ public final class SemanticSearchView extends ViewPart {
     // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
     // Dense hits below the cutoff share of the best score are hidden until "Show all" is pressed.
     void showHits(java.util.List<Hit> all) {
+        // A pending leaf preview must never land on replaced results.
+        if (previewTask != null) { previewTask.cancel(true); }
+        previewGeneration++;
         this.found = all;
         Double best = all.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
         int percent = cutoff.getAsInt();
@@ -385,8 +392,6 @@ public final class SemanticSearchView extends ViewPart {
             if (first == null) { first = leaf; }
         }
         nodes.values().forEach(node -> node.setExpanded(true));
-        confidence.pack();
-        hits.notifyListeners(SWT.Resize, new org.eclipse.swt.widgets.Event());
         if (first != null) { hits.setSelection(first); }
         updateCopyActions();
         var counts = SemanticUi.counts(found);

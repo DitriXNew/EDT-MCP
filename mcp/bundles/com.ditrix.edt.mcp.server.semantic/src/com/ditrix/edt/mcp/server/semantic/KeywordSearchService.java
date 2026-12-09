@@ -1259,27 +1259,29 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     @Override public SearchResult search(SearchRequest request)
     {
-        return search(request, null, () -> false);
+        return search(request, null, () -> false, false);
     }
 
     @Override public SearchResult similar(SearchRequest request, Location selection) {
-        return search(request, selection, () -> false);
+        return search(request, selection, () -> false, false);
     }
 
     /** UI search that gives up before taking the query slot once {@code superseded} turns true. */
     SearchResult search(SearchRequest request, BooleanSupplier superseded) {
-        return search(request, null, superseded);
+        return search(request, null, superseded, true);
     }
 
     SearchResult similar(SearchRequest request, Location selection, BooleanSupplier superseded) {
-        return search(request, selection, superseded);
+        return search(request, selection, superseded, true);
     }
+    // How long an interactive search waits for a cold query model before falling back to keywords.
+    static final java.time.Duration QUERY_MODEL_WAIT = java.time.Duration.ofSeconds(60);
 
     private static void checkSuperseded(BooleanSupplier superseded) {
         if (superseded.getAsBoolean()) { throw new java.util.concurrent.CancellationException("Search superseded"); }
     }
 
-    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded)
+    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel)
     {
         checkSuperseded(superseded);
         var family = host.configurationProjects(request.projectName());
@@ -1336,7 +1338,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         }
                         hybrid = false;
                     } else {
-                        queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
+                        try {
+                            queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
+                        } catch (EmbeddingProvider.QueryNotReady e) {
+                            // An interactive search waits for a cold query model; the agent tool reports it and moves on.
+                            if (!waitForModel || !vectors.provider.awaitQueryReady(QUERY_MODEL_WAIT, superseded)) { throw e; }
+                            checkSuperseded(superseded);
+                            queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
+                        }
                     }
                     route = (hybrid ? "Hybrid (RRF)" : "Dense (KNN)") + "; query script " + script + ", code script " + codeScript;
                     queryProblems.remove(base);

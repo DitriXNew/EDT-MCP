@@ -373,8 +373,8 @@ public class SemanticUiModelsTest {
         assertFalse(SemanticUi.weak(best, top, 80));
         assertFalse(SemanticUi.weak(near, top, 80));
         assertTrue(SemanticUi.weak(tail, top, 80));
-        assertEquals("100% (0.60)", SemanticUi.confidence(best, top));
-        assertEquals("53% (0.31)", SemanticUi.confidence(tail, top));
+        assertEquals("100%", SemanticUi.confidence(best, top));
+        assertEquals("53%", SemanticUi.confidence(tail, top));
         assertEquals("Keyword hits have no confidence", "", SemanticUi.confidence(keyword, top));
         assertFalse("A 0% threshold keeps every hit", SemanticUi.weak(tail, top, 0));
         assertTrue("A 100% threshold keeps only the best", SemanticUi.weak(near, top, 100));

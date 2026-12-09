@@ -14,6 +14,8 @@ interface EmbeddingProvider {
         + (descriptor().revision().isBlank() ? "not pinned" : descriptor().revision()) + "; identity validated by canaries"; }
     default void close() {}
     default void prewarmQuery() {}
+    // Waits for a query process that is starting; false when none starts, it fails, the wait ends or the caller is superseded.
+    default boolean awaitQueryReady(java.time.Duration wait, java.util.function.BooleanSupplier superseded) { return false; }
     default long queryGeneration() { return 0; }
     default String unavailableReason() { return null; }
     default void validateIdentity() throws IOException {}

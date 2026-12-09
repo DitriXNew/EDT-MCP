@@ -1074,6 +1074,38 @@ public class KeywordSearchServiceTest
             assertEquals("The shared daily maintenance slot is already used", oversized, java.nio.file.Files.size(pack));
         }
     }
+    @Test public void interactiveSearchWaitsForAColdQueryModel() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var cold = new AtomicInteger();
+        var waits = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
+                if (texts.get(0).startsWith("q:") && cold.getAndDecrement() > 0) {
+                    throw new EmbeddingProvider.QueryNotReady("Query sidecar is still starting; retry later");
+                }
+                return super.rawEmbed(texts);
+            }
+            @Override public boolean awaitQueryReady(java.time.Duration wait, java.util.function.BooleanSupplier superseded) {
+                waits.incrementAndGet();
+                return !superseded.getAsBoolean();
+            }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            cold.set(1);
+            var ui = service.search(request(), () -> false);
+            assertFalse(ui.coverage().message(), ui.coverage().message().contains("Keyword-only"));
+            assertEquals("The view waited once for the starting model", 1, waits.get());
+            cold.set(1);
+            var tool = service.search(request());
+            assertTrue("The agent tool does not wait: " + tool.coverage().message(), tool.coverage().message().contains("Keyword-only"));
+            assertEquals(1, waits.get());
+        }
+    }
     @Test public void supersededSearchNeverReachesTheQueryProvider() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");

@@ -263,6 +263,19 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         }
     }
 
+    @Override public boolean awaitQueryReady(Duration wait, BooleanSupplier superseded) {
+        long end = nanoClock.getAsLong() + wait.toNanos();
+        var startup = queryStartup;
+        if (startup == null) { return false; }
+        while (!startup.isDone()) {
+            if (closed || superseded.getAsBoolean() || nanoClock.getAsLong() >= end) { return false; }
+            try { startup.get(200, TimeUnit.MILLISECONDS); }
+            catch (TimeoutException | ExecutionException e) { /* Polled again or reported below. */ }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return !startup.isCompletedExceptionally() && !closed;
+    }
+
     // Both paths share the same guarded future and slot. A speculative startup
     // must never compete with an admitted query or count its own launch failure.
     @Override public void prewarmQuery() {

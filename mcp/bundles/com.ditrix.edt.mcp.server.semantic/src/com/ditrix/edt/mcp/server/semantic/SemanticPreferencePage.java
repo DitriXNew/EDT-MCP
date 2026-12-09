@@ -94,9 +94,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         gpu.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device.setItems(new String[] {"auto", "cpu", "gpu"});
         device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
-        field(builtinGroup, "GPU_BATCH", hint("GPU_BATCH", settings), values, false);
-        field(builtinGroup, "BULK_SESSIONS", hint("BULK_SESSIONS", settings), values, false);
-        field(builtinGroup, "INTRA_THREADS", hint("INTRA_THREADS", settings), values, false);
+        field(builtinGroup, "GPU_BATCH", hint("GPU_BATCH", inherited), values, false);
+        field(builtinGroup, "BULK_SESSIONS", hint("BULK_SESSIONS", inherited), values, false);
+        field(builtinGroup, "INTRA_THREADS", hint("INTRA_THREADS", inherited), values, false);
         field(builtinGroup, "SIDECAR_DIR", "", values, false);
         new Label(builtinGroup, SWT.NONE).setText(text("modelSource"));
         local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel"));
@@ -111,7 +111,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         });
         openaiGroup = section(tabs, "openaiGroup");
         openaiGroup.setVisible(false);
-        field(openaiGroup, "URL", hint("URL", settings), values, false);
+        field(openaiGroup, "URL", hint("URL", inherited), values, false);
         new Label(openaiGroup, SWT.NONE).setText(text("apiKey"));
         key = new Text(openaiGroup, SWT.BORDER | SWT.PASSWORD);
         key.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -121,7 +121,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         else { setErrorMessage(text("secureError")); }
         for (String id : List.of("MODEL", "TIMEOUT_SECONDS", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN",
             "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION")) {
-            field(openaiGroup, id, hint(id, settings), values, false);
+            field(openaiGroup, id, hint(id, inherited), values, false);
         }
         // Any field that feeds a model hint refreshes them, including when an override is cleared.
         for (String id : List.of("MODEL", "OUTPUT_DIM", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "TRUNCATE_DIM")) {
@@ -135,7 +135,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
         var search = section(generalPage, "searchGroup");
-        field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", settings), values, false);
+        field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", inherited), values, false);
         var cacheGroup = group(generalPage, "cache");
         updateZones();
         cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
@@ -277,7 +277,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field.setLayoutData(data);
         String value = values.getOrDefault(SemanticPreferences.PREFIX + id, "");
         field.setText(multi ? value.replace(java.io.File.pathSeparator, "\n") : value);
-        String hint = effective.getOrDefault(SemanticPreferences.PREFIX + id, fallback);
+        // The value in effect when the field stays empty: inherited, never the stored override.
+        String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, fallback);
         field.setMessage(hint);
         if (!hint.isEmpty()) { field.setToolTipText(hint); }
         fields.put(id, field);
