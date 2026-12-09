@@ -135,6 +135,40 @@ public class TechLogTest
         }
     }
 
+    /** #1182: a path that names the capture manifest itself is read as the manifest too; its failure quotes nothing. */
+    @Test public void anUnreadableManifestLeaksNoContentThroughCoverage() throws Exception
+    {
+        for (String text : List.of("\"secret1182\"\n", "{\"secret1182\":"))
+        {
+            Path folder = temporary.newFolder().toPath();
+            Path manifest = folder.resolve("edt-mcp-capture.json");
+            Files.writeString(manifest, text, StandardCharsets.UTF_8);
+            var index = TechLogReader.read(manifest, 1, 10, null, null);
+            String coverage = TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
+            assertFalse(coverage, coverage.contains("secret1182"));
+            assertTrue(coverage, coverage.contains("Unreadable capture manifest"));
+        }
+    }
+
+    /** #1182: without the line, a rejection in a ZIP is located by its member, since offsets restart per member. */
+    @Test public void aRejectionInAZipNamesItsMember() throws Exception
+    {
+        Path zip = temporary.newFile("two.log.zip").toPath();
+        try (var out = new ZipOutputStream(Files.newOutputStream(zip)))
+        {
+            for (String member : List.of("a.log", "b.log"))
+            {
+                out.putNextEntry(new ZipEntry(member));
+                out.write("not-json\n".getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        var index = TechLogReader.read(zip, 1, 10, null, null);
+        assertEquals(2, index.rejected);
+        String errors = String.join(" ", index.errors);
+        assertTrue(errors, errors.contains("two.log.zip!a.log:0 ") && errors.contains("two.log.zip!b.log:0 "));
+    }
+
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
     { assertEquals(1, TechLogReader.read(file(event("CALL", "1")), 1, 10, null, null).events.size()); }
 

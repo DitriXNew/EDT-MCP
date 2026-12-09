@@ -328,7 +328,12 @@ public final class TechLogReader
                 index.manifest = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
                 index.manifestNote = "Capture manifest: " + manifest;
             }
-            catch (Exception e) { index.manifestNote = "Unreadable capture manifest: " + e.getMessage() + "; coverage unknown."; }
+            catch (Exception e)
+            {
+                // The parser quotes the file (a key path, a token); the manifest sits next to any path a caller names.
+                String why = "Manifest exceeds 1 MB".equals(e.getMessage()) ? e.getMessage() : e.getClass().getSimpleName();
+                index.manifestNote = "Unreadable capture manifest " + manifest + " (" + why + "); coverage unknown.";
+            }
         }
     }
 
@@ -424,7 +429,8 @@ public final class TechLogReader
                 else
                 {
                     index.rejected++;
-                    if (index.errors.size() < 3) index.errors.add(source.file() + ":" + offset + " " + reason(e));
+                    if (index.errors.size() < 3) index.errors.add(source.file()
+                        + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + offset + " " + reason(e));
                 }
             }
         }
