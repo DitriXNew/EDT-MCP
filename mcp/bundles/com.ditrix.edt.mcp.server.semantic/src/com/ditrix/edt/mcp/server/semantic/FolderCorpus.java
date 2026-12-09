@@ -215,8 +215,9 @@ final class FolderCorpus {
                     return dir.getNameCount() - base.getNameCount() >= depth ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
                 }
                 @Override public FileVisitResult visitFileFailed(Path file, IOException e) {
-                    // A file is never a match; only an unreadable folder hides one.
-                    return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? FileVisitResult.CONTINUE : failed(file, e);
+                    // A deleted entry is gone, not unreadable; a file is never a match. Only an unreadable folder hides one.
+                    if (e instanceof NoSuchFileException || Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { return FileVisitResult.CONTINUE; }
+                    return failed(file, e);
                 }
                 @Override public FileVisitResult postVisitDirectory(Path dir, IOException e) {
                     return e == null ? FileVisitResult.CONTINUE : failed(dir, e);

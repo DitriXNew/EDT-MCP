@@ -73,7 +73,7 @@ final class FolderRules {
     }
 
     private static Include include(String line, String path) {
-        String[] segments = path.replace('\\', '/').split("/", -1);
+        String[] segments = separators(path).split("/", -1);
         int first = -1;
         for (int i = 0; i < segments.length; i++) {
             if (wildcard(segments[i])) { first = i; break; }
@@ -89,7 +89,7 @@ final class FolderRules {
     }
 
     private static Ignore ignore(String line, String pattern) {
-        String p = pattern.replace('\\', '/');
+        String p = separators(pattern);
         boolean directoryOnly = p.endsWith("/");
         while (p.length() > 1 && p.endsWith("/")) { p = p.substring(0, p.length() - 1); }
         boolean absolute = absolute(p);
@@ -114,13 +114,26 @@ final class FolderRules {
         return Pattern.compile(regex, WINDOWS ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0);
     }
 
+    /** A backslash separates folders on Windows; elsewhere it escapes the next character, as in .gitignore. */
+    private static String separators(String path) {
+        return WINDOWS ? path.replace('\\', '/') : path;
+    }
+
     /** .gitignore glob to a regex over '/'-separated paths. */
     static String regex(String glob) {
+        return regex(glob, !WINDOWS);
+    }
+
+    /** {@code escapes}: a backslash makes the next character literal, inside a class too. */
+    static String regex(String glob, boolean escapes) {
         var out = new StringBuilder();
         int n = glob.length();
         for (int i = 0; i < n;) {
             char c = glob.charAt(i);
-            if (c == '*') {
+            if (escapes && c == '\\' && i + 1 < n) {
+                out.append(Pattern.quote(String.valueOf(glob.charAt(i + 1))));
+                i += 2;
+            } else if (c == '*') {
                 boolean twin = i + 1 < n && glob.charAt(i + 1) == '*';
                 boolean segmentStart = i == 0 || glob.charAt(i - 1) == '/';
                 if (twin && segmentStart && i + 2 == n) { out.append(".*"); i += 2; continue; }
@@ -135,12 +148,15 @@ final class FolderRules {
                 boolean negated = start < n && (glob.charAt(start) == '!' || glob.charAt(start) == '^');
                 if (negated) { start++; }
                 // The first member may be ']'; it is then a literal, as in .gitignore.
-                int close = glob.indexOf(']', start + 1);
-                if (close < 0) { out.append("\\["); i++; continue; }
+                int close = start < n && glob.charAt(start) == ']' ? start + 1 : start;
+                while (close < n && glob.charAt(close) != ']') { close += escapes && glob.charAt(close) == '\\' ? 2 : 1; }
+                if (close >= n) { out.append("\\["); i++; continue; }
                 // A class never matches '/'; members other than letters, digits and a range '-' are literals.
                 out.append("(?!/)[").append(negated ? "^" : "");
                 for (int k = start; k < close; k++) {
                     char m = glob.charAt(k);
+                    // An escaped member is a literal, so an escaped '-' is never a range.
+                    if (escapes && m == '\\' && k + 1 < close) { m = glob.charAt(++k); out.append(Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m); continue; }
                     boolean range = m == '-' && k > start && k + 1 < close;
                     out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
                 }

@@ -192,6 +192,10 @@ The page has the **General** tab and, while **Built-in** or
 | Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including private ones. A wider scope finds more and takes longer to index. |
 | Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path (`docs`) is looked up under the root of every workspace project; a project without it is listed in the status as a missing entry. An absolute path (`D:\wiki`) is scanned once; its hits carry the project that contains it, or none. Empty: documentation is not indexed. |
 | Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: tests are not indexed. |
+| Hide matches below this % of the best score (0..100) | The Semantic search view hides matches by meaning weaker than this share of the best match behind **Show all**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
+| Shared vector cache | Size of the vector cache and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
+| Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
+| Clear shared cache | Delete the cache for all workspaces after a confirmation. Vectors already stored in a workspace index are kept and reused; only texts missing from it are embedded again. It frees disk space; it does not force fresh embeddings. |
 
 Both folder lists also take ignore lines. `+:path`, or a bare path, adds a
 folder; `-:pattern` ignores the files and folders it matches, in every listed
@@ -199,7 +203,8 @@ folder. Patterns use [.gitignore syntax](https://git-scm.com/docs/gitignore#_pat
 `*` and `?` match within a name, `[abc]` one of a set, `**` any depth. A pattern
 without `/` matches a name at any depth, one with a leading or inner `/` is
 relative to the indexed folder, a trailing `/` matches only a folder, and an
-absolute path matches that place. A `+:` path may use wildcards too, to add
+absolute path matches that place. On Windows `\` separates folders like `/`;
+elsewhere it escapes the next character, as in .gitignore. A `+:` path may use wildcards too, to add
 several folders. An ignored folder is skipped with everything below it, but a
 folder named on its own `+:` line is always indexed. The status counts what the
 `-:` lines ignored.
@@ -209,11 +214,6 @@ folder named on its own `+:` line is always indexed. The status counts what the
 -:External/
 -:**/Import*.feature
 ```
-
-| Hide matches below this % of the best score (0..100) | The Semantic search view hides matches by meaning weaker than this share of the best match behind **Show all**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
-| Shared vector cache | Size of the vector cache and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
-| Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
-| Clear shared cache | Delete the cache for all workspaces after a confirmation. Vectors already stored in a workspace index are kept and reused; only texts missing from it are embedded again. It frees disk space; it does not force fresh embeddings. |
 
 Scope and folder changes take effect on the next indexing pass. As soon as
 you edit the scope or a folder list, the page says so at the top: press

@@ -63,6 +63,23 @@ public class FolderRulesTest {
         assertFalse(ignored("a[/]b", "a/b", false));
     }
 
+    private static boolean escaped(String glob, String path) {
+        return java.util.regex.Pattern.matches(FolderRules.regex(glob, true), path);
+    }
+
+    @Test public void aBackslashEscapesWhereItIsNoSeparator() {
+        assertTrue(escaped("test[a\\-z].feature", "test-.feature"));
+        assertTrue(escaped("test[a\\-z].feature", "testz.feature"));
+        assertFalse(escaped("test[a\\-z].feature", "testb.feature"));
+        assertTrue(escaped("a[\\]x]b", "a]b"));
+        assertTrue(escaped("a[\\d]", "ad"));
+        assertFalse(escaped("a[\\d]", "a1"));
+        assertTrue(escaped("\\*.md", "*.md"));
+        assertFalse(escaped("\\*.md", "a.md"));
+        // Without escapes (Windows) the same pattern keeps its range.
+        assertTrue(java.util.regex.Pattern.matches(FolderRules.regex("file[0-9].md", false), "file7.md"));
+    }
+
     @Test public void aWildcardUnderADriveRootKeepsTheRoot() {
         var rules = FolderRules.parse(List.of("+:D:\\*", "+:D:\\**\\Smoke", "+:D:\\a\\*"));
         assertEquals(List.of("D:/", "D:/", "D:/a"),
@@ -141,6 +158,19 @@ public class FolderRulesTest {
         // A plain +: line still beats a -: line above it.
         var plain = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features", "-:" + features + "/"));
         assertEquals(List.of(features), plain.searched());
+    }
+
+    @Test public void aDeletedWildcardBaseIsGoneNotIncomplete() throws Exception {
+        Path project = temp.newFolder("gone").toPath();
+        Files.createDirectories(project.resolve("features/A"));
+        Files.writeString(project.resolve("features/A/t.feature"), "Feature: x");
+        assertEquals(1, FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features/*")).files().size());
+        Files.delete(project.resolve("features/A/t.feature"));
+        Files.delete(project.resolve("features/A"));
+        Files.delete(project.resolve("features"));
+        var scan = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features/*"));
+        assertTrue(scan.incomplete().toString(), scan.incomplete().isEmpty());
+        assertTrue(scan.missing().toString(), scan.missing().stream().anyMatch(m -> m.contains("no matching folder")));
     }
 
     @Test public void anUnreadableFolderDuringExpansionMarksItsSubtreeIncomplete() throws Exception {
