@@ -12,11 +12,14 @@ import java.nio.file.Paths;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -34,12 +37,20 @@ import com.ditrix.edt.mcp.server.utils.ProjectLocation;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.ImportJobAnswers;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
@@ -110,6 +121,19 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
 
     private static final String KEY_PLATFORM_VERSION = "platformVersion"; //$NON-NLS-1$
     private static final String KEY_BASE_PROJECT_NAME = "baseProjectName"; //$NON-NLS-1$
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** How long the call waits for the job before answering with its id. */
+    static final int DEFAULT_WAIT_SECONDS = 20;
+
+    /** The longest per-call wait, kept under common client request timeouts. */
+    static final int MAX_WAIT_SECONDS = 45;
+
+    /**
+     * The job's registry budget. It covers the queue and the checks before the import is entered;
+     * the registry never fails the job after that, because the import itself cannot be taken back.
+     */
+    static final long PRE_COMMIT_BUDGET_MS = TimeUnit.MINUTES.toMillis(10);
 
     /**
      * How long the post-import project start is waited for before the tool answers
@@ -172,7 +196,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             + "checks the dump kind and refuses mismatches. For extensions, pass baseProjectName; " //$NON-NLS-1$
             + "omit it for main configurations; optional for external objects. " //$NON-NLS-1$
             + "With a base, omit platformVersion and xmlVersion: the runtime is inherited. " //$NON-NLS-1$
-            + "Parameters and examples: " //$NON-NLS-1$
+            + "Runs in background: an unfinished call returns a jobId - poll get_job_status, do not " //$NON-NLS-1$
+            + "call again. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('import_configuration_from_xml')."; //$NON-NLS-1$
     }
 
@@ -196,6 +221,9 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                     + "optional for external objects; the runtime is inherited.") //$NON-NLS-1$
             .stringProperty("xmlVersion", //$NON-NLS-1$
                 "Deprecated alias of platformVersion; omit it or pass the same value.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Seconds this call may wait before returning the job; defaults to " //$NON-NLS-1$
+                    + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
@@ -208,7 +236,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        return executeWith(params, PLATFORM_IMPORT_RUNNER, null, PROJECT_START_BUDGET_MS);
+        return executeWith(params, PLATFORM_IMPORT_RUNNER, null, PROJECT_START_BUDGET_MS, BackgroundJobs.shared());
     }
 
     /**
@@ -221,10 +249,21 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      * @param lifecycle the platform lifecycle to drive, or {@code null} to resolve the live EDT
      *     services - the production path, which also produces the "service not available" refusal
      * @param startBudgetMs how long to wait for the project start, in milliseconds
-     * @return the MARKDOWN answer, or an error JSON
+     * @param jobs the registry that runs the import as a background job
+     * @return the MARKDOWN answer, the pending-job answer, or an error JSON
      */
     static String executeWith(Map<String, String> params, IImportRunner runner,
-        IImportLifecycle lifecycle, long startBudgetMs)
+        IImportLifecycle lifecycle, long startBudgetMs, BackgroundJobs jobs)
+    {
+        return executeWith(params, runner, lifecycle, startBudgetMs, jobs, PRE_COMMIT_BUDGET_MS);
+    }
+
+    /**
+     * {@link #executeWith(Map, IImportRunner, IImportLifecycle, long, BackgroundJobs)} with the
+     * job's pre-commit budget supplied, so a test can let it expire.
+     */
+    static String executeWith(Map<String, String> params, IImportRunner runner,
+        IImportLifecycle lifecycle, long startBudgetMs, BackgroundJobs jobs, long preCommitBudgetMs)
     {
         String err = JsonUtils.requireArguments(params, KEY_IMPORT_PATH, McpKeys.PROJECT_NAME);
         if (err != null)
@@ -260,9 +299,14 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             return ToolResult.error(e.getMessage()).toJson();
         }
 
-        boolean importApiEntered = false;
-        boolean importApiReturned = false;
-        boolean claimed = false;
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        }
+
         try
         {
             // Normalize to an absolute path so the underlying CLI API isn't
@@ -310,8 +354,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 }
             }
             IProject existing = WorkspacePaths.existingProjectVariant(projectName);
-            String existingProjectError = "Project already exists in workspace: " + projectName //$NON-NLS-1$
-                + ". " + IMPORT_REQUIRES_NEW_NAME; //$NON-NLS-1$
+            String existingProjectError = existingProjectError(projectName);
             if (existing != null)
             {
                 return ToolResult.error(existingProjectMessage(projectName, existing, existingProjectError,
@@ -351,98 +394,282 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                     + "Retry when list_projects shows it ready.").toJson(); //$NON-NLS-1$
             }
 
-            // Claim only after all dump, base and runtime refusals have passed.
-            // The claim must still cover the existence check and the actual CLI import.
-            ImportClaim concurrent = tryClaimImport(projectName, location);
-            if (concurrent != null)
+            // Claim only after all dump, base and runtime refusals have passed. The claim is taken
+            // together with the job, so a duplicate is refused with the running job's id.
+            ImportRequest request = new ImportRequest(importPath, projectName, location, runtimeVersion,
+                baseProjectName, outsideWorkspace, runner, lifecycle, startBudgetMs);
+            StartedImport started = startClaimedImport(projectName, location, jobs, () -> jobs.startWithTimeoutMessages(
+                NAME, preCommitBudgetMs,
+                "Queued: import " + importPath.getFileName() + " into new project " + projectName + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                timeoutMessages(preCommitBudgetMs), progress -> runImportJob(request, progress)));
+            if (started.running != null)
             {
-                return ToolResult.error(importInProgressMessage(projectName, location, concurrent)).toJson();
+                return ToolResult.error(importInProgressMessage(projectName, location, started.running)).toJson();
             }
-            claimed = true;
-
-            // Recheck while holding the claim: another import may have created the project
-            // after the preflight check but finished and released its claim before ours.
-            existing = WorkspacePaths.existingProjectVariant(projectName);
-            if (existing != null)
+            JobSnapshot latest = BackgroundJobPolling.await(jobs, started.job.getId(), waitSeconds.intValue());
+            if (latest == null)
             {
-                return ToolResult.error(existingProjectMessage(projectName, existing, existingProjectError,
-                    IMPORT_REQUIRES_NEW_NAME, location)).toJson();
+                return ToolResult.error("The import job '" + started.job.getId() + "' expired before this call " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "could read it. Check list_projects for project '" + projectName //$NON-NLS-1$
+                    + "' before importing again.").toJson(); //$NON-NLS-1$
             }
-            if (location != null)
-            {
-                String locationProblem = ProjectLocation.validate(projectName, location);
-                if (locationProblem != null)
-                {
-                    return ToolResult.error(locationProblem).toJson();
-                }
-            }
-
-            Object api = runner.importApi();
-            if (api == null)
-            {
-                return ToolResult.error(
-                    "IImportConfigurationFilesApi is not available. " //$NON-NLS-1$
-                  + "Required EDT plugin com._1c.g5.v8.dt.cli.api is not installed.").toJson(); //$NON-NLS-1$
-            }
-
-            IImportLifecycle effectiveLifecycle = lifecycle;
-            if (effectiveLifecycle == null)
-            {
-                // Resolved BEFORE the import, not after: a missing lifecycle service would
-                // otherwise be discovered with the project already created and unstartable.
-                String missing = missingLifecycleServiceError();
-                if (missing != null)
-                {
-                    return missing;
-                }
-                effectiveLifecycle = platformLifecycle();
-            }
-
-            importApiEntered = true;
-            runner.runImport(api, importPath, projectName, location, runtimeVersion, baseProjectName);
-            importApiReturned = true;
-
-            return reportImportedProject(projectName, location, importPath, outsideWorkspace,
-                effectiveLifecycle, startBudgetMs);
+            return ImportJobAnswers.renderStart(NAME, latest);
+        }
+        catch (RejectedExecutionException e)
+        {
+            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the import", //$NON-NLS-1$
+                "the background-job registry is full or stopping (" + PlatformFailures.describe(e) //$NON-NLS-1$
+                    + "); poll existing jobs with get_job_status") + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$ //$NON-NLS-2$
+                .toJson();
         }
         catch (Exception e)
         {
-            String error = CliReflectionErrors.toErrorJson(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
-            if (importApiEntered && location != null)
-            {
-                error = ToolResult.appendErrorNote(error, "Check the destination folder '" + location //$NON-NLS-1$
-                    + "' before retrying."); //$NON-NLS-1$
-            }
-            IProject created = ProjectContext.of(projectName).project();
-            // Derived from the workspace after the failure: the reflective import may have
-            // succeeded and only the post-import lifecycle step failed.
-            if (importApiReturned || created != null && created.exists())
-            {
-                return ToolResult.markErrorAfterMutation(error);
-            }
-            return importApiEntered ? ToolResult.markErrorWithUnknownMutationOutcome(error) : error;
-        }
-        finally
-        {
-            if (claimed)
-            {
-                releaseImport(projectName);
-            }
+            return CliReflectionErrors.toErrorJson(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
-    /** The name, requested location and start time of an import. */
+    /** Deadline wording for the job's pre-commit budget, owned by this tool. */
+    private static TimeoutMessages timeoutMessages(long budgetMs)
+    {
+        String budget = budgetMs % TimeUnit.MINUTES.toMillis(1) == 0
+            ? TimeUnit.MILLISECONDS.toMinutes(budgetMs) + " minutes" //$NON-NLS-1$
+            : Math.max(1L, TimeUnit.MILLISECONDS.toSeconds(budgetMs)) + " seconds"; //$NON-NLS-1$
+        return new TimeoutMessages(
+            String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the import", //$NON-NLS-1$
+                "the job queue held it for " + budget + ", so no project was created") //$NON-NLS-1$ //$NON-NLS-2$
+                + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE, //$NON-NLS-1$
+            "The import budget of " + budget + " ended after the import had started. The import " //$NON-NLS-1$ //$NON-NLS-2$
+                + "continues in EDT: check list_projects before importing again."); //$NON-NLS-1$
+    }
+
+    /** What the job needs to run one validated import. */
+    private static final class ImportRequest
+    {
+        final Path importPath;
+        final String projectName;
+        final Path location;
+        final String runtimeVersion;
+        final String baseProjectName;
+        final boolean outsideWorkspace;
+        final IImportRunner runner;
+        final IImportLifecycle lifecycle;
+        final long startBudgetMs;
+
+        ImportRequest(Path importPath, String projectName, Path location, String runtimeVersion,
+            String baseProjectName, boolean outsideWorkspace, IImportRunner runner,
+            IImportLifecycle lifecycle, long startBudgetMs)
+        {
+            this.importPath = importPath;
+            this.projectName = projectName;
+            this.location = location;
+            this.runtimeVersion = runtimeVersion;
+            this.baseProjectName = baseProjectName;
+            this.outsideWorkspace = outsideWorkspace;
+            this.runner = runner;
+            this.lifecycle = lifecycle;
+            this.startBudgetMs = startBudgetMs;
+        }
+    }
+
+    /**
+     * The job. Holds the name claim until it ends, so the claim is gone before the job reads as
+     * finished. A failure after the import was entered carries the marker the job could establish.
+     *
+     * @param request the validated request
+     * @param progress the job's reporter
+     * @return the Markdown answer
+     * @throws Exception a {@link MarkedFailure} for every failure the job reports itself
+     */
+    private static Object runImportJob(ImportRequest request, ProgressReporter progress) throws Exception
+    {
+        AtomicReference<String> marker = new AtomicReference<>();
+        try
+        {
+            return importAndStart(request, progress, marker);
+        }
+        catch (MarkedFailure e)
+        {
+            throw e;
+        }
+        catch (Exception e) // NOSONAR the CLI API is reached by reflection
+        {
+            if (marker.get() == null)
+            {
+                throw e;
+            }
+            throw new MarkedFailure(CliReflectionErrors.toErrorMessage(e, "Import", "CLI"), marker.get()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            releaseImport(request.projectName);
+        }
+    }
+
+    /**
+     * Re-checks the destination, resolves the services, commits, imports, starts, observes.
+     *
+     * @param request the validated request
+     * @param progress the job's reporter
+     * @param marker set to the error marker the failures from here on carry
+     * @return the Markdown answer
+     * @throws Exception a {@link MarkedFailure} for every expected failure
+     */
+    private static Object importAndStart(ImportRequest request, ProgressReporter progress,
+        AtomicReference<String> marker) throws Exception
+    {
+        String projectName = request.projectName;
+        Path location = request.location;
+        progress.add("Checking the destination of project " + projectName + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        // The name was free when the call came; the job may have waited in the queue since.
+        IProject existing = WorkspacePaths.existingProjectVariant(projectName);
+        if (existing != null)
+        {
+            throw new MarkedFailure(existingProjectMessage(projectName, existing,
+                existingProjectError(projectName), IMPORT_REQUIRES_NEW_NAME, location), null);
+        }
+        if (location != null)
+        {
+            String locationProblem = ProjectLocation.validate(projectName, location);
+            if (locationProblem != null)
+            {
+                throw new MarkedFailure(locationProblem, null);
+            }
+        }
+
+        Object api = request.runner.importApi();
+        if (api == null)
+        {
+            throw new MarkedFailure("IImportConfigurationFilesApi is not available. " //$NON-NLS-1$
+                + "Required EDT plugin com._1c.g5.v8.dt.cli.api is not installed.", null); //$NON-NLS-1$
+        }
+
+        IImportLifecycle effectiveLifecycle = request.lifecycle;
+        if (effectiveLifecycle == null)
+        {
+            // Resolved BEFORE the import, not after: a missing lifecycle service would
+            // otherwise be discovered with the project already created and unstartable.
+            String missing = missingLifecycleServiceMessage();
+            if (missing != null)
+            {
+                throw new MarkedFailure(missing, null);
+            }
+            effectiveLifecycle = platformLifecycle();
+        }
+
+        // Immediately before the import: a cancellation that won until now leaves no project.
+        if (!progress.tryCommit())
+        {
+            throw new MarkedFailure("The job ended before the project was created. No project " //$NON-NLS-1$
+                + "was created.", null); //$NON-NLS-1$
+        }
+
+        marker.set(ImportJobAnswers.MARKER_UNKNOWN);
+        progress.add("Importing XML files into new project " + projectName + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        try
+        {
+            request.runner.runImport(api, request.importPath, projectName, location, request.runtimeVersion,
+                request.baseProjectName);
+        }
+        catch (Exception e) // NOSONAR the CLI API is reached by reflection
+        {
+            String message = CliReflectionErrors.toErrorMessage(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (location != null)
+            {
+                message += " Check the destination folder '" + location + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            IProject created = ProjectContext.of(projectName).project();
+            // Derived from the workspace after the failure: the import may have created the project.
+            throw new MarkedFailure(message, created != null && created.exists()
+                ? ImportJobAnswers.MARKER_COMMITTED : ImportJobAnswers.MARKER_UNKNOWN);
+        }
+        marker.set(ImportJobAnswers.MARKER_COMMITTED);
+
+        IProject project = ProjectContext.of(projectName).project();
+        if (!effectiveLifecycle.projectExists(project))
+        {
+            // The API returned normally, so something WAS done; there is simply no project to
+            // report on. Staying silent here (as the old refresh helper did) told the caller
+            // "success" about a project that does not exist.
+            throw new MarkedFailure("The import of '" + projectName + "' from " + request.importPath //$NON-NLS-1$ //$NON-NLS-2$
+                + (location == null ? "" : " into " + location) //$NON-NLS-1$ //$NON-NLS-2$
+                + " returned without an error, but the workspace holds no project of that name, " //$NON-NLS-1$
+                + "so there is nothing to start and nothing to report on. Check the EDT error " //$NON-NLS-1$
+                + "log, then retry the import.", ImportJobAnswers.MARKER_COMMITTED); //$NON-NLS-1$
+        }
+        progress.add("Refreshing the workspace, starting project " + projectName //$NON-NLS-1$
+            + " and waiting until EDT has started it."); //$NON-NLS-1$
+        StartOutcome outcome = startImportedProject(project, projectName, effectiveLifecycle,
+            request.startBudgetMs);
+        String startFailure = startFailureMessage(projectName, outcome);
+        if (startFailure != null)
+        {
+            throw new MarkedFailure(startFailure, ImportJobAnswers.MARKER_COMMITTED);
+        }
+        return renderImportAnswer(projectName, request.importPath, request.outsideWorkspace, outcome,
+            request.startBudgetMs, ProjectLocation.actual(project));
+    }
+
+    private static String existingProjectError(String projectName)
+    {
+        return "Project already exists in workspace: " + projectName + ". " + IMPORT_REQUIRES_NEW_NAME; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The name, requested location, start time and, once known, the job of an import. */
     static final class ImportClaim
     {
         final String projectName;
         final Path location;
         final long startedAt;
+        private volatile BackgroundJobs jobs;
+        private volatile String jobId;
 
         ImportClaim(String projectName, Path location, long startedAt)
         {
             this.projectName = projectName;
             this.location = location;
             this.startedAt = startedAt;
+        }
+
+        /** @return the id of the job that runs this import, or {@code null} when it has none */
+        String jobId()
+        {
+            return jobId;
+        }
+
+        void attach(BackgroundJobs registry, String id)
+        {
+            jobs = registry;
+            jobId = id;
+        }
+
+        /**
+         * A claim whose job no longer holds anything is a leftover: the work was cancelled while
+         * it queued, so the {@code finally} that releases the claim never ran. Uses the registry's
+         * own admission rule.
+         */
+        boolean isStale()
+        {
+            BackgroundJobs registry = jobs;
+            String id = jobId;
+            if (registry == null || id == null)
+            {
+                return false;
+            }
+            JobSnapshot job = registry.get(id);
+            return job == null || !job.isClaimed() && !job.isSlotHeld();
+        }
+    }
+
+    /** The outcome of {@link #startClaimedImport}: the import already running, or the started job. */
+    static final class StartedImport
+    {
+        final ImportClaim running;
+        final JobSnapshot job;
+
+        StartedImport(ImportClaim running, JobSnapshot job)
+        {
+            this.running = running;
+            this.job = job;
         }
     }
 
@@ -468,19 +695,60 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     {
         synchronized (IMPORTS_IN_FLIGHT)
         {
-            // Eclipse names distinguish case, but the CLI's <root>/<name> folders may not.
-            // Compare them with Eclipse's own rule while retaining the claimant's exact key.
-            ImportClaim running = findImport(projectName, caseSensitive);
-            if (running == null)
-            {
-                running = findOverlappingImport(projectName, location);
-            }
+            ImportClaim running = findRunning(projectName, location, caseSensitive);
             if (running == null)
             {
                 IMPORTS_IN_FLIGHT.put(projectName, new ImportClaim(projectName, location, System.currentTimeMillis()));
             }
             return running;
         }
+    }
+
+    /**
+     * Claims the name and starts the import's job as ONE step under the registry monitor, so a
+     * concurrent import of the same name is refused with this job's id and never sees a claim
+     * without it.
+     *
+     * @param projectName the project the caller wants to create
+     * @param location the explicit destination, or null for the default
+     * @param jobs the registry the job runs in
+     * @param starter starts the job; a failure releases the claim
+     * @return the running import when the name is taken, otherwise the started job
+     */
+    static StartedImport startClaimedImport(String projectName, Path location, BackgroundJobs jobs,
+        Supplier<JobSnapshot> starter)
+    {
+        synchronized (IMPORTS_IN_FLIGHT)
+        {
+            ImportClaim running = findRunning(projectName, location, WorkspacePaths.projectFoldersAreCaseSensitive());
+            if (running != null)
+            {
+                return new StartedImport(running, null);
+            }
+            ImportClaim claim = new ImportClaim(projectName, location, System.currentTimeMillis());
+            IMPORTS_IN_FLIGHT.put(projectName, claim);
+            try
+            {
+                JobSnapshot job = starter.get();
+                claim.attach(jobs, job.getId());
+                return new StartedImport(null, job);
+            }
+            catch (RuntimeException e)
+            {
+                IMPORTS_IN_FLIGHT.remove(projectName);
+                throw e;
+            }
+        }
+    }
+
+    /** Called only while holding the registry monitor; drops leftover claims first. */
+    private static ImportClaim findRunning(String projectName, Path location, boolean caseSensitive)
+    {
+        IMPORTS_IN_FLIGHT.values().removeIf(ImportClaim::isStale);
+        // Eclipse names distinguish case, but the CLI's <root>/<name> folders may not.
+        // Compare them with Eclipse's own rule while retaining the claimant's exact key.
+        ImportClaim running = findImport(projectName, caseSensitive);
+        return running != null ? running : findOverlappingImport(projectName, location);
     }
 
     /** Called only while holding the registry monitor. */
@@ -520,6 +788,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     {
         synchronized (IMPORTS_IN_FLIGHT)
         {
+            IMPORTS_IN_FLIGHT.values().removeIf(ImportClaim::isStale);
             return findImport(projectName, WorkspacePaths.projectFoldersAreCaseSensitive());
         }
     }
@@ -544,6 +813,14 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     }
 
     static String importInProgressMessage(String projectName, Path location, ImportClaim claim)
+    {
+        String message = importInProgressBase(projectName, location, claim);
+        String jobId = claim.jobId();
+        return jobId == null ? message : message + " It runs as background job `" + jobId //$NON-NLS-1$
+            + "`: poll get_job_status with that jobId."; //$NON-NLS-1$
+    }
+
+    private static String importInProgressBase(String projectName, Path location, ImportClaim claim)
     {
         long seconds = Math.max(0L, (System.currentTimeMillis() - claim.startedAt) / 1000L);
         String running = "An import into project `" + claim.projectName //$NON-NLS-1$
@@ -621,35 +898,45 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     }
 
     /**
-     * Starts the freshly imported project and renders the answer that states what was observed.
-     *
      * @param projectName the imported project name
-     * @param importPath the normalized source directory
-     * @param outsideWorkspace whether {@code importPath} lies outside the EDT workspace
-     * @param lifecycle the platform lifecycle to drive
-     * @param startBudgetMs how long to wait for the project start, in milliseconds
-     * @return the MARKDOWN answer, or an error JSON marked as "after mutation"
+     * @param outcome what the post-import step observed
+     * @return the failure for an outcome that left no start of ours running, otherwise {@code null}
      */
-    private static String reportImportedProject(String projectName, Path location, Path importPath,
-        boolean outsideWorkspace, IImportLifecycle lifecycle, long startBudgetMs)
+    static String startFailureMessage(String projectName, StartOutcome outcome)
     {
-        IProject project = ProjectContext.of(projectName).project();
-        if (!lifecycle.projectExists(project))
+        if (outcome.phase == StartPhase.REFRESH_FAILED)
         {
-            // The API returned normally, so something WAS done; there is simply no project to
-            // report on. Staying silent here (as the old refresh helper did) told the caller
-            // "success" about a project that does not exist.
-            return ToolResult.markErrorAfterMutation(ToolResult.error(
-                "The import of '" + projectName + "' from " + importPath //$NON-NLS-1$ //$NON-NLS-2$
-                + (location == null ? "" : " into " + location) //$NON-NLS-1$ //$NON-NLS-2$
-                + " returned without an error, but the workspace holds no project of that name, " //$NON-NLS-1$
-                + "so there is nothing to start and nothing to report on. Check the EDT error " //$NON-NLS-1$
-                + "log, then retry the import.").toJson()); //$NON-NLS-1$
+            // No start request was ever issued, so "poll list_projects until ready" is not a
+            // recovery here - only the manual close/reopen is. The latch WAS released on this
+            // path (see refresh()), so EDT's own watchdog may still start the project, and that is
+            // stated as the secondary possibility it is, not as the thing to wait for.
+            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+                + "', but the workspace refresh failed before any start was requested: " //$NON-NLS-1$
+                + PlatformFailures.describe(outcome.failure)
+                + ". The project exists on disk and its name is taken, so do NOT re-import it; " //$NON-NLS-1$
+                + "close and reopen the project in EDT to start it. " + LATCH_RELEASED_HINT; //$NON-NLS-1$
         }
-
-        StartOutcome outcome = startImportedProject(project, projectName, lifecycle, startBudgetMs);
-        return renderImportAnswer(projectName, importPath, outsideWorkspace, outcome,
-            startBudgetMs, ProjectLocation.actual(project));
+        if (outcome.phase == StartPhase.FAILED)
+        {
+            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+                + "', but EDT could not be asked to start it: " //$NON-NLS-1$
+                + PlatformFailures.describe(outcome.failure)
+                + ". The project exists on disk and its name is taken, so do NOT re-run the " //$NON-NLS-1$
+                + "import; poll `list_projects` until it reports `ready`, and if it never does, " //$NON-NLS-1$
+                + "close and reopen the project in EDT."; //$NON-NLS-1$
+        }
+        if (outcome.phase == StartPhase.NOT_SCHEDULED)
+        {
+            // No start was ever requested here either, and the latch WAS released (see
+            // abandonTheStep): the same shape as REFRESH_FAILED - the manual
+            // recovery first, the watchdog as the secondary possibility.
+            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+                + "', but the start could not be scheduled: EDT's job scheduler never ran it, so " //$NON-NLS-1$
+                + "nothing has asked EDT to start the project. The project exists on disk and " //$NON-NLS-1$
+                + "its name is taken, so do NOT re-import it; close and reopen the project in " //$NON-NLS-1$
+                + "EDT to start it. " + LATCH_RELEASED_HINT; //$NON-NLS-1$
+        }
+        return null;
     }
 
     /**
@@ -676,40 +963,10 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         StartOutcome outcome, long startBudgetMs, IPath path)
     {
         long budgetSeconds = startBudgetMs / 1000L;
-        if (outcome.phase == StartPhase.REFRESH_FAILED)
+        String failure = startFailureMessage(projectName, outcome);
+        if (failure != null)
         {
-            // No start request was ever issued, so "poll list_projects until ready" is not a
-            // recovery here - only the manual close/reopen is. The latch WAS released on this
-            // path (see refresh()), so EDT's own watchdog may still start the project, and that is
-            // stated as the secondary possibility it is, not as the thing to wait for.
-            return ToolResult.markErrorAfterMutation(ToolResult.error(
-                "The XML files were imported into project '" + projectName //$NON-NLS-1$
-                + "', but the workspace refresh failed before any start was requested: " //$NON-NLS-1$
-                + PlatformFailures.describe(outcome.failure)
-                + ". The project exists on disk and its name is taken, so do NOT re-import it; " //$NON-NLS-1$
-                + "close and reopen the project in EDT to start it. " + LATCH_RELEASED_HINT).toJson()); //$NON-NLS-1$
-        }
-        if (outcome.phase == StartPhase.FAILED)
-        {
-            return ToolResult.markErrorAfterMutation(ToolResult.error(
-                "The XML files were imported into project '" + projectName //$NON-NLS-1$
-                + "', but EDT could not be asked to start it: " //$NON-NLS-1$
-                + PlatformFailures.describe(outcome.failure)
-                + ". The project exists on disk and its name is taken, so do NOT re-run the " //$NON-NLS-1$
-                + "import; poll `list_projects` until it reports `ready`, and if it never does, " //$NON-NLS-1$
-                + "close and reopen the project in EDT.").toJson()); //$NON-NLS-1$
-        }
-        if (outcome.phase == StartPhase.NOT_SCHEDULED)
-        {
-            // No start was ever requested here either, and the latch WAS released (see
-            // abandonTheStep): the same shape as REFRESH_FAILED - the manual
-            // recovery first, the watchdog as the secondary possibility.
-            return ToolResult.markErrorAfterMutation(ToolResult.error(
-                "The XML files were imported into project '" + projectName //$NON-NLS-1$
-                + "', but the start could not be scheduled: EDT's job scheduler never ran it, so " //$NON-NLS-1$
-                + "nothing has asked EDT to start the project. The project exists on disk and " //$NON-NLS-1$
-                + "its name is taken, so do NOT re-import it; close and reopen the project in " //$NON-NLS-1$
-                + "EDT to start it. " + LATCH_RELEASED_HINT).toJson()); //$NON-NLS-1$
+            return ToolResult.markErrorAfterMutation(ToolResult.error(failure).toJson());
         }
 
         // Action result: status + the source path, the created project name and the state EDT
@@ -1248,18 +1505,28 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      */
     static String missingLifecycleServiceError()
     {
+        String message = missingLifecycleServiceMessage();
+        return message == null ? null : ToolResult.error(message).toJson();
+    }
+
+    /**
+     * @return {@code null} when every service the post-import start needs is available, otherwise
+     *     the refusal naming the missing one
+     */
+    static String missingLifecycleServiceMessage()
+    {
         Activator activator = Activator.getDefault();
         if (activator == null || activator.getWorkspaceOrchestrator() == null)
         {
-            return unavailableServiceError("IWorkspaceOrchestrator"); //$NON-NLS-1$
+            return unavailableServiceMessage("IWorkspaceOrchestrator"); //$NON-NLS-1$
         }
         if (activator.getDtProjectLifecycleBootstrap() == null)
         {
-            return unavailableServiceError("IDtProjectResourceLifecycleBootstrap"); //$NON-NLS-1$
+            return unavailableServiceMessage("IDtProjectResourceLifecycleBootstrap"); //$NON-NLS-1$
         }
         if (activator.getDtProjectManager() == null)
         {
-            return unavailableServiceError("IDtProjectManager"); //$NON-NLS-1$
+            return unavailableServiceMessage("IDtProjectManager"); //$NON-NLS-1$
         }
         return null;
     }
@@ -1268,13 +1535,13 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      * Builds the refusal for a platform service EDT has not published.
      *
      * @param serviceName the missing service
-     * @return the error JSON
+     * @return the refusal text
      */
-    private static String unavailableServiceError(String serviceName)
+    private static String unavailableServiceMessage(String serviceName)
     {
-        return ToolResult.error(serviceName + " is not available, so an imported project could " //$NON-NLS-1$
+        return serviceName + " is not available, so an imported project could " //$NON-NLS-1$
             + "not be started and would sit unusable in the workspace. Nothing was imported. " //$NON-NLS-1$
-            + "Wait for EDT to finish starting up and retry.").toJson(); //$NON-NLS-1$
+            + "Wait for EDT to finish starting up and retry."; //$NON-NLS-1$
     }
 
     /**

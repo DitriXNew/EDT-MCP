@@ -323,7 +323,7 @@ public class ImportConfigurationFromXmlPreflightTest
 
     private String execute()
     {
-        return ImportConfigurationFromXmlTool.executeWith(params, runner, new ReadyLifecycle(), 30_000L);
+        return ImportXmlTestJobs.run(params, runner, new ReadyLifecycle(), 30_000L);
     }
 
     private IProject createProject(String name) throws Exception
