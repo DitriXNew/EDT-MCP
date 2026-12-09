@@ -1386,6 +1386,43 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(job, 30000).state());
         }
     }
+    @Test public void stopDuringProviderCheckIsNotPersistedAsAFailure() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var calls = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
+                if (calls.getAndIncrement() == 0) {
+                    entered.countDown();
+                    try { release.await(30, TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    throw new java.io.IOException("Embedding stopped");
+                }
+                return super.rawEmbed(texts);
+            }
+        };
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var id = service.start("base");
+            assertTrue(entered.await(30, TimeUnit.SECONDS));
+            service.cancel(id);
+            release.countDown();
+            assertNotEquals(State.RUNNING, service.await(id, 30000).state());
+            assertNull(service.status("base").coverage().problem());
+        }
+        // After a restart only the persisted reason is left; a stop must not read as a failure.
+        try (var service = new KeywordSearchService(host, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            var coverage = service.status("base").coverage();
+            assertNull(coverage.message(), coverage.problem());
+        }
+    }
+
     @Test public void queryCanaryFailureDoesNotPoisonRunningWorker() throws Exception {
         var host = new Host(true);
         host.family = List.of("base");

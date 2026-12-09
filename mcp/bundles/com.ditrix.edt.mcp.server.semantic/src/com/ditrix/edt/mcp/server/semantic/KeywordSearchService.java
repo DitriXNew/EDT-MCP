@@ -1071,6 +1071,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (job.vectorError != null) {
             manifest.put("vectorReason", job.vectorError);
             if (job.vectorUnavailable) { manifest.put("vectorReasonKind", "unavailable"); }
+            // A stop surfaces as an IOException too; failVector kept it out of vectorFailure.
+            else if (job.vectorFailure == null && job.stopping()) { manifest.put("vectorReasonKind", "stopped"); }
             else { manifest.remove("vectorReasonKind"); }
         }
     }
@@ -1392,7 +1394,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     private static boolean persistedVectorUnavailable(Map<String, String> data) {
         String kind = data.get("vectorReasonKind");
-        if (kind != null) { return "unavailable".equals(kind); }
+        if (kind != null) { return "unavailable".equals(kind) || "stopped".equals(kind); }
         String reason = data.get("vectorReason");
         // Older manifests did not distinguish unavailable providers from
         // failed embedding attempts. Only recognize known availability text;
