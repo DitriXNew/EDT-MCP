@@ -11,7 +11,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -26,8 +25,6 @@ public final class BackgroundJobAdmission
 {
     private static final Map<String, BackgroundJobAdmission> SHARED = new HashMap<>();
     private static final Map<BackgroundJobs, Map<Object, String>> RESOURCES = new WeakHashMap<>();
-    /** The reservation of the job whose work runs on this thread; set only while an admitted job's work runs. */
-    private static final ThreadLocal<Held> HELD = new ThreadLocal<>();
     private final BackgroundJobs jobs;
     private final String owningTool;
     private final String acceptedMessage;
@@ -88,49 +85,8 @@ public final class BackgroundJobAdmission
      */
     public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
     {
-        return startResources(exclusiveTargets(projectName, allProjects), work);
-    }
-
-    /**
-     * {@link #startExclusive} for work that runs INSIDE an admitted job, on that job's worker ({@code held}): the
-     * same keys are added to the holder's own reservation and released with it - its own keys (the project it
-     * already holds) never refuse it, any other job's still does. Nothing is started: the caller runs the work itself
-     * on its thread, so a pool worker never waits for another pool worker. Admitted: the holder's snapshot;
-     * refused: the job that holds a conflicting key.
-     */
-    public Submission reserveExclusiveUnder(Held held, String projectName, boolean allProjects)
-    {
-        List<Object> targets = exclusiveTargets(projectName, allProjects);
-        synchronized (running)
-        {
-            JobSnapshot existing = conflicting(targets, held.jobId());
-            if (existing != null)
-            {
-                return new Submission(existing, false);
-            }
-            for (Object target : targets)
-            {
-                running.putIfAbsent(target, held.jobId());
-            }
-            return new Submission(jobs.get(held.jobId()), true);
-        }
-    }
-
-    /**
-     * @param registry the registry the caller's work would be admitted to
-     * @return the reservation of the admitted job whose work runs on the calling thread in {@code registry}, or
-     *     {@code null} (not a job's worker, or a job of another registry)
-     */
-    public static Held heldByCurrentThread(BackgroundJobs registry)
-    {
-        Held held = HELD.get();
-        return held != null && held.jobs() == registry && held.jobId() != null ? held : null;
-    }
-
-    private List<Object> exclusiveTargets(String projectName, boolean allProjects)
-    {
-        return List.of(new ToolTarget(owningTool, EXCLUSIVE),
-            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName));
+        return startResources(List.of(new ToolTarget(owningTool, EXCLUSIVE),
+            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), work);
     }
 
     /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
@@ -174,16 +130,25 @@ public final class BackgroundJobAdmission
     {
         synchronized (running)
         {
-            JobSnapshot existing = conflicting(targets, null);
+            JobSnapshot existing = null;
+            for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
+            {
+                Map.Entry<Object, String> entry = entries.next();
+                JobSnapshot job = jobs.get(entry.getValue());
+                if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
+                {
+                    entries.remove();
+                }
+                else if (targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
+                {
+                    existing = job;
+                }
+            }
             if (existing != null)
             {
                 return new Submission(existing, false);
             }
-            // The work learns its own job id under this lock, which is held until the id is recorded below.
-            AtomicReference<String> id = new AtomicReference<>();
-            JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, messages,
-                holding(id, work));
-            id.set(started.getId());
+            JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, messages, work);
             for (Object target : targets)
             {
                 running.put(target, started.getId());
@@ -191,59 +156,6 @@ public final class BackgroundJobAdmission
             return new Submission(started, true);
         }
     }
-
-    /** The job that holds a key conflicting with {@code targets}, other than {@code ownJobId}; drops ended holders. */
-    private JobSnapshot conflicting(List<Object> targets, String ownJobId)
-    {
-        JobSnapshot existing = null;
-        for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
-        {
-            Map.Entry<Object, String> entry = entries.next();
-            JobSnapshot job = jobs.get(entry.getValue());
-            if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
-            {
-                entries.remove();
-            }
-            else if (!entry.getValue().equals(ownJobId)
-                && targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
-            {
-                existing = job;
-            }
-        }
-        return existing;
-    }
-
-    /** The admitted work, run with its reservation recorded for the thread (see {@link #heldByCurrentThread}). */
-    private JobWork holding(AtomicReference<String> id, JobWork work)
-    {
-        return progress -> {
-            String jobId;
-            synchronized (running)
-            {
-                jobId = id.get();
-            }
-            Held previous = HELD.get();
-            HELD.set(new Held(jobs, jobId, progress));
-            try
-            {
-                return work.run(progress);
-            }
-            finally
-            {
-                if (previous == null)
-                {
-                    HELD.remove();
-                }
-                else
-                {
-                    HELD.set(previous);
-                }
-            }
-        };
-    }
-
-    /** The reservation an admitted job holds while its work runs: its registry, id and progress reporter. */
-    public record Held(BackgroundJobs jobs, String jobId, ProgressReporter progress) { }
 
     private record ToolTarget(String tool, Object target) { }
     private record ProjectTarget(String projectName) { }
