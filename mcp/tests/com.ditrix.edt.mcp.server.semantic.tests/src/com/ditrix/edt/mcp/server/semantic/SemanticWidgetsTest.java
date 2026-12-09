@@ -142,6 +142,83 @@ public class SemanticWidgetsTest {
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
+    @Test public void settingsAreTabbedConnectionTabOnlyForOpenAiAndFieldsCarryHints() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
+                java.util.Map.of());
+            var tabs = (TabFolder) controls(root).filter(TabFolder.class::isInstance).findFirst().orElseThrow();
+            java.util.function.Supplier<java.util.List<String>> titles = () ->
+                java.util.Arrays.stream(tabs.getItems()).map(TabItem::getText).toList();
+            var withoutConnection = java.util.List.of(UiMessages.text("providerTab"), UiMessages.text("indexingGroup"),
+                UiMessages.text("cache"), UiMessages.text("sourcesTab"));
+            assertEquals(withoutConnection, titles.get());
+            clickProvider(root, "openai");
+            assertEquals(UiMessages.text("openaiGroup"), titles.get().get(1));
+            assertSame(group(root, "openaiGroup"), tabs.getItem(1).getControl());
+            clickProvider(root, "none");
+            assertEquals(withoutConnection, titles.get());
+            assertFalse(group(root, "openaiGroup").isVisible());
+            // Empty fields show the value in effect, so a blank field is never a mystery.
+            assertEquals("http://localhost:1234/v1", field(root, "URL").getMessage());
+            assertEquals("search_query: ", field(root, "QUERY_TEMPLATE").getMessage());
+            assertEquals("search_document: ", field(root, "DOCUMENT_TEMPLATE").getMessage());
+            assertEquals("mean+normalize", field(root, "CHAIN").getMessage());
+            assertEquals("768", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("256", field(root, "TRUNCATE_DIM").getMessage());
+            assertEquals("74", field(root, "TIMEOUT_SECONDS").getMessage());
+            assertEquals(UiMessages.text("revisionHint"), field(root, "REVISION").getMessage());
+            assertEquals(UiMessages.text("apiKeyHint"), field(root, "apiKey").getMessage());
+            assertTrue("Hints are not saved as values", page.performOk());
+            assertNotNull(group(root, "indexingStatus"));
+        } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void statusPanelButtonsFollowTheSelectedProject() throws Exception {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        try {
+            var started = new java.util.concurrent.LinkedBlockingQueue<String>();
+            var available = new java.util.concurrent.atomic.AtomicBoolean(true);
+            var panel = new IndexingStatusPanel(shell, new IndexingStatusPanel.Actions() {
+                @Override public boolean available() { return available.get(); }
+                @Override public void start(String project) { started.add("start " + project); }
+                @Override public void stop(String project) { started.add("stop " + project); }
+                @Override public void reindex(String project) { started.add("reindex " + project); }
+            }, () -> {});
+            var coverage = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of());
+            var ready = new StatusWatcher.Row("base", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, null), "");
+            var running = new StatusWatcher.Row("ext", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job-1"), "");
+            var broken = new StatusWatcher.Row("gone", null, "Cannot determine configuration");
+            panel.show(java.util.List.of(ready, running, broken));
+            assertEquals(3, panel.projects.getItemCount());
+            assertTrue(panel.projects.getItem(0), panel.projects.getItem(0).startsWith("base \u2014 "));
+            assertTrue(panel.start.isEnabled()); assertTrue(panel.reindex.isEnabled()); assertFalse(panel.stop.isEnabled());
+            panel.start.notifyListeners(SWT.Selection, new Event());
+            assertEquals("start base", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+            panel.projects.select(1); panel.projects.notifyListeners(SWT.Selection, new Event());
+            assertFalse(panel.start.isEnabled()); assertTrue(panel.stop.isEnabled());
+            panel.stop.notifyListeners(SWT.Selection, new Event());
+            assertEquals("stop ext", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+            panel.projects.select(2); panel.projects.notifyListeners(SWT.Selection, new Event());
+            assertFalse(panel.start.isEnabled()); assertFalse(panel.stop.isEnabled()); assertFalse(panel.reindex.isEnabled());
+            // A refresh keeps the selected project.
+            panel.show(java.util.List.of(ready, running, broken));
+            assertEquals(2, panel.projects.getSelectionIndex());
+            available.set(false);
+            panel.projects.select(0); panel.projects.notifyListeners(SWT.Selection, new Event());
+            assertFalse("No service: nothing to run", panel.start.isEnabled());
+        } finally { shell.dispose(); if (own) { display.dispose(); } }
+    }
+
     @Test public void settingsAreGroupedAndOnlyTheSelectedProviderZoneIsEditable() {
         assumeDisplay();
         Display display = Display.getCurrent();
@@ -210,10 +287,7 @@ public class SemanticWidgetsTest {
     }
 
     private static void selectProvider(Composite root, String id) {
-        var group = java.util.Arrays.stream(root.getChildren())
-            .filter(c -> c instanceof Group g && g.getText().equals(UiMessages.text("provider")))
-            .map(c -> (Group)c).findFirst().orElseThrow();
-        for (var child : group.getChildren()) {
+        for (var child : group(root, "provider").getChildren()) {
             if (child instanceof Button button) { button.setSelection(button.getText().equals(UiMessages.text(id))); }
         }
     }

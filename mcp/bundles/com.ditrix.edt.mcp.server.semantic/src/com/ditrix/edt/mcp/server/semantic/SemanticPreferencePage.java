@@ -21,6 +21,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private Label cache, sourceLabel, warningLabel;
     private Map<String, String> env;
     private Composite root, builtinGroup, openaiGroup;
+    private TabFolder tabs;
+    private TabItem connectionTab;
+    IndexingStatusPanel status;
     private String originalKey;
     private String nativeProblem;
     private Map<String, String> stored, effective;
@@ -60,7 +63,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         effective = settings.environment();
         var values = stored;
         nativeProblem = problem;
-        var provider = group("provider");
+        // Tabs; the connection tab exists only while the OpenAI-compatible provider is selected.
+        tabs = new TabFolder(root, SWT.TOP);
+        tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
+        var providerPage = new Composite(tabs, SWT.NONE);
+        providerPage.setLayout(new GridLayout(1, false));
+        tab(text("providerTab"), providerPage);
+        var provider = group(providerPage, "provider");
         builtin = radio(provider, "builtin"); builtin.setEnabled(nativeProblem.isEmpty());
         openai = radio(provider, "openai"); none = radio(provider, "none");
         if (!nativeProblem.isEmpty()) { new Label(provider, SWT.WRAP).setText(nativeProblem); }
@@ -70,14 +79,14 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             default -> builtin.setSelection(true);
         }
         for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
-        builtinGroup = section("builtinGroup");
+        builtinGroup = section(providerPage, "builtinGroup");
         new Label(builtinGroup, SWT.NONE).setText(text("DEVICE"));
         device = new Combo(builtinGroup, SWT.READ_ONLY);
         device.setItems(new String[] {"auto", "cpu", "gpu"});
         device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
-        field(builtinGroup, "GPU_BATCH", Integer.toString(settings.gpuBatch()), values, false);
-        field(builtinGroup, "BULK_SESSIONS", Integer.toString(settings.bulkSessions()), values, false);
-        field(builtinGroup, "INTRA_THREADS", Integer.toString(settings.intraThreads()), values, false);
+        field(builtinGroup, "GPU_BATCH", hint("GPU_BATCH", settings), values, false);
+        field(builtinGroup, "BULK_SESSIONS", hint("BULK_SESSIONS", settings), values, false);
+        field(builtinGroup, "INTRA_THREADS", hint("INTRA_THREADS", settings), values, false);
         field(builtinGroup, "SIDECAR_DIR", "", values, false);
         new Label(builtinGroup, SWT.NONE).setText(text("modelSource"));
         local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel"));
@@ -90,41 +99,48 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             }
             updateZones();
         });
-        openaiGroup = section("openaiGroup");
-        field(openaiGroup, "URL", "http://localhost:1234/v1", values, false);
+        openaiGroup = section(tabs, "openaiGroup");
+        field(openaiGroup, "URL", hint("URL", settings), values, false);
         new Label(openaiGroup, SWT.NONE).setText(text("apiKey"));
         key = new Text(openaiGroup, SWT.BORDER | SWT.PASSWORD);
         key.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        key.setMessage(text("apiKeyHint"));
         originalKey = savedKey;
         if (savedKey != null) { key.setText(savedKey); }
         else { setErrorMessage(text("secureError")); }
-        field(openaiGroup, "MODEL", ProviderDescriptor.USER2.model(), values, false);
-        field(openaiGroup, "TIMEOUT_SECONDS", "", values, false);
-        field(openaiGroup, "QUERY_TEMPLATE", "", values, false);
-        field(openaiGroup, "DOCUMENT_TEMPLATE", "", values, false);
-        field(openaiGroup, "CHAIN", "", values, false);
-        field(openaiGroup, "OUTPUT_DIM", "", values, false);
-        field(openaiGroup, "TRUNCATE_DIM", "", values, false);
-        field(openaiGroup, "REVISION", "", values, false);
-        var indexing = section("indexingGroup");
+        for (String id : List.of("MODEL", "TIMEOUT_SECONDS", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN",
+            "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION")) {
+            field(openaiGroup, id, hint(id, settings), values, false);
+        }
+        var indexing = section(tabs, "indexingGroup");
+        tab(text("indexingGroup"), indexing);
         new Label(indexing, SWT.NONE).setText(text("scope"));
         scope = new Combo(indexing, SWT.READ_ONLY);
         scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
+        var cacheGroup = group(tabs, "cache");
+        tab(text("cache"), cacheGroup);
         updateZones();
-        var cacheGroup = group("cache");
         cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
         button(cacheGroup, "exportCache", () -> transfer(true));
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
-        sourceLabel = new Label(root, SWT.WRAP);
-        sourceLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        // Where inherited values come from is diagnostics: its own tab, not the page footer.
+        var sourcesPage = new Composite(tabs, SWT.NONE);
+        sourcesPage.setLayout(new GridLayout(1, false));
+        tab(text("sourcesTab"), sourcesPage);
+        sourceLabel = new Label(sourcesPage, SWT.WRAP);
+        sourceLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        new Label(providerPage, SWT.WRAP).setText(text("restart"));
+        status = new IndexingStatusPanel(root, IndexingStatusPanel.of(SemanticUi::service),
+            () -> SemanticUi.show(PlatformUI.getWorkbench().getActiveWorkbenchWindow()));
+        status.group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        if (PlatformUI.isWorkbenchRunning()) { new StatusWatcher(status.group, status::show); }
         warningLabel = new Label(root, SWT.WRAP);
         warningLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         refreshSources(settings);
-        new Label(root, SWT.WRAP).setText(text("restart"));
         refresh();
         return root;
     }
@@ -151,18 +167,50 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         key.setToolTipText(secure ? text("secureKeySource") : null);
         root.layout(true, true);
     }
-    private Composite group(String label) {
-        var group = new Group(root, SWT.NONE); group.setText(text(label));
-        group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+    private Composite group(Composite parent, String label) {
+        var group = new Group(parent, SWT.NONE); group.setText(text(label));
+        if (parent.getLayout() instanceof GridLayout) { group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false)); }
         group.setLayout(new RowLayout(SWT.HORIZONTAL)); return group;
     }
-    private Composite section(String label) {
-        var group = new Group(root, SWT.NONE); group.setText(text(label));
-        group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+    private Composite section(Composite parent, String label) {
+        var group = new Group(parent, SWT.NONE); group.setText(text(label));
+        if (parent.getLayout() instanceof GridLayout) { group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false)); }
         group.setLayout(new GridLayout(2, false)); return group;
+    }
+    private TabItem tab(String label, Control control) { return tab(label, control, tabs.getItemCount()); }
+    private TabItem tab(String label, Control control, int index) {
+        var item = new TabItem(tabs, SWT.NONE, index); item.setText(label); item.setControl(control); return item;
+    }
+    // The input hint: the value in effect when the field stays empty (a format example where there is none).
+    static String hint(String id, SemanticSettings settings) {
+        String model = settings.environment().getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model());
+        var known = java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
+            .filter(d -> d.model().equals(model)).findFirst();
+        return switch (id) {
+            case "URL" -> "http://localhost:1234/v1";
+            case "MODEL" -> ProviderDescriptor.USER2.model();
+            case "TIMEOUT_SECONDS" -> Long.toString(settings.embeddingTimeout().toSeconds());
+            case "QUERY_TEMPLATE" -> known.map(ProviderDescriptor::queryTemplate).orElse(text("templateHint"));
+            case "DOCUMENT_TEMPLATE" -> known.map(ProviderDescriptor::documentTemplate).orElse(text("templateHint"));
+            case "CHAIN" -> known.map(ProviderDescriptor::chain).orElse("endpoint");
+            case "OUTPUT_DIM" -> known.map(d -> Integer.toString(d.outputDim())).orElse("1536");
+            case "TRUNCATE_DIM" -> known.map(d -> Integer.toString(d.truncateDim()))
+                .orElse(settings.environment().getOrDefault(SemanticPreferences.PREFIX + "OUTPUT_DIM", "1536"));
+            case "REVISION" -> text("revisionHint");
+            case "GPU_BATCH" -> Integer.toString(settings.gpuBatch());
+            case "BULK_SESSIONS" -> Integer.toString(settings.bulkSessions());
+            case "INTRA_THREADS" -> Integer.toString(settings.intraThreads());
+            default -> "";
+        };
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
     private void updateZones() {
+        if (openai.getSelection() && connectionTab == null) {
+            connectionTab = tab(text("openaiGroup"), openaiGroup, 1);
+        } else if (!openai.getSelection() && connectionTab != null) {
+            connectionTab.dispose(); connectionTab = null;
+            openaiGroup.setVisible(false);
+        }
         for (var child : builtinGroup.getChildren()) {
             child.setEnabled(builtin.getSelection() && (child != fields.get("MODEL_DIR") || local.getSelection()));
         }
@@ -238,14 +286,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         none.setSelection(inherited.providerKind().equals("none"));
         fields.forEach((id, field) -> {
             field.setText("");
-            String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, switch (id) {
-                case "URL" -> "http://localhost:1234/v1";
-                case "MODEL" -> ProviderDescriptor.USER2.model();
-                case "GPU_BATCH" -> Integer.toString(inherited.gpuBatch());
-                case "BULK_SESSIONS" -> Integer.toString(inherited.bulkSessions());
-                case "INTRA_THREADS" -> Integer.toString(inherited.intraThreads());
-                default -> "";
-            });
+            String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, inherited));
             field.setMessage(hint);
             field.setToolTipText(hint.isEmpty() ? null : hint);
         });
