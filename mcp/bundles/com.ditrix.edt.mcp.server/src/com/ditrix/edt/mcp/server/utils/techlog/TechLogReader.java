@@ -325,7 +325,13 @@ public final class TechLogReader
             try
             {
                 if (Files.size(manifest) > 1024 * 1024) throw new IOException("Manifest exceeds 1 MB");
-                index.manifest = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+                var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+                if (!TechLogCapture.isOwnManifest(parsed, manifest.getParent()))
+                {
+                    index.manifestNote = "Capture manifest " + manifest + " is not one manage_tech_log wrote; coverage unknown.";
+                    return;
+                }
+                index.manifest = parsed;
                 index.manifestNote = "Capture manifest: " + manifest;
             }
             catch (Exception e)

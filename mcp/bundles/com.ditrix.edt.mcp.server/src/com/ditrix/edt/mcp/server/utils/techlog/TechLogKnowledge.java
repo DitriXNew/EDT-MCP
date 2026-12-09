@@ -33,6 +33,15 @@ public final class TechLogKnowledge
 
     public static JsonObject entries(String category) { return DATA.getAsJsonObject(category).deepCopy(); }
 
+    /** The catalog key of {@code id}, matched case-insensitively; {@code null} when unknown. Quotes nothing. */
+    public static String key(String category, String id)
+    {
+        if (id == null || id.isEmpty() || id.length() > 64) return null;
+        for (String name : DATA.getAsJsonObject(category).keySet())
+            if (name.equalsIgnoreCase(id)) return name;
+        return null;
+    }
+
     public static JsonObject entry(String category, String id)
     {
         for (var item : DATA.getAsJsonObject(category).entrySet())

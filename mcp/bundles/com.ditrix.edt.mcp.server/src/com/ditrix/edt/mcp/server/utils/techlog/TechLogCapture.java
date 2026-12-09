@@ -306,7 +306,7 @@ public final class TechLogCapture
         String last = index.events.stream().map(TechLogReader.Event::end).max(java.util.Comparator.naturalOrder())
             .map(Object::toString).orElse("unknown");
         return "Capture " + m.get("id").getAsString() + "; profile " + m.get("profile").getAsString()
-            + ".\n\nCapture settings (local machine time with offset): " + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m))
+            + ".\n\nCapture settings (local machine time with offset): " + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m, true))
             + ".\n\nConfig written (observed exact contents): " + config + "; target " + target
             + ".\n\nLog files appeared: " + (index.files > 0) + "; files=" + index.files
             + "; last event time observed in bounded scan=" + last + ".\n\n"
@@ -353,7 +353,7 @@ public final class TechLogCapture
             else if (m.has("createdDirectory") && m.get("createdDirectory").getAsBoolean()) deleteIfEmpty(target.getParent());
             return "Stopped; original config restored byte-exactly (original absence restored when applicable). Log files kept. "
                 + "Platform pickup may take ≤60 s.\n\nCapture settings (local machine time with offset): "
-                + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m))
+                + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m, true))
                 + "\n\nNext: get_tech_log {\"mode\":\"summary\",\"path\":\""
                 + location.toString().replace("\\", "\\\\") + "\"}";
         }
@@ -392,6 +392,78 @@ public final class TechLogCapture
         validateState(m);
         return m;
     }
+    private static final Set<String> MANIFEST_STATUSES = Set.of("prepared", "config-written", "stopped");
+
+    /**
+     * Whether {@code m} is a manifest as {@link #start} and {@link #stop} write it, field by field and as a whole:
+     * the same {@link Options} check, catalog names in any case, the status, instant and identity shapes. A manifest
+     * that fails any of them is not shown at all: it sits next to any path a caller names.
+     *
+     * @param m the parsed manifest
+     * @param directory the folder it was read from, standing in for its own {@code location}
+     * @return whether it is this writer's manifest
+     */
+    public static boolean isOwnManifest(JsonObject m, Path directory)
+    {
+        try
+        {
+            for (String key : List.of("id", "profile", "startTime", "targetConfigPath", "backupPath", "location",
+                "originalHash", "writtenHash", "status"))
+                if (string(m, key) == null) return false;
+            if (!string(m, "id").matches("[a-f0-9-]{36}") || !MANIFEST_STATUSES.contains(string(m, "status"))
+                || bool(m, "originalExisted") == null || bool(m, "createdDirectory") == null)
+                return false;
+            Instant.parse(string(m, "startTime"));
+            if (m.has("stopTime")) { if (string(m, "stopTime") == null) return false; Instant.parse(string(m, "stopTime")); }
+            if (TechLogKnowledge.key("profiles", string(m, "profile")) == null || !catalogNames(m.get("events")))
+                return false;
+            if (!(m.get("overrides") instanceof JsonObject o) || !catalogNames(o.get("extraEvents"))
+                || string(o, "infobase") == null || bool(o, "plans") == null || bool(o, "dbmsLocks") == null)
+                return false;
+            Integer threshold = integer(o, "thresholdMs"), history = integer(o, "historyHours"), rotation = integer(o, "rotationMb");
+            if (threshold == null || history == null || rotation == null) return false;
+            List<String> extra = new ArrayList<>();
+            o.getAsJsonArray("extraEvents").forEach(e -> extra.add(e.getAsString()));
+            new Options(string(m, "profile"), directory.toAbsolutePath(), threshold, extra, string(o, "infobase"),
+                bool(o, "plans"), bool(o, "dbmsLocks"), history, rotation);
+            return true;
+        }
+        catch (RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    private static String string(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString() ? v.getAsString() : null;
+    }
+
+    private static Boolean bool(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isBoolean() ? v.getAsBoolean() : null;
+    }
+
+    /** An integral JSON number within {@code int}; {@code null} for anything else. */
+    private static Integer integer(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        if (v == null || !v.isJsonPrimitive() || !v.getAsJsonPrimitive().isNumber()) return null;
+        try { return v.getAsBigDecimal().intValueExact(); }
+        catch (ArithmeticException | NumberFormatException e) { return null; }
+    }
+
+    private static boolean catalogNames(com.google.gson.JsonElement names)
+    {
+        if (names == null || !names.isJsonArray()) return false;
+        for (var name : names.getAsJsonArray())
+            if (!name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()
+                || TechLogKnowledge.key("events", name.getAsString()) == null) return false;
+        return true;
+    }
+
     private void validateState(JsonObject m) throws IOException
     {
         String id = m.get("id").getAsString();

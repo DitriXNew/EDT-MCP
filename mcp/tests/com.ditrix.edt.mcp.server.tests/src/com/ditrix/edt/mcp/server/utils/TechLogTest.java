@@ -150,25 +150,87 @@ public class TechLogTest
         }
     }
 
-    /** #1182: a manifest that parses shows only fields shaped as manage_tech_log writes them, as input or sidecar. */
-    @Test public void aParsedManifestShowsOnlyCaptureFieldsItsWriterWrites() throws Exception
+    /** A manifest as TechLogCapture.start writes it (no original config, nothing created). */
+    private static JsonObject ownManifest()
     {
-        String crafted = "{\"profile\":\"profileQ7X\",\"status\":\"statusQ7X\",\"startTime\":\"timeQ7X\","
-            + "\"events\":[\"EXCP\"],\"overrides\":{\"apiKeyQ7X\":\"secretQ7X\",\"thresholdMs\":\"numQ7X\","
-            + "\"extraEvents\":[\"evQ7X\"],\"rotationMb\":64}}";
+        JsonObject m = new JsonObject();
+        m.addProperty("id", "0f8fad5b-d9cb-469f-a165-70867728950e"); m.addProperty("profile", "errors");
+        m.addProperty("startTime", "2026-11-16T00:51:03Z"); m.addProperty("targetConfigPath", "C:/1cv8/conf/logcfg.xml");
+        m.addProperty("backupPath", ""); m.addProperty("location", "/var/tmp/capture"); m.addProperty("originalExisted", false);
+        m.addProperty("createdDirectory", false); m.addProperty("originalHash", ""); m.addProperty("writtenHash", "ab12");
+        m.addProperty("status", "config-written");
+        JsonObject o = new JsonObject();
+        o.addProperty("thresholdMs", 0); o.addProperty("infobase", ""); o.addProperty("plans", false);
+        o.addProperty("dbmsLocks", false); o.addProperty("historyHours", 1); o.addProperty("rotationMb", 100);
+        o.add("extraEvents", new com.google.gson.JsonArray()); m.add("overrides", o);
+        var events = new com.google.gson.JsonArray(); TechLogKnowledge.events("errors").forEach(events::add); m.add("events", events);
+        return m;
+    }
+
+    private String coverageBeside(JsonObject manifest) throws IOException
+    {
         Path folder = temporary.newFolder().toPath();
-        Path manifest = folder.resolve("edt-mcp-capture.json");
-        Files.writeString(manifest, crafted, StandardCharsets.UTF_8);
+        Files.writeString(folder.resolve("edt-mcp-capture.json"), manifest.toString(), StandardCharsets.UTF_8);
         Path rejected = folder.resolve("notes.log");
         Files.writeString(rejected, "not-json\n", StandardCharsets.UTF_8);
-        for (Path path : List.of(manifest, rejected))
+        var index = TechLogReader.read(rejected, 1, 10, null, null);
+        return TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
+    }
+
+    /**
+     * #1182: a manifest next to a caller's path is shown only when it is, as a whole, one manage_tech_log wrote; one
+     * field of another shape hides all of it. A location in another OS's form does not count against it.
+     */
+    @Test public void aManifestIsShownOnlyWhenItIsOneTheWriterWrote() throws Exception
+    {
+        String own = coverageBeside(ownManifest());
+        assertTrue(own, own.contains("Capture manifest: ") && own.contains("profile=errors") && own.contains("rotationMb=100"));
+        List<java.util.function.Consumer<JsonObject>> mutations = List.of(
+            m -> m.getAsJsonObject("overrides").add("extraEvents", com.google.gson.JsonParser.parseString("[\"SECRETQ7X\"]")),
+            m -> m.add("events", com.google.gson.JsonParser.parseString("[\"EVQ7X\"]")),
+            m -> m.getAsJsonObject("overrides").addProperty("historyHours", 25),
+            m -> m.getAsJsonObject("overrides").addProperty("thresholdMs", "5"),
+            m -> m.getAsJsonObject("overrides").addProperty("rotationMb", 1.5),
+            m -> m.getAsJsonObject("overrides").addProperty("infobase", 5),
+            m -> m.addProperty("status", "statusQ7X"),
+            m -> m.addProperty("profile", "profQ7X"),
+            m -> m.addProperty("startTime", "timeQ7X"),
+            m -> m.addProperty("stopTime", "stopQ7X"),
+            m -> m.addProperty("id", "1-2-3-4-5"),
+            m -> m.remove("overrides"));
+        for (int k = 0; k < mutations.size(); k++)
         {
-            var index = TechLogReader.read(path, 1, 10, null, null);
-            String coverage = TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
-            for (String leak : List.of("Q7X", "apiKey"))
-                assertFalse(leak + " in " + coverage, coverage.contains(leak));
-            assertTrue(coverage, coverage.contains("rotationMb=64"));
-            assertTrue(coverage, coverage.contains("Absent, capture enablement unknown"));
+            JsonObject m = ownManifest();
+            m.getAsJsonObject("overrides").addProperty("rotationMb", 64);
+            mutations.get(k).accept(m);
+            String coverage = coverageBeside(m);
+            assertFalse("mutation " + k + ": " + coverage, coverage.contains("Q7X") || coverage.contains("Capture settings:"));
+            assertTrue("mutation " + k + ": " + coverage, coverage.contains("is not one manage_tech_log wrote"));
+        }
+    }
+
+    /** #1182: a capture's own manifest keeps its settings in any case it was started with; its infobase is not named. */
+    @Test public void aRealCaptureManifestIsShownWithCatalogNamesAndAnInfobaseOnlyAsSet() throws Exception
+    {
+        Path config = temporary.getRoot().toPath().resolve("conf-1182").resolve("logcfg.xml");
+        Files.createDirectories(config.getParent());
+        Path location = temporary.getRoot().toPath().resolve("capture-1182");
+        var c = new TechLogCapture(config, List.of());
+        c.start(new TechLogCapture.Options("ERRORS", location, 0, List.of("mem"), "IbNameQ7X", true, false, 1, 100), () -> null);
+        Files.writeString(location.resolve("a.log"), event("EXCP", "1") + "\n", StandardCharsets.UTF_8);
+        for (int round = 0; round < 2; round++)
+        {
+            String coverage = TechLogAnalysis.coverage(TechLogReader.read(location, 1, 10, null, null));
+            assertTrue(coverage, coverage.contains("Capture manifest: ") && coverage.contains("profile=errors")
+                && coverage.contains("extraEvents=\\[MEM\\]") && coverage.contains("infobase=(set)"));
+            assertTrue(coverage, coverage.contains("Not enabled by profile errors"));
+            assertFalse(coverage, coverage.contains("IbNameQ7X"));
+            if (round == 0)
+            {
+                assertTrue(c.status().contains("infobase=IbNameQ7X"));
+                assertTrue(c.stop(() -> null).contains("byte-exactly"));
+            }
+            else assertTrue(coverage, coverage.contains("status=stopped"));
         }
     }
 
@@ -276,8 +338,9 @@ public class TechLogTest
 
     @Test public void coverageDoesNotClaimAbsenceWithUnfinishedTailOrRejectedRecords() throws Exception
     {
-        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"),
-            "{\"profile\":\"errors\",\"events\":[\"CALL\",\"EXCP\"]}");
+        JsonObject manifest = ownManifest();
+        manifest.add("events", com.google.gson.JsonParser.parseString("[\"CALL\",\"EXCP\"]"));
+        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"), manifest.toString());
         for (String tail : List.of("{\"name\":\"EXCP\",\"ts\":", "not-json\n"))
         {
             var index = TechLogReader.read(file(event("CALL", "1") + "\n" + tail), 1, 10, null, null);

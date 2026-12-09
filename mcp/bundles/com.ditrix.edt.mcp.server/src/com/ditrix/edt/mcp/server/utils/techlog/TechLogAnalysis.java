@@ -320,7 +320,10 @@ public final class TechLogAnalysis
                 if (own != null)
                 {
                     profile = own;
-                    index.manifest.getAsJsonArray("events").forEach(e -> enabled.add(e.getAsString()));
+                    index.manifest.getAsJsonArray("events").forEach(e -> {
+                        String name = TechLogKnowledge.key("events", e.getAsString());
+                        if (name != null) enabled.add(name);
+                    });
                     known = true;
                 }
             }
@@ -328,7 +331,7 @@ public final class TechLogAnalysis
         catch (RuntimeException e) { /* Foreign/old manifest: do not invent enablement. */ }
         StringBuilder out = new StringBuilder("## Coverage\n\n" + index.manifestNote
             + "\n\nAbsent ≠ no problem. Duration/infobase filters, unfinished operations, generating elements, version and missing nodes can hide evidence.\n\n");
-        if (index.manifest != null) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(index.manifest))).append("\n\n");
+        if (index.manifest != null) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(index.manifest, false))).append("\n\n");
         Set<String> names = new TreeSet<>(TechLogKnowledge.entries("events").keySet()); names.addAll(index.kinds.keySet());
         List<String> present = new ArrayList<>(), silent = new ArrayList<>(), off = new ArrayList<>();
         for (String kind : names)
@@ -353,10 +356,15 @@ public final class TechLogAnalysis
     }
 
     /**
-     * The capture settings of a manifest, only as manage_tech_log writes them: the file sits next to any path a caller
-     * names, so a field that does not have the shape of that writer's value is left out rather than quoted.
+     * The capture settings of a manifest, as manage_tech_log writes them: catalog names, the writer's statuses, numbers
+     * and flags; a field of any other shape is left out rather than quoted. A manifest read next to a caller's path is
+     * shown only once {@link TechLogCapture#isOwnManifest} accepted it as a whole.
+     *
+     * @param m the manifest
+     * @param infobaseName whether to show the infobase filter by name (the plugin's own capture state) or only as set
+     * @return the settings line
      */
-    public static String captureSettings(com.google.gson.JsonObject m)
+    public static String captureSettings(com.google.gson.JsonObject m, boolean infobaseName)
     {
         StringBuilder out = new StringBuilder();
         String profile = manifestProfile(m);
@@ -372,42 +380,59 @@ public final class TechLogAnalysis
         if (overrides != null && overrides.isJsonObject())
             for (var e : overrides.getAsJsonObject().entrySet())
             {
-                String value = overrideValue(e.getKey(), e.getValue());
+                String value = overrideValue(e.getKey(), e.getValue(), infobaseName);
                 if (value != null) out.append(e.getKey()).append('=').append(value).append("; ");
             }
         return out.toString().trim();
     }
 
     private static final Set<String> CAPTURE_STATUSES = Set.of("prepared", "config-written", "stopped");
-    private static final Set<String> NUMBER_OVERRIDES = Set.of("thresholdMs", "historyHours", "rotationMb");
-    private static final Set<String> FLAG_OVERRIDES = Set.of("plans", "dbmsLocks");
 
-    /** The manifest's profile when it is one of the known profiles, else {@code null}. */
+    /** The manifest's profile as its catalog key, matched case-insensitively; {@code null} when unknown. */
     static String manifestProfile(com.google.gson.JsonObject m)
     {
-        String profile = string(m.get("profile"));
-        return profile != null && TechLogKnowledge.entries("profiles").has(profile) ? profile : null;
+        return TechLogKnowledge.key("profiles", string(m.get("profile")));
     }
 
-    private static String overrideValue(String key, com.google.gson.JsonElement value)
+    private static String overrideValue(String key, com.google.gson.JsonElement value, boolean infobaseName)
     {
-        if (NUMBER_OVERRIDES.contains(key) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber())
-            return value.getAsJsonPrimitive().getAsString();
-        if (FLAG_OVERRIDES.contains(key) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean())
-            return value.getAsJsonPrimitive().getAsString();
-        if ("infobase".equals(key)) return string(value);
-        if ("extraEvents".equals(key) && value.isJsonArray())
+        switch (key)
         {
-            List<String> events = new ArrayList<>();
-            for (var event : value.getAsJsonArray())
+            case "thresholdMs": return integer(value, 0, Integer.MAX_VALUE);
+            case "historyHours": return integer(value, 1, 24);
+            case "rotationMb": return integer(value, 1, 1024);
+            case "plans", "dbmsLocks":
+                return value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() ? value.getAsString() : null;
+            case "infobase":
             {
-                String name = string(event);
-                if (name == null || !name.matches("[A-Z0-9]{1,32}")) return null;
-                events.add(name);
+                String name = string(value);
+                return name == null || name.isEmpty() ? null : infobaseName ? name : "(set)";
             }
-            return events.toString();
+            case "extraEvents":
+            {
+                if (!value.isJsonArray()) return null;
+                List<String> events = new ArrayList<>();
+                for (var event : value.getAsJsonArray())
+                {
+                    String name = TechLogKnowledge.key("events", string(event));
+                    if (name == null) return null;
+                    events.add(name);
+                }
+                return events.toString();
+            }
+            default: return null;
         }
-        return null;
+    }
+
+    private static String integer(com.google.gson.JsonElement value, int min, int max)
+    {
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) return null;
+        try
+        {
+            int number = value.getAsBigDecimal().intValueExact();
+            return number >= min && number <= max ? Integer.toString(number) : null;
+        }
+        catch (ArithmeticException | NumberFormatException e) { return null; }
     }
 
     private static String string(com.google.gson.JsonElement value)
