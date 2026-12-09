@@ -1231,7 +1231,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             long other = sourceCount(data, source, "otherKind");
             selection += "No " + (source == Source.documentation ? ".md/.markdown" : ".feature") + " files found in " + configured
                 + (other > 0 ? "; they hold " + other + (source == Source.documentation ? " .feature" : " Markdown")
-                    + " files: the documentation and test folders settings look swapped. "
+                    + (other == 1 ? " file" : " files") + ": the documentation and test folders settings look swapped. "
                     : "; check that the " + label + " folders setting names the right folders. ");
         }
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, "indexed"), pending,

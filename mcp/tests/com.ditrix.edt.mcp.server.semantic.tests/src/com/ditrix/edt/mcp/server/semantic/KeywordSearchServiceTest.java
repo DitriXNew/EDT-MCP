@@ -177,8 +177,8 @@ public class KeywordSearchServiceTest
             var tests = sources.stream().filter(c -> c.source() == Source.tests).findFirst().orElseThrow();
             assertTrue(documentation.detail(), documentation.detail().contains("No .md/.markdown files found in"));
             assertTrue(tests.detail(), tests.detail().contains("No .feature files found in"));
-            assertTrue(documentation.detail(), documentation.detail().contains("they hold 1 .feature files: the documentation and test folders settings look swapped"));
-            assertTrue(tests.detail(), tests.detail().contains("they hold 1 Markdown files: the documentation and test folders settings look swapped"));
+            assertTrue(documentation.detail(), documentation.detail().contains("they hold 1 .feature file: the documentation and test folders settings look swapped"));
+            assertTrue(tests.detail(), tests.detail().contains("they hold 1 Markdown file: the documentation and test folders settings look swapped"));
         }
         // An empty folder is not called swapped.
         var empty = temp.newFolder().toPath();
