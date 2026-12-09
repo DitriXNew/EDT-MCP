@@ -123,8 +123,10 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
 
     private static final Set<String> READ_ONLY_V29_ADDITIONS = Set.of("clone_metadata_set"); //$NON-NLS-1$
 
-    private static final Set<String> ANALYSIS_V30 = Set.of("semantic_search", "semantic_index");
-    private static final Set<String> REVIEW_V30 = Set.of("semantic_index");
+    private static final Set<String> READ_ONLY_V30_ADDITIONS = Set.of("apply_metadata_changes"); //$NON-NLS-1$
+
+    private static final Set<String> ANALYSIS_V31 = Set.of("semantic_search", "semantic_index");
+    private static final Set<String> REVIEW_V31 = Set.of("semantic_index");
 
     /** Actual disabled-name additions registered for each Analysis Only migration. */
     static final Map<Integer, Set<String>> ANALYSIS_ONLY_MIGRATION_ADDITIONS_BY_VERSION = Map.ofEntries(
@@ -155,7 +157,8 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
         Map.entry(27, READ_ONLY_V27_ADDITIONS),
         Map.entry(28, READ_ONLY_V28_ADDITIONS),
         Map.entry(29, READ_ONLY_V29_ADDITIONS),
-        Map.entry(30, ANALYSIS_V30));
+        Map.entry(30, READ_ONLY_V30_ADDITIONS),
+        Map.entry(31, ANALYSIS_V31));
 
     /** Actual disabled-name additions registered for each Code Review migration. */
     static final Map<Integer, Set<String>> CODE_REVIEW_MIGRATION_ADDITIONS_BY_VERSION = Map.ofEntries(
@@ -185,7 +188,8 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
         Map.entry(27, READ_ONLY_V27_ADDITIONS),
         Map.entry(28, READ_ONLY_V28_ADDITIONS),
         Map.entry(29, READ_ONLY_V29_ADDITIONS),
-        Map.entry(30, REVIEW_V30));
+        Map.entry(30, READ_ONLY_V30_ADDITIONS),
+        Map.entry(31, REVIEW_V31));
 
     /*
      * Frozen history for v1-v12 and the one-shot v13 stamp only. Newer preset-owed steps use
@@ -449,6 +453,7 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
      * <p>
      * Version 20 adds clone_metadata_object to recorded read-only profiles.
      * Version 28 adds clone_metadata_set to recorded read-only profiles.
+     * Version 30 adds apply_metadata_changes (the batch writer) to recorded read-only profiles.
      * <p>
      * Keep v1-v14 dispatch frozen. Future preset-owed steps use {@link #storedPreset} and the
      * {@link ToolPreset#isReadOnly()} / {@link ToolPreset#isNoDebug()} promises, independent of owner
@@ -635,9 +640,14 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
             }
             if (storedVersion < 30)
             {
+                // apply_metadata_changes runs create/modify/delete steps: a read-only profile must not gain it.
+                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V30_ADDITIONS);
+            }
+            if (storedVersion < 31)
+            {
                 ToolPreset preset = storedPreset(store);
-                if (preset == ToolPreset.ANALYSIS_ONLY) { changed |= disabled.addAll(ANALYSIS_V30); }
-                else if (preset == ToolPreset.CODE_REVIEW) { changed |= disabled.addAll(REVIEW_V30); }
+                if (preset == ToolPreset.ANALYSIS_ONLY) { changed |= disabled.addAll(ANALYSIS_V31); }
+                else if (preset == ToolPreset.CODE_REVIEW) { changed |= disabled.addAll(REVIEW_V31); }
             }
             if (changed)
             {

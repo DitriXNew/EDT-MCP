@@ -1,12 +1,13 @@
 # clean_project
 
-Rebuild an EDT project from the on-disk src/ files and revalidate everything. Direction DISK -> MODEL; slow, and it DISCARDS unsaved in-memory model edits - save first. For one externally-edited object prefer revalidate_objects; for the opposite direction see resync_to_disk. Parameters and examples: get_tool_guide('clean_project').
+Rebuild an EDT project from the on-disk src/ files and revalidate everything. Direction DISK -> MODEL; slow, and it DISCARDS unsaved in-memory model edits - save first. For one externally-edited object prefer revalidate_objects; for the opposite direction see resync_to_disk. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call clean_project again while it runs. Parameters and examples: get_tool_guide('clean_project').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | — | string | Name of the project to clean (optional, cleans all EDT projects if not specified) |
-| timeout | — | integer | How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds. |
+| timeout | — | integer | How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the job reports a timeout error (it is not a wait that ends the call early); the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds, counted from the call. |
+| waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the clean |
 
 ## Guide
 Force EDT to rebuild and revalidate a project from disk. Success requires confirmed context restarts and completed derived data.
@@ -25,8 +26,30 @@ Save unsaved model edits first: clean discards them. If an earlier clean is stil
 - `projectName` - the project to clean. **Omit to clean every EDT project** in the workspace.
 - `timeout` - clean-build limit per project, in seconds (default 120, clamped to 10..3600).
   All builds, restart waits, recovery and derived data also share one call budget: `timeout` plus 180 seconds,
-  counted from before project resolution. Each phase receives only the remaining time; adding dependents
+  counted from the call (queue time included). Each phase receives only the remaining time; adding dependents
   does not multiply this budget. Configure the default in Preferences > MCP Server > Tools > `clean_project`.
+
+## Background job
+- `waitSeconds` (default 20, 0..45) is how long THIS call waits. A clean that ends within it answers inline,
+  exactly as before. Otherwise the answer is `success:true, status:"running", jobId`: accepted, nothing claimed yet.
+  Poll `get_job_status` with the jobId; its Result is the same JSON a finished call returns. Do not call
+  clean_project again while it runs: a second call for the same scope names the running job (`jobId`); a call that
+  another job blocks gets `blockingJobId` and started nothing.
+- Only one clean_project job runs at a time. A clean of all projects is refused while any other project job holds
+  a project (revalidate_objects, export, builds, metadata writes, or any other tool that reserves a project), and
+  those jobs are refused while it runs; a named clean holds only its project.
+- `cancel_job` works only before the first CLEAN_BUILD (nothing is cleaned then). After it, cancel_job answers
+  alreadyCommitted: CLEAN_BUILD discards unsaved model edits and EDT restarts the contexts, so the clean runs to
+  its end.
+- `done` means the job ended. Read its Result: `success:true` is the full verdict above (restarts confirmed,
+  derived data COMPUTED). `success:false` with `phase` and `mutationOutcomeUnknown:true` means the budget ended
+  while EDT was still working - do not clean again; wait for list_projects to read the projects `ready`.
+- The budget (`timeout` + 180 s) counts from the call, including time queued behind other jobs. For a
+  configuration the size of ERP (about an hour of EDT work after a clean) pass `timeout: 3600`; with the default
+  the job ends after about 5 minutes with `phase: derivedData` while EDT keeps revalidating.
+- A job that stays in one phase for long may be the EDT restart deadlock of #1106: check `get_bm_activity`;
+  restart EDT if it reports deadlocked. A clean build or recovery start that outlived its bound keeps the project
+  held until it ends.
 
 ## What you get
 A successful response includes `success`, `projectsCleaned`, `projects`, `dependentsStillBuilding` and

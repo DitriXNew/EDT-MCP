@@ -33,6 +33,7 @@ the adoption must write instead, and that a refused adoption leaves the extensio
 """
 
 from harness import (
+    clean_call,
     E2ECallTimeout,
     calls_aborted,
     call,
@@ -482,7 +483,7 @@ def test_adopting_form_also_adopts_its_common_picture_on_disk():
                             "the form must persist its common-picture reference")
 
         # Re-import the saved reference to exercise a CommonPicture proxy as well as a live object.
-        assert_ok(call("clean_project", {"projectName": PROJECT}),
+        assert_ok(clean_call({"projectName": PROJECT}),
                   "reload the saved form before adopting it")
         wait_for_project_ready()
         adopted = call("adopt_metadata_object", {
@@ -554,7 +555,7 @@ def test_adopting_picture_form_also_adopts_new_owner_on_first_call():
             "projectName": PROJECT, "fqn": form_fqn,
             "properties": [{"name": "createButtonsGroupPicture", "value": picture_fqn}],
         }), "persist a picture on the form root")
-        assert_ok(call("clean_project", {"projectName": PROJECT}), "reload the saved base form")
+        assert_ok(clean_call({"projectName": PROJECT}), "reload the saved base form")
         settle_or_fail("adopting a form whose owner is absent from the extension")
         before = call("get_metadata_objects", {"projectName": TESTS_PROJECT, "metadataType": "catalogs"})
         assert_ok(before, "read extension owners before adoption")
@@ -697,7 +698,7 @@ def _repair_adopted_form_picture(rename_owner):
         })
         assert_ok(missing, "read the extension model after deleting its picture")
         assert_not_contains(missing.text, name, "the extension picture must be absent from the model")
-        assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+        assert_ok(clean_call({"projectName": TESTS_PROJECT}),
                   "reload the adopted form's cross-project picture reference before repair")
         settle_or_fail("repairing the reloaded extension form")
 
@@ -752,7 +753,7 @@ def test_readoption_reads_extension_item_form_instead_of_base_only_picture():
     form_disk = "src/Catalogs/Catalog/Forms/ItemForm/Form.form"
     extension_before = read_fixture_file(TESTS_PROJECT_REL, form_disk)
     try:
-        assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+        assert_ok(clean_call({"projectName": TESTS_PROJECT}),
                   "reload the persisted extension form before testing base-only references")
         settle_or_fail("reading the persisted extension form")
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": picture_fqn}),

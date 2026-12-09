@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -24,10 +26,13 @@ public final class MetadataDeleteBatch
     public static final String OPERATIONS = "operations";
     public static final String ATOMIC = "atomic";
     public static final int MAX_OPERATIONS = 100;
-    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force");
+    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force", WriteReadinessWait.KEY,
+        WriteReadinessWait.KEY_WAIT_SECONDS);
 
     public final List<Operation> operations = new ArrayList<>();
     public final List<Map<String, Object>> errors = new ArrayList<>();
+    /** The fqn each operation index carried, as sent: kept for the failure fact when it could not be parsed. */
+    private final Map<Integer, String> rawFqns = new LinkedHashMap<>();
 
     public static final class Operation
     {
@@ -69,6 +74,17 @@ public final class MetadataDeleteBatch
             {
                 batch.error(-1, "invalidNow", "Parameter '" + key + "' must be a boolean; pass true or false.");
             }
+        }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError != null)
+        {
+            batch.error(-1, "invalidNow", waitError);
+        }
+        String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
+            MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError == null && waitSecondsError != null)
+        {
+            batch.error(-1, "invalidNow", waitSecondsError);
         }
         if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get("force")))
         {
@@ -120,6 +136,10 @@ public final class MetadataDeleteBatch
                 + "'. This batch supports only action='delete'; use create_metadata or modify_metadata separately.");
         }
         String fqn = string(item.get("fqn"));
+        if (fqn != null)
+        {
+            rawFqns.put(index, fqn);
+        }
         if (fqn == null || fqn.isBlank())
         {
             error(index, "invalidNow", "Provide a non-empty string fqn for operations[" + index + "].");
@@ -163,13 +183,157 @@ public final class MetadataDeleteBatch
         errors.add(entry);
     }
 
+    /**
+     * Uniform "which operation failed" fact carried by every batch failure answer. Index is zero-based;
+     * -1 means the failure is not attributable to one operation (request level, export, unknown outcome).
+     */
+    public static Map<String, Object> failedOperation(int index, String fqn, String reason, String message)
+    {
+        Map<String, Object> failed = new LinkedHashMap<>();
+        failed.put("index", index);
+        failed.put("action", "delete");
+        failed.put("fqn", fqn);
+        failed.put("reason", reason);
+        failed.put("message", message);
+        return failed;
+    }
+
+    /** The canonical English form of a parsed target, the same form {@code items[].fqn} uses. */
+    public static String canonicalFqn(String fqn)
+    {
+        try
+        {
+            return MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        }
+        catch (RuntimeException e)
+        {
+            return fqn;
+        }
+    }
+
+    /** The target of an operation index: canonical when parsed, the raw value when parsing failed, else null. */
+    private String fqnOf(int index)
+    {
+        return operations.stream().filter(op -> op.index == index).map(op -> canonicalFqn(op.fqn)).findFirst()
+            .orElse(rawFqns.get(index));
+    }
+
+    /** The failing operation with the smallest index; a request-level error only when no operation failed. */
+    private Map<String, Object> firstFailure()
+    {
+        Map<String, Object> first = null;
+        for (Map<String, Object> entry : errors)
+        {
+            int index = (Integer)entry.get("operationIndex");
+            if (index >= 0 && (first == null || index < (Integer)first.get("operationIndex")))
+            {
+                first = entry;
+            }
+        }
+        if (first == null)
+        {
+            first = errors.get(0);
+        }
+        int index = (Integer)first.get("operationIndex");
+        return failedOperation(index, index >= 0 ? fqnOf(index) : null, (String)first.get("reason"),
+            (String)first.get("error"));
+    }
+
     public String refusal()
     {
         return ToolResult.error("Batch preflight failed. Correct all listed errors and preview again; nothing was changed.")
-            .put("reason", "invalidBatch").put("errors", errors).put("applied", Collections.emptyList())
+            .put("reason", "invalidBatch").put("errors", errors).put("failedOperation", firstFailure())
+            .put("applied", Collections.emptyList())
             .put("committed", false).put("rollbackPerformed", false).put("persistenceState", "unchanged")
             .put("remainingState", "Project unchanged by this request.")
             .put("safeRetry", "Correct the listed errors, then preview the complete batch again.").toJson();
+    }
+
+    /**
+     * The final-answer normaliser of a batch request (#582): every failure answer leaves the tool with
+     * {@code failedOperation} (index -1 when not attributable to one operation) and {@code retry}, whose
+     * {@code safe} is derived here, once, from the answer's own mutation evidence - so no branch, and no
+     * later marker added by the write base (admission, recorded write), can leave {@code safe:true} beside
+     * evidence that something may be applied. Successes and non-JSON pass unchanged.
+     *
+     * @param answer the answer about to leave the tool
+     * @return the answer, with the two failure facts on a failure
+     */
+    public static String finishFailure(String answer)
+    {
+        if (!ToolResult.isErrorPayload(answer))
+        {
+            return answer;
+        }
+        JsonObject result;
+        try
+        {
+            result = JsonParser.parseString(answer).getAsJsonObject();
+        }
+        catch (RuntimeException e)
+        {
+            return answer;
+        }
+        boolean committed = WriteOutcome.committed(result);
+        boolean unknown = WriteOutcome.unknown(result);
+        if (!result.has("failedOperation") || !result.get("failedOperation").isJsonObject())
+        {
+            String reason = string(result.get("reason"));
+            if (reason == null)
+            {
+                reason = committed ? "failedAfterCommit" : unknown ? "batchOutcomeUnknown" : "batchRefused";
+            }
+            String message = string(result.get("error"));
+            result.add("failedOperation", GsonProvider.get().toJsonTree(
+                failedOperation(-1, null, reason, message == null ? "" : message)));
+        }
+        String instruction;
+        if (committed)
+        {
+            instruction = "Do not repeat applied operations: they are committed. Read back the form with "
+                + "get_metadata_details, check Form.form on disk, and send only what remains.";
+        }
+        else if (unknown)
+        {
+            instruction = "Do not resend the batch blindly: operations may be applied. Read back every target "
+                + "with get_metadata_details and inspect Form.form first.";
+        }
+        else if (WriteReadinessWait.REASON_BUSY.equals(string(result.get("reason"))))
+        {
+            instruction = McpConstants.NOTHING_RAN + " Another job holds the project: repeat this call after that job ends.";
+        }
+        else
+        {
+            instruction = "Nothing was applied. Correct the cause, preview the complete batch again, then confirm.";
+        }
+        result.add("retry", GsonProvider.get().toJsonTree(retry(!committed && !unknown, instruction)));
+        if (unknown && !committed)
+        {
+            // An admitted mutation that failed is of unknown outcome: the descriptive fields written for a
+            // clean rollback must not claim the project is unchanged next to retry.safe:false.
+            boolean claimedRollback = result.has("rollbackPerformed");
+            result.remove("rollbackPerformed");
+            result.addProperty("rollbackState", "unknown");
+            result.addProperty("persistenceState", "unknown");
+            result.addProperty("remainingState",
+                McpConstants.OUTCOME_IS_UNKNOWN + ": inspect every target with get_metadata_details and Form.form before any retry.");
+            result.addProperty("safeRetry", instruction);
+            String error = string(result.get("error"));
+            if (claimedRollback && error != null)
+            {
+                result.addProperty("error", error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
+            }
+        }
+        return GsonProvider.toJson(result);
+    }
+
+    /** Machine-readable retry advice that mirrors the free-text safeRetry. */
+    public static Map<String, Object> retry(boolean safe, String instruction)
+    {
+        Map<String, Object> retry = new LinkedHashMap<>();
+        retry.put("safe", safe);
+        retry.put("instruction", instruction);
+        return retry;
     }
 
     public List<Integer> indexes()

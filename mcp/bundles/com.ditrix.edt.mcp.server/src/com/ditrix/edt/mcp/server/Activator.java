@@ -184,6 +184,9 @@ public class Activator extends AbstractUIPlugin
         // Initialize service trackers
         services.init(context);
 
+        // Before any Designer launch of this EDT: remove the /@ parameter files a crash left behind. Never throws.
+        com.ditrix.edt.mcp.server.utils.repository.DesignerBatchFiles.cleanLeftoversOnStartup();
+
         // A failed activation never reaches stop(), so the restart evidence source rolls itself
         // back when any later step throws: its orchestrator listeners are not framework-managed.
         restartEvidence.startThen(context, () -> {

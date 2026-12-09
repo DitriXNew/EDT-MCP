@@ -18,6 +18,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -84,7 +85,7 @@ def test_existing_form_parameter_with_array_type_is_an_error():
     assert count == 1, "replace exactly the seeded parameter's type"
     with open(os.path.join(PROJECT_DIR, path), "w", encoding="utf-8", newline="") as stream:
         stream.write(xml[:start] + legacy + xml[end:])
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload the legacy form from disk")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload the legacy form from disk")
     wait_for_project_ready()
     details = call("get_metadata_details", {
         "projectName": PROJECT, "objectFqns": [fqn], "assignable": True,
@@ -122,7 +123,7 @@ def test_an_unknown_enum_literal_in_the_source_file_is_an_error():
     line = xml.count("\n", 0, pos) + 1
     with open(os.path.join(PROJECT_DIR, path), "w", encoding="utf-8", newline="") as stream:
         stream.write(xml[:pos] + "<horizontalAlign>Leftmost</horizontalAlign>" + xml[pos + len(good):])
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload the form from disk")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload the form from disk")
     wait_for_project_ready()
 
     result = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})

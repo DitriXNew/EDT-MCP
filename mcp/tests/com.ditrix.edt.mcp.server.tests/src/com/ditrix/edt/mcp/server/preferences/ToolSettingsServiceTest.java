@@ -755,7 +755,7 @@ public class ToolSettingsServiceTest
         ToolSettingsService.ensureMigratedForTest(store);
 
         assertEquals(Set.of("owner_disabled", "write_module_source", "open_editor", "clone_metadata_object",
-            "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "semantic_index", "semantic_search"), disabledTools(store));
+            "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index", "semantic_search"), disabledTools(store));
         assertEquals(ToolPreset.ANALYSIS_ONLY.getId(), store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
         assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
             store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
@@ -776,7 +776,7 @@ public class ToolSettingsServiceTest
             ToolSettingsService.ensureMigratedForTest(store);
 
             Set<String> expected = ToolPreset.CODE_REVIEW.getId().equals(presetId)
-                ? Set.of("owner_disabled", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "semantic_index")
+                ? Set.of("owner_disabled", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index")
                 : Set.of("owner_disabled");
             assertEquals("Profile " + presetId, expected, disabledTools(store));
             assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
@@ -795,7 +795,7 @@ public class ToolSettingsServiceTest
             store.setValue(PreferenceConstants.PREF_TOOL_PRESET_ID, preset);
             ToolSettingsService.ensureMigratedForTest(store);
             Set<String> expected = preset.equals("analysis-only") || preset.equals("code-review")
-                ? Set.of("owner_disabled", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping") : Set.of("owner_disabled");
+                ? Set.of("owner_disabled", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes") : Set.of("owner_disabled");
             expected = new HashSet<>(expected);
             if (preset.equals("analysis-only") || preset.equals("code-review")) { expected.add("semantic_index"); }
             if (preset.equals("analysis-only")) { expected.add("semantic_search"); }

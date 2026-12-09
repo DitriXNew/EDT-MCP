@@ -9,6 +9,7 @@ import copy
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     call, assert_ok, assert_error, assert_error_quality, assert_contains,
     assert_no_diff, assert_tree_unchanged, tree_snapshot, read_disk,
     e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, wait_for_project_ready,
@@ -499,7 +500,7 @@ def test_clone_ignores_unowned_sidecar_files():
     note = os.path.join(PROJECT_DIR, "src", "Catalogs", "Catalog", "README.clone819.txt")
     with open(note, "w", encoding="utf-8") as stream:
         stream.write("Unowned note; native paste must not copy this file.\n")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh source folder containing sidecar")
+    assert_ok(clean_call({"projectName": PROJECT}), "refresh source folder containing sidecar")
     wait_for_project_ready()
     before = tree_snapshot()
     preview = _preview(fqn="Catalog.Catalog", newName="E2ESidecarClone")
