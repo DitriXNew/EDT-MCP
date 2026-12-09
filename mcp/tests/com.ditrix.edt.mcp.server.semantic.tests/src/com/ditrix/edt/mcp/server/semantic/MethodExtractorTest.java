@@ -145,4 +145,12 @@ public class MethodExtractorTest
             assertTrue(doc.signature(), doc.signature().contains(", B)"));
         }
     }
+    @Test public void externalObjectModuleKindAndLocator() {
+        String path = "ExternalDataProcessors/Import/ObjectModule.bsl";
+        var doc = MethodExtractor.extract("external", path, "English", false,
+            parse("Procedure ImportData() Export\nEndProcedure")).get(0);
+        assertEquals(ModuleKind.object, doc.kind());
+        assertEquals("ExternalDataProcessors.Import.ObjectModule.ImportData", doc.callPath());
+        assertEquals("external", doc.project());
+    }
 }

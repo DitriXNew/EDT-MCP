@@ -218,10 +218,11 @@ public class SemanticWidgetsTest {
             var sibling = SemanticUiModelsTest.method("CommonModules/Stock/Module.bsl", "Reserve");
             view.showHits(java.util.List.of(best, manager, sibling));
             // Groups in the order of their best hit; members in rank order.
-            assertEquals(2, tree.getItemCount());
-            assertEquals("CommonModules", tree.getItem(0).getText());
-            assertEquals("AccumulationRegisters", tree.getItem(1).getText());
-            var stock = tree.getItem(0).getItem(0);
+            assertEquals(1, tree.getItemCount());
+            assertEquals("P", tree.getItem(0).getText());
+            assertEquals("CommonModules", tree.getItem(0).getItem(0).getText());
+            assertEquals("AccumulationRegisters", tree.getItem(0).getItem(1).getText());
+            var stock = tree.getItem(0).getItem(0).getItem(0);
             assertNotNull("Methods carry an icon", stock.getItem(0).getImage());
             assertEquals("Stock", stock.getText());
             assertEquals(2, stock.getItemCount());
@@ -246,10 +247,10 @@ public class SemanticWidgetsTest {
             assertEquals(UiMessages.text("copyCallLabel"), view.copyCall.getText());
             assertEquals(UiMessages.text("copyCall"), view.copyCall.getToolTipText());
             assertNotNull("Groups carry the metadata icon when EDT's icons are installed",
-                org.eclipse.core.runtime.Platform.getBundle(SemanticUi.MD_ICONS) == null ? "absent" : tree.getItem(0).getImage());
+                org.eclipse.core.runtime.Platform.getBundle(SemanticUi.MD_ICONS) == null ? "absent" : tree.getItem(0).getItem(0).getImage());
             assertEquals(UiMessages.text("methods") + " (3)", methodsFilter.getText());
             // One grid: options and sources over module kinds, columns aligned, room reserved for counts, every option with an icon.
-            var filters = (Composite) content.getChildren()[4];
+            var filters = (Composite) content.getChildren()[2];
             var options = filters.getChildren();
             int columns = ((org.eclipse.swt.layout.GridLayout) filters.getLayout()).numColumns;
             assertEquals(5, columns);
@@ -262,6 +263,19 @@ public class SemanticWidgetsTest {
             filters.layout(true);
             for (int i = 0; i < columns; i++) { assertEquals("Column " + i + " is aligned", options[i].getLocation().x, options[i + columns].getLocation().x); }
             assertFalse("Nothing weak to show", view.showAll.isEnabled());
+            var other = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit(
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("Q", "CommonModules/Stock/Module.bsl", 1, 2),
+                "Balance", 0, "h", false, false, "Procedure Balance() Export", "Stock.Balance; common; exported");
+            view.showHits(java.util.List.of(best, other, sibling));
+            assertEquals(2, tree.getItemCount());
+            assertEquals("P", tree.getItem(0).getText());
+            assertEquals("Q", tree.getItem(1).getText());
+            assertNotNull(tree.getItem(1).getImage());
+            tree.setSelection(tree.getItem(1).getItem(0).getItem(0).getItem(0));
+            assertEquals(1, view.selectedHit());
+            view.showHits(java.util.List.of(best, manager, sibling));
+            stock = tree.getItem(0).getItem(0).getItem(0);
+
             // A pending leaf preview never lands on replaced results.
             tree.setSelection(stock.getItem(0));
             tree.notifyListeners(SWT.Selection, new Event());
@@ -278,7 +292,7 @@ public class SemanticWidgetsTest {
             var close = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "CommonModules/S/Module.bsl", 3, 4), "Close", 1, "h", false, false,
                 "Function Close() Export", "S.Close; common; exported; KNN score: 0.31365708\nClose.");
             view.showHits(java.util.List.of(pause, close));
-            assertEquals(1, tree.getItem(0).getItem(0).getItemCount());
+            assertEquals(1, tree.getItem(0).getItem(0).getItem(0).getItemCount());
             assertEquals(2, tree.getColumnCount());
             tree.getParent().setSize(400, 200);
             tree.getParent().layout(true);
@@ -295,21 +309,21 @@ public class SemanticWidgetsTest {
             // The toggle re-ran the (empty) query; show the dense hits again.
             view.showHits(java.util.List.of(pause, close));
             assertEquals(UiMessages.text("confidence"), tree.getColumn(1).getText());
-            assertEquals("100%", tree.getItem(0).getItem(0).getItem(0).getText(1));
+            assertEquals("100%", tree.getItem(0).getItem(0).getItem(0).getItem(0).getText(1));
             assertEquals(UiMessages.text("methods") + " (1)", methodsFilter.getText());
             assertTrue(view.showAll.isEnabled());
             assertEquals(UiMessages.text("showAllCount", 1), view.showAll.getText());
             assertEquals(UiMessages.text("showAll", 1, 80), view.showAll.getToolTipText());
             view.showAll.setSelection(true);
             view.showAll.notifyListeners(SWT.Selection, new Event());
-            assertEquals(2, tree.getItem(0).getItem(0).getItemCount());
-            assertEquals("53%", tree.getItem(0).getItem(0).getItem(1).getText(1));
+            assertEquals(2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
+            assertEquals("53%", tree.getItem(0).getItem(0).getItem(0).getItem(1).getText(1));
             assertEquals("The weak hit is shown greyed", tree.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY),
-                tree.getItem(0).getItem(0).getItem(1).getForeground());
+                tree.getItem(0).getItem(0).getItem(0).getItem(1).getForeground());
             view.showAll.setSelection(false);
             view.cutoff = () -> 0;
             view.showHits(java.util.List.of(pause, close));
-            assertEquals("A 0% threshold hides nothing", 2, tree.getItem(0).getItem(0).getItemCount());
+            assertEquals("A 0% threshold hides nothing", 2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
             assertFalse(view.showAll.isEnabled());
             view.showHits(java.util.List.of());
             assertEquals(UiMessages.text("methods"), methodsFilter.getText());
@@ -395,29 +409,27 @@ public class SemanticWidgetsTest {
             var available = new java.util.concurrent.atomic.AtomicBoolean(true);
             var panel = new IndexingStatusPanel(shell, new IndexingStatusPanel.Actions() {
                 @Override public boolean available() { return available.get(); }
-                @Override public void start(String project) { started.add("start " + project); }
-                @Override public void stop(String project) { started.add("stop " + project); }
-                @Override public void reindex(String project) { started.add("reindex " + project); }
+                @Override public void start() { started.add("start"); }
+                @Override public void stop() { started.add("stop"); }
+                @Override public void reindex() { started.add("reindex"); }
             }, () -> {});
             var coverage = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of());
             var ready = new StatusWatcher.Row("base", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, null), "");
             var running = new StatusWatcher.Row("ext", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job-1"), "");
             var broken = new StatusWatcher.Row("gone", null, "Cannot determine configuration");
-            panel.show(java.util.List.of(ready, running, broken));
-            assertEquals(3, panel.projects.getItemCount());
-            assertTrue(panel.projects.getItem(0), panel.projects.getItem(0).startsWith("base \u2014 "));
+            panel.show(java.util.List.of(ready));
+            assertEquals(1, panel.projects.getItemCount());
             assertTrue(panel.start.isEnabled()); assertTrue(panel.reindex.isEnabled()); assertFalse(panel.stop.isEnabled());
             panel.start.notifyListeners(SWT.Selection, new Event());
-            assertEquals("start base", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
-            panel.projects.select(1); panel.projects.notifyListeners(SWT.Selection, new Event());
+            assertEquals("start", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+            panel.show(java.util.List.of(running));
             assertFalse(panel.start.isEnabled()); assertTrue(panel.stop.isEnabled());
             panel.stop.notifyListeners(SWT.Selection, new Event());
-            assertEquals("stop ext", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
-            panel.projects.select(2); panel.projects.notifyListeners(SWT.Selection, new Event());
+            assertEquals("stop", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+            panel.show(java.util.List.of(broken));
             assertFalse(panel.start.isEnabled()); assertFalse(panel.stop.isEnabled()); assertFalse(panel.reindex.isEnabled());
-            // A refresh keeps the selected project.
-            panel.show(java.util.List.of(ready, running, broken));
-            assertEquals(2, panel.projects.getSelectionIndex());
+            panel.show(java.util.List.of(ready));
+            assertEquals(0, panel.projects.getSelectionIndex());
             available.set(false);
             panel.projects.select(0); panel.projects.notifyListeners(SWT.Selection, new Event());
             assertFalse("No service: nothing to run", panel.start.isEnabled());
@@ -497,7 +509,7 @@ public class SemanticWidgetsTest {
         }
     }
 
-    @Test public void caretAndActivationFollowProjectOnlyWhenAllowed() {
+    @Test public void caretAndActivationDoNotChangeWorkspaceFilter() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -508,23 +520,16 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo)children[3];
             var query = (Text)children[0];
-            var follow = (Button)((Composite)children[4]).getChildren()[0];
-            var base = bslEditor("base");
-            var ext = bslEditor("ext");
-            var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
-            view.editorSelection(ext, null); // Activation without any selection, view empty.
-            assertEquals("ext", project.getText());
+            var follow = (Button)((Composite)children[2]).getChildren()[0];
+            view.chooseProject("ext", true);
             query.setText("typed query");
-            view.editorSelection(base, caret);
-            assertEquals("ext", project.getText()); // Follow off keeps existing search.
+            view.editorSelection(bslEditor("base"), null);
+            assertEquals(java.util.Set.of("ext"), view.chosenProjects());
             follow.setSelection(true);
-            view.editorSelection(base, caret);
-            assertEquals("base", project.getText());
+            view.editorSelection(bslEditor("base"), null);
+            assertEquals(java.util.Set.of("ext"), view.chosenProjects());
             assertEquals("typed query", query.getText());
-            view.editorSelection(ext, null);
-            assertEquals("ext", project.getText());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
@@ -565,7 +570,7 @@ public class SemanticWidgetsTest {
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
-    @Test public void followOffPreservesQueryAndSimilarModeSurvivesProjectCombo() {
+    @Test public void multiProjectMenuAndSimilarMode() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -576,27 +581,29 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo) children[3];
             var query = (Text) children[0];
-            assertTrue(view.selectionProject("ext")); // Empty view may follow active editor.
-            query.setText("typed query");
-            assertFalse(view.selectionProject("base"));
-            assertEquals("ext", project.getText());
+            var menu = view.projectMenu();
+            try {
+                assertEquals(3, menu.getItemCount());
+                menu.getItem(1).setSelection(true);
+                menu.getItem(1).notifyListeners(SWT.Selection, new Event());
+                menu.getItem(2).setSelection(true);
+                menu.getItem(2).notifyListeners(SWT.Selection, new Event());
+                assertEquals(java.util.Set.of("base", "ext"), view.chosenProjects());
+                menu.getItem(0).notifyListeners(SWT.Selection, new Event());
+                assertTrue(view.chosenProjects().isEmpty());
+            } finally { menu.dispose(); }
             var location = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("ext", "Module.bsl", 1, 1);
-            view.similar("ext", null, location);
-            assertEquals("", query.getText());
-            assertEquals(UiMessages.text("similar"), query.getMessage());
-            assertFalse(view.selectionProject("base"));
-            project.select(0);
-            project.notifyListeners(SWT.Selection, new Event());
+            view.similar(null, location);
+            view.chooseProject("ext", true);
             assertEquals("", query.getText());
             assertEquals(UiMessages.text("similar"), query.getMessage());
             query.setText("new query");
-            assertEquals("Leaving similar mode restores the input hint", UiMessages.text("queryHint"), query.getMessage());
+            assertEquals(UiMessages.text("queryHint"), query.getMessage());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
-    @Test public void statusWatcherRecoversAfterProjectEnumerationThrows() {
+    @Test public void statusWatcherRecoversAfterStatusThrows() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -606,17 +613,17 @@ public class SemanticWidgetsTest {
         var rows = new java.util.ArrayList<StatusWatcher.Row>();
         try (var watcher = new StatusWatcher(shell, rows::addAll, () -> {
             if (attempts.incrementAndGet() == 1) { throw new IllegalStateException("workspace startup"); }
-            return java.util.List.of("recovered");
-        }, name -> null, Runnable::run)) {
+            return null;
+        }, Runnable::run)) {
             watcher.refresh(); // Queue a refresh while the first worker's completion is pending.
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
-            while (rows.isEmpty() && System.nanoTime() < deadline) { display.readAndDispatch(); }
+            while (rows.size() < 2 && System.nanoTime() < deadline) { display.readAndDispatch(); }
             assertEquals(2, attempts.get());
-            assertEquals("recovered", rows.get(0).project());
+            assertEquals(UiMessages.text("workspace"), rows.get(0).project());
         } finally { shell.dispose(); if (own) { display.dispose(); } }
     }
 
-    @Test public void statusWatcherRetriesAProjectThatIsNotReadyYet() {
+    @Test public void statusWatcherRetriesWorkspaceStatusAfterFailure() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -626,7 +633,7 @@ public class SemanticWidgetsTest {
         var rows = new java.util.ArrayList<java.util.List<StatusWatcher.Row>>();
         var ready = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(
             com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of()), null);
-        try (var watcher = new StatusWatcher(shell, rows::add, () -> java.util.List.of("base"), name -> {
+        try (var watcher = new StatusWatcher(shell, rows::add, () -> {
             if (attempts.incrementAndGet() == 1) { throw new IllegalStateException("Cannot determine configuration"); }
             return ready;
         }, Runnable::run)) {
@@ -638,7 +645,7 @@ public class SemanticWidgetsTest {
         } finally { shell.dispose(); if (own) { display.dispose(); } }
     }
 
-    @Test public void indicatorKindAndRowSelection() {
+    @Test public void workspaceIndicatorKindAndColor() {
         var coverage = (java.util.function.BiFunction<com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness, String, com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage>)
             (readiness, message) -> new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(readiness, java.util.List.of(), message, java.util.Map.of());
         var failed = new StatusWatcher.Row("broken", null, "Cannot determine configuration");
@@ -660,13 +667,12 @@ public class SemanticWidgetsTest {
         assertEquals(SemanticStatusContribution.Kind.STOPPED, SemanticStatusContribution.kind(stopped));
         assertEquals(SemanticStatusContribution.Kind.READY, SemanticStatusContribution.kind(ready));
         assertEquals(SemanticStatusContribution.Kind.IDLE, SemanticStatusContribution.kind(null));
-        var all = java.util.List.of(failed, ready, running);
-        assertSame("The window's project wins", failed, SemanticStatusContribution.select(all, "broken"));
-        assertSame("Then a running job", running, SemanticStatusContribution.select(all, null));
-        assertSame("Then a project with a status, not an error row",
-            ready, SemanticStatusContribution.select(java.util.List.of(failed, ready), null));
-        assertEquals("broken: Cannot determine configuration\nok: " + UiMessages.text("ready"),
-            SemanticStatusContribution.tooltip(java.util.List.of(failed, ready)));
+        var keyword = new StatusWatcher.Row("workspace", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(
+            coverage.apply(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, "Keyword-only (BM25)"), null), "");
+        assertEquals(SemanticStatusContribution.Kind.KEYWORD_ONLY, SemanticStatusContribution.kind(keyword));
+        assertNotEquals(SemanticStatusContribution.color(SemanticStatusContribution.Kind.READY), SemanticStatusContribution.color(SemanticStatusContribution.kind(keyword)));
+        assertEquals(SWT.COLOR_DARK_GREEN, SemanticStatusContribution.color(SemanticStatusContribution.Kind.READY));
+        assertEquals(UiMessages.text("keywordOnly"), SemanticStatusContribution.line(keyword));
         // A real failure carried by the status, not history text, turns the indicator red.
         var failedRun = new StatusWatcher.Row("vec", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(),
             "Keyword-only (BM25): EOFException", java.util.Map.of(), null, null, "EOFException: stream closed"), null), "");
@@ -678,7 +684,7 @@ public class SemanticWidgetsTest {
         assertTrue(tip, tip.startsWith("long: # Failure xxx"));
     }
 
-    @Test public void closedProjectClearsItsResultsInsteadOfShowingThemUnderAnother() {
+    @Test public void removedProjectIsDroppedFromFilterAndStatusRefreshPreservesSearchMessage() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -688,16 +694,12 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
-            var project = (Combo) content.getChildren()[3];
-            assertTrue(view.selectionProject("ext"));
-            var hits = controls(content).filter(Tree.class::isInstance).map(Tree.class::cast).findFirst().orElseThrow();
-            new TreeItem(hits, SWT.NONE).setText("ext hit");
-            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
-            assertEquals("base", project.getText());
-            assertEquals("The closed project's hits are gone", 0, hits.getItemCount());
-            new TreeItem(hits, SWT.NONE).setText("base hit");
-            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
-            assertEquals("A refresh of the same project keeps its hits", 1, hits.getItemCount());
+            view.chooseProject("ext", true);
+            var coverage = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(
+                com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of("base", "English"));
+            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("workspace",
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, null), "")));
+            assertTrue(view.chosenProjects().isEmpty());
             // A search's own explanation survives status refreshes; an idle preview follows the status.
             var preview = controls(content).filter(org.eclipse.swt.custom.StyledText.class::isInstance)
                 .map(org.eclipse.swt.custom.StyledText.class::cast).findFirst().orElseThrow();
@@ -760,18 +762,16 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
-            assertEquals("Query, hybrid toggle, project label and selector, filters, results", 6, content.getChildren().length);
-            // One row: the query takes the width (a hint, no title), a compact project selector on the right; no indexing button.
-            assertEquals(4, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
+            assertEquals("Query, hybrid and project filter, filters, results", 4, content.getChildren().length);
+            // One row: the query takes the width (a hint, no title), the project filter on the right; the state lives in the status bar.
+            assertEquals(2, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
+            assertFalse(java.util.Arrays.stream(content.getChildren()).anyMatch(c -> c instanceof Label));
             var query = (Text) content.getChildren()[0];
             assertTrue(((org.eclipse.swt.layout.GridData) query.getLayoutData()).grabExcessHorizontalSpace);
             assertEquals(UiMessages.text("queryHint"), query.getMessage());
             view.resetSearch();
             assertEquals("A reset keeps the input hint", UiMessages.text("queryHint"), query.getMessage());
-            assertEquals(UiMessages.text("project"), ((Label) content.getChildren()[2]).getText());
-            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[3].getLayoutData();
-            assertFalse(projectData.grabExcessHorizontalSpace);
-            assertEquals(140, projectData.widthHint);
+            assertEquals(UiMessages.text("allProjects"), ((ToolBar) content.getChildren()[1]).getItem(1).getText());
             assertFalse(controls(content).anyMatch(c -> c instanceof Button b && (b.getStyle() & SWT.PUSH) != 0));
             var status = indicator.build(shell, false);
             assertFalse(status.isDisposed());

@@ -11,8 +11,7 @@ Semantic search is optional in EDT 2026.2+; its keyword index does not require n
 
 ### BSL methods
 
-Saved functions and procedures are indexed across a configuration and its open
-extensions. Selecting an extension searches the same configuration family.
+Saved functions and procedures are indexed in one workspace index across all open configurations, extensions and external-objects projects. An optional multi-project filter limits search hits.
 
 Choose the indexing scope in **Preferences > MCP Server > Semantic search**:
 
@@ -50,7 +49,7 @@ The index can include Markdown sections and Gherkin scenarios alongside
 methods. Results identify the file, line range, heading or scenario and
 an excerpt; test hits also report tags.
 
-Enter one folder per line (relative to each project root, or shared absolute paths).
+Enter one folder per line (relative to each project root, or shared absolute paths; each is scanned once and an outside-project folder has no project name).
 Only user configuration can supply folders, not an MCP request. See the
 [folder rules](semantic-embeddings.md#ide-setup-and-search) for exclusions,
 chunking and refresh behavior. The Gherkin step catalogue is out of scope.
@@ -78,8 +77,7 @@ other ranked results, case-insensitively, within the selected filters.
 With usable vectors, the remaining results rank by meaning (**Dense (KNN)**,
 vector similarity) unless a hybrid search is requested: `hybrid=true` in
 `semantic_search`, or the hybrid toggle right of the query in the Semantic
-search view. A hybrid search is routed by the query script and the base
-configuration's BSL script variant:
+search view. A hybrid search is routed by the query script and the BSL script variant of any indexed project in the selected set:
 
 - **Hybrid (RRF)**: matching scripts combine keyword and vector rankings
   using reciprocal rank fusion.
@@ -92,14 +90,14 @@ For folders, hybrid eligibility depends on each chunk's stored language,
 so a mixed-source hybrid search can report hybrid even when method scripts differ.
 
 Write a natural-language query like the first line of the desired
-method's documentation, in the configuration's code language, for example
+method's documentation, in an indexed project's code language, for example
 “Returns the value of an object's attribute by reference” or
 “Возвращает значение реквизита объекта по ссылке”. Matching scripts allow both keyword and vector evidence; different scripts
 can still work with usable vectors. For folders, use the documents’ own language.
 
 ### Read the response header
 
-Before trusting an empty result or assuming the whole configuration was
+Before trusting an empty result or assuming the whole workspace was
 searched, read **Coverage** in the MCP response (or the IDE status):
 
 - Readiness: `notIndexed`, `indexing`, `stopped` or `ready`.
@@ -111,8 +109,8 @@ searched, read **Coverage** in the MCP response (or the IDE status):
   files pending/skipped.
 - Snapshot and vector coverage, including how many indexed documents have
   vectors. During indexing, the live count is separate from the published
-  snapshot used by search. Check warnings about incomplete coverage, changed configuration
-  membership or requests outside the indexed scope.
+  snapshot used by search. Check warnings about incomplete coverage, changed workspace
+  project membership or requests outside the indexed scope.
 
 ## Choose an embedding provider
 
@@ -141,11 +139,13 @@ If the built-in engine or model is unavailable, search falls back to
 keyword-only and reports why. On unsupported platforms, use an embeddings
 server if you want vectors.
 
-Restart EDT after changing settings. See
+Restart EDT after changing provider settings. Scope and folder settings take effect on the next indexing pass; until then, coverage shows an incomplete index. See
 [built-in embeddings and settings](semantic-embeddings.md#model-and-settings)
 for the settings table, model layout, download details and configuration precedence.
 
 ## Indexing and maintenance
+
+The index and InstanceScope preferences are workspace-local (under the workspace’s `.metadata`). Environment variables and JVM `-D` options provide machine/process-wide settings; model files and the content-addressed vector cache are shared under `~/.edt-mcp` by default. `MODEL_DIR` and `CACHE_DIR` overrides select alternative locations. Vectors are keyed by model identity and safely reused across workspaces.
 
 Nothing needs to be downloaded merely to open the IDE or issue a search.
 Start indexing explicitly using the status indicator, the indexing status
@@ -160,11 +160,11 @@ checkpoint. Keyword and vector coverage may be partial while work runs.
 
 After an index exists, saved project changes can trigger incremental
 refresh. Configured documentation/test folders are also checked periodically
-(the normal walk interval is ten minutes, with a per-configuration automatic
+(the normal walk interval is ten minutes, with a per-workspace automatic
 folder-job limit). Explicit start reconciles changes without waiting.
 
 Use `reindex` (Full reindex) to rebuild rather than resume a checkpoint.
-Use `clearIndex` to remove the configuration's index and manifest, not the
+Use `clearIndex` to remove the workspace index and manifest, not the
 shared vector cache; start again to restore search.
 
 ### Resource use and the shared cache
@@ -173,7 +173,7 @@ Reusable embeddings are cached across workspaces, so unchanged text
 with a compatible model can avoid repeated embedding work. Preferences
 provide cache size/workspace information, Export, Import and Clear shared
 cache. Clearing this cache requires confirmation and affects all registered
-workspaces; it is distinct from clearing the project index.
+workspaces; it is distinct from clearing the workspace index.
 
 The built-in engine uses separate bulk and query sidecars. Bulk sessions
 control the number of loaded model instances; intra threads control inference
@@ -189,18 +189,19 @@ reported and keyword search remains available.
 
 ## Search from EDT
 
-- **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for project
-  coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
-  reindex, Clear project index and Open Semantic search.
+- **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for workspace
+  coverage and progress; click it and choose Start indexing, Stop indexing, Full
+  reindex, Clear workspace index and Open Semantic search. Green means complete coverage with vectors; keyword-only, incomplete, indexing and error states have distinct colors.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Type a query (the project selector sits right of it); the search runs as you type and ranks by
+  Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type and ranks by
   meaning. The toggle right of the query (two rings) switches to a hybrid search that also ranks by
   the query's words; the Confidence column is hidden then. After a search each filter shows its hit
   count. Hover a filter for the same explanation as in the table below.
 
   | Filter | What it does |
   | --- | --- |
-  | Follow selection | Uses the text selected in a BSL editor as the query and switches to that editor's project. |
+  | All projects | Check one or more indexed projects to limit hits. Nothing checked means all projects, including workspace folders. The selection is remembered. |
+  | Follow selection | Uses the text selected in a BSL editor as the query without changing the project filter. |
   | Include deprecated | Also shows deprecated methods: a description comment marked deprecated, or a method in a `Deprecated` / `УстаревшиеПроцедурыИФункции` region. They are labelled `[deprecated]`. |
   | Methods | Searches BSL methods by name, signature and description comment (not the body). |
   | Documentation | Searches the documentation folders listed in Preferences > Semantic search. |
@@ -211,7 +212,7 @@ reported and keyword search remains available.
   | Other | Methods of every other module: commands, session, application, external connection and others. |
   | Form | Methods of form modules; indexed only when the indexing scope includes them (Preferences > Semantic search > Scope). |
 
-  Only Methods is selected initially. Results form a tree by metadata type and object (EDT's metadata
+  Only Methods is selected initially. Results form a tree by project, then metadata type and object (EDT's metadata
   icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon
   (function or procedure, exported or not), other hits an icon per source (documentation, feature
   file). The **Confidence** column shows each match by meaning as a share of the best one (the best is
@@ -228,7 +229,7 @@ reported and keyword search remains available.
   minute) instead of falling back to keyword search. With no results the preview explains why (not
   indexed, indexing progress).
 - **Quick Access** (Ctrl+3): type a query of at least three characters
-  for a small result list; if the project needs an index, a start action
+  for a small result list; if the workspace needs an index, a start action
   can be offered.
 - **Find similar methods** in the BSL editor context menu: select a
   comment for a natural-language search; otherwise place the caret or
@@ -241,17 +242,17 @@ reported and keyword search remains available.
 The two tools are [semantic_index](tools/semantic_index.md) and
 [semantic_search](tools/semantic_search.md). A typical pre-write workflow:
 
-1. Call `semantic_index` with `projectName` and `action: "status"`.
+1. Call `semantic_index` with `action: "status"`.
 2. If necessary, call it with `action: "start"`. Poll the returned job
-   with [get_job_status](tools/get_job_status.md), using the same project
-   name for routing. To stop, preview [cancel_job](tools/cancel_job.md)
+   with [get_job_status](tools/get_job_status.md), using a project
+   name from the workspace if proxy routing requires it. To stop, preview [cancel_job](tools/cancel_job.md)
    and repeat with `confirm: true`.
 3. Search in the reported code language. For example, in an English-script
    configuration:
 
    ```json
    {
-     "projectName": "MyConfiguration",
+     "projects": ["MyConfiguration", "MyExtension"],
      "query": "Returns the value of an object's attribute by reference",
      "sources": ["methods"],
      "moduleKinds": ["common", "manager"],
@@ -266,7 +267,7 @@ The two tools are [semantic_index](tools/semantic_index.md) and
    [read_module_source](tools/read_module_source.md) for the indicated line
    range if the method name is duplicated. Reuse suitable methods.
 
-By default MCP search includes all three sources and exported methods. Method filters
+Omit `projects` (or supply an empty array) to search the entire workspace, including absolute folders outside projects. Nonempty filters limit hits to the named indexed projects. By default MCP search includes all three sources and exported methods. Method filters
 (`moduleKinds`, `visibility`, `includeDeprecated`) do not filter folder
 hits. Use `visibility: "all"` to include non-exported methods if they were
 indexed, or `publicApi` / `internalApi` to select API regions.
@@ -300,7 +301,7 @@ Configure only trusted folders and endpoints.
 | Cannot configure embedding provider / Embedding endpoint unavailable | Check the endpoint, model, credentials, dimensions and connectivity. |
 | Keyword-only (BM25) | Read the accompanying reason. Keyword search works, but semantic similarity is not available for this query; repair the provider and start/reindex if needed. |
 | Sidecar breaker open | Check the sidecar failure reason; allow the breaker cooldown before retrying. |
-| Stopped / Configured scope changed / Configuration membership changed | Resume with start, or reindex to apply changed scope or membership. |
+| Stopped / Configured scope changed / Workspace project set changed | Resume with start, or reindex to apply changed scope or membership. |
 | Cannot read semantic index | Run clearIndex, then start. |
 
 See the [embedding configuration reference](semantic-embeddings.md) for more details.

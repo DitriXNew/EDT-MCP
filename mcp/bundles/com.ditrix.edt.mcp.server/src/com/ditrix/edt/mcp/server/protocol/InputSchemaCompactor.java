@@ -144,7 +144,7 @@ public final class InputSchemaCompactor
         keep.put("get_job_status", asSet("projectName"));
         keep.put("cancel_job", asSet("projectName"));
         // Scope and defaults are not implied by the parameter types.
-        keep.put("semantic_search", asSet("projectName", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "limit"));
+        keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "limit"));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
         keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$

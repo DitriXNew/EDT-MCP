@@ -39,5 +39,5 @@ class SemanticFixtureWorkflowTest(unittest.TestCase):
         self.assertNotIn('EDT_MCP_SEMANTIC_FIXTURE_E2E: "1"', workflow)
         self.assertNotIn('strategy.job-total }}"', workflow)
         test = (ROOT / "tests/e2e/tools/test_semantic_search.py").read_text(encoding="utf-8")
-        self.assertIn('call("semantic_index", {"projectName": PROJECT, "action": "start"})', test)
+        self.assertIn('call("semantic_index", {"action": "start"})', test)
         self.assertIn('call("get_job_status"', test)

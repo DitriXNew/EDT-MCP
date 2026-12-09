@@ -51,26 +51,41 @@ final class FolderCorpus {
             Path path;
             try { path = Path.of(folder); }
             catch (InvalidPathException e) { missing.add(folder + " (invalid path)"); continue; }
+            if (path.isAbsolute()) {
+                Path root = path.toAbsolutePath().normalize();
+                String owner = "";
+                for (String project : projects) {
+                    try {
+                        Path location = host.projectRoot(project);
+                        if (location != null && root.startsWith(location.toAbsolutePath().normalize())) {
+                            owner = project;
+                            break;
+                        }
+                    } catch (RuntimeException unavailable) { /* Outside known project roots. */ }
+                }
+                roots.putIfAbsent(root, owner);
+                continue;
+            }
             for (String project : projects) {
                 if (stopping.getAsBoolean()) { break; }
                 Path root;
                 try {
-                    Path location = path.isAbsolute() ? null : host.projectRoot(project);
-                    if (!path.isAbsolute() && location == null) {
+                    Path location = host.projectRoot(project);
+                    if (location == null) {
                         missing.add(project + "/" + folder + " (project location unavailable)");
                         continue;
                     }
-                    root = path.isAbsolute() ? path : location.resolve(path);
+                    root = location.resolve(path);
                 } catch (RuntimeException e) {
                     missing.add(project + "/" + folder + " (" + cause(e) + ")");
                     continue;
                 }
                 roots.putIfAbsent(root.toAbsolutePath().normalize(), project);
-                if (path.isAbsolute()) { break; }
             }
         }
         var searched = new ArrayList<String>();
         var files = new LinkedHashMap<Path, FileEntry>();
+        var realRoots = new HashSet<Path>();
         for (var entry : roots.entrySet()) {
             if (stopping.getAsBoolean()) { break; }
             Path folder = entry.getKey();
@@ -83,6 +98,7 @@ final class FolderCorpus {
                     missing.add(folder + " (not a directory)");
                     continue;
                 }
+                if (!realRoots.add(folder.toRealPath())) { continue; }
                 searched.add(folder.toString());
                 walker.walk(folder, new SimpleFileVisitor<Path>() {
                     private FileVisitResult failed(Path path, Throwable e) {

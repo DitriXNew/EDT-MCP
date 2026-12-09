@@ -231,20 +231,16 @@ public class CoreSemanticHostTest
         var workspace = org.eclipse.core.resources.ResourcesPlugin.getWorkspace();
         var base = workspace.getRoot().getProject("semantic-test-base-" + java.util.UUID.randomUUID());
         var ext = workspace.getRoot().getProject("semantic-test-ext-" + java.util.UUID.randomUUID());
+        var external = workspace.getRoot().getProject("semantic-test-external-" + java.util.UUID.randomUUID());
         var context = FrameworkUtil.getBundle(CoreSemanticHost.class).getBundleContext();
         var dtManager = mock(com._1c.g5.v8.dt.core.platform.IDtProjectManager.class);
         var v8Manager = mock(com._1c.g5.v8.dt.core.platform.IV8ProjectManager.class);
         var baseDt = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
         var extDt = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+        var externalDt = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
         var baseV8 = mock(com._1c.g5.v8.dt.core.platform.IV8Project.class);
         var extV8 = mock(com._1c.g5.v8.dt.core.platform.IExtensionProject.class);
-        var snapshotFactory = com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult.class
-            .getDeclaredMethod("determined", java.util.List.class, java.util.List.class, java.util.Map.class);
-        snapshotFactory.setAccessible(true);
-        var snapshot = (com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult)
-            snapshotFactory.invoke(null, java.util.List.of(base, ext), java.util.List.of(ext), java.util.Map.of(
-                base.getName(), com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState.READY,
-                ext.getName(), com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState.READY));
+        var externalV8 = mock(com._1c.g5.v8.dt.core.platform.IV8Project.class);
         var bmManager = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
         var model = mock(com._1c.g5.v8.bm.integration.IBmModel.class);
         var tx = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
@@ -262,47 +258,47 @@ public class CoreSemanticHostTest
         org.mockito.Mockito.when(resource.getContents()).thenReturn(contents);
         org.mockito.Mockito.when(resourceSet.getResource(org.mockito.Mockito.any(), org.mockito.Mockito.eq(true))).thenReturn(resource);
         org.mockito.Mockito.when(provider.get(base)).thenReturn(resourceSet);
+        org.mockito.Mockito.when(provider.get(external)).thenReturn(resourceSet);
         org.mockito.Mockito.when(dtManager.getDtProject(base)).thenReturn(baseDt);
         org.mockito.Mockito.when(dtManager.getDtProject(ext)).thenReturn(extDt);
+        org.mockito.Mockito.when(dtManager.getDtProject(external)).thenReturn(externalDt);
         org.mockito.Mockito.when(v8Manager.getProject(baseDt)).thenReturn(baseV8);
         org.mockito.Mockito.when(v8Manager.getProject(extDt)).thenReturn(extV8);
+        org.mockito.Mockito.when(v8Manager.getProject(externalDt)).thenReturn(externalV8);
         org.mockito.Mockito.when(extV8.getParentProject()).thenReturn(base);
         try (var swap = ActivatorSwap.install(a -> {
             org.mockito.Mockito.when(a.getDtProjectManager()).thenReturn(dtManager);
             org.mockito.Mockito.when(a.getV8ProjectManager()).thenReturn(v8Manager);
             org.mockito.Mockito.when(a.getBmModelManager()).thenReturn(bmManager);
             org.mockito.Mockito.when(a.getResourceSetProvider()).thenReturn(provider);
-        }); var host = new CoreSemanticHost(context, null, p -> {
-            assertEquals(base, p);
-            return snapshot;
-        })) {
-            for (var project : java.util.List.of(base, ext)) {
+        }); var host = new CoreSemanticHost(context, null)) {
+            for (var project : java.util.List.of(base, ext, external)) {
                 project.create(null);
                 project.open(null);
                 var src = project.getFolder("src");
                 src.create(true, true, null);
-                var modules = src.getFolder("CommonModules");
+                var modules = src.getFolder(project.equals(external) ? "ExternalDataProcessors" : "CommonModules");
                 modules.create(true, true, null);
                 var module = modules.getFolder("Module");
                 module.create(true, true, null);
-                module.getFile("Module.bsl").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
+                module.getFile(project.equals(external) ? "ObjectModule.bsl" : "Module.bsl").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
                 module.getFile("Module.mdo").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
             }
             for (var variant : java.util.List.of(com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant.ENGLISH,
                 com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant.RUSSIAN)) {
                 org.mockito.Mockito.when(baseV8.getScriptVariant()).thenReturn(variant);
+                org.mockito.Mockito.when(externalV8.getScriptVariant()).thenReturn(variant);
                 assertEquals(variant.getName(), host.codeLanguage(base.getName()));
                 // The extension's own variant is absent; inherit the base's canonical variant.
                 assertEquals(variant.getName(), host.codeLanguage(ext.getName()));
-                assertEquals(java.util.List.of(base.getName(), ext.getName()), host.configurationProjects(ext.getName()));
-                assertEquals(java.util.List.of(base.getName(), ext.getName()), host.configurationProjects(base.getName()));
-                for (var project : java.util.List.of(base, ext)) {
+                for (var project : java.util.List.of(base, ext, external)) {
                     var preferences = new org.eclipse.core.resources.ProjectScope(project).getNode("DocumentationCommentProperties");
                     preferences.putBoolean("oldCommentFormat", true);
                     var modules = host.enumerateModules(project.getName());
                     assertEquals(variant.getName(), modules.codeLanguage());
                     assertTrue(modules.oldCommentFormat());
-                    assertEquals(java.util.List.of("CommonModules/Module/Module.bsl"), modules.paths());
+                    assertEquals(java.util.List.of(project.equals(external) ? "ExternalDataProcessors/Module/ObjectModule.bsl"
+                        : "CommonModules/Module/Module.bsl"), modules.paths());
                     preferences.putBoolean("oldCommentFormat", false);
                     assertFalse(host.enumerateModules(project.getName()).oldCommentFormat());
                 }
@@ -323,12 +319,15 @@ public class CoreSemanticHostTest
             try {
                 String path = "CommonModules/Module/Module.bsl";
                 assertSame(moduleAst, host.loadModule(base.getName(), path));
+                String externalPath = "ExternalDataProcessors/Module/ObjectModule.bsl";
+                assertSame(moduleAst, host.loadModule(external.getName(), externalPath));
+                assertNotNull(host.moduleFingerprint(external.getName(), externalPath));
                 assertTrue("Index loads must not log per module", logs.isEmpty());
                 assertSame(moduleAst, com.ditrix.edt.mcp.server.utils.BslModuleUtils.loadModule(base, path));
                 assertEquals("Interactive load still reports INFO", 1, logs.size());
             } finally { log.removeLogListener(listener); }
         } finally {
-            for (var project : java.util.List.of(ext, base)) {
+            for (var project : java.util.List.of(external, ext, base)) {
                 if (project.exists()) { project.delete(true, true, null); }
             }
         }
@@ -364,5 +363,26 @@ public class CoreSemanticHostTest
             assertEquals("[10.3,10.4)", versions.get("org.apache.lucene.core"));
             assertEquals("[10.3,10.4)", versions.get("org.apache.lucene.analysis-common"));
         }
+    }
+    @Test public void workspaceIncludesAllOpenEdtNaturesWithoutRequiringABase() {
+        var projects = new org.eclipse.core.resources.IProject[6];
+        String[] names = {"other", "external", "extension", "base", "closed", "plain"};
+        String[] natures = {"V8ConfigurationNature", "V8ExternalObjectsNature", "V8ExtensionNature",
+            "V8ConfigurationNature", "V8ConfigurationNature", "plain"};
+        for (int i = 0; i < projects.length; i++) {
+            projects[i] = mock(org.eclipse.core.resources.IProject.class);
+            org.mockito.Mockito.when(projects[i].getName()).thenReturn(names[i]);
+            org.mockito.Mockito.when(projects[i].isOpen()).thenReturn(i != 4);
+            var description = mock(org.eclipse.core.resources.IProjectDescription.class);
+            try { org.mockito.Mockito.when(projects[i].getDescription()).thenReturn(description); }
+            catch (org.eclipse.core.runtime.CoreException e) { throw new AssertionError(e); }
+            org.mockito.Mockito.when(description.getNatureIds()).thenReturn(new String[] {"com._1c.g5.v8.dt.core." + natures[i]});
+        }
+        assertEquals(java.util.List.of("base", "extension", "external", "other"),
+            CoreSemanticHost.workspaceProjects(projects, com.ditrix.edt.mcp.server.utils.ProjectStateChecker::hasBmModelProjectNature, p -> true));
+        var failure = assertThrows(IllegalStateException.class,
+            () -> CoreSemanticHost.workspaceProjects(projects, com.ditrix.edt.mcp.server.utils.ProjectStateChecker::hasBmModelProjectNature, p -> !p.getName().equals("external")));
+        assertTrue(failure.getMessage().contains("external"));
+        assertTrue(failure.getMessage().contains(com.ditrix.edt.mcp.server.protocol.McpConstants.RETRY_SAME_CALL_LATER));
     }
 }

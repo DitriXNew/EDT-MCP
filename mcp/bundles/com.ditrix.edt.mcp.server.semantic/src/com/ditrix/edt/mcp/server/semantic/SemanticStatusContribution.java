@@ -12,7 +12,6 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 public final class SemanticStatusContribution extends WorkbenchWindowControlContribution {
     private List<StatusWatcher.Row> rows = List.of();
     private StatusWatcher watcher;
-    private String windowProject;
     @Override protected Control createControl(Composite parent) {
         return build(parent, org.eclipse.ui.PlatformUI.isWorkbenchRunning());
     }
@@ -52,40 +51,6 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             menu.setLocation(canvas.toDisplay(e.x, e.y));
             menu.setVisible(true);
         });
-        var window = getWorkbenchWindow();
-        if (window != null) {
-            org.eclipse.ui.ISelectionListener listener = (part, selection) -> {
-                if (part instanceof org.eclipse.ui.IEditorPart editor) {
-                    var file = SemanticUi.file(editor);
-                    if (file != null) {
-                        windowProject = file.getProject().getName();
-                        SemanticUi.lastProject = windowProject;
-                        if (!canvas.isDisposed()) { canvas.redraw(); }
-                    }
-                }
-            };
-            window.getSelectionService().addPostSelectionListener(listener);
-            windowProject = SemanticUi.activeProject(window);
-            SemanticUi.lastProject = windowProject;
-            var activation = new org.eclipse.ui.IWindowListener() {
-                @Override public void windowActivated(org.eclipse.ui.IWorkbenchWindow active) {
-                    if (active == window) {
-                        String project = SemanticUi.activeProject(active);
-                        if (project != null) { windowProject = project; }
-                        SemanticUi.lastProject = windowProject;
-                        if (!canvas.isDisposed()) { canvas.redraw(); }
-                    }
-                }
-                @Override public void windowDeactivated(org.eclipse.ui.IWorkbenchWindow inactive) {}
-                @Override public void windowOpened(org.eclipse.ui.IWorkbenchWindow opened) {}
-                @Override public void windowClosed(org.eclipse.ui.IWorkbenchWindow closed) {}
-            };
-            window.getWorkbench().addWindowListener(activation);
-            canvas.addDisposeListener(e -> {
-                window.getSelectionService().removePostSelectionListener(listener);
-                window.getWorkbench().removeWindowListener(activation);
-            });
-        }
         watcher = new StatusWatcher(canvas, result -> {
             rows = result;
             canvas.setToolTipText(tooltip(rows));
@@ -95,7 +60,7 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
     }
     // One short line per project; the full detail lives in the Semantic search view.
     static String tooltip(List<StatusWatcher.Row> rows) {
-        return rows.stream().map(r -> r.project() + ": " + line(r)).collect(java.util.stream.Collectors.joining("\n"));
+        return rows.stream().map(r -> r.project() + ": " + line(r) + (r.status() == null ? "" : "\n" + UiState.detail(r.status().coverage()))).collect(java.util.stream.Collectors.joining("\n"));
     }
     static String line(StatusWatcher.Row row) {
         if (row.status() == null) { return brief(row.error()); }
@@ -107,22 +72,14 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         String flat = String.valueOf(text).replaceAll("\\s+", " ").strip();
         return flat.length() <= 80 ? flat : flat.substring(0, 79) + "\u2026";
     }
-    private StatusWatcher.Row selected() { return select(rows, windowProject); }
-    // The window's project, else a running job, else the first project with a status.
-    static StatusWatcher.Row select(List<StatusWatcher.Row> rows, String windowProject) {
-        if (rows.isEmpty()) { return null; }
-        return rows.stream().filter(r -> r.project().equals(windowProject)).findFirst()
-            .or(() -> rows.stream().filter(r -> r.status() != null && r.status().jobId() != null).findFirst())
-            .or(() -> rows.stream().filter(r -> r.status() != null).findFirst())
-            .orElse(rows.get(0));
-    }
+    private StatusWatcher.Row selected() { return rows.stream().findFirst().orElse(null); }
     private String summary() {
         var row = selected();
         if (row == null) { return text("title"); }
-        if (row.status() == null) { return text("indicator", text("unknown")); }
+        if (row.status() == null) { return text("indicator", text("error")); }
         return text("indicator", UiState.shortState(row.status().coverage()));
     }
-    enum Kind { IDLE, READY, RUNNING, REFRESHING, STOPPED, ERROR }
+    enum Kind { IDLE, READY, KEYWORD_ONLY, RUNNING, REFRESHING, STOPPED, ERROR }
     static Kind kind(StatusWatcher.Row row) {
         if (row == null) { return Kind.IDLE; }
         if (row.status() == null) { return Kind.ERROR; }
@@ -133,22 +90,27 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             return keyword != null && keyword.state().startsWith("Automatic refresh") ? Kind.REFRESHING : Kind.RUNNING;
         }
         return switch (coverage.readiness()) {
-            case ready -> Kind.READY;
+            case ready -> UiState.incomplete(coverage) ? Kind.STOPPED : coverage.message().startsWith("Keyword-only") ? Kind.KEYWORD_ONLY : Kind.READY;
             case stopped -> Kind.STOPPED;
             case indexing -> Kind.RUNNING;
             case notIndexed -> Kind.IDLE;
         };
     }
-    // Play = indexing, two bars = stopped, circular arrow = automatic refresh, cross = error.
-    static void drawIcon(org.eclipse.swt.graphics.GC gc, Kind kind, int x, int y, int size) {
-        var display = gc.getDevice();
-        int color = switch (kind) {
-            case RUNNING, READY -> SWT.COLOR_DARK_GREEN;
+    static int color(Kind kind) {
+        return switch (kind) {
+            case READY -> SWT.COLOR_DARK_GREEN;
+            case RUNNING -> SWT.COLOR_BLUE;
+            case KEYWORD_ONLY -> SWT.COLOR_DARK_CYAN;
             case REFRESHING -> SWT.COLOR_DARK_BLUE;
             case STOPPED -> SWT.COLOR_DARK_YELLOW;
             case ERROR -> SWT.COLOR_RED;
             case IDLE -> SWT.COLOR_DARK_GRAY;
         };
+    }
+    // Play = indexing, two bars = stopped, circular arrow = automatic refresh, cross = error.
+    static void drawIcon(org.eclipse.swt.graphics.GC gc, Kind kind, int x, int y, int size) {
+        var display = gc.getDevice();
+        int color = color(kind);
         var paint = ((org.eclipse.swt.widgets.Display) display).getSystemColor(color);
         gc.setBackground(paint); gc.setForeground(paint);
         gc.setLineWidth(Math.max(1, size / 6));
@@ -168,7 +130,7 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
                 gc.drawLine(x + 1, y + 1, x + size - 1, y + size - 1);
                 gc.drawLine(x + size - 1, y + 1, x + 1, y + size - 1);
             }
-            case READY, IDLE -> gc.fillOval(x + 1, y + 1, size - 2, size - 2);
+            case READY, KEYWORD_ONLY, IDLE -> gc.fillOval(x + 1, y + 1, size - 2, size - 2);
         }
         gc.setLineWidth(1);
     }
@@ -181,10 +143,10 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             var actions = new Menu(menu);
             entry.setMenu(actions);
             boolean running = row.status() != null && row.status().jobId() != null;
-            add(actions, "start", !running && service != null, () -> SemanticUi.async(owner, () -> service.start(row.project())));
-            add(actions, "stop", running && service != null, () -> SemanticUi.async(owner, () -> service.stop(row.project())));
-            add(actions, "reindex", !running && service != null, () -> SemanticUi.async(owner, () -> service.reindex(row.project())));
-            add(actions, "clearIndex", !running && service != null, () -> confirmClear(owner, row.project(), () -> service.clearIndex(row.project())));
+            add(actions, "start", !running && service != null, () -> SemanticUi.async(owner, () -> service.start()));
+            add(actions, "stop", running && service != null, () -> SemanticUi.async(owner, () -> service.stop()));
+            add(actions, "reindex", !running && service != null, () -> SemanticUi.async(owner, () -> service.reindex()));
+            add(actions, "clearIndex", !running && service != null, () -> confirmClear(owner, () -> service.clearIndex()));
         }
         new MenuItem(menu, SWT.SEPARATOR);
         add(menu, "clearCache", service != null, () -> SemanticUi.clearCache(owner, watcher::refresh));
@@ -192,12 +154,12 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         menu.addListener(SWT.Hide, e -> owner.getDisplay().asyncExec(() -> { if (!menu.isDisposed()) { menu.dispose(); } }));
         return menu;
     }
-    static void confirmClear(Control owner, String project, Runnable clear) {
-        confirmClear(project, message -> org.eclipse.jface.dialogs.MessageDialog.openConfirm(owner.getShell(),
+    static void confirmClear(Control owner, Runnable clear) {
+        confirmClear(message -> org.eclipse.jface.dialogs.MessageDialog.openConfirm(owner.getShell(),
             text("clearIndex"), message), () -> SemanticUi.async(owner, clear));
     }
-    static void confirmClear(String project, java.util.function.Predicate<String> confirm, Runnable dispatch) {
-        if (confirm.test(text("confirmClearIndex", project))) { dispatch.run(); }
+    static void confirmClear(java.util.function.Predicate<String> confirm, Runnable dispatch) {
+        if (confirm.test(text("confirmClearIndex"))) { dispatch.run(); }
     }
     static void add(Menu menu, String label, boolean enabled, Runnable action) {
         var item = new MenuItem(menu, SWT.PUSH);

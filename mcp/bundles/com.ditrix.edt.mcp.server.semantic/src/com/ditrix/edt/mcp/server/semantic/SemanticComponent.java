@@ -28,7 +28,10 @@ public final class SemanticComponent
         search = new KeywordSearchService(host, Platform.getStateLocation(context.getBundle()).toFile().toPath(),
             host.kind() == SemanticHost.Kind.GUI ? SemanticPreferences.settings(SemanticPreferences.node())
                 : SemanticSettings.from(System.getenv()));
-        if (host.kind() == SemanticHost.Kind.GUI) { guiService = search; }
+        if (host.kind() == SemanticHost.Kind.GUI) {
+            search.currentSettings(() -> SemanticPreferences.settings(SemanticPreferences.node()));
+            guiService = search;
+        }
         try {
             var service = search;
             listener = event -> {

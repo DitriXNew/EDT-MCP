@@ -16,18 +16,19 @@ public interface SemanticSearchService
 
     /** Empty moduleKinds means the indexed scope; paging is applied by the provider. */
     /** {@code hybrid} also ranks by the query's words where its language allows; otherwise by meaning only. */
-    record SearchRequest(String projectName, String query, Set<ModuleKind> moduleKinds,
+    record SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
         Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid)
     {
         public SearchRequest
         {
+            projects = Set.copyOf(projects);
             moduleKinds = Set.copyOf(moduleKinds);
             sources = Set.copyOf(sources);
         }
-        public SearchRequest(String projectName, String query, Set<ModuleKind> moduleKinds,
+        public SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
             Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset)
         {
-            this(projectName, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, false);
+            this(projects, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, false);
         }
     }
 
@@ -131,9 +132,9 @@ public interface SemanticSearchService
     /** Search with the document prompt, excluding the selected declaration. */
     default SearchResult similar(SearchRequest request, Location selection) { throw new UnsupportedOperationException(); }
     SearchResult search(SearchRequest request);
-    String start(String projectName);
-    IndexStatus status(String projectName);
-    String reindex(String projectName);
+    String start();
+    IndexStatus status();
+    String reindex();
     /** Returns a jobId, or null if the index was cleared synchronously. */
-    String clearIndex(String projectName);
+    String clearIndex();
 }

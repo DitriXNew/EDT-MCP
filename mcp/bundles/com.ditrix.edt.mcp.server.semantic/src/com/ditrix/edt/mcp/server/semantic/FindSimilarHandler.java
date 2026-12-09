@@ -39,7 +39,7 @@ public final class FindSimilarHandler extends AbstractHandler {
             String project = file.getProject().getName();
             String path = file.getProjectRelativePath().removeFirstSegments(1).toPortableString();
             // A code selection uses the enclosing saved method, never the selected code.
-            view.similar(project, comment, new Location(project, path, selection.getStartLine() + 1, selection.getEndLine() + 1));
+            view.similar(comment, new Location(project, path, selection.getStartLine() + 1, selection.getEndLine() + 1));
         }
         return null;
     }

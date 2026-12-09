@@ -132,7 +132,7 @@ public class SidecarProviderTest {
                                 System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"embed_failed\\",\\"message\\":\\"device removed\\"}}");
                                 continue;
                             }
-                            if (gpu && line.contains("BAD_TOKEN")) {
+                            if (line.contains("BAD_TOKEN")) { // tokenization fails on any device
                                 System.out.println("{\\"id\\":" + m.group(1) + ",\\"ok\\":false,\\"error\\":{\\"code\\":\\"tokenize_failed\\",\\"message\\":\\"bad token\\"}}");
                                 continue;
                             }

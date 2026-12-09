@@ -11,6 +11,8 @@ unless an embeddings server is configured.
 
 ## IDE setup and search
 
+The index and InstanceScope settings live under the current workspace’s `.metadata`. JVM `-D` and environment options provide machine/process-wide overrides of defaults. Model files and the vector cache remain shared under `~/.edt-mcp` by default; `MODEL_DIR` and `CACHE_DIR` override their locations. Model identity keys isolate cached vectors across workspaces.
+
 Open Preferences → MCP Server → Semantic search to choose a provider, scope,
 and local or managed model. The OpenAI-compatible option accepts a base URL,
 model, query/document prefixes, module chain, output and truncation dimensions,
@@ -22,14 +24,14 @@ environment; leave fields blank to inherit. When Built-in is selected, the
 OpenAI-compatible endpoint preferences are retained for switching back but do not
 affect the built-in engine; JVM and environment overrides still apply. The page
 lists inherited settings and warns about invalid inherited values without blocking
-preference saves. Restart EDT to apply changes.
+preference saves. Restart EDT to apply provider changes; indexing scope and folder changes require a new indexing pass.
 
 Start indexing explicitly from the `Semantic:` status indicator left of MCP,
-or with the indexing tool. The indicator shows each project's keyword and vector
+or with the indexing tool. The indicator shows the workspace keyword and vector
 progress, including estimated rates and time remaining; its menu also stops,
-reindexes or clears a project index (only after confirmation naming the project). Cache export, import and confirmed clearing
+reindexes or clears the workspace index (only after confirmation). Cache export, import and confirmed clearing
 are available on the preference page. Clearing the shared cache affects all
-registered workspaces, not just the current project.
+registered workspaces, not just the current workspace.
 
 Open the Semantic search view with Ctrl+Alt+Shift+K (Windows/Linux); type a
 query or enable Follow selection in BSL editors. Results can be filtered and
@@ -39,7 +41,7 @@ enclosing saved method, or use a selected comment as a natural-language query.
 A selected code fragment is not a separate search mode.
 
 Documentation and test folder lists are opt-in. In Preferences → MCP Server → Semantic search,
-enter one folder per line. Absolute paths are shared; relative paths resolve against each project root.
+enter one folder per line. Absolute paths are scanned once by real path; outside-project folders have an empty project name. Relative paths resolve against each open project root.
 Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
 methods. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
@@ -62,7 +64,7 @@ A later observed stamp change can also trigger a run; an unchanged, persistent s
 does not repeatedly retry. A configured folder whose stored indexing configuration (including the chunker
 version) no longer matches is rebuilt automatically even when file stamps are unchanged.
 Folder-triggered automatic jobs (including retries and configuration mismatches) are limited to one per
-configuration base per 30 minutes within the service session; method/model-triggered or explicit jobs
+workspace per 30 minutes within the service session; method/model-triggered or explicit jobs
 are unaffected. Stable read failures such as access denied or unreadable placeholders retain previous
 chunks until a clean read or confirmed deletion; an incompletely walked subtree also retains prior chunks.
 Oversize and invalid UTF-8 files are excluded, removing any previously indexed chunks. Stable problems
@@ -81,7 +83,7 @@ Document and test chunks use their own stored script for hybrid versus dense rou
 Use `sources=["documentation"]` or `sources=["tests"]` for separate searches, or omit `sources` for all three.
 Method filters do not affect folder hits, which include a path, line range, titles and excerpt; scenario
 hits also include tags. Run `semantic_index action=start` to reconcile file changes, or wait for the
-ten-minute automatic walk (subject to the 30-minute per-base job limit). Changing folder preferences takes effect on service restart.
+ten-minute automatic walk (subject to the 30-minute per-workspace job limit). Changing folder preferences or scope marks the published index incomplete until a matching pass is published.
 Known cost: even a doc-only change re-extracts every module's AST; unchanged vectors are reused from cache.
 Tags remain searchable in chunk text; there is no tag filter parameter.
 The Gherkin step catalogue is out of scope.

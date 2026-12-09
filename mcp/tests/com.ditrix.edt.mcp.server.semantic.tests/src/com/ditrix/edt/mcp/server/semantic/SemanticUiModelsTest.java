@@ -65,7 +65,7 @@ public class SemanticUiModelsTest {
     @Test public void quickAccessLabelRankAndStableId() {
         var hit = new MethodHit(new Location("base", "path", 12, 14), "Find", 2, "hash", true, true,
             "Procedure Find()", "Module.Find; metadata; non-exported\nFirst comment\nSecond comment");
-        var element = new SemanticQuickAccess.Element("base", "typed query", 7, hit);
+        var element = new SemanticQuickAccess.Element("typed query", 7, hit);
         assertEquals("0007", element.getSortLabel());
         assertEquals("base/path::Find#2", element.getId());
         assertTrue(element.getMatchLabel().contains("typed query"));
@@ -74,8 +74,8 @@ public class SemanticUiModelsTest {
         assertFalse(element.getLabel().contains("Second comment"));
         assertTrue(element.getLabel().contains("deprecated"));
         assertTrue(element.getLabel().contains("non-exported"));
-        assertEquals(element.getId(), new SemanticQuickAccess.Element("base", "different", 0, hit).getId());
-        assertTrue(new SemanticQuickAccess.Element("base", "typed query", 0, null).getMatchLabel().contains("typed query"));
+        assertEquals(element.getId(), new SemanticQuickAccess.Element("different", 0, hit).getId());
+        assertTrue(new SemanticQuickAccess.Element("typed query", 0, null).getMatchLabel().contains("typed query"));
     }
     @Test public void commentsAreNaturalTextNotCodeFragments() {
         assertEquals("find product\nby code", SimilarQuery.comment("// find product\n// by code"));
@@ -207,11 +207,11 @@ public class SemanticUiModelsTest {
 
     @Test public void projectIndexClearOnlyDispatchesAfterConfirmation() {
         var calls = new ArrayList<String>();
-        SemanticStatusContribution.confirmClear("Project-X", message -> {
-            assertTrue(message.contains("Project-X")); calls.add("declined"); return false;
+        SemanticStatusContribution.confirmClear( message -> {
+            assertTrue(message.contains("workspace")); calls.add("declined"); return false;
         }, () -> fail("Declined operation must not be dispatched"));
-        SemanticStatusContribution.confirmClear("Project-X", message -> {
-            assertTrue(message.contains("Project-X")); calls.add("confirmed"); return true;
+        SemanticStatusContribution.confirmClear( message -> {
+            assertTrue(message.contains("workspace")); calls.add("confirmed"); return true;
         }, () -> calls.add("dispatch"));
         assertEquals(List.of("declined", "confirmed", "dispatch"), calls);
     }
@@ -331,12 +331,13 @@ public class SemanticUiModelsTest {
         assertEquals("X.Total()", SemanticUi.callText(manager));
         var object = SemanticUiModelsTest.method("Catalogs/Units/ObjectModule.bsl", "Check");
         assertEquals("Object modules are called without a prefix", "Check()", SemanticUi.callText(object));
-        var docs = new DocumentationHit(new Location("P", "D:/WS/P/docs/guide.md", 1, 2), List.of("Guide"), "text");
+        // A platform-absolute root: "D:/WS/P" is relative on Linux CI.
+        var project = java.nio.file.Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("WS").resolve("P");
+        var docs = new DocumentationHit(new Location("P", project.resolve("docs").resolve("guide.md").toString(), 1, 2), List.of("Guide"), "text");
         assertNull(SemanticUi.callText(docs));
         var helper = new MethodHit(new Location("P", "CommonModules/Stock/Module.bsl", 40, 50), "Helper", 1, "h", false, false,
             "Procedure Helper(Value)", "Stock.Helper; non-exported\nInternal.");
         assertEquals("A non-exported method is not callable through its module", "Helper(Value)", SemanticUi.callText(helper));
-        var project = java.nio.file.Path.of("D:/WS/P");
         assertEquals("src/CommonModules/Stock/Module.bsl", SemanticUi.relativePath(common, project));
         assertEquals("docs/guide.md", SemanticUi.relativePath(docs, project));
         String info = SemanticUi.info(common, project);
@@ -392,5 +393,30 @@ public class SemanticUiModelsTest {
         var invalid = SemanticSettings.from(java.util.Map.of("EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE", "150"));
         assertEquals("An invalid threshold falls back to the default", 80, invalid.minRelativeScore());
         assertTrue(invalid.problems().toString(), invalid.problems().stream().anyMatch(p -> p.contains("MIN_RELATIVE_SCORE")));
+    }
+    @Test public void workspaceGroupingAndFilterLabels() {
+        var docs = new DocumentationHit(new Location("", "D:/docs/a.md", 1, 2), List.of("Title"), "text");
+        assertEquals("", SemanticUi.workspaceTreePath(docs).get(0));
+        assertNull(SemanticUi.projectLocation(""));
+        assertEquals("P", SemanticUi.workspaceTreePath(method("CommonModules/M/Module.bsl", "Find")).get(0));
+        assertEquals(UiMessages.text("allProjects"), UiState.projectLabel(Set.of()));
+        assertEquals("P", UiState.projectLabel(Set.of("P")));
+        assertEquals(UiMessages.text("projectCount", 2), UiState.projectLabel(Set.of("P", "Q")));
+        var memento = org.eclipse.ui.XMLMemento.createWriteRoot("view");
+        UiState.saveProjectFilter(memento, Set.of("P", "Q"));
+        assertEquals(Set.of("P", "Q"), UiState.projectFilter(memento));
+        assertEquals(Set.of(), UiState.projectFilter(null));
+        var incomplete = new Coverage(Readiness.stopped, List.of(), "Settings changed: DOC_DIRS not indexed yet; start indexing.", Map.of());
+        assertEquals(UiMessages.text("incomplete"), UiState.state(incomplete));
+        assertTrue(UiState.summary(incomplete).contains("DOC_DIRS"));
+    }
+
+    @Test public void permanentSkipsKeepTheIndexCompleteButPendingWorkDoesNot() {
+        var skipped = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.documentation, "[docs]", 10, 0, 3,
+            "missing folder in one project")), "Vector generation available; dense, hybrid on request", Map.of());
+        assertFalse("A missing folder or an oversize file never goes away by re-indexing", UiState.incomplete(skipped));
+        var pending = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.methods, "DEFAULT", 10, 2, 0, "")),
+            "Vector generation available; dense, hybrid on request", Map.of());
+        assertTrue(UiState.incomplete(pending));
     }
 }

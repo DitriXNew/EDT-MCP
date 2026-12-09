@@ -25,8 +25,8 @@ public interface SemanticHost
     /** Read one short batch; return only detached data, never transaction-owned objects. */
     <T> T readBatch(String projectName, String taskName, BiFunction<IBmTransaction, IProgressMonitor, T> read);
 
-    /** Base configuration first, then its open extensions; names only. */
-    List<String> configurationProjects(String projectName);
+    /** All open EDT projects, sorted by name. */
+    List<String> workspaceProjects();
 
     /** Saved module paths and project-local dialect/comment settings. */
     record ProjectModules(String codeLanguage, boolean oldCommentFormat, List<String> paths)
@@ -39,7 +39,7 @@ public interface SemanticHost
     /** Physical root of an open project; relative user folder settings resolve here. */
     default java.nio.file.Path projectRoot(String projectName) { throw new UnsupportedOperationException(); }
 
-    /** Read only the configuration script variant when no indexed manifest is available. */
+    /** Read the project-local BSL script variant. */
     String codeLanguage(String projectName);
 
     /** Read only the project-local comment format, without enumerating source files. */

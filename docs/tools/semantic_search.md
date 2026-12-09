@@ -1,11 +1,11 @@
 # semantic_search
 
-Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in the configuration's code language (named in every result).
+Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in an indexed project's code language (named in every result).
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| projectName | yes | string | Configuration or extension; searches the whole configuration and extensions. |
+| projects | — | array | Limit hits to these projects; omit to search the whole workspace. |
 | query | yes | string | Natural language or identifier. |
 | moduleKinds | — | array | Methods only; defaults to indexed scope. |
 | visibility | — | string (one of: publicApi, internalApi, exported, all) | Methods only; defaults to exported. |
@@ -18,7 +18,7 @@ Find existing BSL methods by meaning (also project documentation and Gherkin tes
 ## Guide
 ## Usage
 
-Requires optional semantic-search in EDT 2026.2+. `projectName` selects the configuration and extensions.
+Requires optional semantic-search in EDT 2026.2+. Searches the workspace index; optional `projects` limits hits to named indexed projects. An empty list searches all projects.
 Check coverage for partial results and unsupported scopes.
 
 ## What is indexed
@@ -27,7 +27,7 @@ Each method's call path (`Module.Method`), name split into words, signature and 
 (description, parameters, return). Method bodies are NOT indexed.
 Default scope: exported methods of common, manager, object and other modules (forms off).
 
-Phrase the query like the first line of the desired method's doc comment, in the configuration's code language
+Phrase the query like the first line of the desired method's doc comment, in an indexed project's code language
 (reported in coverage): "Returns the value of an object's attribute by reference" /
 "Возвращает значение реквизита объекта по ссылке".
 For exact text or lines in code use `search_in_code`; for callers or usages use `find_references`.

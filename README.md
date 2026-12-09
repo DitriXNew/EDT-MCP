@@ -65,16 +65,16 @@ For a one-shot Windows install, close EDT and run this with your actual executab
 Start with `semantic_index action=start` and poll the returned job. `semantic_search` searches BSL method
 headers and doc comments (not method bodies), plus user-configured Markdown documentation and Gherkin tests.
 Select `sources` to restrict the search to methods, documentation or tests; by default it searches all three.
-Exact-name matches come first. With embeddings available, same-script queries use BM25 + vector
-search; cross-script queries use vector search. Without embeddings it uses BM25 and reports why.
-Write the query in the configuration's code language (named in every result).
+Omit `projects` (or use an empty array) to search the whole workspace; supply indexed project names to limit hits.
+Exact-name matches come first. With embeddings available, search ranks by meaning by default. On request, hybrid search combines BM25 and vectors if the query script matches any indexed project in the searched set. Without embeddings it uses BM25 and reports why.
+Write the query in an indexed project's code language (named in every result).
 On Windows and Linux x86_64, the optional built-in embeddings engine uses a separately downloaded
 sidecar and a local model (DirectML GPU acceleration on Windows, CPU on Linux). See
 [how semantic search works](docs/semantic-search.md) and [built-in embeddings setup](docs/semantic-embeddings.md).
-Indexing covers the configuration and open extensions, and serves committed partial results during
+Indexing covers all open EDT projects in the workspace (configurations, extensions and external objects), and serves committed partial results during
 the first run. A rebuild preserves the complete searchable index until its replacement is committed.
 Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
-Unavailable modules are counted as skipped; a finished scan is ready even with skipped modules.
+Unavailable modules are counted as skipped; a finished scan can report ready with skipped modules, but the workspace indicator shows incomplete coverage. Changing scope or configured folders marks the published index incomplete until a matching pass is published.
 EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser
 when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
 The built-in provider reports a keyword-only fallback if the sidecar or model is unavailable.

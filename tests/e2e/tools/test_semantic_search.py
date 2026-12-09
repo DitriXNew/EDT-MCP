@@ -17,7 +17,7 @@ from harness import call, assert_error_quality, assert_no_diff, assert_ok, e2e_t
 def test_optional_feature_not_installed():
     if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") == "1" or os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") == "1":
         raise E2ESkip("core-only contract; optional-feature mode explicitly selected")
-    result = call("semantic_search", {"projectName": PROJECT, "query": "find methods"})
+    result = call("semantic_search", {"query": "find methods"})
     assert result.is_error, result.text
     assert_error_quality(result.error_text(), names=["Semantic search is not installed"],
                          suggests=["Install", "EDT 2026.2+"])
@@ -27,7 +27,7 @@ def test_optional_feature_not_installed():
 @e2e_test(tool="semantic_search", kind="read")
 def test_invalid_enum_is_actionable():
     for param, value in (("visibility", "wrong"), ("sources", ["wrong"])):
-        result = call("semantic_search", {"projectName": PROJECT, "query": "q", param: value})
+        result = call("semantic_search", {"query": "q", param: value})
         assert result.is_error, result.text
         assert_error_quality(result.error_text(), names=[param, "wrong"], suggests=["must be one of"])
     assert_no_diff()
@@ -35,7 +35,7 @@ def test_invalid_enum_is_actionable():
 
 @e2e_test(tool="semantic_search", kind="read")
 def test_invalid_hybrid_flag_is_actionable():
-    result = call("semantic_search", {"projectName": PROJECT, "query": "q", "hybrid": "maybe"})
+    result = call("semantic_search", {"query": "q", "hybrid": "maybe"})
     assert result.is_error, result.text
     assert_error_quality(result.error_text(), names=["hybrid", "maybe"])
     assert_no_diff()
@@ -44,7 +44,7 @@ def test_invalid_hybrid_flag_is_actionable():
 @e2e_test(tool="semantic_search", kind="read")
 def test_comma_separated_enums_and_boolean_alias_reach_provider_lookup():
     result = call("semantic_search", {
-        "projectName": PROJECT, "query": "q", "sources": "methods,tests",
+        "query": "q", "sources": "methods,tests",
         "moduleKinds": "common,form", "includeDeprecated": "yes", "hybrid": True,
     })
     if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") == "1" or os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") == "1":
@@ -60,7 +60,7 @@ def test_comma_separated_enums_and_boolean_alias_reach_provider_lookup():
 def test_no_documentation_folders():
     if os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") != "1":
         raise E2ESkip("requires optional feature with empty folder preferences and EDT_MCP_SEMANTIC_NO_FOLDERS_E2E=1")
-    result = call("semantic_search", {"projectName": PROJECT, "query": "q", "sources": ["documentation"]})
+    result = call("semantic_search", {"query": "q", "sources": ["documentation"]})
     assert_ok(result, "documentation-only query without configured folders")
     assert "no documentation folders configured" in result.text, result.text
     assert "**Found:** 0" in result.text, result.text
@@ -71,7 +71,7 @@ def test_no_documentation_folders():
 def test_configured_folders_and_method_only_filters():
     if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") != "1":
         raise E2ESkip("requires indexed tests/fixtures/semantic-search folders and EDT_MCP_SEMANTIC_FIXTURE_E2E=1")
-    start = call("semantic_index", {"projectName": PROJECT, "action": "start"})
+    start = call("semantic_index", {"action": "start"})
     assert_ok(start, "start semantic fixture index")
     match = re.search(r"\*\*jobId:\*\* `([^`]+)`", start.text)
     assert match, start.text
@@ -82,7 +82,7 @@ def test_configured_folders_and_method_only_filters():
         if status.text.startswith("# Background job: done"):
             break
         assert status.text.startswith("# Background job: running") and time.monotonic() < deadline, status.text
-    base = {"projectName": PROJECT, "query": "quartzfication", "moduleKinds": ["form"],
+    base = {"query": "quartzfication", "moduleKinds": ["form"],
             "visibility": "internalApi", "includeDeprecated": False}
     for source, filename, title, excerpt in (
         ("documentation", "guide.md", "Indexing acceptance", "quartzfication workflow checks inventory"),
@@ -97,4 +97,13 @@ def test_configured_folders_and_method_only_filters():
         assert ("1-2" if source == "documentation" else "2-6") in rows[0], rows[0]
         if source == "tests":
             assert "@smoke" in rows[0], rows[0]
+        unrestricted = call("semantic_search", {**base, "sources": [source], "projects": []})
+        assert_ok(unrestricted, "empty projects means all")
+        assert "**Found:** 1" in unrestricted.text, unrestricted.text
+        filtered = call("semantic_search", {**base, "sources": [source], "projects": [PROJECT]})
+        assert_ok(filtered, "project-filtered external folder search")
+        assert "**Found:** 0" in filtered.text, filtered.text
+    unknown = call("semantic_search", {"query": "q", "projects": ["__unknown_semantic_project__"]})
+    assert unknown.is_error, unknown.text
+    assert "__unknown_semantic_project__" in unknown.error_text() and PROJECT in unknown.error_text(), unknown.text
     assert_no_diff()

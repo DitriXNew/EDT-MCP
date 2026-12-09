@@ -81,35 +81,47 @@ final class KeywordIndex
     Manifest manifest() throws IOException { return readManifest(path, true); }
     Manifest summary() throws IOException { return readManifest(path, false); }
 
-    static List<String> indexedBases(Path root) throws IOException {
-        if (!Files.isDirectory(root)) { return List.of(); }
-        var result = new ArrayList<String>();
-        try (var directories = Files.list(root)) {
-            for (Path candidate : directories.filter(Files::isDirectory).toList()) {
-                if (!candidate.getFileName().toString().matches("[a-f0-9]{64}")) { continue; }
-                var manifest = readManifest(candidate, false);
-                if (manifest != null && manifest.data().containsKey("base")) { result.add(manifest.data().get("base")); }
+    static void cleanLegacy(Path root, String workspace) {
+        if (!Files.isDirectory(root)) { return; }
+        String keep = MethodExtractor.hash(workspace);
+        try (var dirs = Files.list(root)) {
+            var names = dirs.filter(p -> Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                .map(p -> p.getFileName().toString()).filter(n -> n.matches("[a-f0-9]{64}(\\.pending)?"))
+                .map(n -> n.replace(".pending", "")).distinct().toList();
+            for (String name : names) {
+                if (name.equals(keep)) { continue; }
+                var index = new KeywordIndex(root.resolve(name));
+                var staged = index.staging();
+                try {
+                    if (!directChild(root, index.path) || !directChild(root, staged.path)) { continue; }
+                    try (var lock = index.new ProjectLock();
+                         var published = new NIOFSDirectory(index.path);
+                         var pending = new NIOFSDirectory(staged.path);
+                         var publishedWriter = published.obtainLock(IndexWriter.WRITE_LOCK_NAME);
+                         var pendingGeneration = pending.obtainLock("generation.lock");
+                         var pendingWriter = pending.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
+                        clearLocked(published);
+                        clearLocked(pending);
+                    }
+                } catch (IOException | RuntimeException locked) { continue; }
+                removeEmptyIndexDirectory(staged.path);
+                removeEmptyIndexDirectory(index.path);
             }
-        }
-        return result;
+        } catch (IOException ignored) { /* Best effort. */ }
     }
 
-    static String previouslyIndexedBase(Path root, String project) throws IOException {
-        if (!Files.isDirectory(root)) { return null; }
-        try (var directories = Files.list(root)) {
-            for (Path candidate : directories.filter(Files::isDirectory).toList()) {
-                if (!candidate.getFileName().toString().matches("[a-f0-9]{64}")) { continue; }
-                var manifest = readManifest(candidate, false);
-                if (manifest == null || !manifest.data().containsKey("lang:" + project)) { continue; }
-                String base = manifest.data().get("base");
-                if (base != null) { return base; }
-                for (String key : manifest.data().keySet()) {
-                    if (key.startsWith("lang:") && MethodExtractor.hash(key.substring(5))
-                        .equals(candidate.getFileName().toString())) { return key.substring(5); }
-                }
-            }
-        }
-        return null;
+    private static boolean directChild(Path root, Path candidate) throws IOException {
+        if (!Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return true; }
+        if (Files.isSymbolicLink(candidate)) { return false; }
+        return candidate.toRealPath().equals(root.toRealPath().resolve(candidate.getFileName()));
+    }
+
+    private static void removeEmptyIndexDirectory(Path directory) {
+        try {
+            Files.deleteIfExists(directory.resolve(IndexWriter.WRITE_LOCK_NAME));
+            Files.deleteIfExists(directory.resolve("generation.lock"));
+            Files.deleteIfExists(directory);
+        } catch (IOException ignored) { /* Best effort. */ }
     }
 
     private static Manifest readManifest(Path path, boolean details) throws IOException
@@ -333,6 +345,12 @@ final class KeywordIndex
         // from their stored headers; no AST or provider access is needed.
         void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
             List<IndexedDocument> pending) throws IOException {
+            restoreModules(previous, modules, retainVectors, scope, pending, false);
+        }
+
+        // Verified unchanged modules can also supply the text for a missing vector.
+        void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
+            List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
             if (modules.isEmpty()) { return; }
             deleteModules(modules);
             try (var source = new NIOFSDirectory(previous.path); var reader = DirectoryReader.open(source)) {
@@ -373,6 +391,10 @@ final class KeywordIndex
                         if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
                             doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
                             stored(doc, "vectorKey", old.get("vectorKey"));
+                        }
+                        else if (fillMissingVectors && !"true".equals(old.get("tokenizerRejected"))) {
+                            pending.add(method);
+                            continue;
                         }
                         if (retainVectors && "true".equals(old.get("tokenizerRejected"))) { indexed(doc, "tokenizerRejected", "true", true); }
                         writer.addDocument(doc);
@@ -565,6 +587,13 @@ final class KeywordIndex
                 boolean changed = vector != null && expectedGeneration != null &&
                     !expectedGeneration.equals(manifest.data().get("generation"));
                 if (expectedFolderConfig != null) {
+                    var indexed = manifest.data().keySet().stream().filter(k -> k.startsWith("lang:"))
+                        .map(k -> k.substring(5)).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+                    var unknown = new java.util.TreeSet<>(request.projects());
+                    unknown.removeAll(indexed);
+                    if (!unknown.isEmpty()) {
+                        throw new IllegalArgumentException("Unknown projects " + unknown + "; indexed projects: " + indexed);
+                    }
                     var allowed = java.util.EnumSet.noneOf(Source.class);
                     allowed.addAll(request.sources());
                     for (Source source : List.of(Source.documentation, Source.tests)) {
@@ -573,7 +602,7 @@ final class KeywordIndex
                             allowed.remove(source);
                         }
                     }
-                    request = new SearchRequest(request.projectName(), request.query(), request.moduleKinds(),
+                    request = new SearchRequest(request.projects(), request.query(), request.moduleKinds(),
                         request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid());
                 }
                 Page page = !request.sources().isEmpty()
@@ -844,11 +873,14 @@ final class KeywordIndex
         if (!Files.isDirectory(path)) { return; }
         try (var directory = new NIOFSDirectory(path)) {
             try (var lock = directory.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
-                for (String file : directory.listAll()) {
-                    if (!file.equals(IndexWriter.WRITE_LOCK_NAME) && !file.equals("generation.lock")) {
-                        directory.deleteFile(file);
-                    }
-                }
+                clearLocked(directory);
+            }
+        }
+    }
+    private static void clearLocked(NIOFSDirectory directory) throws IOException {
+        for (String file : directory.listAll()) {
+            if (!file.equals(IndexWriter.WRITE_LOCK_NAME) && !file.equals("generation.lock")) {
+                directory.deleteFile(file);
             }
         }
     }

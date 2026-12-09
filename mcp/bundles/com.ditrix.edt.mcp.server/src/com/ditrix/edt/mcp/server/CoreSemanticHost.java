@@ -35,7 +35,6 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     private final HeadlessLifetime lifetime;
     private final boolean ownsLifetime;
     private final ServiceTracker<SemanticSearchService, SemanticSearchService> tracker;
-    private final java.util.function.Function<IProject, ProjectStateChecker.SearchDependenciesResult> dependencies;
     private final List<Registration> registrations = new ArrayList<>();
     private ServiceRegistration<SemanticHost> service;
     private boolean closing;
@@ -43,13 +42,6 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
 
     CoreSemanticHost(BundleContext context, HeadlessLifetime headless)
     {
-        this(context, headless, ProjectStateChecker::determineSearchDependencies);
-    }
-
-    CoreSemanticHost(BundleContext context, HeadlessLifetime headless,
-        java.util.function.Function<IProject, ProjectStateChecker.SearchDependenciesResult> dependencies)
-    {
-        this.dependencies = dependencies;
         ownsLifetime = headless == null;
         lifetime = ownsLifetime ? HeadlessLifetime.windowed() : headless;
         tracker = new ServiceTracker<>(context, SemanticSearchService.class, null);
@@ -99,19 +91,36 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         return BmTransactions.read(resolved.getModel(), taskName, read::apply);
     }
 
-    @Override public List<String> configurationProjects(String projectName)
+    @Override public List<String> workspaceProjects()
     {
-        IProject requested = project(projectName);
-        IProject base = ExtensionOriginUtils.isExtensionProject(requested)
-            ? ExtensionOriginUtils.resolveBaseProject(requested) : requested;
-        var snapshot = dependencies.apply(base);
-        if (!snapshot.isDetermined()) {
-            throw new IllegalStateException("Cannot determine configuration and extensions for " + projectName
-                + ". " + McpConstants.RETRY_SAME_CALL_LATER);
-        }
+        ensureOpen();
+        return workspaceProjects(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getProjects(),
+            // Membership needs a registered V8 project, not idle derived data: every save makes a project BUILDING.
+            ProjectStateChecker::hasBmModelProjectNature, p -> ExtensionOriginUtils.resolveV8Project(p) != null);
+    }
+
+    static List<String> workspaceProjects(IProject[] projects, java.util.function.Function<IProject, Boolean> nature,
+        java.util.function.Predicate<IProject> ready)
+    {
         var names = new ArrayList<String>();
-        names.add(base.getName());
-        snapshot.getExtensionProjects().stream().map(IProject::getName).sorted().forEach(names::add);
+        for (IProject project : projects) {
+            if (!project.isOpen()) { continue; }
+            Boolean edt;
+            boolean determined;
+            try {
+                edt = nature.apply(project);
+                determined = edt != null && (!edt || ready.test(project));
+            } catch (RuntimeException unavailable) {
+                throw new IllegalStateException("Cannot determine workspace projects: " + project.getName()
+                    + ". " + McpConstants.RETRY_SAME_CALL_LATER, unavailable);
+            }
+            if (!determined) {
+                throw new IllegalStateException("Cannot determine workspace projects: " + project.getName()
+                    + ". " + McpConstants.RETRY_SAME_CALL_LATER);
+            }
+            if (edt) { names.add(project.getName()); }
+        }
+        names.sort(String::compareTo);
         return List.copyOf(names);
     }
 

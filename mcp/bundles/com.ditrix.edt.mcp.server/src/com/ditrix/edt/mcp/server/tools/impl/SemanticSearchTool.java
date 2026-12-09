@@ -32,13 +32,13 @@ public class SemanticSearchTool implements IMcpTool
     {
         return "Find existing BSL methods by meaning (also project documentation and Gherkin tests). "
             + "Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. "
-            + "Write the query in the configuration's code language (named in every result).";
+            + "Write the query in an indexed project's code language (named in every result).";
     }
     @Override public ResponseType getResponseType() { return ResponseType.MARKDOWN; }
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty(McpKeys.PROJECT_NAME, "Configuration or extension; searches the whole configuration and extensions.", true)
+            .property("projects", "Limit hits to these projects; omit to search the whole workspace.", Map.of("type", "array", "items", Map.of("type", "string")))
             .stringProperty("query", "Natural language or identifier.", true)
             .property("moduleKinds", "Methods only; defaults to indexed scope.", SemanticToolSupport.enumArray(ModuleKind.class))
             .enumProperty("visibility", "Methods only; defaults to exported.", "publicApi", "internalApi", "exported", "all")
@@ -52,15 +52,12 @@ public class SemanticSearchTool implements IMcpTool
 
     @Override public String execute(Map<String, String> params)
     {
-        var required = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
-        if (required != null) { return required; }
-        required = JsonUtils.requireArgument(params, "query", ". Provide natural language or an identifier.");
+        var required = JsonUtils.requireArgument(params, "query", ". Provide natural language or an identifier.");
         if (required != null) { return required; }
         SearchRequest request;
         try {
-            String project = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+            var projects = projects(params.get("projects"));
             String query = JsonUtils.extractStringArgument(params, "query");
-            if (project.isBlank()) { throw new IllegalArgumentException("projectName is blank; use list_projects."); }
             if (query.isBlank()) { throw new IllegalArgumentException("query is blank; provide natural language or an identifier."); }
             var kinds = SemanticToolSupport.enumValues(ModuleKind.class, "moduleKinds",
                 JsonUtils.extractArrayArgument(params, "moduleKinds"), Set.of());
@@ -86,7 +83,7 @@ public class SemanticSearchTool implements IMcpTool
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
             int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
-            request = new SearchRequest(project, query, kinds, scope, deprecated, sources, limit, offset, hybrid);
+            request = new SearchRequest(projects, query, kinds, scope, deprecated, sources, limit, offset, hybrid);
         } catch (IllegalArgumentException e) {
             return ToolResult.error(e.getMessage()).toJson();
         }
@@ -96,6 +93,24 @@ public class SemanticSearchTool implements IMcpTool
             return render(provider.search(request), request.offset());
         } catch (RuntimeException e) {
             return ToolResult.error("Semantic search failed: " + SemanticToolSupport.failureSentence(e) + " Check semantic_index action=status and retry.").toJson();
+        }
+    }
+
+    private static Set<String> projects(String raw)
+    {
+        if (raw == null) { return Set.of(); }
+        try {
+            var array = com.google.gson.JsonParser.parseString(raw).getAsJsonArray();
+            var names = new java.util.LinkedHashSet<String>();
+            for (var value : array) {
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank()) {
+                    throw new IllegalArgumentException();
+                }
+                names.add(value.getAsString());
+            }
+            return Set.copyOf(names);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("projects must be an array of nonblank indexed project names; use semantic_index action=status, or omit projects for the whole workspace.");
         }
     }
 
@@ -127,7 +142,7 @@ public class SemanticSearchTool implements IMcpTool
                     : "step";
                 if (test.kind() == TestKind.step) {
                     title += "; usage=" + test.usageCount() + "; examples=" + test.examples().stream()
-                        .map(example -> example.projectName() + "/" + example.path() + ":" + example.startLine() + "-" + example.endLine())
+                        .map(example -> (example.projectName().isEmpty() ? "" : example.projectName() + "/") + example.path() + ":" + example.startLine() + "-" + example.endLine())
                         .collect(java.util.stream.Collectors.joining(", "));
                 }
             }

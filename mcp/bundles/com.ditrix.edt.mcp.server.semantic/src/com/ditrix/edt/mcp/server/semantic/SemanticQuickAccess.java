@@ -22,17 +22,13 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
             }
             var service = SemanticUi.service();
             if (service == null || monitor.isCanceled()) { return computeElements(); }
-            var projects = SemanticUi.projects();
-            String project = projects.contains(SemanticUi.lastProject) ? SemanticUi.lastProject
-                : projects.stream().findFirst().orElse(null);
-            if (project == null) { return computeElements(); }
-            var status = service.status(project);
+            var status = service.status();
             if (status.jobId() == null && status.coverage().sources().stream().filter(s -> s.source() == Source.methods)
                 .allMatch(s -> s.indexed() == 0)) {
-                return new QuickAccessElement[] { new Element(project, filter, 0, null) };
+                return new QuickAccessElement[] { new Element(filter, 0, null) };
             }
             var abandoned = new java.util.concurrent.atomic.AtomicBoolean();
-            var task = SemanticUi.WORK.submit(() -> service.search(SemanticUi.request(project, filter, 10), abandoned::get));
+            var task = SemanticUi.WORK.submit(() -> service.search(SemanticUi.request(filter, 10), abandoned::get));
             SearchResult result;
             try {
                 while (true) {
@@ -44,23 +40,23 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
             finally { if (!task.isDone()) { abandoned.set(true); SemanticUi.cancelSearch(task); } }
             if (monitor.isCanceled()) { return computeElements(); }
             var elements = new QuickAccessElement[result.hits().size()];
-            for (int i = 0; i < elements.length; i++) { elements[i] = new Element(project, filter, i, result.hits().get(i)); }
+            for (int i = 0; i < elements.length; i++) { elements[i] = new Element(filter, i, result.hits().get(i)); }
             return elements;
         } catch (InterruptedException ex) { Thread.currentThread().interrupt(); return computeElements(); }
         catch (RuntimeException e) { return computeElements(); }
     }
     static final class Element extends QuickAccessElement {
-        private final String project, query;
+        private final String query;
         private final int rank;
         private final Hit hit;
-        Element(String project, String query, int rank, Hit hit) {
-            this.project = project; this.query = query; this.rank = rank; this.hit = hit;
+        Element(String query, int rank, Hit hit) {
+            this.query = query; this.rank = rank; this.hit = hit;
         }
-        @Override public String getLabel() { return hit == null ? text("startProject", project) : SemanticUi.hitLabel(hit); }
+        @Override public String getLabel() { return hit == null ? text("startWorkspace") : hit.location().projectName() + ": " + SemanticUi.hitLabel(hit); }
         @Override public String getMatchLabel() { return getLabel() + " " + query; }
         @Override public String getSortLabel() { return String.format(Locale.ROOT, "%04d", rank); }
         @Override public String getId() {
-            if (hit == null) { return project + "/start"; }
+            if (hit == null) { return "workspace/start"; }
             var location = hit.location();
             return location.projectName() + "/" + location.path() + "::" + (hit instanceof MethodHit m
                 ? m.methodName() + "#" + m.declarationOrdinal() : location.startLine());
@@ -73,7 +69,7 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
             if (hit != null) { SemanticUi.open(window, hit); }
             else {
                 var service = SemanticUi.service();
-                if (service != null) { SemanticUi.async(window.getShell(), () -> service.start(project)); }
+                if (service != null) { SemanticUi.async(window.getShell(), () -> service.start()); }
             }
         }
     }

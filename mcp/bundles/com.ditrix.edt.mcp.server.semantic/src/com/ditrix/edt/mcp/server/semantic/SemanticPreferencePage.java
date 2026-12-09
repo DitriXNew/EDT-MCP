@@ -375,6 +375,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         try {
             if (originalKey != null && !key.getText().equals(originalKey)) { keyWriter.write(key.getText()); }
             SemanticPreferences.save(preferences, values);
+            var semantic = SemanticUi.service();
+            if (semantic != null) { semantic.fireChanged(); }
             if (originalKey != null) { originalKey = key.getText(); }
             stored = SemanticPreferences.load(preferences);
             inherited = SemanticSettings.from(env);

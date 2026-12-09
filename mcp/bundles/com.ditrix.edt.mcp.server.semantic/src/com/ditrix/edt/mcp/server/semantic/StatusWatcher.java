@@ -11,8 +11,7 @@ final class StatusWatcher implements AutoCloseable {
     private final Control control;
     private final org.eclipse.swt.widgets.Display display;
     private final Consumer<List<Row>> receiver;
-    private final java.util.function.Supplier<List<String>> projects;
-    private final java.util.function.Supplier<java.util.function.Function<String, IndexStatus>> statusSource;
+    private final java.util.function.Supplier<java.util.function.Supplier<IndexStatus>> statusSource;
     private final java.util.concurrent.Executor executor;
     private AutoCloseable registration;
     private volatile boolean closed;
@@ -21,7 +20,6 @@ final class StatusWatcher implements AutoCloseable {
     StatusWatcher(Control control, Consumer<List<Row>> receiver) {
         this.control = control; this.receiver = receiver;
         display = control.getDisplay();
-        projects = SemanticUi::projects;
         executor = SemanticUi.WORK;
         statusSource = () -> {
             var service = SemanticUi.service();
@@ -36,11 +34,11 @@ final class StatusWatcher implements AutoCloseable {
         control.addDisposeListener(e -> close());
         refresh();
     }
-    StatusWatcher(Control control, Consumer<List<Row>> receiver, java.util.function.Supplier<List<String>> projects,
-        java.util.function.Function<String, IndexStatus> status, java.util.concurrent.Executor executor) {
+    StatusWatcher(Control control, Consumer<List<Row>> receiver,
+        java.util.function.Supplier<IndexStatus> status, java.util.concurrent.Executor executor) {
         this.control = control; this.receiver = receiver;
         display = control.getDisplay();
-        this.projects = projects; this.statusSource = () -> status; this.executor = executor;
+        this.statusSource = () -> status; this.executor = executor;
         control.addDisposeListener(e -> close());
         refresh();
     }
@@ -55,10 +53,8 @@ final class StatusWatcher implements AutoCloseable {
             var rows = new ArrayList<Row>();
             boolean failed = false;
             try {
-                for (String project : projects.get()) {
-                    try { rows.add(new Row(project, status.apply(project), "")); }
-                    catch (RuntimeException e) { rows.add(new Row(project, null, String.valueOf(e.getMessage()))); }
-                }
+                try { rows.add(new Row(UiMessages.text("workspace"), status.get(), "")); }
+                catch (RuntimeException e) { rows.add(new Row(UiMessages.text("workspace"), null, String.valueOf(e.getMessage()))); }
             } catch (RuntimeException e) {
                 failed = true;
             } finally {
@@ -71,7 +67,7 @@ final class StatusWatcher implements AutoCloseable {
                         if (pending) { pending = false; refresh(); }
                         else if (retry || rows.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
                             display.timerExec(1000, timer);
-                        } else if (rows.stream().anyMatch(r -> r.status() == null)) {
+                        } else if (rows.stream().anyMatch(r -> r.status() == null || r.status().coverage().message().contains("still loading"))) {
                             // A project not ready at startup emits no event when it becomes ready.
                             display.timerExec(5000, timer);
                         }

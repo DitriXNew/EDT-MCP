@@ -151,4 +151,27 @@ public class FolderCorpusTest {
         assertFalse(calls.containsKey(root.getParent()));
         assertEquals(8, calls.values().stream().mapToInt(Integer::intValue).sum());
     }
+    @Test public void relativeFoldersResolvePerProjectAndSharedAbsoluteFoldersAreScannedOnce() throws Exception {
+        Path workspace = temp.newFolder().toPath();
+        for (String project : List.of("P", "Q")) {
+            Path docs = Files.createDirectories(workspace.resolve(project).resolve("docs"));
+            Files.writeString(docs.resolve("guide.md"), project);
+        }
+        Path shared = temp.newFolder().toPath();
+        Files.writeString(shared.resolve("shared.md"), "shared");
+        var host = (SemanticHost) java.lang.reflect.Proxy.newProxyInstance(SemanticHost.class.getClassLoader(),
+            new Class<?>[] {SemanticHost.class}, (object, method, args) -> {
+                if ("projectRoot".equals(method.getName())) { return workspace.resolve((String) args[0]); }
+                throw new UnsupportedOperationException(method.getName());
+            });
+        var scan = FolderCorpus.scan(host, List.of("P", "Q"), Source.documentation,
+            List.of("docs", shared.toString(), shared.resolve(".").toString()));
+        assertEquals(3, scan.files().size());
+        assertEquals(3, scan.searched().size());
+        assertEquals(java.util.Set.of("", "P", "Q"), scan.files().stream().map(FolderCorpus.FileEntry::project)
+            .collect(java.util.stream.Collectors.toSet()));
+        assertEquals("", scan.files().stream().filter(file -> file.file().getFileName().toString().equals("shared.md"))
+            .findFirst().orElseThrow().project());
+        assertEquals(1, FolderCorpus.scan(host, List.of(), Source.documentation, List.of(shared.toString())).files().size());
+    }
 }

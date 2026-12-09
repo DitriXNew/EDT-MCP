@@ -5,17 +5,40 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class UiState {
+    static java.util.Set<String> projectFilter(org.eclipse.ui.IMemento memento) {
+        var projects = new java.util.TreeSet<String>();
+        if (memento != null) {
+            for (var child : memento.getChildren("projectFilter")) {
+                if (child.getID() != null) { projects.add(child.getID()); }
+            }
+        }
+        return projects;
+    }
+    static void saveProjectFilter(org.eclipse.ui.IMemento memento, java.util.Set<String> projects) {
+        for (String project : projects) { memento.createChild("projectFilter", project); }
+    }
+    static String projectLabel(java.util.Set<String> projects) {
+        return projects.isEmpty() ? text("allProjects") : projects.size() == 1 ? projects.iterator().next() : text("projectCount", projects.size());
+    }
     static String state(Coverage coverage) {
+        if (coverage.problem() != null || coverage.message().contains("breaker open")) { return text("error"); }
+        if (coverage.readiness() == Readiness.stopped && coverage.message().contains("Settings changed:")) { return text("incomplete"); }
         if (coverage.message().contains("downloading")) { return text("downloading"); }
         if (coverage.keywordProgress() != null && (coverage.keywordProgress().state().startsWith("Warming up")
             || coverage.keywordProgress().state().equals("Clearing") || coverage.keywordProgress().percent() != null)
             && !"Stopping".equals(coverage.keywordProgress().state())) { return text("indexing"); }
         if (coverage.message().contains("Latest job ") || coverage.keywordProgress() != null
             && "Stopping".equals(coverage.keywordProgress().state())) { return text("stopped"); }
+        if (coverage.readiness() == Readiness.ready && incomplete(coverage)) { return text("incomplete"); }
         if (coverage.readiness() == Readiness.ready && coverage.message().startsWith("Keyword-only")) {
             return text("keywordOnly");
         }
         return text(coverage.readiness().name());
+    }
+    static boolean incomplete(Coverage coverage) {
+        return coverage.message().contains("incomplete vectors") || coverage.message().contains("incomplete vector refresh")
+            // Skipped entries (missing folder, oversize file) are permanent: the tooltip lists them, green stays reachable.
+            || coverage.sources().stream().anyMatch(source -> source.pending() > 0);
     }
     static String shortState(Coverage c) {
         String label = state(c);
@@ -51,11 +74,17 @@ final class UiState {
     static String summary(Coverage c) {
         String problem = c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem());
         return shortState(c) + problem + " · " + text("keywordPhase", phase(c.keywordProgress()))
-            + " · " + text("vectorPhase", phase(c.vectorProgress()));
+            + " · " + text("vectorPhase", phase(c.vectorProgress())) + settingsReason(c);
+    }
+    private static String settingsReason(Coverage c) {
+        int start = c.message().indexOf("Settings changed:");
+        if (start < 0) { return ""; }
+        int end = c.message().indexOf("; start indexing.", start);
+        return " - " + (end < 0 ? c.message().substring(start) : c.message().substring(start, end + "; start indexing.".length()));
     }
     static String detail(Coverage c) {
         return state(c) + " · " + c.message() + "\n" + text("language", c.codeLanguages())
-            + "\n" + text("keywordPhase", phase(c.keywordProgress())) + "\n" + text("vectorPhase", phase(c.vectorProgress()));
+            + "\n" + text("keywordPhase", phase(c.keywordProgress())) + "\n" + text("vectorPhase", phase(c.vectorProgress())) + "\n" + c.sources().stream().map(s -> s.source() + ": " + s.indexed() + " indexed, " + s.pending() + " pending, " + s.skipped() + " skipped").collect(java.util.stream.Collectors.joining("\n"));
     }
     static String clearMessage(CacheStatus status) {
         return text("clearConfirm", status.vectorBytes(), status.registeredWorkspaces());

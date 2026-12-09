@@ -25,7 +25,16 @@ public final class SemanticSearchView extends ViewPart {
     private TreeColumn confidence;
     // Percent of the best dense score below which a hit is weak; read at each search from the preferences.
     java.util.function.IntSupplier cutoff = SemanticSearchView::configuredCutoff;
-    private Combo project;
+    private ToolItem projectFilter;
+    private final Set<String> selectedProjects = new TreeSet<>();
+    private List<String> indexedProjects = List.of();
+    @Override public void init(IViewSite site, IMemento memento) throws PartInitException {
+        super.init(site, memento);
+        selectedProjects.addAll(UiState.projectFilter(memento));
+    }
+    @Override public void saveState(IMemento memento) {
+        UiState.saveProjectFilter(memento, selectedProjects);
+    }
     private Button follow, deprecated;
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
     private final Map<ModuleKind, Button> kinds = new EnumMap<>(ModuleKind.class);
@@ -50,7 +59,6 @@ public final class SemanticSearchView extends ViewPart {
         if (!PlatformUI.isWorkbenchRunning()) { return; }
         build(parent);
         page = getSite().getPage();
-        selectProject(SemanticUi.activeProject(getSite().getWorkbenchWindow()));
         selectionListener = this::editorSelection;
         page.addPostSelectionListener(selectionListener);
         activationListener = new IPartListener2() {
@@ -62,41 +70,67 @@ public final class SemanticSearchView extends ViewPart {
         new StatusWatcher(parent, this::projectsChanged);
     }
     void projectsChanged(java.util.List<StatusWatcher.Row> rows) {
-            status = rows;
-            String selected = project.getText();
-            boolean listed = project.indexOf(selected) >= 0;
-            project.setItems(rows.stream().map(StatusWatcher.Row::project).toArray(String[]::new));
-            int position = project.indexOf(selected);
-            if (position >= 0) { project.select(position); }
-            else {
-                if (project.getItemCount() > 0) { project.select(0); }
-                // The searched project was closed or deleted: its hits must not stay under another project.
-                if (listed && !selected.isBlank()) { resetSearch(); return; }
+        status = rows;
+        var row = rows.stream().findFirst().orElse(null);
+        if (row != null && row.status() != null) {
+            var previous = indexedProjects;
+            indexedProjects = row.status().coverage().codeLanguages().keySet().stream().sorted().toList();
+            // No indexed project yet (cleared, first run): keep the saved filter instead of wiping it.
+            boolean dropped = !indexedProjects.isEmpty() && selectedProjects.retainAll(indexedProjects);
+            if (dropped || !indexedProjects.equals(previous) && !results.isEmpty()) {
+                showHits(List.of());
+                filtersChanged();
             }
-            if (queryTask == null || queryTask.isDone() || rows.stream().anyMatch(r -> r.project().equals(project.getText())
-                && r.status() != null && r.status().jobId() != null)) { showStatus(); }
+            updateProjectFilter();
+        }
+        showStatus();
+    }
+    Set<String> chosenProjects() { return Set.copyOf(selectedProjects); }
+    void chooseProject(String name, boolean checked) {
+        if (name == null) { selectedProjects.clear(); }
+        else if (checked) { selectedProjects.add(name); }
+        else { selectedProjects.remove(name); }
+        updateProjectFilter();
+        filtersChanged();
+    }
+    private void updateProjectFilter() {
+        projectFilter.setText(UiState.projectLabel(selectedProjects));
+        projectFilter.setToolTipText(text("projectFilterTip") + (selectedProjects.isEmpty() ? "" : "\n" + String.join(", ", selectedProjects)));
+        projectFilter.getParent().getParent().layout(true);
+    }
+    Menu projectMenu() {
+        var menu = new Menu(projectFilter.getParent());
+        var all = new MenuItem(menu, SWT.PUSH);
+        all.setText(text("allProjects"));
+        all.addListener(SWT.Selection, e -> chooseProject(null, false));
+        for (String project : indexedProjects) {
+            var item = new MenuItem(menu, SWT.CHECK);
+            item.setText(project);
+            item.setSelection(selectedProjects.contains(project));
+            item.addListener(SWT.Selection, e -> chooseProject(project, item.getSelection()));
+        }
+        menu.addListener(SWT.Hide, e -> menu.getDisplay().asyncExec(() -> { if (!menu.isDisposed()) { menu.dispose(); } }));
+        return menu;
     }
     void editorSelection(IWorkbenchPart part, org.eclipse.jface.viewers.ISelection selection) {
         if (!(part instanceof IEditorPart editor)) { return; }
         var file = SemanticUi.file(editor);
         if (file == null) { return; }
-        boolean projectChanged = selectionProject(file.getProject().getName());
         if (!follow.getSelection()) { return; }
         var selected = SemanticUi.bslSelection(editor, selection);
         String value = selected == null || selected.getText() == null ? "" : selected.getText().strip();
         if (value.length() < 3) {
-            if (projectChanged) { schedule(query.getText(), false); }
             return;
         }
-        if (!projectChanged && similarLocation == null && value.equals(query.getText().strip())) { return; }
+        if (similarLocation == null && value.equals(query.getText().strip())) { return; }
         setQuery(value);
         schedule(value, true);
     }
-    void build(Composite parent) { build(parent, SemanticUi.projects()); }
+    void build(Composite parent) { build(parent, List.of()); }
     void build(Composite parent, java.util.List<String> projects) {
         resources = new org.eclipse.jface.resource.LocalResourceManager(org.eclipse.jface.resource.JFaceResources.getResources(), parent);
         // One row: the query takes the width, a compact project selector sits on the right.
-        parent.setLayout(new GridLayout(4, false));
+        parent.setLayout(new GridLayout(2, false));
         query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
         query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         query.setMessage(text("queryHint"));
@@ -104,15 +138,18 @@ public final class SemanticSearchView extends ViewPart {
         hybrid = new ToolItem(modeBar, SWT.CHECK);
         hybrid.setImage(image("icons/opt-hybrid.png"));
         hybrid.setToolTipText(text("hybridTip"));
-        new Label(parent, SWT.NONE).setText(text("project"));
-        project = new Combo(parent, SWT.READ_ONLY);
-        var projectData = new GridData(SWT.END, SWT.CENTER, false, false);
-        projectData.widthHint = 140;
-        project.setLayoutData(projectData);
-        project.setItems(projects.toArray(String[]::new));
-        if (project.getItemCount() > 0) { project.select(0); }
+        indexedProjects = List.copyOf(projects);
+        projectFilter = new ToolItem(modeBar, SWT.DROP_DOWN);
+        projectFilter.setText(UiState.projectLabel(selectedProjects));
+        projectFilter.setToolTipText(text("projectFilterTip") + (selectedProjects.isEmpty() ? "" : "\n" + String.join(", ", selectedProjects)));
+        projectFilter.addListener(SWT.Selection, e -> {
+            var menu = projectMenu();
+            var bounds = projectFilter.getBounds();
+            menu.setLocation(modeBar.toDisplay(bounds.x, bounds.y + bounds.height));
+            menu.setVisible(true);
+        });
         var filters = new Composite(parent, SWT.NONE);
-        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 4, 1));
+        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         // A grid of two rows, options and sources over module kinds, so the columns line up; every option has an icon.
         var filtersLayout = new GridLayout(Source.values().length + 2, false);
         filtersLayout.marginWidth = 0; filtersLayout.marginHeight = 0; filtersLayout.verticalSpacing = 2;
@@ -138,7 +175,7 @@ public final class SemanticSearchView extends ViewPart {
         sources.values().forEach(SemanticSearchView::reserveCount);
         kinds.values().forEach(SemanticSearchView::reserveCount);
         var sash = new SashForm(parent, SWT.VERTICAL);
-        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 4, 1));
+        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
         var treeBox = new Composite(sash, SWT.NONE);
         columns = new org.eclipse.jface.layout.TreeColumnLayout();
         treeBox.setLayout(columns);
@@ -183,7 +220,6 @@ public final class SemanticSearchView extends ViewPart {
             return () -> display.timerExec(-1, action);
         });
         query.addModifyListener(e -> { if (!programmatic) { schedule(query.getText(), false); } });
-        project.addListener(SWT.Selection, e -> { filtersChanged(); showStatus(); });
         deprecated.addListener(SWT.Selection, e -> filtersChanged());
         sources.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
         kinds.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
@@ -234,17 +270,6 @@ public final class SemanticSearchView extends ViewPart {
         ((GridData) b.getLayoutData()).widthHint = b.computeSize(SWT.DEFAULT, SWT.DEFAULT).x;
         b.setText(text);
     }
-    boolean selectionProject(String name) {
-        return (follow.getSelection() || (results.isEmpty() && query.getText().isBlank() && similarLocation == null))
-            && selectProject(name);
-    }
-    private boolean selectProject(String name) {
-        if (name == null || project == null || name.equals(project.getText())) { return false; }
-        if (project.indexOf(name) == -1) { project.add(name); }
-        project.select(project.indexOf(name));
-        resetSearch();
-        return true;
-    }
     void resetSearch() {
         debounce.reset();
         similarLocation = null;
@@ -284,7 +309,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     private void execute(long id, Location similar) {
         var service = SemanticUi.service();
-        if (disposed || query.isDisposed() || service == null || project.getText().isBlank()) { return; }
+        if (disposed || query.isDisposed() || service == null) { return; }
         var selectedKinds = chosen(kinds);
         var selectedSources = chosen(sources);
         // An empty method-kind selection disables methods, not the independent folder sources.
@@ -292,7 +317,7 @@ public final class SemanticSearchView extends ViewPart {
         if (selectedSources.isEmpty()) {
             showHits(java.util.List.of()); return;
         }
-        var request = new SearchRequest(project.getText(), query.getText().strip(), selectedKinds, Visibility.all,
+        var request = new SearchRequest(chosenProjects(), query.getText().strip(), selectedKinds, Visibility.all,
             deprecated.getSelection(), selectedSources, 100, 0, hybrid.getSelection());
         var display = query.getDisplay();
         queryTask = submitQuery(id, () -> {
@@ -332,8 +357,7 @@ public final class SemanticSearchView extends ViewPart {
             search.run();
         });
     }
-    void similar(String projectName, String comment, Location location) {
-        selectProject(projectName);
+    void similar(String comment, Location location) {
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); }
         debounce.reset();
         similarLocation = comment == null ? location : null;
@@ -348,7 +372,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     private void showStatus() {
         if (!results.isEmpty() || searchOutput) { return; }
-        status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r ->
+        status.stream().findFirst().ifPresent(r ->
             preview.setText(r.status() == null ? String.valueOf(r.error()) : UiState.summary(r.status().coverage())));
     }
     // Confidence compares matches by meaning; a hybrid search ranks by words too, so the column is hidden.
@@ -385,16 +409,18 @@ public final class SemanticSearchView extends ViewPart {
         var nodes = new HashMap<java.util.List<String>, TreeItem>();
         TreeItem first = null;
         for (int i = 0; i < found.size(); i++) {
-            var path = SemanticUi.treePath(found.get(i));
+            var path = SemanticUi.workspaceTreePath(found.get(i));
             TreeItem parent = null;
             for (int level = 0; level < path.size() - 1; level++) {
                 var key = path.subList(0, level + 1);
                 var node = nodes.get(key);
                 if (node == null) {
                     node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
-                    node.setText(path.get(level));
+                    node.setText(level == 0 && path.get(level).isEmpty() ? text("workspaceFolders") : path.get(level));
                     var keys = SemanticUi.groupIcons(found.get(i));
-                    node.setImage(image(keys.get(Math.min(level, keys.size() - 1))));
+                    Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
+                    node.setImage(level == 0 ? (projectIcon == null ? image("icons/project.png") : projectIcon)
+                        : image(keys.get(Math.min(level - 1, keys.size() - 1))));
                     nodes.put(key, node);
                 }
                 parent = node;

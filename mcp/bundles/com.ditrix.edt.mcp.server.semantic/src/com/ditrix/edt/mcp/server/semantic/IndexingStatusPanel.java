@@ -8,20 +8,20 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
-/** Per-project indexing state with the run controls, shown on the preference page. */
+/** Workspace indexing state with the run controls, shown on the preference page. */
 final class IndexingStatusPanel {
     interface Actions {
         boolean available();
-        void start(String project);
-        void stop(String project);
-        void reindex(String project);
+        void start();
+        void stop();
+        void reindex();
     }
     static Actions of(java.util.function.Supplier<KeywordSearchService> service) {
         return new Actions() {
             @Override public boolean available() { return service.get() != null; }
-            @Override public void start(String project) { service.get().start(project); }
-            @Override public void stop(String project) { service.get().stop(project); }
-            @Override public void reindex(String project) { service.get().reindex(project); }
+            @Override public void start() { service.get().start(); }
+            @Override public void stop() { service.get().stop(); }
+            @Override public void reindex() { service.get().reindex(); }
         };
     }
 
@@ -54,11 +54,10 @@ final class IndexingStatusPanel {
         b.addListener(SWT.Selection, e -> action.run());
         return b;
     }
-    private void run(java.util.function.Consumer<String> action) {
+    private void run(Runnable action) {
         var row = selected();
         if (row == null || !actions.available()) { return; }
-        String project = row.project();
-        SemanticUi.async(group, () -> action.accept(project));
+        SemanticUi.async(group, action);
     }
     void show(List<StatusWatcher.Row> next) {
         if (projects.isDisposed()) { return; }
@@ -70,6 +69,7 @@ final class IndexingStatusPanel {
             : rows.stream().map(StatusWatcher.Row::project).toList().indexOf(previous.project());
         if (index < 0 && !rows.isEmpty()) { index = 0; }
         if (index >= 0) { projects.select(index); }
+        projects.setToolTipText(SemanticStatusContribution.tooltip(rows));
         update();
     }
     StatusWatcher.Row selected() {

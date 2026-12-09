@@ -30,7 +30,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final FolderCorpus.Walker folderWalker;
     private final FolderCorpus.Opener folderOpener;
     private final Path root;
+    static final String WORKSPACE = ":workspace:";
     private final SemanticSettings settings;
+    private volatile java.util.function.Supplier<SemanticSettings> currentSettings;
+    private final ThreadLocal<SemanticSettings> settingsSnapshot = new ThreadLocal<>();
+    void currentSettings(java.util.function.Supplier<SemanticSettings> supplier) { currentSettings = supplier; }
+    private SemanticSettings effectiveSettings() {
+        var run = settingsSnapshot.get();
+        return run != null ? run : readCurrentSettings();
+    }
+    private SemanticSettings readCurrentSettings() {
+        var supplier = currentSettings;
+        return supplier == null ? settings : supplier.get();
+    }
+    private <T> T withCurrentSettings(java.util.function.Supplier<T> read) {
+        var previous = settingsSnapshot.get();
+        settingsSnapshot.set(readCurrentSettings());
+        try { return read.get(); }
+        finally {
+            if (previous == null) { settingsSnapshot.remove(); }
+            else { settingsSnapshot.set(previous); }
+        }
+    }
     private final LongSupplier clock;
     private final VectorSession vectors;
     private final String providerReason;
@@ -47,11 +68,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             catch (RuntimeException e) { listeners.remove(listener); }
         }
     }
-    void stop(String project) {
-        var family = host.configurationProjects(project);
+    void stop() {
         synchronized (this) {
-            paused.add(family.get(0));
-            var job = active.get(family.get(0));
+            paused.add(WORKSPACE);
+            var job = active.get(WORKSPACE);
             if (job != null) {
                 job.stop("Stopped by user");
                 if (job.followUp != null) { job.followUp.stop("Stopped by user"); }
@@ -103,26 +123,26 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             projects = Set.copyOf(changedProjects);
             changedProjects.clear();
         }
-        for (String project : projects) {
-            try { autoRefresh(project); }
-            catch (RuntimeException | IOException e) {
-                // The next explicit status/start remains available if a project is closed or removed.
+        if (!projects.isEmpty()) {
+            try { autoRefresh(); }
+            catch (IllegalStateException loading) {
+                synchronized (this) {
+                    if (!draining && !paused.contains(WORKSPACE)) {
+                        changedProjects.addAll(projects);
+                        refresh = executor.schedule(this::refreshChanged, 5, TimeUnit.SECONDS);
+                    }
+                }
             }
+            catch (IOException e) { /* A later change or explicit start can retry. */ }
         }
     }
 
-    String autoRefresh(String project) throws IOException {
-        List<String> family;
-        try { family = host.configurationProjects(project); }
-        catch (RuntimeException e) {
-            String base = KeywordIndex.previouslyIndexedBase(root, project);
-            if (base == null || base.equals(project)) { return null; }
-            family = host.configurationProjects(base);
-        }
-        if (index(family.get(0)).summary() == null) { return null; }
+    String autoRefresh() throws IOException {
+        if (index(WORKSPACE).summary() == null) { return null; }
+        var projectNames = host.workspaceProjects();
         synchronized (this) {
-            if (draining || paused.contains(family.get(0))) { return null; }
-            return enqueue(family, false, true, false);
+            if (draining || paused.contains(WORKSPACE)) { return null; }
+            return enqueue(projectNames, false, true, false);
         }
     }
 
@@ -161,6 +181,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         this.host = host;
         this.root = root;
         this.settings = settings;
+        KeywordIndex.cleanLegacy(root, WORKSPACE);
         try { jobSource = host.registerJobSource(this); }
         catch (RuntimeException e) { if (vectors != null) { vectors.provider.close(); } executor.shutdown(); throw e; }
         try { preDrain = host.registerPreDrain(this::drain); }
@@ -168,29 +189,29 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (vectors != null) { vectors.provider.close(); }
             jobSource.close(); executor.shutdown(); throw e;
         }
-        if (settings.enabled() && (!settings.documentationFolders().isEmpty() || !settings.testFolders().isEmpty())) {
+        if (settings.enabled()) {
             folderRefresh = executor.scheduleWithFixedDelay(this::refreshFolders, 10, 10, TimeUnit.MINUTES);
         }
     }
 
-    @Override public String start(String project) { return submit(project, false, false); }
-    @Override public String reindex(String project) { return submit(project, false, true); }
-    @Override public String clearIndex(String project) { return submit(project, true, false); }
+    @Override public String start() { return submit(false, false); }
+    @Override public String reindex() { return submit(false, true); }
+    @Override public String clearIndex() { return submit(true, false); }
 
-    private String submit(String project, boolean clear, boolean force)
+    private String submit(boolean clear, boolean force)
     {
         if (!settings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
-        List<String> family = host.configurationProjects(project);
+        List<String> projectNames = clear ? List.of() : host.workspaceProjects();
         synchronized (this) {
-            paused.remove(family.get(0));
-            return enqueue(family, clear, false, force);
+            paused.remove(WORKSPACE);
+            return enqueue(projectNames, clear, false, force);
         }
     }
 
-    private synchronized String enqueue(List<String> family, boolean clear, boolean automatic, boolean force)
+    private synchronized String enqueue(List<String> projectNames, boolean clear, boolean automatic, boolean force)
     {
         if (draining) { throw new IllegalStateException("Semantic indexing is stopping"); }
-        String base = family.get(0);
+        String base = WORKSPACE;
         Job previous = active.get(base);
         if (previous != null) {
             if (!clear && !previous.clear) {
@@ -200,7 +221,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     // mutating those decisions underneath the worker.
                     // A cancelled follow-up still drains from the executor; a new request needs its own job.
                     if (previous.followUp == null || previous.followUp.stopping()) {
-                        previous.followUp = new Job(base, family, false, unavailable, false, force);
+                        previous.followUp = new Job(base, projectNames, false, unavailable, false, force);
                         register(previous.followUp);
                         previous.progress("Explicit indexing queued: " + previous.followUp.id);
                         fireChanged();
@@ -213,7 +234,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             throw new IllegalStateException("An index job is running (" + previous.id + queued
                 + "); cancel it and wait before retrying.");
         }
-        Job job = new Job(base, family, clear, unavailable, automatic, force);
+        Job job = new Job(base, projectNames, clear, unavailable, automatic, force);
         active.put(base, job);
         register(job);
         fireChanged();
@@ -236,6 +257,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         String message = null;
         boolean cleared = false;
         try {
+            settingsSnapshot.set(effectiveSettings());
             if (job.stopping()) { result = State.CANCELLED; message = job.stopReason; return; }
             try (var lease = host.acquireLease(settings.maximumRun(),
                 () -> job.stop("Maximum run time reached; resume with semantic_index action=start"))) {
@@ -306,6 +328,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 if (job.followUp != null) { active.replace(job.base, job, job.followUp); }
                 else { active.remove(job.base, job); }
             }
+            settingsSnapshot.remove();
             fireChanged();
         }
         if (!job.clear && !job.stopping() && vectors != null) {
@@ -319,21 +342,22 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         var projects = new LinkedHashMap<String, SemanticHost.ProjectModules>();
         var manifest = new LinkedHashMap<String, String>();
         int total = 0;
-        for (String project : job.family) {
+        for (String project : job.projectNames) {
             if (job.stopping()) { return; }
             var modules = host.enumerateModules(project);
             projects.put(project, modules);
             manifest.put("lang:" + project, modules.codeLanguage());
             manifest.put("modules:" + project, MethodExtractor.hash(modules.toString()));
-            total += (int) modules.paths().stream().filter(p -> settings.scope().includes(MethodExtractor.kind(p))).count();
+            total += (int) modules.paths().stream().filter(p -> effectiveSettings().scope().includes(MethodExtractor.kind(p))).count();
         }
         var folders = new LinkedHashMap<Source, FolderCorpus.Scan>();
         for (Source source : List.of(Source.documentation, Source.tests)) {
             if (job.stopping()) { return; }
-            var scan = FolderCorpus.scan(host, job.family, source, configuredFolders(source), job::stopping, folderWalker);
+            var scan = FolderCorpus.scan(host, job.projectNames, source, configuredFolders(source), job::stopping, folderWalker);
             if (job.stopping()) { return; }
             folders.put(source, scan);
-            manifest.put(source + ":config", folderConfig(source, job.family));
+            manifest.put(source + ":config", folderConfig(source, job.projectNames));
+            manifest.put(source + ":settings", folderSettings(source));
             manifest.put(source + ":stamp", scan.stamp());
             manifest.put(source + ":searched", scan.searched().toString());
             manifest.put(source + ":missing", summarize(scan.missing()));
@@ -343,7 +367,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         int folderTotal = folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
         manifest.put("folderChunkerVersion", FolderChunker.VERSION);
         manifest.put("base", job.base);
-        manifest.put("scope", settings.scope().name());
+        manifest.put("scope", effectiveSettings().scope().name());
         manifest.put("generation", UUID.randomUUID().toString());
         manifest.put("total", Integer.toString(total));
         if (job.stopping()) { return; }
@@ -355,11 +379,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Map<String, Long> priorCounts = new HashMap<>();
         if (previousManifest != null && Boolean.parseBoolean(previousManifest.data().get("complete"))
             && !previousManifest.data().containsKey("detailsProblem")
-            && settings.scope().name().equals(previousManifest.data().get("scope"))) {
+            && effectiveSettings().scope().name().equals(previousManifest.data().get("scope"))) {
             var prior = previousManifest.data();
             for (var entry : projects.entrySet()) {
                 for (String path : entry.getValue().paths()) {
-                    if (settings.scope().includes(MethodExtractor.kind(path))) {
+                    if (effectiveSettings().scope().includes(MethodExtractor.kind(path))) {
                         rememberCount(prior, priorCounts, "docs:" + entry.getKey() + "/" + path);
                     }
                 }
@@ -445,11 +469,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (resume) {
                 var freshFolderData = new LinkedHashMap<>(manifest);
                 manifest.putAll(saved.data());
-                freshFolderData.forEach((k, v) -> { if (folderManifestKey(k)) { manifest.put(k, v); } });
+                manifest.keySet().removeIf(k -> k.startsWith("lang:") || k.startsWith("modules:"));
+                manifest.putAll(freshFolderData);
                 manifest.remove("reason");
                 // Retry incomplete modules, preserving only fingerprint-verified modules.
                 var verified = fingerprints.keySet().stream().map(a -> a.project() + "/" + a.path()).collect(java.util.stream.Collectors.toSet());
-                retryModules = manifest.keySet().stream().filter(k -> k.startsWith("fingerprint:") || k.startsWith("skipped:"))
+                retryModules = manifest.keySet().stream().filter(k -> k.startsWith("fingerprint:") || k.startsWith("skipped:") || k.startsWith("docs:"))
                     .map(k -> k.substring(k.indexOf(':') + 1))
                     .filter(address -> !verified.contains(address))
                     .collect(java.util.stream.Collectors.toSet());
@@ -495,7 +520,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     // Incomplete enumeration is not proof of deletion.
                     String previousVersion = existing ? previousManifest.data().get("folderChunkerVersion") : null;
                     boolean sameChunker = FolderChunker.VERSION.equals(previousVersion);
-                    if (existing && previousVersion != null && folderConfig(source, job.family, previousVersion)
+                    if (existing && previousVersion != null && folderConfig(source, job.projectNames, previousVersion)
                         .equals(previousManifest.data().get(source + ":config"))) {
                         var restore = new java.util.HashSet<String>();
                         for (String address : fileAddresses(previousManifest.data(), source)) {
@@ -510,13 +535,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             }
                         }
                         build.restoreModules(published, restore, sameChunker && java.util.Objects.equals(
-                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope(), pending);
+                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), effectiveSettings().scope(), pending);
                     }
                     long retainedFiles = fileAddresses(manifest, source).stream()
                         .filter(address -> !current.contains(address)).count();
                     manifest.put(source + ":retainedFiles", Long.toString(retainedFiles));
                     manifest.put(source + ":files", Long.toString(current.size() + retainedFiles));
                     recountFiles(manifest, source);
+                }
+                if (!resume && existing && !job.force
+                    && !indexedProjects(previousManifest).equals(projects.keySet())
+                    && java.util.Objects.equals(previousManifest.data().get("scope"), manifest.get("scope"))
+                    && !previousManifest.data().containsKey("detailsProblem")
+                    && java.util.Objects.equals(previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity"))) {
+                    verifyReusableModules(previousManifest, manifest, projects, fingerprints);
+                    var reuse = new java.util.HashSet<String>();
+                    for (var address : fingerprints.keySet()) {
+                        String key = address.project() + "/" + address.path();
+                        reuse.add(key);
+                        manifest.put("fingerprint:" + key, previousManifest.data().get("fingerprint:" + key));
+                        manifest.put("docs:" + key, previousManifest.data().get("docs:" + key));
+                    }
+                    build.restoreModules(published, reuse, true, effectiveSettings().scope(), pending, job.vectorError == null && vectors != null);
                 }
                 job.vectorCount = build.vectorCount();
                 manifest.put("vectorCount", Long.toString(job.vectorCount));
@@ -528,11 +568,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     var modules = entry.getValue();
                     for (String path : modules.paths()) {
                         if (job.stopping()) { break outer; }
-                        if (!settings.scope().includes(MethodExtractor.kind(path))) { continue; }
+                        if (!effectiveSettings().scope().includes(MethodExtractor.kind(path))) { continue; }
                         long added = 0;
                         var address = new ModuleAddress(project, path);
                         String key = "fingerprint:" + project + "/" + path;
-                        if (resume && manifest.containsKey(key)) {
+                        if (manifest.containsKey(key)) {
                             processed++;
                             skipped += manifest.containsKey("skipped:" + project + "/" + path) ? 1 : 0;
                             String countKey = "docs:" + project + "/" + path;
@@ -565,7 +605,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 }
                                 if (!incomplete.isEmpty()) { problem = String.join("; ", incomplete); }
                                 for (var method : methods) {
-                                    if (settings.scope().includes(method)) { pending.add(method); added++; }
+                                    if (effectiveSettings().scope().includes(method)) { pending.add(method); added++; }
                                 }
                             }
                         } catch (RuntimeException e) {
@@ -606,9 +646,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 var filePriors = new HashMap<String, FolderPrior>();
                 folderLoop: for (var entry : folders.entrySet()) {
                     Source source = entry.getKey();
-                    FolderPrior publishedPrior = folderPrior(source, job.family, previousManifest, priorText);
+                    FolderPrior publishedPrior = folderPrior(source, job.projectNames, previousManifest, priorText);
                     FolderPrior checkpointPrior = resume
-                        ? folderPrior(source, job.family, saved, resumedText == null ? priorText : resumedText) : null;
+                        ? folderPrior(source, job.projectNames, saved, resumedText == null ? priorText : resumedText) : null;
                     for (var file : entry.getValue().files()) {
                         if (job.stopping()) { break folderLoop; }
                         String address = file.address();
@@ -732,8 +772,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             if (remoteCapExceeded(remote, job)) { return; }
                         }
                         if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                        if (!host.configurationProjects(job.base).equals(job.family)) {
-                            throw new IOException("Configuration membership changed during indexing; retry");
+                        // An undetermined set (a project restarting) is not a change; the enumeration check below still guards.
+                        var live = liveProjects();
+                        if (live != null && !live.equals(job.projectNames)) {
+                            changed(Set.of(WORKSPACE));
+                            throw new IOException("Workspace project set changed during indexing; retry");
                         }
                         for (var entry : projects.entrySet()) {
                             if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
@@ -746,7 +789,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             .map(k -> k.substring(8)).filter(a -> "0".equals(manifest.get("docs:" + a)))
                             .collect(java.util.stream.Collectors.toSet());
                         build.restoreModules(published, addresses, java.util.Objects.equals(
-                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), settings.scope(), pending);
+                            previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), effectiveSettings().scope(), pending);
                         job.vectorCount = build.vectorCount();
                         manifest.put("vectorCount", Long.toString(job.vectorCount));
                     }
@@ -772,19 +815,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             || !java.util.Objects.equals(saved.data().get("vectorIdentity"), next.get("vectorIdentity"))
             || next.containsKey("vectorIdentity") && saved.data().containsKey("vectorReason")) { return false; }
         for (var entry : next.entrySet()) {
-            if (!folderManifestKey(entry.getKey()) && !Set.of("generation", "canaries", "canaryTexts").contains(entry.getKey())
+            if (!folderManifestKey(entry.getKey()) && !entry.getKey().startsWith("lang:") && !entry.getKey().startsWith("modules:") && !Set.of("generation", "canaries", "canaryTexts", "total").contains(entry.getKey())
                 && !entry.getValue().equals(saved.data().get(entry.getKey()))) { return false; }
         }
-        if (saved.data().keySet().stream().filter(key -> key.startsWith("modules:")).count() != projects.size()) {
-            return false;
-        }
-        int count = 0;
+
+        if (saved.data().keySet().stream().filter(k -> k.startsWith("docs:")).count()
+            != Long.parseLong(saved.data().getOrDefault("processed", "0"))) { return false; }
+        verifyReusableModules(saved, next, projects, fingerprints);
+        return true;
+    }
+
+    // Each project's inventory includes its dialect and comment format. A changed
+    // inventory cannot reuse its old documents, but does not invalidate siblings.
+    private void verifyReusableModules(KeywordIndex.Manifest saved, Map<String, String> next,
+        Map<String, SemanticHost.ProjectModules> projects, Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints) {
         for (var project : projects.entrySet()) {
+            if (!java.util.Objects.equals(saved.data().get("modules:" + project.getKey()), next.get("modules:" + project.getKey()))) { continue; }
             for (String path : project.getValue().paths()) {
-                String value = saved.data().get("fingerprint:" + project.getKey() + "/" + path);
+                String address = project.getKey() + "/" + path;
+                if (!saved.data().containsKey("docs:" + address)) { continue; }
+                String value = saved.data().get("fingerprint:" + address);
                 boolean skipped = saved.data().containsKey("skipped:" + project.getKey() + "/" + path);
                 if (value == null && !skipped) { continue; }
-                count++;
                 if (skipped || "unverified".equals(value)) { continue; }
                 SemanticHost.ModuleFingerprint current;
                 try { current = host.moduleFingerprint(project.getKey(), path); }
@@ -794,7 +846,6 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             }
         }
-        return count == Integer.parseInt(saved.data().getOrDefault("processed", "0"));
     }
 
     private record FolderPrior(Map<String, String> data, KeywordIndex.PriorText text, boolean sameChunker) {
@@ -805,11 +856,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
 
-    private FolderPrior folderPrior(Source source, List<String> family, KeywordIndex.Manifest saved,
+    private FolderPrior folderPrior(Source source, List<String> projectNames, KeywordIndex.Manifest saved,
         KeywordIndex.PriorText text) {
         if (saved == null || text == null) { return null; }
         String version = saved.data().get("folderChunkerVersion");
-        if (version == null || !folderConfig(source, family, version).equals(saved.data().get(source + ":config"))) { return null; }
+        if (version == null || !folderConfig(source, projectNames, version).equals(saved.data().get(source + ":config"))) { return null; }
         return new FolderPrior(saved.data(), text, FolderChunker.VERSION.equals(version));
     }
 
@@ -834,7 +885,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             // A repeated mid-run change must not force another full job solely by
             // invalidating the starting stamp. Observe the final walk, but only
             // adopt its stamp if nothing outside this changed-file set moved.
-            var end = FolderCorpus.scan(host, job.family, source, configuredFolders(source), job::stopping, folderWalker);
+            var end = FolderCorpus.scan(host, job.projectNames, source, configuredFolders(source), job::stopping, folderWalker);
             var endAddresses = end.files().stream().map(FolderCorpus.FileEntry::address)
                 .collect(java.util.stream.Collectors.toSet());
             // Do not hide a confirmed deletion behind the exhausted retry set.
@@ -1119,19 +1170,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     private List<String> configuredFolders(Source source) {
-        return source == Source.documentation ? settings.documentationFolders() : settings.testFolders();
+        return source == Source.documentation ? effectiveSettings().documentationFolders() : effectiveSettings().testFolders();
     }
-    private String folderConfig(Source source, List<String> family) {
-        return folderConfig(source, family, FolderChunker.VERSION);
+    private String folderConfig(Source source, List<String> projectNames) {
+        return folderConfig(source, projectNames, FolderChunker.VERSION);
     }
-    private String folderConfig(Source source, List<String> family, String version) {
+    private String folderConfig(Source source, List<String> projectNames, String version) {
         var resolved = new ArrayList<String>();
         for (String folder : configuredFolders(source)) {
             try {
                 Path path = Path.of(folder);
                 if (path.isAbsolute()) { resolved.add(path.normalize().toString()); }
                 else {
-                    for (String project : family) {
+                    for (String project : projectNames) {
                         try {
                             Path location = host.projectRoot(project);
                             resolved.add(project + ":" + (location == null ? "unavailable:" + folder
@@ -1141,25 +1192,41 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             } catch (RuntimeException e) { resolved.add("unavailable:" + folder); }
         }
-        return SemanticHash.text(new com.google.gson.Gson().toJson(List.of(version, configuredFolders(source), family, resolved)));
+        return SemanticHash.text(new com.google.gson.Gson().toJson(List.of(version, configuredFolders(source), resolved)));
+    }
+    private String folderSettings(Source source) {
+        return SemanticHash.text(new com.google.gson.Gson().toJson(configuredFolders(source)));
+    }
+    private String expectedFolderConfig(Source source, List<String> projects, Map<String, String> data) {
+        if (projects != null) { return folderConfig(source, projects); }
+        return folderSettings(source).equals(data.get(source + ":settings")) ? data.get(source + ":config") : null;
     }
     private static long sourceCount(Map<String, String> data, Source source, String suffix) {
         return Long.parseLong(data.getOrDefault(source + ":" + suffix, "0"));
     }
-    private SourceCoverage folderCoverage(Map<String, String> data, Source source, List<String> family, SearchRequest request) {
+    private SourceCoverage folderCoverage(Map<String, String> data, Source source, List<String> projectNames, SearchRequest request) {
         var configured = configuredFolders(source);
         String label = source == Source.documentation ? "documentation" : "test";
         String selection = request != null && !request.sources().contains(source) ? "Not selected by sources. " : "";
+        if (configured.isEmpty() && sourceCount(data, source, "indexed") > 0) {
+            return new SourceCoverage(source, "none", 0, 0, 0, selection + "Configured folders removed; start indexing to remove stale chunks.");
+        }
         if (configured.isEmpty()) {
             return new SourceCoverage(source, "none", 0, 0, 0, selection + "no " + label
                 + " folders configured: set them in Preferences \u2192 MCP Server \u2192 Semantic search");
         }
-        if (!folderConfig(source, family).equals(data.get(source + ":config"))) {
+        String expected = expectedFolderConfig(source, projectNames, data);
+        if (expected == null || !expected.equals(data.get(source + ":config"))) {
             return new SourceCoverage(source, configured.toString(), 0, 0, 0,
                 selection + "Configured folders not indexed yet; run semantic_index action=start.");
         }
         long oversized = sourceCount(data, source, "oversize"), decode = sourceCount(data, source, "decode");
         long pending = Math.max(0, sourceCount(data, source, "files") - sourceCount(data, source, "processed"));
+        // Zero matching files usually means swapped settings: Markdown under test folders or .feature under documentation.
+        if (sourceCount(data, source, "files") == 0) {
+            selection += "No " + (source == Source.documentation ? ".md/.markdown" : ".feature") + " files found in "
+                + configured + "; check that the " + label + " folders setting names the right folders. ";
+        }
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, "indexed"), pending,
             oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
                 + sourceCount(data, source, "missingCount"),
@@ -1170,54 +1237,48 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + "; processed files: " + (sourceCount(data, source, "processed") - sourceCount(data, source, "retainedFiles")) + "; pending files: " + pending
             + "; indexed chunks: " + sourceCount(data, source, "indexed"));
     }
-    @FunctionalInterface
-    interface FolderBaseLister { List<String> list(Path root) throws IOException; }
-    void refreshFolders() { refreshFolders(KeywordIndex::indexedBases); }
-    void refreshFolders(FolderBaseLister bases) {
+    void refreshFolders() {
+        String base = WORKSPACE;
         try {
-            for (String base : bases.list(root)) {
-                try {
+            synchronized (this) {
+                if (draining || !active.isEmpty()) { return; }
+                if (paused.contains(base)) { return; }
+            }
+            var projectNames = host.workspaceProjects();
+            var manifest = index(base).summary();
+            if (manifest == null) { return; }
+            for (Source source : List.of(Source.documentation, Source.tests)) {
+                var configured = configuredFolders(source);
+                var scan = FolderCorpus.scan(host, projectNames, source, configured, () -> folderRefreshStopping(base), folderWalker);
+                if (folderRefreshStopping(base)) { break; }
+                boolean changed = !scan.stamp().equals(manifest.data().get(source + ":stamp"))
+                    || !configured.isEmpty() && !folderConfig(source, projectNames).equals(manifest.data().get(source + ":config"));
+                boolean retry = !manifest.data().getOrDefault(source + ":retrySet",
+                    sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty();
+                boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
+                boolean settled = Boolean.parseBoolean(manifest.data().get(source + ":retrySettledCandidate"));
+                // Older exhausted manifests already have both observations:
+                // the attempted per-file stamps and the adopted end-walk stamp.
+                if (!changed && retry && exhausted && !manifest.data().containsKey(source + ":retrySettledCandidate")) {
+                    var details = index(base).manifest();
+                    settled = details != null && retryStampMoved(scan, details.data());
+                }
+                if (changed || retry && (!exhausted || settled)) {
                     synchronized (this) {
-                        if (draining || !active.isEmpty()) { return; }
-                        if (paused.contains(base)) { continue; }
-                    }
-                    var family = host.configurationProjects(base);
-                    var manifest = index(base).summary();
-                    if (manifest == null) { continue; }
-                    for (Source source : List.of(Source.documentation, Source.tests)) {
-                        var configured = configuredFolders(source);
-                        var scan = FolderCorpus.scan(host, family, source, configured, () -> folderRefreshStopping(base), folderWalker);
                         if (folderRefreshStopping(base)) { break; }
-                        boolean changed = !scan.stamp().equals(manifest.data().get(source + ":stamp"))
-                            || !configured.isEmpty() && !folderConfig(source, family).equals(manifest.data().get(source + ":config"));
-                        boolean retry = !manifest.data().getOrDefault(source + ":retrySet",
-                            sourceCount(manifest.data(), source, "retry") > 0 ? "legacy" : "").isEmpty();
-                        boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
-                        boolean settled = Boolean.parseBoolean(manifest.data().get(source + ":retrySettledCandidate"));
-                        // Older exhausted manifests already have both observations:
-                        // the attempted per-file stamps and the adopted end-walk stamp.
-                        if (!changed && retry && exhausted && !manifest.data().containsKey(source + ":retrySettledCandidate")) {
-                            var details = index(base).manifest();
-                            settled = details != null && retryStampMoved(scan, details.data());
-                        }
-                        if (changed || retry && (!exhausted || settled)) {
-                            synchronized (this) {
-                                if (folderRefreshStopping(base)) { break; }
-                                long now = clock.getAsLong();
-                                Long last = lastFolderRefresh.get(base);
-                                if (last == null || now - last >= FOLDER_REFRESH_INTERVAL_MS) {
-                                    enqueue(family, false, true, false);
-                                    lastFolderRefresh.put(base, now);
-                                }
-                            }
-                            break;
+                        long now = clock.getAsLong();
+                        Long last = lastFolderRefresh.get(base);
+                        if (last == null || now - last >= FOLDER_REFRESH_INTERVAL_MS) {
+                            enqueue(projectNames, false, true, false);
+                            lastFolderRefresh.put(base, now);
                         }
                     }
-                } catch (IOException | RuntimeException e) {
-                    // Leave the previous complete snapshot intact. Explicit start can report the error.
+                    break;
                 }
             }
-        } catch (IOException | RuntimeException e) { /* Retry at the next interval. */ }
+        } catch (IOException | RuntimeException e) {
+            // Leave the published snapshot intact. Retry at the next interval.
+        }
     }
 
     private synchronized boolean folderRefreshStopping(String base) {
@@ -1243,17 +1304,21 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return latest != null && (latest == active.get(base) || latest.state != State.DONE) ? latest : null;
     }
 
-    @Override public IndexStatus status(String project)
+    @Override public IndexStatus status() {
+        return withCurrentSettings(this::workspaceStatus);
+    }
+
+    private IndexStatus workspaceStatus()
     {
-        var family = host.configurationProjects(project);
-        String base = family.get(0);
+        var projectNames = liveProjects();
+        String base = WORKSPACE;
         Job job = coverageJob(base);
         KeywordIndex.Manifest manifest;
         synchronized (ioLock) {
             try { manifest = index(base).summary(); }
             catch (IOException | IllegalArgumentException e) { throw new IllegalStateException(UNREADABLE, e); }
         }
-        return new IndexStatus(coverage(manifest, job, null, family, null),
+        return new IndexStatus(coverage(manifest, job, null, projectNames, null),
             job != null && job.state == State.RUNNING ? job.id : null);
     }
 
@@ -1293,27 +1358,39 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (superseded.getAsBoolean()) { throw new java.util.concurrent.CancellationException("Search superseded"); }
     }
 
-    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel)
+    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel) {
+        return withCurrentSettings(() -> searchPublished(request, selection, superseded, waitForModel));
+    }
+
+    private SearchResult searchPublished(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel)
     {
         checkSuperseded(superseded);
-        var family = host.configurationProjects(request.projectName());
-        String base = family.get(0);
+        var projectNames = liveProjects();
+        String base = WORKSPACE;
         Job job = coverageJob(base);
         KeywordIndex.Manifest manifest;
         KeywordIndex.Page page;
         String route = null;
         var expectedFolders = new java.util.EnumMap<Source, String>(Source.class);
-        for (Source source : List.of(Source.documentation, Source.tests)) {
-            if (!configuredFolders(source).isEmpty()) { expectedFolders.put(source, folderConfig(source, family)); }
-        }
+
         var index = index(base);
         MethodDocument selected = selection == null ? null : resolveSelection(selection);
         if (selected != null) {
-            request = new SearchRequest(request.projectName(), selected.embedText(), request.moduleKinds(),
+            request = new SearchRequest(request.projects(), selected.embedText(), request.moduleKinds(),
                 request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset(), request.hybrid());
         }
         try {
             synchronized (ioLock) { manifest = index.summary(); }
+            var indexed = indexedProjects(manifest);
+            var unknown = new java.util.TreeSet<>(request.projects());
+            unknown.removeAll(indexed);
+            if (!unknown.isEmpty()) { throw new IllegalArgumentException("Unknown projects " + unknown + "; indexed projects: " + indexed); }
+            for (Source source : List.of(Source.documentation, Source.tests)) {
+                if (!configuredFolders(source).isEmpty() && manifest != null) {
+                    String expected = expectedFolderConfig(source, projectNames, manifest.data());
+                    if (expected != null) { expectedFolders.put(source, expected); }
+                }
+            }
             float[] queryVector = null;
             boolean hybrid = false;
             boolean searchableSource = request.sources().contains(Source.methods);
@@ -1329,9 +1406,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 "half16".equals(manifest.data().get("vectorStorage")) &&
                 Long.parseLong(manifest.data().getOrDefault("vectorCount", "0")) > 0) {
                 String script = KeywordIndex.queryScript(request.query());
-                String code = manifest.data().getOrDefault("lang:" + base, "");
-                String codeScript = "Russian".equalsIgnoreCase(code) || "ru".equalsIgnoreCase(code) ? "ru" : "en";
-                hybrid = request.hybrid() && script.equals(codeScript);
+                String codeScript = codeScripts(manifest, request);
+                hybrid = request.hybrid() && java.util.Arrays.asList(codeScript.split(",")).contains(script);
                 try {
                     cache.register(root);
                     // A superseded UI search must not compete with the fresh one for the single query slot.
@@ -1371,7 +1447,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
             synchronized (ioLock) {
                 if (settings.enabled()) {
-                    var snapshot = index.searchSnapshot(request, Set.copyOf(family), queryVector, hybrid,
+                    var snapshot = index.searchSnapshot(request, request.projects(), queryVector, hybrid,
                         manifest == null ? null : manifest.data().get("generation"), selected, expectedFolders);
                     if (snapshot.generationChanged()) {
                         route = "Keyword-only (BM25): generation changed during query; retry";
@@ -1383,15 +1459,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             route = page.vectorRoute() + "; folder query language " + FolderChunker.language(request.query())
                                 + "; method code script and stored folder languages determine keyword eligibility";
                         } else {
-                            String code = manifest == null ? "" : manifest.data().getOrDefault("lang:" + base, "");
-                            String codeScript = "Russian".equalsIgnoreCase(code) || "ru".equalsIgnoreCase(code) ? "ru" : "en";
+                            String codeScript = codeScripts(manifest, request);
                             route = page.vectorRoute() + "; query script " + KeywordIndex.queryScript(request.query()) + ", code script " + codeScript;
                         }
                     }
                 } else { page = new KeywordIndex.Page(0, List.of()); }
             }
-        } catch (IOException | IllegalArgumentException e) { throw new IllegalStateException(UNREADABLE, e); }
-        return new SearchResult(coverage(manifest, job, request, family, route), page.total(), page.hits());
+        } catch (IOException e) { throw new IllegalStateException(UNREADABLE, e); }
+        return new SearchResult(coverage(manifest, job, request, projectNames, route), page.total(), page.hits());
     }
 
     private MethodDocument resolveSelection(Location selection) {
@@ -1434,7 +1509,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             .stream().anyMatch(reason::startsWith);
     }
 
-    private Coverage coverage(KeywordIndex.Manifest manifest, Job job, SearchRequest request, List<String> family, String route)
+    private List<String> liveProjects() {
+        try { return host.workspaceProjects(); }
+        catch (IllegalStateException loading) { return null; }
+    }
+
+    private static Set<String> indexedProjects(KeywordIndex.Manifest manifest) {
+        var names = new java.util.TreeSet<String>();
+        if (manifest != null) { manifest.data().keySet().stream().filter(k -> k.startsWith("lang:"))
+            .map(k -> k.substring(5)).forEach(names::add); }
+        return names;
+    }
+
+    private static String codeScripts(KeywordIndex.Manifest manifest, SearchRequest request) {
+        if (manifest == null) { return ""; }
+        return indexedProjects(manifest).stream()
+            .filter(p -> request.projects().isEmpty() || request.projects().contains(p))
+            .map(p -> manifest.data().get("lang:" + p))
+            .map(code -> "Russian".equalsIgnoreCase(code) || "ru".equalsIgnoreCase(code) ? "ru" : "en")
+            .distinct().sorted().collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private Coverage coverage(KeywordIndex.Manifest manifest, Job job, SearchRequest request, List<String> projectNames, String route)
     {
         var data = manifest == null ? Map.<String, String>of() : manifest.data();
         var languages = new LinkedHashMap<String, String>();
@@ -1447,42 +1543,55 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean running = jobState == State.RUNNING;
         String stopReason = job == null ? null : job.stopReason;
         String jobVectorError = job == null ? null : job.vectorError;
-        String scope = data.getOrDefault("scope", settings.scope().name());
-        boolean scopeChanged = !scope.equals(settings.scope().name());
-        var missing = family.stream().filter(p -> !languages.containsKey(p)).toList();
-        var removed = languages.keySet().stream().filter(p -> !family.contains(p)).toList();
+        String scope = data.getOrDefault("scope", effectiveSettings().scope().name());
+        boolean loading = projectNames == null;
+        boolean scopeChanged = !scope.equals(effectiveSettings().scope().name());
+        var changedSettings = new ArrayList<String>();
+        if (scopeChanged) { changedSettings.add("SCOPES"); }
+        if (manifest != null) {
+            for (Source source : List.of(Source.documentation, Source.tests)) {
+                if (!folderSettings(source).equals(data.get(source + ":settings"))) {
+                    changedSettings.add(source == Source.documentation ? "DOC_DIRS" : "TEST_DIRS");
+                }
+            }
+        }
+        if (loading) { projectNames = new ArrayList<>(languages.keySet()); }
+        var missing = projectNames.stream().filter(p -> !languages.containsKey(p)).toList();
+        var removed = new ArrayList<>(languages.keySet());
+        removed.removeAll(projectNames);
         boolean membershipChanged = !missing.isEmpty() || !removed.isEmpty();
+        if (manifest != null && !loading && !membershipChanged) {
+            for (Source source : List.of(Source.documentation, Source.tests)) {
+                String key = source == Source.documentation ? "DOC_DIRS" : "TEST_DIRS";
+                if (!folderConfig(source, projectNames).equals(data.get(source + ":config")) && !changedSettings.contains(key)) {
+                    changedSettings.add(key);
+                }
+            }
+        }
         boolean refreshing = running && job.automatic && complete && !job.clear && job.followUp == null
-            && !scopeChanged && !membershipChanged;
+            && changedSettings.isEmpty() && !membershipChanged;
         var readiness = running && !refreshing ? Readiness.indexing
             : !settings.enabled() ? Readiness.stopped
-            : complete ? Readiness.ready
+            : complete && changedSettings.isEmpty() && !loading ? Readiness.ready
             : manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
-        String detail = "Snapshot of configuration and open extensions; method coverage counts methods indexed and modules pending/skipped; folder coverage counts chunks and files.";
+        String detail = "Snapshot of open workspace projects; method coverage counts methods indexed and modules pending/skipped; folder coverage counts chunks and files.";
         if (request != null && !request.sources().contains(Source.methods)) { detail += " Not selected by sources."; }
         if (request != null && request.sources().contains(Source.methods) && ("DEFAULT".equals(scope) && request.moduleKinds().contains(ModuleKind.form)
             || !"ALL".equals(scope) && request.visibility() == Visibility.all)) {
             detail += " Requested scope includes methods outside the indexed scope.";
         }
         if (manifest != null && membershipChanged) {
-            detail += " Configuration membership changed; reindex. Not indexed: " + missing + "; no longer included: " + removed + ".";
+            detail += " Workspace project set changed; reindex. Not indexed: " + missing + "; no longer included: " + removed + ".";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
         if (scopeChanged) {
             detail += " Configured scope changed; reindex to apply it.";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
-        languages.keySet().retainAll(family);
-        for (String project : missing) {
-            try {
-                String language = host.codeLanguage(project);
-                if (language != null) { languages.put(project, language); }
-                else { detail += " Code language unavailable for " + project + "."; }
-            } catch (RuntimeException e) {
-                detail += " Code language unavailable for " + project + ": " + e.getMessage() + ".";
-            }
-        }
         String reason = data.getOrDefault("reason", "");
+        if (!changedSettings.isEmpty()) { reason += " Settings changed: " + String.join(", ", changedSettings) + " not indexed yet; start indexing."; }
+        if (loading) { reason += " Workspace project list is still loading."; }
+        if (membershipChanged && manifest != null) { reason += " Workspace project set changed; start indexing."; }
         if (skipped > 0) {
             detail += " Modules with coverage warnings: " + data.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:"))
                 .sorted(Map.Entry.comparingByKey()).limit(10)
@@ -1526,7 +1635,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 ? jobVectorError == null ? "Keyword-only (BM25) until the running job publishes vectors"
                     : "Keyword-only (BM25) while indexing is running: " + jobVectorError
                 : "Keyword-only (BM25): " + vectorReason
-            : queryProblems.containsKey(family.get(0)) ? queryProblems.get(family.get(0))
+            : queryProblems.containsKey(WORKSPACE) ? queryProblems.get(WORKSPACE)
             : data.containsKey("vectorReason") && Long.parseLong(data.getOrDefault("vectorCount", "0")) == 0
                 ? "Keyword-only (BM25): " + vectorReason
             : data.containsKey("vectorIdentity") && !"half16".equals(data.get("vectorStorage"))
@@ -1535,6 +1644,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 ? "Keyword-only (BM25): vector generation belongs to another provider identity"
             : Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0 ? "Vector generation available; dense, hybrid on request"
             : "Keyword-only (BM25): no vector generation ready";
+        // A tokenizer rejection is final and reported on its own; it must not keep the index "incomplete".
+        long withVectors = Long.parseLong(data.getOrDefault("vectorCount", "0"));
+        if (manifest != null && withVectors > 0 && withVectors + Long.parseLong(data.getOrDefault("tokenizerRejected", "0")) < manifest.count()) {
+            mode += "; incomplete vectors";
+        }
         if (data.containsKey("vectorReason") && Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0) {
             mode += "; incomplete vector refresh: " + data.get("vectorReason");
         }
@@ -1542,12 +1656,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (cache.lastPruneSkipped() > 0) { reason += " Cache prune skipped " + cache.lastPruneSkipped() + " unreadable workspaces."; }
         if (request != null && route == null) {
             String script = KeywordIndex.queryScript(request.query());
-            String language = languages.get(family.get(0));
-            if (language != null) {
-                String codeScript = "Russian".equalsIgnoreCase(language) || "ru".equalsIgnoreCase(language) ? "ru" : "en";
-                mode += "; query script " + script + ", code script " + codeScript
-                    + "; requested route " + (script.equals(codeScript) ? "hybrid" : "dense");
-            }
+            String codeScript = codeScripts(manifest, request);
+            mode += "; query script " + script + ", code script " + codeScript
+                + "; requested route " + (request.hybrid() && java.util.Arrays.asList(codeScript.split(",")).contains(script) ? "hybrid" : "dense");
         }
         String message = settings.enabled() ? mode + ". "
             + (refreshing ? "Automatic refresh in progress; published generation remains available. " : "")
@@ -1573,7 +1684,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 keyword.estimatedRemainingDocuments(), keyword.etaSeconds(), null, null, keyword.percent());
         }
         // A finished (DONE) job is not the coverage job, but its preparation failure still stands.
-        Job last = latestJob(family.get(0));
+        Job last = latestJob(WORKSPACE);
         String vectorFailure = last == null ? null : last.vectorFailure;
         String problem = jobState == State.FAILED ? "Latest job failed: " + job.error
             : vectorFailure != null ? vectorFailure
@@ -1582,8 +1693,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, "indexed") - sourceCount(data, Source.tests, "indexed")),
                 Math.max(0, total - processed), skipped, detail),
-            folderCoverage(data, Source.documentation, family, request),
-            folderCoverage(data, Source.tests, family, request)), message, languages, keyword, running ? job.vectorPhase()
+            folderCoverage(data, Source.documentation, loading ? null : projectNames, request),
+            folderCoverage(data, Source.tests, loading ? null : projectNames, request)), message, languages, keyword, running ? job.vectorPhase()
                     : vectors == null ? unavailable : new PhaseProgress(
                         vectorReason, null, null, null, Long.parseLong(data.getOrDefault("embedded", "0")),
                         Long.parseLong(data.getOrDefault("cacheHits", "0"))), problem);
@@ -1651,7 +1762,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         final String id = UUID.randomUUID().toString();
         final String base;
-        final List<String> family;
+        final List<String> projectNames;
         final boolean clear;
         final boolean automatic;
         volatile boolean force;
@@ -1685,10 +1796,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long completed;
         String error;
 
-        Job(String base, List<String> family, boolean clear, PhaseProgress unavailable, boolean automatic, boolean force)
+        Job(String base, List<String> projectNames, boolean clear, PhaseProgress unavailable, boolean automatic, boolean force)
         {
-            this.base = base; this.family = List.copyOf(family); this.clear = clear; this.unavailable = unavailable; this.automatic = automatic; this.force = force;
-            progress("Queued: " + base);
+            this.base = base; this.projectNames = List.copyOf(projectNames); this.clear = clear; this.unavailable = unavailable; this.automatic = automatic; this.force = force;
+            progress("Queued: workspace");
         }
 
         synchronized void progress(String message)
@@ -1781,8 +1892,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 state == State.DONE ? (clear ? "Index cleared" : "Index checkpointed"
                     + (tokenizerRejected == 0 ? "" : "; " + tokenizerSummary(tokenizerRejected).strip()))
                     : state == State.CANCELLED ? stopReason + ". Committed checkpoints remain searchable." : null,
-                error, clear ? "Cancel clearing " + base + " before it begins; a completed clear is not undone."
-                    : "Stop indexing " + base + " after the current module; committed checkpoints remain searchable.");
+                error, clear ? "Cancel clearing the workspace index" + " before it begins; a completed clear is not undone."
+                    : "Stop indexing the workspace" + " after the current module; committed checkpoints remain searchable.");
         }
     }
 }

@@ -24,27 +24,20 @@ public class SemanticIndexTool implements IMcpTool
     @Override public String getName() { return NAME; }
     @Override public String getDescription()
     {
-        return "Start, inspect, rebuild or clear the semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index').";
+        return "Start, inspect, rebuild or clear the workspace semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index').";
     }
     @Override public ResponseType getResponseType() { return ResponseType.MARKDOWN; }
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty(McpKeys.PROJECT_NAME, "Project to index.", true)
-            .enumProperty(McpKeys.ACTION, "clearIndex removes this project's index and manifest, not the shared cache.",
+            .enumProperty(McpKeys.ACTION, "clearIndex removes the workspace index and manifest, not the shared cache.",
                 true, "start", "status", "reindex", "clearIndex").build();
     }
 
     @Override public String execute(Map<String, String> params)
     {
-        var required = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        var required = JsonUtils.requireArgument(params, McpKeys.ACTION, ". Use start, status, reindex or clearIndex.");
         if (required != null) { return required; }
-        required = JsonUtils.requireArgument(params, McpKeys.ACTION, ". Use start, status, reindex or clearIndex.");
-        if (required != null) { return required; }
-        String project = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        if (project.isBlank()) {
-            return ToolResult.error("projectName is blank; use list_projects to choose a project.").toJson();
-        }
         String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
         if (!java.util.List.of("start", "status", "reindex", "clearIndex").contains(action)) {
             return ToolResult.error("action='" + action + "' is invalid; use start, status, reindex or clearIndex.").toJson();
@@ -53,22 +46,22 @@ public class SemanticIndexTool implements IMcpTool
             var provider = service.get();
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
             if ("status".equals(action)) {
-                var status = provider.status(project);
+                var status = provider.status();
                 return "# Semantic index\n\n" + job(status.jobId()) + SemanticToolSupport.coverage(status.coverage());
             }
             String jobId = switch (action) {
-                case "start" -> provider.start(project);
-                case "reindex" -> provider.reindex(project);
-                default -> provider.clearIndex(project);
+                case "start" -> provider.start();
+                case "reindex" -> provider.reindex();
+                default -> provider.clearIndex();
             };
-            if (jobId == null && "clearIndex".equals(action)) { return "# Semantic index: clearIndex\n\nIndex cleared for " + MarkdownUtils.inlineCode(project) + "."; }
+            if (jobId == null && "clearIndex".equals(action)) { return "# Semantic index: clearIndex\n\nWorkspace index cleared."; }
             if (jobId == null || jobId.isBlank()) {
                 return ToolResult.error("Semantic index did not return a jobId. Check semantic_index action=status before retrying.").toJson();
             }
             return "# Semantic index: " + action + "\n\n" + job(jobId)
-                + "Poll get_job_status with the jobId and projectName. To stop it, use cancel_job.";
+                + "Poll get_job_status with the jobId (and a workspace projectName when proxy routing requires it). To stop it, use cancel_job.";
         } catch (RuntimeException e) {
-            return ToolResult.error("Semantic index failed: " + SemanticToolSupport.failureSentence(e) + " Check the project and semantic_index action=status.").toJson();
+            return ToolResult.error("Semantic index failed: " + SemanticToolSupport.failureSentence(e) + " Check semantic_index action=status.").toJson();
         }
     }
 

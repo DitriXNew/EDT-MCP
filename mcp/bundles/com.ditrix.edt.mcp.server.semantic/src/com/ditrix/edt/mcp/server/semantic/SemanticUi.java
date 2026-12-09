@@ -19,7 +19,6 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class SemanticUi {
-    static volatile String lastProject;
     static final String VIEW = SemanticPreferences.ID + ".view";
     static final ExecutorService WORK = Executors.newCachedThreadPool(r -> {
         var t = new Thread(r, "Semantic UI worker"); t.setDaemon(true); return t;
@@ -31,10 +30,6 @@ final class SemanticUi {
     static KeywordSearchService service() {
         if (!PlatformUI.isWorkbenchRunning()) { return null; }
         return SemanticComponent.guiService();
-    }
-    static List<String> projects() {
-        return Arrays.stream(ResourcesPlugin.getWorkspace().getRoot().getProjects())
-            .filter(p -> p.isOpen() && p.getFolder("src").exists()).map(IProject::getName).sorted().toList();
     }
     static IFile file(IEditorPart editor) {
         var bsl = bslEditor(editor);
@@ -56,13 +51,8 @@ final class SemanticUi {
         var selection = provider == null ? fallback : provider.getSelection();
         return selection instanceof ITextSelection text ? text : null;
     }
-    static String activeProject(IWorkbenchWindow window) {
-        var page = window == null ? null : window.getActivePage();
-        var file = page == null ? null : file(page.getActiveEditor());
-        return file == null ? null : file.getProject().getName();
-    }
-    static SearchRequest request(String project, String query, int limit) {
-        return new SearchRequest(project, query, Set.of(), Visibility.all, true, Set.of(Source.methods), limit, 0);
+    static SearchRequest request(String query, int limit) {
+        return new SearchRequest(Set.of(), query, Set.of(), Visibility.all, true, Set.of(Source.methods), limit, 0);
     }
     static void async(Control owner, Runnable operation) {
         var display = owner.getDisplay();
@@ -191,7 +181,8 @@ final class SemanticUi {
         Map.entry("ChartsOfCalculationTypes", "chart_of_calculation_types"),
         Map.entry("ChartsOfCharacteristicTypes", "chart_of_characteristic_types"), Map.entry("CommonCommands", "common_command"),
         Map.entry("CommonForms", "common_form"), Map.entry("CommonModules", "common_module"), Map.entry("Configuration", "configuration"),
-        Map.entry("Constants", "constant"), Map.entry("DataProcessors", "data_processor"), Map.entry("DocumentJournals", "document_journal"),
+        Map.entry("Constants", "constant"), Map.entry("DataProcessors", "data_processor"),
+        Map.entry("ExternalDataProcessors", "data_processor"), Map.entry("ExternalReports", "report"), Map.entry("DocumentJournals", "document_journal"),
         Map.entry("Documents", "document"), Map.entry("Enums", "enum"), Map.entry("ExchangePlans", "exchange_plan"),
         Map.entry("FilterCriteria", "filter_criterion"), Map.entry("InformationRegisters", "information_register"),
         Map.entry("Reports", "report"), Map.entry("SettingsStorages", "settings_storage"), Map.entry("Tasks", "task"),
@@ -205,6 +196,12 @@ final class SemanticUi {
         return List.of(type, form ? "md/form" : type);
     }
     // Tree position: metadata type, object (with a non-default module), then the hit; folder hits by source and file.
+    static List<String> workspaceTreePath(Hit hit) {
+        var path = new ArrayList<String>();
+        path.add(hit.location().projectName());
+        path.addAll(treePath(hit));
+        return path;
+    }
     static List<String> treePath(Hit hit) {
         if (hit instanceof MethodHit method) {
             String[] parts = hit.location().path().split("/");
@@ -265,6 +262,7 @@ final class SemanticUi {
         return result;
     }
     static Path projectLocation(String project) {
+        if (project.isEmpty()) { return null; }
         try {
             var location = ResourcesPlugin.getWorkspace().getRoot().getProject(project).getLocation();
             return location == null ? null : location.toFile().toPath();

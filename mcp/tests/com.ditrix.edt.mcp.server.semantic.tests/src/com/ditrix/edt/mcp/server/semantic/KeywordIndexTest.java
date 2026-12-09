@@ -24,7 +24,7 @@ public class KeywordIndexTest
 
     private static SearchRequest request(String query, Set<ModuleKind> kinds, boolean deprecated, int offset)
     {
-        return new SearchRequest("base", query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset, true);
+        return new SearchRequest(Set.of(), query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset, true);
     }
 
     @Test public void vectorsRankBeforeLexicalNoiseButExactNamesPin() throws Exception
@@ -81,7 +81,7 @@ public class KeywordIndexTest
             build.add(doc("Api", ModuleKind.common, false, true, "api words"), new float[]{1,0}, "c");
             build.add(doc("Hidden", ModuleKind.common, false, false, "hidden words"), new float[]{1,0}, "d");
             build.checkpoint(Map.of("generation", "test"));
-            var all = new SearchRequest("base", "words", Set.of(), Visibility.all, true, Set.of(Source.methods), 10, 0);
+            var all = new SearchRequest(Set.of(), "words", Set.of(), Visibility.all, true, Set.of(Source.methods), 10, 0);
             var hits = new java.util.HashMap<String, MethodHit>();
             index.search(all, Set.of("base"), null, false).hits().forEach(h -> hits.put(((MethodHit)h).methodName(), (MethodHit)h));
             assertEquals(hits.keySet().toString(), 4, hits.size());
@@ -199,13 +199,13 @@ public class KeywordIndexTest
             assertEquals(1, index.search(request("find product", Set.of(ModuleKind.common), true, 0)).total());
             assertEquals(1, index.search(request("find product", Set.of(), false, 0)).total());
             assertEquals(0, index.search(request("find product", Set.of(), true, 99)).hits().size());
-            assertEquals(3, index.search(new SearchRequest("base", "product", Set.of(), Visibility.publicApi,
+            assertEquals(3, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.publicApi,
                 true, Set.of(Source.methods), 10, 0)).total());
-            assertEquals(0, index.search(new SearchRequest("base", "product", Set.of(), Visibility.internalApi,
+            assertEquals(0, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.internalApi,
                 true, Set.of(Source.methods), 10, 0)).total());
-            assertEquals(3, index.search(new SearchRequest("base", "product", Set.of(), Visibility.all,
+            assertEquals(3, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all,
                 true, Set.of(Source.methods), 10, 0)).total());
-            assertEquals(0, index.search(new SearchRequest("base", "product", Set.of(), Visibility.all, true,
+            assertEquals(0, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all, true,
                 Set.of(Source.tests), 10, 0)).total());
             build.add(doc("Uncommitted", ModuleKind.common, false, true, "product"));
             assertEquals(3, index.manifest().count());
@@ -414,7 +414,7 @@ public class KeywordIndexTest
             }
         }
         var index = new KeywordIndex(root, "base");
-        var request = new SearchRequest("base", "semantic benchmark", Set.of(ModuleKind.common), Visibility.exported,
+        var request = new SearchRequest(Set.of(), "semantic benchmark", Set.of(ModuleKind.common), Visibility.exported,
             true, Set.of(Source.methods), 100, 0);
         double[] endToEnd = new double[7];
         for (int i = -3; i < endToEnd.length; i++) {
