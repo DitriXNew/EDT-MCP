@@ -88,7 +88,8 @@ public class MetadataBatchRunnerTest
             public <T> T read(String projectName,
                 Function<com.ditrix.edt.mcp.server.utils.MetadataBatchVirtualState.ModelLookup, T> work)
             {
-                return work.apply((fqn, yo) -> Boolean.valueOf(model.contains(fqn)));
+                return work.apply((fqn, yo) -> model.contains(fqn) ? Boolean.TRUE
+                    : fqn.contains(".Form.G.") ? null : Boolean.FALSE); // a form member the model cannot judge
             }
         }, (tool, params, waitMs, cancelled) -> notReady);
     }
@@ -582,6 +583,45 @@ public class MetadataBatchRunnerTest
         List<String> names = lastConsent.getTopNames();
         assertTrue(names.toString(), names.get(0).startsWith("modify Catalog.A.Attribute.W (retype"));
         assertEquals("delete Catalog.Old (force=true, 3 item(s), 2 blocking reference(s))", names.get(1));
+    }
+
+    @Test
+    public void consentShowsForceThroughTheDelegatedToolsBooleanAliases()
+    {
+        delete.schema.set(delete.schema.get().replace("\"confirm\":", "\"force\":{\"type\":\"boolean\"},\"confirm\":"));
+        model.add("Catalog.Old");
+        model.add("Catalog.Older");
+        String ops = "[{\"action\":\"delete\",\"fqn\":\"Catalog.Old\",\"force\":\"yes\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.Older\",\"force\":1}]";
+        String hash = run(ops).get("contentHash").getAsString();
+        run(ops, "confirm", "true", "expectedHash", hash);
+        List<String> names = lastConsent.getTopNames();
+        assertTrue(names.toString(), names.get(0).startsWith("delete Catalog.Old (force=true"));
+        assertTrue(names.toString(), names.get(1).startsWith("delete Catalog.Older (force=true"));
+    }
+
+    @Test
+    public void deleteBeneathAnOwnerCreatedEarlierIsPreviewedAndConsentedWhenItRuns()
+    {
+        model.add("Catalog.Old");
+        String ops = "[{\"action\":\"create\",\"fqn\":\"Catalog.N\"},"
+            + "{\"action\":\"create\",\"fqn\":\"Catalog.N.Form.G\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.N.Form.G.Attribute.Object\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.Old\"}]";
+        JsonObject preview = run(ops);
+        assertEquals(preview.toString(), "preview", preview.get("action").getAsString());
+        JsonObject deferred = preview.getAsJsonArray("steps").get(2).getAsJsonObject();
+        assertEquals("previewUnavailable", deferred.get("status").getAsString());
+        assertTrue(deferred.toString(), deferred.get("message").getAsString().contains("when it runs"));
+        assertEquals(List.of("delete_metadata Catalog.Old preview"), executed);
+        executed.clear();
+        JsonObject out = run(ops, "confirm", "true", "expectedHash", preview.get("contentHash").getAsString());
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertTrue(lastConsent.getTopNames().toString(), lastConsent.getTopNames().get(0).contains("beneath an object created"));
+        assertFalse(executed.toString(), executed.contains("delete_metadata Catalog.N.Form.G.Attribute.Object preview"));
+        assertEquals("only the delete of the pre-existing target gets the batch grant",
+            List.of("Catalog.Old"), grantByTool.get("delete_metadata").targets());
+        assertEquals(List.of("delete_metadata"), grantlessTools.stream().filter("delete_metadata"::equals).toList());
     }
 
     @Test

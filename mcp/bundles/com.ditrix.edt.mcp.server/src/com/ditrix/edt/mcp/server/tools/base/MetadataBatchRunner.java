@@ -502,10 +502,11 @@ public final class MetadataBatchRunner
             }
         }
         Set<Integer> createdEarlier = new LinkedHashSet<>();
+        Set<Integer> deferred = new LinkedHashSet<>();
         List<Map<String, Object>> problems;
         try
         {
-            problems = env.reader().read(batch.projectName(), lookup -> virtualProblems(batch, lookup, createdEarlier));
+            problems = env.reader().read(batch.projectName(), lookup -> virtualProblems(batch, lookup, createdEarlier, deferred));
         }
         catch (IllegalStateException | IllegalArgumentException e)
         {
@@ -518,7 +519,7 @@ public final class MetadataBatchRunner
         }
         if (preview)
         {
-            return previewAnswer(env, batch, createdEarlier, cancelled);
+            return previewAnswer(env, batch, createdEarlier, deferred, cancelled);
         }
         Map<Integer, String> scopeHashes = Map.of();
         if (batch.hasDelete())
@@ -537,14 +538,14 @@ public final class MetadataBatchRunner
                 return hashMismatch(batch, expected, current);
             }
             hash = current;
-            ConsentDecision decision = env.consent().apply(NAME, consentPreview(batch, previews, createdEarlier));
+            ConsentDecision decision = env.consent().apply(NAME, consentPreview(batch, previews, createdEarlier, deferred));
             if (decision != ConsentDecision.ALLOW)
             {
                 return stopped(batch, "consentDenied", DestructiveConsentGate.consentDeniedMessage(decision, NAME) //$NON-NLS-1$
                     + " " + McpConstants.NOTHING_RAN); //$NON-NLS-1$
             }
         }
-        return runSteps(env, batch, hash, scopeHashes, readyMs, progress, committed, stop, cancelled);
+        return runSteps(env, batch, hash, scopeHashes, deferred, readyMs, progress, committed, stop, cancelled);
     }
 
     /**
@@ -574,7 +575,7 @@ public final class MetadataBatchRunner
     }
 
     private static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
-        long readyMs,
+        Set<Integer> deferred, long readyMs,
         BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop,
         BooleanSupplier cancelled)
     {
@@ -594,7 +595,7 @@ public final class MetadataBatchRunner
                     + " (cancelled or out of its job budget). Steps before it stay applied."); //$NON-NLS-1$
                 break;
             }
-            BatchConsentGrant grant = grantFor(batch, step, batchId, hash);
+            BatchConsentGrant grant = deferred.contains(step.index()) ? null : grantFor(batch, step, batchId, hash);
             AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
                 () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
             String answer;
@@ -708,10 +709,11 @@ public final class MetadataBatchRunner
     // ----- the virtual-state check -----
 
     private static List<Map<String, Object>> virtualProblems(MetadataChangeBatch batch,
-        MetadataBatchVirtualState.ModelLookup lookup, Set<Integer> deleteOfCreated)
+        MetadataBatchVirtualState.ModelLookup lookup, Set<Integer> deleteOfCreated, Set<Integer> deferredDeletes)
     {
         MetadataBatchVirtualState state = new MetadataBatchVirtualState(lookup);
         List<Map<String, Object>> problems = new ArrayList<>();
+        Set<String> createdKeys = new java.util.HashSet<>();
         for (MetadataChangeBatch.Step step : batch.steps())
         {
             boolean yo = com.ditrix.edt.mcp.server.protocol.JsonUtils.extractBooleanArgument(step.arguments(),
@@ -724,6 +726,10 @@ public final class MetadataBatchRunner
                 {
                 case MetadataChangeBatch.ACTION_CREATE:
                     problem = state.create(step.index(), fqn, yo);
+                    if (problem == null)
+                    {
+                        createdKeys.add(MetadataBatchVirtualState.key(fqn, true));
+                    }
                     break;
                 case MetadataChangeBatch.ACTION_MODIFY:
                     problem = state.modify(step.index(), fqn, yo);
@@ -732,6 +738,13 @@ public final class MetadataBatchRunner
                     if (state.createdByStep(fqn) != null)
                     {
                         deleteOfCreated.add(step.index());
+                    }
+                    else if (beneathCreated(createdKeys, fqn))
+                    {
+                        // Below an owner an earlier step creates (generated form content included): the original
+                        // model cannot show it, so it is previewed and consented when it runs, not in advance.
+                        deleteOfCreated.add(step.index());
+                        deferredDeletes.add(step.index());
                     }
                     problem = state.delete(step.index(), fqn, yo);
                     break;
@@ -743,6 +756,19 @@ public final class MetadataBatchRunner
             }
         }
         return problems;
+    }
+
+    private static boolean beneathCreated(Set<String> createdKeys, String fqn)
+    {
+        String key = MetadataBatchVirtualState.key(fqn, true);
+        for (String created : createdKeys)
+        {
+            if (key.startsWith(created + '.'))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ----- answers -----
@@ -1025,7 +1051,7 @@ public final class MetadataBatchRunner
     // ----- preview and consent -----
 
     private static String previewAnswer(Env env, MetadataChangeBatch batch, Set<Integer> deleteOfCreated,
-        BooleanSupplier cancelled)
+        Set<Integer> deferred, BooleanSupplier cancelled)
     {
         Map<Integer, String> previews = deletePreviews(env, batch, deleteOfCreated, cancelled);
         List<Map<String, Object>> entries = new ArrayList<>();
@@ -1038,7 +1064,10 @@ public final class MetadataBatchRunner
             else if (deleteOfCreated.contains(step.index()))
             {
                 Map<String, Object> entry = entry(step, "previewUnavailable", null); //$NON-NLS-1$
-                entry.put(McpKeys.MESSAGE, "the target is created by an earlier step of this batch"); //$NON-NLS-1$
+                entry.put(McpKeys.MESSAGE, deferred.contains(step.index())
+                    ? "the target lies beneath an object created by an earlier step of this batch: it is " //$NON-NLS-1$
+                        + "previewed and asks its own confirmation when it runs" //$NON-NLS-1$
+                    : "the target is created by an earlier step of this batch"); //$NON-NLS-1$
                 entries.add(entry);
             }
             else
@@ -1198,7 +1227,7 @@ public final class MetadataBatchRunner
      * counted (items, blocking references), and every modify step, marked when it retypes stored data.
      */
     static ConsentPreview consentPreview(MetadataChangeBatch batch, Map<Integer, String> previews,
-        Set<Integer> deleteOfCreated)
+        Set<Integer> deleteOfCreated, Set<Integer> deferred)
     {
         List<String> names = new ArrayList<>();
         int deletes = 0;
@@ -1209,7 +1238,8 @@ public final class MetadataBatchRunner
             {
                 deletes++;
                 names.add("delete " + String.join(", ", canonicalTargets(step)) + " (" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + deleteFacts(step, previews.get(step.index()), deleteOfCreated.contains(step.index())) + ")"); //$NON-NLS-1$
+                    + deleteFacts(step, previews.get(step.index()), deleteOfCreated.contains(step.index()),
+                        deferred.contains(step.index())) + ")"); //$NON-NLS-1$
             }
             else if (MetadataChangeBatch.ACTION_MODIFY.equals(step.action()))
             {
@@ -1228,10 +1258,17 @@ public final class MetadataBatchRunner
             names.size(), names.size() > 20 ? names.subList(0, 20) : names);
     }
 
-    private static String deleteFacts(MetadataChangeBatch.Step step, String preview, boolean createdEarlier)
+    private static String deleteFacts(MetadataChangeBatch.Step step, String preview, boolean createdEarlier,
+        boolean deferred)
     {
+        // The delegated delete reads force through this same reader, so the dialog shows what the tool will do.
         StringBuilder facts = new StringBuilder("force=" //$NON-NLS-1$
-            + "true".equalsIgnoreCase(step.arguments().get("force"))); //$NON-NLS-1$ //$NON-NLS-2$
+            + com.ditrix.edt.mcp.server.protocol.JsonUtils.extractBooleanArgument(step.arguments(), "force", false)); //$NON-NLS-1$
+        if (deferred)
+        {
+            return facts.append(", beneath an object created by an earlier step: previewed and confirmed on its own " //$NON-NLS-1$
+                + "when it runs").toString(); //$NON-NLS-1$
+        }
         if (createdEarlier)
         {
             return facts.append(", created by an earlier step of this batch").toString(); //$NON-NLS-1$
