@@ -28,6 +28,15 @@ public final class ImportJobAnswers
     }
 
     /**
+     * @param message what is known about the job that was started
+     * @return the error answer for a failure after a job exists: the import may have committed
+     */
+    public static ToolResult unknownOutcome(String message)
+    {
+        return ToolResult.errorWithUnknownMutationOutcome(message);
+    }
+
+    /**
      * @param toolName the importing tool, named in the "do not call again" advice
      * @param job the snapshot after the call's wait
      * @return the answer for this call; a failure's marker is the one the job published

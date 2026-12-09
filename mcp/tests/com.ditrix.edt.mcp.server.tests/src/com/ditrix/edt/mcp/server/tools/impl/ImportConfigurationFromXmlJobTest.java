@@ -46,6 +46,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -172,7 +173,8 @@ public class ImportConfigurationFromXmlJobTest
         params.put("waitSeconds", "45");
         String answer = execute();
         String expected = ImportConfigurationFromXmlTool.renderImportAnswer(projectName,
-            dump.toAbsolutePath().normalize(), false, new StartOutcome(StartPhase.STARTED, null),
+            dump.toAbsolutePath().normalize(),
+            WorkspacePaths.isOutsideWorkspace(dump.toAbsolutePath().normalize()), new StartOutcome(StartPhase.STARTED, null),
             AMPLE_START_BUDGET_MS);
         assertEquals(expected, answer);
         assertFalse(answer, answer.contains("Pending"));
@@ -329,9 +331,12 @@ public class ImportConfigurationFromXmlJobTest
         lifecycle.refreshFailure = null;
 
         params.put("projectName", projectName + "E");
+        // A start is requested only for a project EDT has not started yet.
+        lifecycle.started = false;
         lifecycle.startFailure = new IllegalStateException("start broke");
         assertCommittedFailure(execute(), "could not be asked to start it");
         lifecycle.startFailure = null;
+        lifecycle.started = true;
 
         // Budget runs out: the project is imported, the start still runs - a success, not a failure.
         params.put("projectName", projectName + "F");

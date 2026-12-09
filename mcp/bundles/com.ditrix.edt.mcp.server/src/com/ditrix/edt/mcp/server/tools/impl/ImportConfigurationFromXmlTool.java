@@ -307,6 +307,9 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
 
+        // Set once a job exists: from then on the import may already have committed, so an
+        // unexpected failure of this call must not read as "nothing happened".
+        boolean jobStarted = false;
         try
         {
             // Normalize to an absolute path so the underlying CLI API isn't
@@ -406,12 +409,14 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             {
                 return ToolResult.error(importInProgressMessage(projectName, location, started.running)).toJson();
             }
+            jobStarted = true;
             JobSnapshot latest = BackgroundJobPolling.await(jobs, started.job.getId(), waitSeconds.intValue());
             if (latest == null)
             {
-                return ToolResult.error("The import job '" + started.job.getId() + "' expired before this call " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "could read it. Check list_projects for project '" + projectName //$NON-NLS-1$
-                    + "' before importing again.").toJson(); //$NON-NLS-1$
+                // The job may have committed the import before its record was evicted.
+                return ImportJobAnswers.unknownOutcome("The import job '" + started.job.getId() //$NON-NLS-1$
+                    + "' expired before this call could read it. Check list_projects for project '" //$NON-NLS-1$
+                    + projectName + "' before importing again.").toJson(); //$NON-NLS-1$
             }
             return ImportJobAnswers.renderStart(NAME, latest);
         }
@@ -424,6 +429,13 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (Exception e)
         {
+            if (jobStarted)
+            {
+                return ImportJobAnswers.unknownOutcome(
+                    CliReflectionErrors.toErrorMessage(e, "Import", "CLI") //$NON-NLS-1$ //$NON-NLS-2$
+                        + " The import job was started and may have committed: check list_projects for project '" //$NON-NLS-1$
+                        + projectName + "' before importing again.").toJson(); //$NON-NLS-1$
+            }
             return CliReflectionErrors.toErrorJson(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
@@ -436,7 +448,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             : Math.max(1L, TimeUnit.MILLISECONDS.toSeconds(budgetMs)) + " seconds"; //$NON-NLS-1$
         return new TimeoutMessages(
             String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the import", //$NON-NLS-1$
-                "the job queue held it for " + budget + ", so no project was created") //$NON-NLS-1$ //$NON-NLS-2$
+                "the job did not reach the import within " + budget + ", so no project was created") //$NON-NLS-1$ //$NON-NLS-2$
                 + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE, //$NON-NLS-1$
             "The import budget of " + budget + " ended after the import had started. The import " //$NON-NLS-1$ //$NON-NLS-2$
                 + "continues in EDT: check list_projects before importing again."); //$NON-NLS-1$
@@ -554,6 +566,22 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 throw new MarkedFailure(missing, null);
             }
             effectiveLifecycle = platformLifecycle();
+        }
+
+        // The job may have waited in the queue: the dump and the base project can have changed.
+        if (!Files.isDirectory(request.importPath))
+        {
+            throw new MarkedFailure("importPath is no longer a directory: " + request.importPath //$NON-NLS-1$
+                + ". No project was created.", null); //$NON-NLS-1$
+        }
+        if (request.baseProjectName != null)
+        {
+            IProject base = ProjectContext.of(request.baseProjectName).project();
+            if (base == null || !base.exists() || !base.isOpen())
+            {
+                throw new MarkedFailure("Base project '" + request.baseProjectName //$NON-NLS-1$
+                    + "' no longer exists or is closed. No project was created.", null); //$NON-NLS-1$
+            }
         }
 
         // Immediately before the import: a cancellation that won until now leaves no project.

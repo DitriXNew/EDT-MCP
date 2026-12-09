@@ -196,7 +196,7 @@ public class MutationBoundaryRatchetTest
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
-        Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(2, //$NON-NLS-1$
+        Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$
             "Import jobs' answer renderer: import API entry evidence of both import tools, outside this cap model.")), //$NON-NLS-1$
         Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
             "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
