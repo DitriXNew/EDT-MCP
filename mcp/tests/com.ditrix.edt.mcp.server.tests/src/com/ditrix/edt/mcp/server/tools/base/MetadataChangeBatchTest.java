@@ -174,6 +174,15 @@ public class MetadataChangeBatchTest
     }
 
     @Test
+    public void deleteStepTargetsIncludeAJsonEncodedOperationsList()
+    {
+        MetadataChangeBatch batch = parse("[{\"action\":\"delete\",\"operations\":\"[{\\\"action\\\":\\\"delete\\\","
+            + "\\\"fqn\\\":\\\"Catalog.A.Form.F.Item.X\\\"}]\"}]");
+        assertTrue(batch.errors().toString(), batch.errors().isEmpty());
+        assertEquals(List.of("Catalog.A.Form.F.Item.X"), batch.steps().get(0).targets());
+    }
+
+    @Test
     public void emptyOrOversizedOperationsRefused()
     {
         assertFalse(parse("[]").errors().isEmpty());

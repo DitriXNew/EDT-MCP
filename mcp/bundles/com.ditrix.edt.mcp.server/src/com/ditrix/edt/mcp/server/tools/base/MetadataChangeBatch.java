@@ -237,9 +237,10 @@ public final class MetadataChangeBatch
         {
             targets.add(arguments.get("fqn").getAsString()); //$NON-NLS-1$
         }
-        if (ACTION_DELETE.equals(action) && arguments.has("operations") && arguments.get("operations").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        JsonArray deletes = ACTION_DELETE.equals(action) ? deleteOperations(arguments.get("operations")) : null; //$NON-NLS-1$
+        if (deletes != null)
         {
-            for (JsonElement item : arguments.getAsJsonArray("operations")) //$NON-NLS-1$
+            for (JsonElement item : deletes)
             {
                 if (item.isJsonObject() && item.getAsJsonObject().has("fqn") //$NON-NLS-1$
                     && item.getAsJsonObject().get("fqn").isJsonPrimitive()) //$NON-NLS-1$
@@ -249,6 +250,35 @@ public final class MetadataChangeBatch
             }
         }
         return targets;
+    }
+
+    /**
+     * The delete step's nested operation list, whether sent as an array or as the JSON-encoded string the delegated
+     * {@code delete_metadata} also accepts, so the consent and the virtual state name the same targets it deletes.
+     */
+    private static JsonArray deleteOperations(JsonElement operations)
+    {
+        if (operations == null)
+        {
+            return null;
+        }
+        if (operations.isJsonArray())
+        {
+            return operations.getAsJsonArray();
+        }
+        if (operations.isJsonPrimitive() && operations.getAsJsonPrimitive().isString())
+        {
+            try
+            {
+                JsonElement parsed = JsonParser.parseString(operations.getAsString());
+                return parsed.isJsonArray() ? parsed.getAsJsonArray() : null;
+            }
+            catch (RuntimeException e)
+            {
+                return null;
+            }
+        }
+        return null;
     }
 
     static Map<String, Object> error(int operationIndex, String reason, String message)
