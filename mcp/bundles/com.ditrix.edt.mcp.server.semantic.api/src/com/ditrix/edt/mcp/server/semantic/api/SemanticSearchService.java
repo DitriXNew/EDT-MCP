@@ -15,13 +15,19 @@ public interface SemanticSearchService
     enum TestKind { scenario, step }
 
     /** Empty moduleKinds means the indexed scope; paging is applied by the provider. */
+    /** {@code hybrid} also ranks by the query's words where its language allows; otherwise by meaning only. */
     record SearchRequest(String projectName, String query, Set<ModuleKind> moduleKinds,
-        Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset)
+        Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid)
     {
         public SearchRequest
         {
             moduleKinds = Set.copyOf(moduleKinds);
             sources = Set.copyOf(sources);
+        }
+        public SearchRequest(String projectName, String query, Set<ModuleKind> moduleKinds,
+            Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset)
+        {
+            this(projectName, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, false);
         }
     }
 

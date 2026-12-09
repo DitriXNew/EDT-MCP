@@ -34,10 +34,18 @@ def test_invalid_enum_is_actionable():
 
 
 @e2e_test(tool="semantic_search", kind="read")
+def test_invalid_hybrid_flag_is_actionable():
+    result = call("semantic_search", {"projectName": PROJECT, "query": "q", "hybrid": "maybe"})
+    assert result.is_error, result.text
+    assert_error_quality(result.error_text(), names=["hybrid", "maybe"])
+    assert_no_diff()
+
+
+@e2e_test(tool="semantic_search", kind="read")
 def test_comma_separated_enums_and_boolean_alias_reach_provider_lookup():
     result = call("semantic_search", {
         "projectName": PROJECT, "query": "q", "sources": "methods,tests",
-        "moduleKinds": "common,form", "includeDeprecated": "yes",
+        "moduleKinds": "common,form", "includeDeprecated": "yes", "hybrid": True,
     })
     if os.environ.get("EDT_MCP_SEMANTIC_FIXTURE_E2E") == "1" or os.environ.get("EDT_MCP_SEMANTIC_NO_FOLDERS_E2E") == "1":
         assert_ok(result, "optional-feature search")

@@ -75,18 +75,21 @@ words differ.
 
 Exact method names and call paths found in the query are pinned before
 other ranked results, case-insensitively, within the selected filters.
-With usable vectors, the remaining method results are routed according to
-the query script and the base configuration's BSL script variant:
+With usable vectors, the remaining results rank by meaning (**Dense (KNN)**,
+vector similarity) unless a hybrid search is requested: `hybrid=true` in
+`semantic_search`, or the hybrid toggle right of the query in the Semantic
+search view. A hybrid search is routed by the query script and the base
+configuration's BSL script variant:
 
 - **Hybrid (RRF)**: matching scripts combine keyword and vector rankings
   using reciprocal rank fusion.
-- **Dense (KNN)**: different scripts use vector similarity for ranking
+- **Dense (KNN)**: different scripts still use vector similarity alone,
   rather than mixing unrelated keyword rankings.
 - **Keyword-only (BM25)**: if vectors or the provider are unavailable,
   keyword search remains usable on the indexed snapshot.
 
 For folders, hybrid eligibility depends on each chunk's stored language,
-so a mixed-source search can report hybrid even when method scripts differ.
+so a mixed-source hybrid search can report hybrid even when method scripts differ.
 
 Write a natural-language query like the first line of the desired
 method's documentation, in the configuration's code language, for example
@@ -190,8 +193,10 @@ reported and keyword search remains available.
   coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Type a query (the project selector sits right of it); the search runs as you type. After a search
-  each filter shows its hit count. Hover a filter for the same explanation as in the table below.
+  Type a query (the project selector sits right of it); the search runs as you type and ranks by
+  meaning. The toggle right of the query (two rings) switches to a hybrid search that also ranks by
+  the query's words; the Confidence column is hidden then. After a search each filter shows its hit
+  count. Hover a filter for the same explanation as in the table below.
 
   | Filter | What it does |
   | --- | --- |
@@ -213,8 +218,7 @@ reported and keyword search remains available.
   100%); a match found only by its words has none. A search by meaning alone (a query in another
   language than the code) always returns its nearest methods, however far they are, so its matches
   below 80% of the best are hidden: **Show all (+N)**, right of the copy buttons, shows them greyed.
-  A hybrid search (query and code in the same language) hides nothing, because its matches also
-  matched the query's words. The threshold is the "Hide matches below this % of the best" setting
+  A hybrid search hides nothing, because its matches also matched the query's words. The threshold is the "Hide matches below this % of the best" setting
   on the preference page (`EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`; 0 hides nothing).
   Select a result for a highlighted preview that starts with the method's comment; double-click to
   navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported

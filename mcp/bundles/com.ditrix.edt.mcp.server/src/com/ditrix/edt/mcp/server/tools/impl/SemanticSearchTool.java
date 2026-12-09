@@ -43,6 +43,7 @@ public class SemanticSearchTool implements IMcpTool
             .property("moduleKinds", "Methods only; defaults to indexed scope.", SemanticToolSupport.enumArray(ModuleKind.class))
             .enumProperty("visibility", "Methods only; defaults to exported.", "publicApi", "internalApi", "exported", "all")
             .booleanProperty("includeDeprecated", "Include deprecated methods (default true).")
+            .booleanProperty("hybrid", "Also rank by the query's words when it is in the code language (default false: by meaning only).")
             .property("sources", "Defaults to all three sources.", SemanticToolSupport.enumArray(Source.class))
             .integerProperty(McpKeys.LIMIT, "Page size (default 10, maximum 50).")
             .integerProperty("offset", "Number of hits to skip (default 0).")
@@ -67,6 +68,7 @@ public class SemanticSearchTool implements IMcpTool
             var scope = visibility == null ? Visibility.exported
                 : SemanticToolSupport.enumValue(Visibility.class, "visibility", visibility);
             boolean deprecated = JsonUtils.extractBooleanArgument(params, "includeDeprecated", true, true);
+            boolean hybrid = JsonUtils.extractBooleanArgument(params, "hybrid", false, true);
             var sources = SemanticToolSupport.enumValues(Source.class, "sources",
                 JsonUtils.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
             if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
@@ -84,7 +86,7 @@ public class SemanticSearchTool implements IMcpTool
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
             int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
-            request = new SearchRequest(project, query, kinds, scope, deprecated, sources, limit, offset);
+            request = new SearchRequest(project, query, kinds, scope, deprecated, sources, limit, offset, hybrid);
         } catch (IllegalArgumentException e) {
             return ToolResult.error(e.getMessage()).toJson();
         }

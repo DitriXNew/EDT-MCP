@@ -1310,7 +1310,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         MethodDocument selected = selection == null ? null : resolveSelection(selection);
         if (selected != null) {
             request = new SearchRequest(request.projectName(), selected.embedText(), request.moduleKinds(),
-                request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset());
+                request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset(), request.hybrid());
         }
         try {
             synchronized (ioLock) { manifest = index.summary(); }
@@ -1331,7 +1331,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 String script = KeywordIndex.queryScript(request.query());
                 String code = manifest.data().getOrDefault("lang:" + base, "");
                 String codeScript = "Russian".equalsIgnoreCase(code) || "ru".equalsIgnoreCase(code) ? "ru" : "en";
-                hybrid = script.equals(codeScript);
+                hybrid = request.hybrid() && script.equals(codeScript);
                 try {
                     cache.register(root);
                     // A superseded UI search must not compete with the fresh one for the single query slot.
@@ -1533,7 +1533,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 ? "Keyword-only (BM25): vector storage format changed; reindex"
             : data.containsKey("vectorIdentity") && !data.get("vectorIdentity").startsWith(vectors.identity + ":")
                 ? "Keyword-only (BM25): vector generation belongs to another provider identity"
-            : Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0 ? "Vector generation available; language-routed hybrid/dense"
+            : Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0 ? "Vector generation available; dense, hybrid on request"
             : "Keyword-only (BM25): no vector generation ready";
         if (data.containsKey("vectorReason") && Long.parseLong(data.getOrDefault("vectorCount", "0")) > 0) {
             mode += "; incomplete vector refresh: " + data.get("vectorReason");

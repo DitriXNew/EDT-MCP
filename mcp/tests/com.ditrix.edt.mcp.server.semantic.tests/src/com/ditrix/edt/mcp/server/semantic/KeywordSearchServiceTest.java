@@ -139,11 +139,11 @@ public class KeywordSearchServiceTest
 
     private static SearchRequest request()
     {
-        return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+        return new SearchRequest("ext", "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true);
     }
 
     private static SearchRequest folderRequest(String word) {
-        return new SearchRequest("base", word, Set.of(), Visibility.all, true, Set.of(Source.documentation), 10, 0);
+        return new SearchRequest("base", word, Set.of(), Visibility.all, true, Set.of(Source.documentation), 10, 0, true);
     }
 
     private static void awaitFolderRefresh(KeywordSearchService service) throws Exception {
@@ -785,7 +785,7 @@ public class KeywordSearchServiceTest
             var job = service.await(service.start("base"), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             var result = service.search(new SearchRequest("base", "русского документа", Set.of(), Visibility.all,
-                true, Set.of(Source.documentation), 10, 0));
+                true, Set.of(Source.documentation), 10, 0, true));
             assertEquals(1, result.total());
             assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
 
@@ -1608,7 +1608,7 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             var job = service.await(service.start("base"), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
-            var russian = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var russian = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true);
             var english = new SearchRequest("base", "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
             assertTrue(service.search(russian).coverage().message(), service.search(russian).coverage().message().contains("Hybrid (RRF)"));
             assertTrue(service.search(english).coverage().message(), service.search(english).coverage().message().contains("Dense (KNN)"));
@@ -1695,7 +1695,7 @@ public class KeywordSearchServiceTest
             } finally { host.resume.countDown(); }
             assertEquals(State.DONE, service.await(id, 30000).state());
             var newResult = service.search(new SearchRequest("base", "ChangedProduct", Set.of(), Visibility.exported, true,
-                Set.of(Source.methods), 50, 0));
+                Set.of(Source.methods), 50, 0, true));
             assertEquals(40, newResult.total());
             assertTrue(newResult.coverage().message().contains("Hybrid"));
             assertFalse(newResult.coverage().message().contains(oldMessage.substring(oldMessage.indexOf("Generation "), oldMessage.indexOf("; 100%"))));
@@ -2690,7 +2690,7 @@ public class KeywordSearchServiceTest
             failures.set(100);
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(4, calls.get());
-            var request = new SearchRequest("base", "FailureTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var request = new SearchRequest("base", "FailureTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true);
             var result = service.search(request);
             assertEquals(2, result.total());
             assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
@@ -2751,7 +2751,9 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             var dense = new SearchRequest("base", "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
-            var hybrid = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var hybrid = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true);
+            var byMeaning = new SearchRequest("base", "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            assertTrue("Without hybrid the same query ranks by meaning", service.search(byMeaning).coverage().message().startsWith("Dense (KNN)"));
             assertEquals("Смысл", ((MethodHit)service.search(dense).hits().get(0)).methodName());
             assertEquals("Лексика", ((MethodHit)service.search(hybrid).hits().get(0)).methodName());
         }

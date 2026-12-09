@@ -6275,6 +6275,10 @@
     "description": "Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in the configuration's code language (named in every result).",
     "inputSchema": {
       "properties": {
+        "hybrid": {
+          "description": "Also rank by the query's words when it is in the code language (default false: by meaning only).",
+          "type": "boolean"
+        },
         "includeDeprecated": {
           "description": "Include deprecated methods (default true).",
           "type": "boolean"

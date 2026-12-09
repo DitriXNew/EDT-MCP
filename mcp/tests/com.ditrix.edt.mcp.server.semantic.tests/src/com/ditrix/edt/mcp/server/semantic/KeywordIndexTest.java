@@ -24,7 +24,7 @@ public class KeywordIndexTest
 
     private static SearchRequest request(String query, Set<ModuleKind> kinds, boolean deprecated, int offset)
     {
-        return new SearchRequest("base", query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset);
+        return new SearchRequest("base", query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset, true);
     }
 
     @Test public void vectorsRankBeforeLexicalNoiseButExactNamesPin() throws Exception

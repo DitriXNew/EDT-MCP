@@ -574,7 +574,7 @@ final class KeywordIndex
                         }
                     }
                     request = new SearchRequest(request.projectName(), request.query(), request.moduleKinds(),
-                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset());
+                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid());
                 }
                 Page page = !request.sources().isEmpty()
                     ? search(reader, request, projects, changed ? null : vector, hybrid, excluded)
@@ -616,7 +616,8 @@ final class KeywordIndex
                     .add(terms("source", List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
                     : new MatchNoDocsQuery(), Occur.SHOULD)
                 .build();
-            boolean useHybrid = excluded == null && searcher.count(new BooleanQuery.Builder()
+            // Keyword fusion only on request; otherwise every source ranks by meaning alone.
+            boolean useHybrid = request.hybrid() && excluded == null && searcher.count(new BooleanQuery.Builder()
                 .add(filters, Occur.FILTER).add(hybridCandidates, Occur.FILTER).build()) > 0;
             if (useHybrid) {
                 Map<Integer, Double> scores = new java.util.LinkedHashMap<>();

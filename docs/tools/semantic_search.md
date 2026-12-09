@@ -10,6 +10,7 @@ Find existing BSL methods by meaning (also project documentation and Gherkin tes
 | moduleKinds | — | array | Methods only; defaults to indexed scope. |
 | visibility | — | string (one of: publicApi, internalApi, exported, all) | Methods only; defaults to exported. |
 | includeDeprecated | — | boolean | Include deprecated methods (default true). |
+| hybrid | — | boolean | Also rank by the query's words when it is in the code language (default false: by meaning only). |
 | sources | — | array | Defaults to all three sources. |
 | limit | — | integer | Page size (default 10, maximum 50). |
 | offset | — | integer | Number of hits to skip (default 0). |
@@ -35,6 +36,8 @@ For exact text or lines in code use `search_in_code`; for callers or usages use 
 - `moduleKinds`: `common`, `manager`, `object`, `other`, `form` (indexed scope by default).
 - `visibility` and `moduleKinds` filter methods, not documentation or tests.
 - `includeDeprecated`: deprecated methods included and flagged by default.
+- `hybrid` (false): results rank by meaning only. Set it only when the user asks for hybrid search;
+  it also ranks by the query's words when the query is in the code language.
 - `limit` (10, max 50), `offset` (0): page hits.
 
 Use the method locator with `read_method_source` for unique method names or

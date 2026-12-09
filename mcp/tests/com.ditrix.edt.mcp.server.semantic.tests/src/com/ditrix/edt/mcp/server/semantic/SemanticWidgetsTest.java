@@ -249,7 +249,7 @@ public class SemanticWidgetsTest {
                 org.eclipse.core.runtime.Platform.getBundle(SemanticUi.MD_ICONS) == null ? "absent" : tree.getItem(0).getImage());
             assertEquals(UiMessages.text("methods") + " (3)", methodsFilter.getText());
             // One grid: options and sources over module kinds, columns aligned, room reserved for counts, every option with an icon.
-            var filters = (Composite) content.getChildren()[3];
+            var filters = (Composite) content.getChildren()[4];
             var options = filters.getChildren();
             int columns = ((org.eclipse.swt.layout.GridLayout) filters.getLayout()).numColumns;
             assertEquals(5, columns);
@@ -284,6 +284,16 @@ public class SemanticWidgetsTest {
             tree.getParent().layout(true);
             assertTrue("The confidence column is visible", tree.getColumn(0).getWidth() + tree.getColumn(1).getWidth() <= tree.getParent().getClientArea().width);
             assertTrue(tree.getColumn(1).getWidth() > 0);
+            // A hybrid search ranks by words too: no confidence column.
+            view.hybrid.setSelection(true);
+            view.hybrid.notifyListeners(SWT.Selection, new Event());
+            assertFalse(view.confidenceShown());
+            assertEquals(UiMessages.text("hybridTip"), view.hybrid.getToolTipText());
+            view.hybrid.setSelection(false);
+            view.hybrid.notifyListeners(SWT.Selection, new Event());
+            assertTrue(view.confidenceShown());
+            // The toggle re-ran the (empty) query; show the dense hits again.
+            view.showHits(java.util.List.of(pause, close));
             assertEquals(UiMessages.text("confidence"), tree.getColumn(1).getText());
             assertEquals("100%", tree.getItem(0).getItem(0).getItem(0).getText(1));
             assertEquals(UiMessages.text("methods") + " (1)", methodsFilter.getText());
@@ -498,9 +508,9 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo)children[2];
+            var project = (Combo)children[3];
             var query = (Text)children[0];
-            var follow = (Button)((Composite)children[3]).getChildren()[0];
+            var follow = (Button)((Composite)children[4]).getChildren()[0];
             var base = bslEditor("base");
             var ext = bslEditor("ext");
             var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
@@ -566,7 +576,7 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo) children[2];
+            var project = (Combo) children[3];
             var query = (Text) children[0];
             assertTrue(view.selectionProject("ext")); // Empty view may follow active editor.
             query.setText("typed query");
@@ -678,7 +688,7 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
-            var project = (Combo) content.getChildren()[2];
+            var project = (Combo) content.getChildren()[3];
             assertTrue(view.selectionProject("ext"));
             var hits = controls(content).filter(Tree.class::isInstance).map(Tree.class::cast).findFirst().orElseThrow();
             new TreeItem(hits, SWT.NONE).setText("ext hit");
@@ -750,16 +760,16 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
-            assertEquals("Query, project label and selector, filters, results", 5, content.getChildren().length);
+            assertEquals("Query, hybrid toggle, project label and selector, filters, results", 6, content.getChildren().length);
             // One row: the query takes the width (a hint, no title), a compact project selector on the right; no indexing button.
-            assertEquals(3, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
+            assertEquals(4, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
             var query = (Text) content.getChildren()[0];
             assertTrue(((org.eclipse.swt.layout.GridData) query.getLayoutData()).grabExcessHorizontalSpace);
             assertEquals(UiMessages.text("queryHint"), query.getMessage());
             view.resetSearch();
             assertEquals("A reset keeps the input hint", UiMessages.text("queryHint"), query.getMessage());
-            assertEquals(UiMessages.text("project"), ((Label) content.getChildren()[1]).getText());
-            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[2].getLayoutData();
+            assertEquals(UiMessages.text("project"), ((Label) content.getChildren()[2]).getText());
+            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[3].getLayoutData();
             assertFalse(projectData.grabExcessHorizontalSpace);
             assertEquals(140, projectData.widthHint);
             assertFalse(controls(content).anyMatch(c -> c instanceof Button b && (b.getStyle() & SWT.PUSH) != 0));

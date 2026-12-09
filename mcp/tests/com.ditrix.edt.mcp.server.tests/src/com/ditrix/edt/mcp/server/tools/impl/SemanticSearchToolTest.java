@@ -31,7 +31,7 @@ public class SemanticSearchToolTest
         var properties = schema.getAsJsonObject("properties");
         assertEquals("Page size (default 10, maximum 50).",
             properties.getAsJsonObject("limit").get("description").getAsString());
-        assertEquals(Set.of("projectName", "query", "moduleKinds", "visibility", "includeDeprecated", "sources", "limit", "offset"),
+        assertEquals(Set.of("projectName", "query", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "limit", "offset"),
             properties.keySet());
         assertEquals("[\"projectName\",\"query\"]", schema.getAsJsonArray("required").toString());
         assertEquals("[\"methods\",\"documentation\",\"tests\"]",
@@ -60,11 +60,11 @@ public class SemanticSearchToolTest
         String result = new SemanticSearchTool(() -> service).execute(Map.of(
             "projectName", "P", "query", "Find", "moduleKinds", "[\"common\",\"form\"]",
             "visibility", "all", "includeDeprecated", "false", "sources", "[\"methods\",\"documentation\"]",
-            "limit", "2", "offset", "3"));
+            "limit", "2", "offset", "3", "hybrid", "true"));
         var captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(service).search(captor.capture());
         assertEquals(new SearchRequest("P", "Find", Set.of(ModuleKind.common, ModuleKind.form), Visibility.all,
-            false, Set.of(Source.methods, Source.documentation), 2, 3), captor.getValue());
+            false, Set.of(Source.methods, Source.documentation), 2, 3, true), captor.getValue());
         assertTrue(result, result.contains("Code language: Russian (ERP); English (MyExt). Write queries in it."));
         assertTrue(result, result.contains("next page: offset=5"));
         assertTrue(result, result.contains("X\\|Y"));
@@ -81,7 +81,7 @@ public class SemanticSearchToolTest
         var tool = new SemanticSearchTool(() -> service);
         String result = tool.execute(Map.of("projectName", "P", "query", "q"));
         verify(service).search(new SearchRequest("P", "q", Set.of(), Visibility.exported, true,
-            Set.of(Source.values()), 10, 0));
+            Set.of(Source.values()), 10, 0, false));
         assertTrue(result, result.contains("semantic_index action=start"));
         assertTrue(result, result.contains("Code language: unavailable."));
     }
@@ -147,7 +147,7 @@ public class SemanticSearchToolTest
         var tool = new SemanticSearchTool(() -> service);
         assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("projectName", "P"))));
         for (var entry : Map.of("moduleKinds", "[\"bogus\"]", "visibility", "bogus",
-            "sources", "[\"bogus\"]", "limit", "0", "offset", "-1", "includeDeprecated", "maybe").entrySet()) {
+            "sources", "[\"bogus\"]", "limit", "0", "offset", "-1", "includeDeprecated", "maybe", "hybrid", "maybe").entrySet()) {
             String result = tool.execute(Map.of("projectName", "P", "query", "q", entry.getKey(), entry.getValue()));
             assertTrue(result, JsonUtils.isErrorResponse(result));
             assertTrue(result, result.contains(entry.getKey()));

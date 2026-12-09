@@ -19,7 +19,9 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 public final class SemanticSearchView extends ViewPart {
     private Text query;
     private StyledText preview;
-    ToolItem copyCall, copyPath, copyInfo, showAll;
+    ToolItem copyCall, copyPath, copyInfo, showAll, hybrid;
+    private org.eclipse.jface.layout.TreeColumnLayout columns;
+    private int confidenceWidth;
     private TreeColumn confidence;
     // Percent of the best dense score below which a hit is weak; read at each search from the preferences.
     java.util.function.IntSupplier cutoff = SemanticSearchView::configuredCutoff;
@@ -94,10 +96,14 @@ public final class SemanticSearchView extends ViewPart {
     void build(Composite parent, java.util.List<String> projects) {
         resources = new org.eclipse.jface.resource.LocalResourceManager(org.eclipse.jface.resource.JFaceResources.getResources(), parent);
         // One row: the query takes the width, a compact project selector sits on the right.
-        parent.setLayout(new GridLayout(3, false));
+        parent.setLayout(new GridLayout(4, false));
         query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
         query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         query.setMessage(text("queryHint"));
+        var modeBar = new ToolBar(parent, SWT.FLAT | SWT.HORIZONTAL);
+        hybrid = new ToolItem(modeBar, SWT.CHECK);
+        hybrid.setImage(image("icons/opt-hybrid.png"));
+        hybrid.setToolTipText(text("hybridTip"));
         new Label(parent, SWT.NONE).setText(text("project"));
         project = new Combo(parent, SWT.READ_ONLY);
         var projectData = new GridData(SWT.END, SWT.CENTER, false, false);
@@ -106,7 +112,7 @@ public final class SemanticSearchView extends ViewPart {
         project.setItems(projects.toArray(String[]::new));
         if (project.getItemCount() > 0) { project.select(0); }
         var filters = new Composite(parent, SWT.NONE);
-        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
+        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 4, 1));
         // A grid of two rows, options and sources over module kinds, so the columns line up; every option has an icon.
         var filtersLayout = new GridLayout(Source.values().length + 2, false);
         filtersLayout.marginWidth = 0; filtersLayout.marginHeight = 0; filtersLayout.verticalSpacing = 2;
@@ -132,9 +138,9 @@ public final class SemanticSearchView extends ViewPart {
         sources.values().forEach(SemanticSearchView::reserveCount);
         kinds.values().forEach(SemanticSearchView::reserveCount);
         var sash = new SashForm(parent, SWT.VERTICAL);
-        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
+        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 4, 1));
         var treeBox = new Composite(sash, SWT.NONE);
-        var columns = new org.eclipse.jface.layout.TreeColumnLayout();
+        columns = new org.eclipse.jface.layout.TreeColumnLayout();
         treeBox.setLayout(columns);
         hits = new Tree(treeBox, SWT.SINGLE | SWT.V_SCROLL | SWT.BORDER | SWT.FULL_SELECTION);
         hits.setHeaderVisible(true);
@@ -145,7 +151,9 @@ public final class SemanticSearchView extends ViewPart {
         confidence.setToolTipText(text("confidenceTip"));
         confidence.pack();
         columns.setColumnData(resultColumn, new org.eclipse.jface.viewers.ColumnWeightData(100, 120));
-        columns.setColumnData(confidence, new org.eclipse.jface.viewers.ColumnPixelData(Math.max(confidence.getWidth(), 60), true, false));
+        confidenceWidth = Math.max(confidence.getWidth(), 60);
+        showConfidence();
+        hybrid.addListener(SWT.Selection, e -> { showConfidence(); filtersChanged(); });
         // Copy actions between the results and the preview.
         var bottom = new Composite(sash, SWT.NONE);
         var bottomLayout = new GridLayout(2, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
@@ -285,7 +293,7 @@ public final class SemanticSearchView extends ViewPart {
             showHits(java.util.List.of()); return;
         }
         var request = new SearchRequest(project.getText(), query.getText().strip(), selectedKinds, Visibility.all,
-            deprecated.getSelection(), selectedSources, 100, 0);
+            deprecated.getSelection(), selectedSources, 100, 0, hybrid.getSelection());
         var display = query.getDisplay();
         queryTask = submitQuery(id, () -> {
             try {
@@ -343,6 +351,14 @@ public final class SemanticSearchView extends ViewPart {
         status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r ->
             preview.setText(r.status() == null ? String.valueOf(r.error()) : UiState.summary(r.status().coverage())));
     }
+    // Confidence compares matches by meaning; a hybrid search ranks by words too, so the column is hidden.
+    private void showConfidence() {
+        boolean shown = !hybrid.getSelection();
+        columns.setColumnData(confidence, new org.eclipse.jface.viewers.ColumnPixelData(shown ? confidenceWidth : 0, shown, false));
+        confidence.setResizable(shown);
+        hits.getParent().layout(true);
+    }
+    boolean confidenceShown() { return confidence.getWidth() > 0; }
     static int configuredCutoff() {
         try { return SemanticPreferences.settings(SemanticPreferences.node()).minRelativeScore(); }
         catch (RuntimeException e) { return 80; }
