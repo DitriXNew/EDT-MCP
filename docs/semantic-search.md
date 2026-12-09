@@ -189,8 +189,9 @@ reported and keyword search remains available.
 
 ## Search from EDT
 
-- **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for workspace
-  coverage and progress; click it and choose Start indexing, Stop indexing, Full
+- **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for a short
+  summary: the state, progress while indexing, and the indexed count per source (the full report is
+  `semantic_index action=status`); click it and choose Start indexing, Stop indexing, Full
   reindex, Clear workspace index and Open Semantic search. Green means complete coverage with vectors; keyword-only, incomplete, indexing and error states have distinct colors.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
   Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type and ranks by

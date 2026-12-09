@@ -82,9 +82,23 @@ final class UiState {
         int end = c.message().indexOf("; start indexing.", start);
         return " - " + (end < 0 ? c.message().substring(start) : c.message().substring(start, end + "; start indexing.".length()));
     }
+    // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
     static String detail(Coverage c) {
-        return state(c) + " · " + c.message() + "\n" + text("language", c.codeLanguages())
-            + "\n" + text("keywordPhase", phase(c.keywordProgress())) + "\n" + text("vectorPhase", phase(c.vectorProgress())) + "\n" + c.sources().stream().map(s -> s.source() + ": " + s.indexed() + " indexed, " + s.pending() + " pending, " + s.skipped() + " skipped").collect(java.util.stream.Collectors.joining("\n"));
+        var lines = new java.util.ArrayList<String>();
+        lines.add(shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem())));
+        var keyword = c.keywordProgress();
+        if (c.readiness() == Readiness.indexing || keyword != null && keyword.percent() != null) {
+            lines.add(text("keywordPhase", phase(keyword)));
+            lines.add(text("vectorPhase", phase(c.vectorProgress())));
+        }
+        for (var s : c.sources()) {
+            lines.add(text(s.source().name()) + ": " + s.indexed()
+                + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
+                + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : ""));
+        }
+        String reason = settingsReason(c);
+        if (!reason.isEmpty()) { lines.add(reason.substring(3)); }
+        return String.join("\n", lines);
     }
     static String clearMessage(CacheStatus status) {
         return text("clearConfirm", status.vectorBytes(), status.registeredWorkspaces());

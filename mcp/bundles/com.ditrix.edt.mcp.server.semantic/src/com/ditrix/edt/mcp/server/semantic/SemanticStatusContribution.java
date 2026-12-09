@@ -60,7 +60,7 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
     }
     // One short line per project; the full detail lives in the Semantic search view.
     static String tooltip(List<StatusWatcher.Row> rows) {
-        return rows.stream().map(r -> r.project() + ": " + line(r) + (r.status() == null ? "" : "\n" + UiState.detail(r.status().coverage()))).collect(java.util.stream.Collectors.joining("\n"));
+        return rows.stream().map(r -> r.status() == null ? line(r) : UiState.detail(r.status().coverage())).collect(java.util.stream.Collectors.joining("\n"));
     }
     static String line(StatusWatcher.Row row) {
         if (row.status() == null) { return brief(row.error()); }

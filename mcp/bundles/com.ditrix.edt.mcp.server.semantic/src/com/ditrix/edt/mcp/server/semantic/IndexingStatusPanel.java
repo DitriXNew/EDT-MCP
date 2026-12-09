@@ -26,7 +26,7 @@ final class IndexingStatusPanel {
     }
 
     final Group group;
-    final org.eclipse.swt.widgets.List projects;
+    final Label state;
     final Button start, stop, reindex, open;
     private final Actions actions;
     private List<StatusWatcher.Row> rows = List.of();
@@ -36,12 +36,9 @@ final class IndexingStatusPanel {
         group = new Group(parent, SWT.NONE);
         group.setText(text("indexingStatus"));
         group.setLayout(new GridLayout(4, false));
-        projects = new org.eclipse.swt.widgets.List(group, SWT.BORDER | SWT.SINGLE | SWT.V_SCROLL);
-        var data = new GridData(SWT.FILL, SWT.FILL, true, true, 4, 1);
-        data.heightHint = 80;
-        projects.setLayoutData(data);
-        projects.add(text("unknown"));
-        projects.addListener(SWT.Selection, e -> update());
+        state = new Label(group, SWT.WRAP);
+        state.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 4, 1));
+        state.setText(text("unknown"));
         start = button("start", () -> run(actions::start));
         stop = button("stop", () -> run(actions::stop));
         reindex = button("reindex", () -> run(actions::reindex));
@@ -60,21 +57,16 @@ final class IndexingStatusPanel {
         SemanticUi.async(group, action);
     }
     void show(List<StatusWatcher.Row> next) {
-        if (projects.isDisposed()) { return; }
-        var previous = selected();
+        if (state.isDisposed()) { return; }
         rows = List.copyOf(next);
-        projects.removeAll();
-        for (var row : rows) { projects.add(row.project() + " — " + SemanticStatusContribution.line(row)); }
-        int index = previous == null ? -1
-            : rows.stream().map(StatusWatcher.Row::project).toList().indexOf(previous.project());
-        if (index < 0 && !rows.isEmpty()) { index = 0; }
-        if (index >= 0) { projects.select(index); }
-        projects.setToolTipText(SemanticStatusContribution.tooltip(rows));
+        var row = selected();
+        state.setText(row == null ? text("unknown")
+            : row.status() == null ? SemanticStatusContribution.line(row) : UiState.detail(row.status().coverage()));
+        group.layout(true);
         update();
     }
     StatusWatcher.Row selected() {
-        int index = projects.getSelectionIndex();
-        return index >= 0 && index < rows.size() ? rows.get(index) : null;
+        return rows.isEmpty() ? null : rows.get(0);
     }
     private void update() {
         var row = selected();

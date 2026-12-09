@@ -343,6 +343,16 @@ public class SemanticWidgetsTest {
             assertEquals("50", field(root, "MIN_RELATIVE_SCORE").getText());
             assertEquals("Cleared, the default applies", "80", field(root, "MIN_RELATIVE_SCORE").getMessage());
             assertEquals("16", field(root, "GPU_BATCH").getMessage());
+            assertEquals("A default is labelled as one", UiMessages.text("inheritedDefault", "16"), field(root, "GPU_BATCH").getToolTipText());
+        } finally { page.dispose(); shell.dispose(); }
+        shell = new Shell(display);
+        page = new SemanticPreferencePage();
+        try {
+            // A path inherited from the environment names its variable instead of showing a bare path.
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"));
+            assertEquals(UiMessages.text("inheritedFromEnv", "EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"),
+                field(root, "TEST_DIRS").getToolTipText());
         } finally { page.dispose(); shell.dispose(); }
     }
     @Test public void modelHintsFollowTheFactoryOverInheritedDimensions() {
@@ -418,7 +428,8 @@ public class SemanticWidgetsTest {
             var running = new StatusWatcher.Row("ext", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job-1"), "");
             var broken = new StatusWatcher.Row("gone", null, "Cannot determine configuration");
             panel.show(java.util.List.of(ready));
-            assertEquals(1, panel.projects.getItemCount());
+            assertEquals("The panel shows the statistics itself", UiState.detail(coverage), panel.state.getText());
+            assertNull("No tooltip on the panel", panel.state.getToolTipText());
             assertTrue(panel.start.isEnabled()); assertTrue(panel.reindex.isEnabled()); assertFalse(panel.stop.isEnabled());
             panel.start.notifyListeners(SWT.Selection, new Event());
             assertEquals("start", started.poll(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -429,9 +440,8 @@ public class SemanticWidgetsTest {
             panel.show(java.util.List.of(broken));
             assertFalse(panel.start.isEnabled()); assertFalse(panel.stop.isEnabled()); assertFalse(panel.reindex.isEnabled());
             panel.show(java.util.List.of(ready));
-            assertEquals(0, panel.projects.getSelectionIndex());
             available.set(false);
-            panel.projects.select(0); panel.projects.notifyListeners(SWT.Selection, new Event());
+            panel.show(java.util.List.of(ready));
             assertFalse("No service: nothing to run", panel.start.isEnabled());
         } finally { shell.dispose(); if (own) { display.dispose(); } }
     }
@@ -680,8 +690,8 @@ public class SemanticWidgetsTest {
         String longError = "# Failure\n\n" + "x".repeat(500);
         String tip = SemanticStatusContribution.tooltip(java.util.List.of(new StatusWatcher.Row("long", null, longError)));
         assertFalse(tip, tip.contains("\n"));
-        assertTrue(tip, tip.length() <= "long: ".length() + 80);
-        assertTrue(tip, tip.startsWith("long: # Failure xxx"));
+        assertTrue(tip, tip.length() <= 80);
+        assertTrue(tip, tip.startsWith("# Failure xxx"));
     }
 
     @Test public void removedProjectIsDroppedFromFilterAndStatusRefreshPreservesSearchMessage() {

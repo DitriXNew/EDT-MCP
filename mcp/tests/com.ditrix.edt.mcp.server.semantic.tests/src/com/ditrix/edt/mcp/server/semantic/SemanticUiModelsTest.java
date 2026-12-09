@@ -34,7 +34,7 @@ public class SemanticUiModelsTest {
         assertTrue(rendered.contains("25%"));
         assertTrue(rendered.contains("12.5 docs/s"));
         assertTrue(rendered.contains("ETA 1m 5s"));
-        assertTrue(rendered.contains("English"));
+        assertFalse("The tooltip leaves code languages to semantic_index status", rendered.contains("English"));
         assertTrue(rendered.contains("ETA unavailable"));
         String confirm = UiState.clearMessage(new CacheStatus(1024, 3));
         assertTrue(confirm.contains("1,024")); assertTrue(confirm.contains("3"));
@@ -319,7 +319,12 @@ public class SemanticUiModelsTest {
         String summary = UiState.summary(coverage);
         assertFalse(summary, summary.contains("\n") || summary.contains("Generation") || summary.contains("fingerprint"));
         assertTrue(summary, summary.startsWith(UiState.shortState(coverage)));
-        assertTrue(UiState.detail(coverage).contains("fingerprint"));
+        assertFalse("Provider identity stays out of the tooltip", UiState.detail(coverage).contains("fingerprint"));
+        var counted = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.methods, "DEFAULT", 8014, 0, 0, "long detail"),
+            new SourceCoverage(Source.documentation, "[docs]", 3, 1, 2, "long detail")), "Vector generation available", Map.of("P", "English"), null, null, null);
+        assertEquals(String.join("\n", UiState.shortState(counted), UiMessages.text("methods") + ": 8014",
+            UiMessages.text("documentation") + ": 3, " + UiMessages.text("briefPending", 1) + ", " + UiMessages.text("briefSkipped", 2)),
+            UiState.detail(counted));
         var failed = new Coverage(Readiness.ready, List.of(), "m", Map.of(), progress, progress, "Offline");
         assertTrue(UiState.summary(failed).contains(" - Offline"));
     }

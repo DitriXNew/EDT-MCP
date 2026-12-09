@@ -244,7 +244,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             var field = fields.get(id);
             String hint = hint(id, environment);
             field.setMessage(hint);
-            field.setToolTipText(hint.isEmpty() ? null : hint);
+            field.setToolTipText(inheritedTip(id, hint));
         }
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
@@ -280,8 +280,14 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         // The value in effect when the field stays empty: inherited, never the stored override.
         String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, fallback);
         field.setMessage(hint);
-        if (!hint.isEmpty()) { field.setToolTipText(hint); }
+        field.setToolTipText(inheritedTip(id, hint));
         fields.put(id, field);
+    }
+    // An empty field uses this value; name its origin so a bare inherited path is not a mystery.
+    String inheritedTip(String id, String hint) {
+        if (hint == null || hint.isEmpty()) { return null; }
+        String key = SemanticPreferences.PREFIX + id;
+        return inherited.environment().containsKey(key) ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint);
     }
     private void refresh() {
         var service = SemanticUi.service();
@@ -334,7 +340,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setText("");
             String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, inherited));
             field.setMessage(hint);
-            field.setToolTipText(hint.isEmpty() ? null : hint);
+            field.setToolTipText(inheritedTip(id, hint));
         });
         refreshModelHints();
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
