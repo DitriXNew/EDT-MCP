@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from harness import (
-    export_call, export_output_settled,
+    export_call, export_output_settled, import_xml_call,
     call,
     assert_ok,
     assert_error,
@@ -211,8 +211,7 @@ def test_export_import_roundtrip_then_delete_project():
             "export must produce XML files in the output directory"
 
         # 2) Import those XML files into a NEW project (the real import happy path).
-        im = call("import_configuration_from_xml",
-                  {"importPath": EXPORT_DIR, "projectName": NEW_PROJECT})
+        im = import_xml_call({"importPath": EXPORT_DIR, "projectName": NEW_PROJECT})
         assert_ok(im, "import the dumped XML into a new project")
 
         # 3) Verify the new project deployed: it appears in list_projects (wait for indexing).

@@ -4,6 +4,7 @@ import os
 
 from harness import (
     PROJECT,
+    import_xml_call,
     PROJECT_DIR,
     REPO_ROOT,
     _workspace_dir,
@@ -40,7 +41,7 @@ def _assert_case_refusal(result, requested):
 @e2e_test(tool="import_configuration_from_xml", kind="action")
 def test_a_name_differing_only_by_case_from_an_existing_project_is_refused_on_a_case_insensitive_fs():
     requested = PROJECT.lower() if PROJECT.lower() != PROJECT else PROJECT.upper()
-    result = call("import_configuration_from_xml", {
+    result = import_xml_call({
         "importPath": REPO_ROOT,
         "projectName": requested,
         # REPO_ROOT has no Configuration.xml. This assertion forces a harmless dump-kind refusal

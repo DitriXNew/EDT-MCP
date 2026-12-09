@@ -164,12 +164,8 @@ public class MutationBoundaryRatchetTest
             "Export owner: native entry without observed publication/root refusal; entered/settled model.")), //$NON-NLS-1$
         Map.entry("tools/impl/GenerateTranslationStringsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ImportConfigurationFromXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Import API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ImportExistingProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ImportProjectFromFileTool.java", new MarkerOwner(2, //$NON-NLS-1$
-            "File import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseExtensionsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Output schema declaration only; no marker construction.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseSessionsTool.java", new MarkerOwner(4, //$NON-NLS-1$
@@ -200,6 +196,8 @@ public class MutationBoundaryRatchetTest
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
+        Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Import jobs' answer renderer: import API entry evidence of both import tools, outside this cap model.")), //$NON-NLS-1$
         Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
             "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
         Map.entry("utils/MetadataDeleteBatch.java", new MarkerOwner(1, //$NON-NLS-1$
