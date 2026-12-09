@@ -388,8 +388,9 @@ public class SemanticWidgetsTest {
         var page = new SemanticPreferencePage();
         try {
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
-                java.util.Map.of("EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"));
-            assertEquals(java.util.List.of("D:/fixtures/tests"), page.checkLines("TEST_DIRS"));
+                java.util.Map.of("EDT_MCP_SEMANTIC_TEST_DIRS", "fixtures/tests"));
+            // A relative folder: a drive letter's ':' would split on Unix, where ':' is the path separator.
+            assertEquals(java.util.List.of("fixtures/tests"), page.checkLines("TEST_DIRS"));
             assertEquals(java.util.List.of(), page.checkLines("DOC_DIRS"));
             field(root, "TEST_DIRS").setText("+:features\n-:External/");
             assertEquals("The typed lines win", java.util.List.of("+:features", "-:External/"), page.checkLines("TEST_DIRS"));
