@@ -163,6 +163,16 @@ public class FolderRulesTest {
         assertEquals(List.of(features), plain.searched());
     }
 
+    @Test public void aBackslashInANameIsMatchedAsItselfWhereItIsNoSeparator() throws Exception {
+        org.junit.Assume.assumeTrue(java.io.File.separatorChar == '/');
+        Path root = temp.newFolder("names").toPath();
+        Files.writeString(root.resolve("a\\b.feature"), "Feature: a");
+        Files.writeString(root.resolve("c.feature"), "Feature: c");
+        var scan = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of(root.toString(), "-:a\\\\b.feature"));
+        assertEquals(List.of("c.feature"), scan.files().stream().map(f -> f.file().getFileName().toString()).collect(Collectors.toList()));
+        assertEquals(1, scan.ignored());
+    }
+
     @Test public void aDeletedWildcardBaseIsGoneNotIncomplete() throws Exception {
         Path project = temp.newFolder("gone").toPath();
         Files.createDirectories(project.resolve("features/A"));

@@ -115,7 +115,7 @@ final class FolderRules {
     }
 
     /** A backslash separates folders on Windows; elsewhere it escapes the next character, as in .gitignore. */
-    private static String separators(String path) {
+    static String separators(String path) {
         return WINDOWS ? path.replace('\\', '/') : path;
     }
 
@@ -172,8 +172,8 @@ final class FolderRules {
 
     /** The ignore line that excludes {@code entry} below {@code root}, or null. */
     String ignoredBy(Path root, Path entry, boolean directory) {
-        String relative = root.relativize(entry).toString().replace('\\', '/');
-        String absolute = entry.toString().replace('\\', '/');
+        String relative = separators(root.relativize(entry).toString());
+        String absolute = separators(entry.toString());
         for (Ignore ignore : ignores) {
             if (ignore.absolute() ? ignore.matches(absolute, directory) : !relative.isEmpty() && ignore.matches(relative, directory)) {
                 return ignore.line();
@@ -185,7 +185,7 @@ final class FolderRules {
     /** The absolute ignore line that excludes an indexed folder itself or one of its parents, or null. */
     String rootIgnoredBy(Path root) {
         for (Path p = root; p != null; p = p.getParent()) {
-            String absolute = p.toString().replace('\\', '/');
+            String absolute = separators(p.toString());
             for (Ignore ignore : ignores) {
                 if (ignore.absolute() && ignore.matches(absolute, true)) { return ignore.line(); }
             }

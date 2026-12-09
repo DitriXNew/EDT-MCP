@@ -210,7 +210,7 @@ final class FolderCorpus {
                     if (dir.equals(base)) { return FileVisitResult.CONTINUE; }
                     if (excluded(dir) || linked(dir, attrs)) { return FileVisitResult.SKIP_SUBTREE; }
                     if (rules.ignoredBy(base, dir, true) != null) { ignored[0]++; return FileVisitResult.SKIP_SUBTREE; }
-                    String relative = base.relativize(dir).toString().replace('\\', '/');
+                    String relative = FolderRules.separators(base.relativize(dir).toString());
                     if (include.below().matcher(relative).matches()) { add.accept(dir.toAbsolutePath().normalize()); found[0]++; return FileVisitResult.SKIP_SUBTREE; }
                     return dir.getNameCount() - base.getNameCount() >= depth ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
                 }
