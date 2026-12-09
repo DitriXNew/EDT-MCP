@@ -25,7 +25,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private TabFolder tabs;
     private TabItem engineTab, connectionTab;
     IndexingStatusPanel status;
-    private String originalKey;
+    private String originalKey, indexingBaseline;
     private String nativeProblem;
     private Map<String, String> stored, effective;
     private SemanticSettings inherited;
@@ -137,6 +137,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
+        // Say at once, before Apply, that an edited scope or folder list needs an indexing pass.
+        indexingBaseline = indexingInput();
+        scope.addListener(SWT.Selection, e -> indexingEdited());
+        fields.get("DOC_DIRS").addModifyListener(e -> indexingEdited());
+        fields.get("TEST_DIRS").addModifyListener(e -> indexingEdited());
         var search = section(generalPage, "searchGroup");
         field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", inherited), values, false);
         var cacheGroup = group(generalPage, "cache");
@@ -146,8 +151,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
         new Label(generalPage, SWT.WRAP).setText(text("restart"));
-        status = new IndexingStatusPanel(root, IndexingStatusPanel.of(SemanticUi::service),
-            () -> SemanticUi.show(PlatformUI.getWorkbench().getActiveWorkbenchWindow()));
+        status = new IndexingStatusPanel(root, IndexingStatusPanel.of(SemanticUi::service));
         status.group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         if (PlatformUI.isWorkbenchRunning()) { new StatusWatcher(status.group, status::show); }
         warningLabel = new Label(root, SWT.WRAP);
@@ -172,6 +176,16 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             org.eclipse.core.runtime.Platform.getLog(org.osgi.framework.FrameworkUtil.getBundle(SemanticPreferencePage.class))
                 .warn("Cannot open semantic search documentation", e);
         }
+    }
+    private String indexingInput() {
+        return scope.getSelectionIndex() + "|" + folders("DOC_DIRS") + "|" + folders("TEST_DIRS");
+    }
+    private String folders(String id) {
+        return String.join(java.io.File.pathSeparator, fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
+    }
+    private void indexingEdited() {
+        setMessage(indexingInput().equals(indexingBaseline) ? null : text("foldersEdited"),
+            org.eclipse.jface.dialogs.IMessageProvider.WARNING);
     }
     private void refreshWarnings(SemanticSettings settings) {
         boolean secure = !key.getText().isBlank();
@@ -364,6 +378,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         updateZones();
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
         scope.select(inherited.scope().ordinal());
+        indexingEdited();
         setErrorMessage(null);
         refreshWarnings(inherited);
         super.performDefaults();
@@ -401,6 +416,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             var semantic = SemanticUi.service();
             if (semantic != null) { semantic.fireChanged(); }
             if (originalKey != null) { originalKey = key.getText(); }
+            // Saved but not indexed yet: the next step is Start indexing.
+            boolean indexingChanged = !indexingInput().equals(indexingBaseline);
+            indexingBaseline = indexingInput();
+            setMessage(indexingChanged ? text("foldersApplied") : null, org.eclipse.jface.dialogs.IMessageProvider.WARNING);
             stored = SemanticPreferences.load(preferences);
             inherited = SemanticSettings.from(env);
             refreshWarnings(settings);

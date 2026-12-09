@@ -33,8 +33,8 @@ public class SemanticScreenshotsTest {
         if (display == null) { display = new Display(); }
         var coverage = new Coverage(Readiness.ready, List.of(
             new SourceCoverage(Source.methods, "workspace", 8014, 0, 0, ""),
-            new SourceCoverage(Source.documentation, "docs", 312, 0, 0, ""),
-            new SourceCoverage(Source.tests, "features", 57, 0, 0, "")), "ready", Map.of("Base", "English", "Extension", "English"));
+            new SourceCoverage(Source.documentation, "docs", 312, 0, 0, "Indexed folders: [docs]; matching files: 48; excluded or incomplete entries: []"),
+            new SourceCoverage(Source.tests, "features", 57, 0, 0, "Indexed folders: [features]; matching files: 19; excluded or incomplete entries: []")), "ready", Map.of("Base", "English", "Extension", "English"));
         var row = new StatusWatcher.Row("workspace", new IndexStatus(coverage, null), "");
         for (String provider : List.of("builtin", "openai")) {
             Shell shell = shell(display, 720, 1000);

@@ -1237,7 +1237,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, "indexed"), pending,
             oversized + decode + sourceCount(data, source, "retry") + sourceCount(data, source, "stableProblems")
                 + sourceCount(data, source, "missingCount"),
-            selection + "Indexed folders: " + data.get(source + ":searched") + "; excluded or incomplete entries: " + data.get(source + ":missing")
+            selection + "Indexed folders: " + data.get(source + ":searched") + "; matching files: " + sourceCount(data, source, "files") + "; excluded or incomplete entries: " + data.get(source + ":missing")
                 + "; files above 2 MB: " + oversized + "; UTF-8 decode failures: " + decode
                 + "; file problems: " + data.getOrDefault(source + ":problems", "[]")
                 + "; retained files in incomplete subtrees: " + sourceCount(data, source, "retainedFiles")

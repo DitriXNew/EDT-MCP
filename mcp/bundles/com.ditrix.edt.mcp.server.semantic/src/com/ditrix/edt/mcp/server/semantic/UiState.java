@@ -5,6 +5,9 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class UiState {
+    // Parsed from KeywordSearchService.folderCoverage's detail.
+    private static final java.util.regex.Pattern MATCHING_FILES = java.util.regex.Pattern.compile("; matching files: (\\d+);");
+    private static final java.util.regex.Pattern OTHER_KIND = java.util.regex.Pattern.compile("they hold (\\d+) (\\.feature|Markdown) files?:");
     static java.util.Set<String> projectFilter(org.eclipse.ui.IMemento memento) {
         var projects = new java.util.TreeSet<String>();
         if (memento != null) {
@@ -91,14 +94,24 @@ final class UiState {
             lines.add(text("keywordPhase", phase(keyword)));
             lines.add(text("vectorPhase", phase(c.vectorProgress())));
         }
+        boolean swapped = false;
         for (var s : c.sources()) {
             String detail = s.detail() == null ? "" : s.detail();
-            lines.add(text(s.source().name()) + ": " + s.indexed()
+            var other = OTHER_KIND.matcher(detail);
+            boolean sourceSwapped = detail.contains("settings look swapped") && other.find();
+            swapped |= sourceSwapped;
+            var files = MATCHING_FILES.matcher(detail);
+            // A folder source counts the files it found and the chunks cut from them.
+            String counts = files.find() ? text("folderCounts", files.group(1), String.valueOf(s.indexed()))
+                : String.valueOf(s.indexed());
+            lines.add(text(s.source().name()) + ": " + counts
                 + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
                 + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
-                + (detail.contains("settings look swapped") ? " - " + text("foldersSwapped")
+                + (sourceSwapped ? " - " + text("foldersSwapped", other.group(1), other.group(2))
                     : s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : ""));
         }
+        // One actionable line, not one per swapped source.
+        if (swapped) { lines.add(text("foldersSwappedFix")); }
         String reason = settingsReason(c);
         if (!reason.isEmpty()) { lines.add(reason.substring(3)); }
         return String.join("\n", lines);

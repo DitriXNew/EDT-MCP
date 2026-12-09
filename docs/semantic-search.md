@@ -181,8 +181,10 @@ The page has the **General** tab and, while **Built-in** or
 | Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
 | Clear shared cache | Delete the cache for all workspaces after a confirmation. Vectors already stored in a workspace index are kept and reused; only texts missing from it are embedded again. It frees disk space; it does not force fresh embeddings. |
 
-Scope and folder changes take effect on the next indexing pass: press
-**Start indexing**. Until then the index is shown as incomplete, in the panel
+Scope and folder changes take effect on the next indexing pass. As soon as
+you edit the scope or a folder list, the page says so at the top: press
+**Apply**, then **Start indexing**. After Apply it reminds you to start
+indexing, and until that pass the index is shown as incomplete, in the panel
 and in the status bar, so a stale index never looks finished.
 
 ### Built-in engine tab
@@ -222,19 +224,22 @@ The panel shows the whole workspace index: every configuration, extension
 and external-objects project in one index. Its first line is the state
 (Ready, Indexing, Incomplete, Keyword only, an error with its reason); while
 indexing it adds the keyword and vector phases with their progress. Then one
-line per source with the indexed count, plus the pending and skipped counts
-when they are not zero, and the reason when settings changed since the last
-pass. A folder source that indexed nothing says why: no matching files in the
-configured folders, or the documentation and test folders look swapped (the
-documentation folders hold `.feature` files, or the test folders hold Markdown).
-The buttons sit to the right of the statistics.
+line per source: the method count, and for documentation and tests the
+matching files found and the chunks indexed from them; plus the pending and
+skipped counts when they are not zero, and the reason when settings changed
+since the last pass. A folder source that indexed nothing says why: no
+matching files in the configured folders, or the folders look swapped, with
+the number of files of the other kind found there (`.feature` files in the
+documentation folders, Markdown in the test folders). A swap adds one line
+with the fix: exchange the two values and press Start indexing. The buttons,
+with icons, sit to the right of the statistics; the Semantic search view opens
+with Ctrl+Alt+Shift+K or from the status-bar menu.
 
 | Button | What it does |
 | --- | --- |
 | Start indexing | Index what changed since the last pass, or everything on the first run. |
 | Stop indexing | Stop after the current module; what is already indexed stays searchable. |
 | Full reindex | Rebuild the whole index from scratch; vectors still come from the shared cache. |
-| Open Semantic search | Open the Semantic search view. |
 
 Stop indexing is enabled only while an indexing job runs; Start indexing and
 Full reindex only while none runs. The same state is on the `Semantic:`

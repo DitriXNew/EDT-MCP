@@ -459,7 +459,7 @@ public class SemanticWidgetsTest {
         Shell shell = new Shell(display);
         try {
             shell.setLayout(new org.eclipse.swt.layout.GridLayout());
-            var panel = new IndexingStatusPanel(shell, IndexingStatusPanel.of(() -> null), () -> {});
+            var panel = new IndexingStatusPanel(shell, IndexingStatusPanel.of(() -> null));
             panel.group.setLayoutData(new org.eclipse.swt.layout.GridData(SWT.FILL, SWT.CENTER, true, false));
             // A preference dialog is sized once, before the first status arrives.
             shell.setSize(shell.computeSize(600, SWT.DEFAULT));
@@ -467,7 +467,8 @@ public class SemanticWidgetsTest {
                 com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.indexing, java.util.List.of(
                     new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.methods, "DEFAULT", 8014, 3, 1, ""),
                     new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation, "[d]", 0, 0, 0,
-                        "No .md/.markdown files found in [d]; they hold 12 .feature files: the documentation and test folders settings look swapped. "),
+                        "No .md/.markdown files found in [d]; they hold 340 .feature files: the documentation and test folders settings look swapped. "
+                            + "Indexed folders: [d]; matching files: 0; excluded or incomplete entries: []"),
                     new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SourceCoverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests, "[t]", 0, 0, 0,
                         "No .feature files found in [t]; check that the test folders setting names the right folders. ")),
                 "indexing", java.util.Map.of(), new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.PhaseProgress("Embedding", 10.0, 5L, 1L),
@@ -476,10 +477,14 @@ public class SemanticWidgetsTest {
                 new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job"), "")));
             shell.layout(true, true);
             String text = panel.state.getText();
-            assertTrue(text, text.contains(UiMessages.text("foldersSwapped")));
+            assertTrue(text, text.contains(UiMessages.text("documentation") + ": " + UiMessages.text("folderCounts", "0", "0") + " - " + UiMessages.text("foldersSwapped", "340", ".feature")));
             assertTrue(text, text.contains(UiMessages.text("noFolderFiles")));
+            String fix = UiMessages.text("foldersSwappedFix");
+            assertTrue(text, text.indexOf(fix) > 0);
+            assertEquals(text, text.indexOf(fix), text.lastIndexOf(fix));
             var area = panel.group.getClientArea();
-            for (var button : java.util.List.of(panel.start, panel.stop, panel.reindex, panel.open)) {
+            for (var button : java.util.List.of(panel.start, panel.stop, panel.reindex)) {
+                assertNotNull(button.getText() + " has an icon", button.getImage());
                 var b = display.map(button.getParent(), panel.group, button.getBounds());
                 assertTrue(button.getText() + " " + b + " outside " + area, b.y + b.height <= area.y + area.height);
             }
@@ -504,7 +509,7 @@ public class SemanticWidgetsTest {
                 @Override public void start() { started.add("start"); }
                 @Override public void stop() { started.add("stop"); }
                 @Override public void reindex() { started.add("reindex"); }
-            }, () -> {});
+            });
             var coverage = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(), "ready", java.util.Map.of());
             var ready = new StatusWatcher.Row("base", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, null), "");
             var running = new StatusWatcher.Row("ext", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(coverage, "job-1"), "");
@@ -525,6 +530,34 @@ public class SemanticWidgetsTest {
             available.set(false);
             panel.show(java.util.List.of(ready));
             assertFalse("No service: nothing to run", panel.start.isEnabled());
+        } finally { shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void editingTheFoldersAsksForIndexingBeforeApply() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "", java.util.Map.of());
+            assertNull("Nothing edited yet", page.getMessage());
+            Text docs = field(root, "DOC_DIRS");
+            docs.setText("D:\\docs");
+            assertEquals(UiMessages.text("foldersEdited"), page.getMessage());
+            assertEquals(org.eclipse.jface.dialogs.IMessageProvider.WARNING, page.getMessageType());
+            docs.setText("  \n");
+            assertNull("Back to the saved folders: blank lines do not count", page.getMessage());
+            docs.setText("D:\\docs");
+            assertTrue(page.performOk());
+            assertEquals("Saved, not indexed yet", UiMessages.text("foldersApplied"), page.getMessage());
+            docs.setText("D:\\docs\nD:\\more");
+            assertEquals(UiMessages.text("foldersEdited"), page.getMessage());
+            assertTrue(page.performOk());
+            assertTrue("Saving unchanged folders says nothing", page.performOk());
+            assertNull(page.getMessage());
         } finally { shell.dispose(); if (own) { display.dispose(); } }
     }
 

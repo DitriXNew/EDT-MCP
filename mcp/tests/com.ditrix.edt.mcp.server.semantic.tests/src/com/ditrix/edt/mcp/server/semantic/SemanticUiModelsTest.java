@@ -328,6 +328,30 @@ public class SemanticUiModelsTest {
         var failed = new Coverage(Readiness.ready, List.of(), "m", Map.of(), progress, progress, "Offline");
         assertTrue(UiState.summary(failed).contains(" - Offline"));
     }
+    @Test public void folderLinesCountFilesAndNameASwapOnce() {
+        var folders = new Coverage(Readiness.ready, List.of(
+            new SourceCoverage(Source.documentation, "[docs]", 12, 0, 0, "Indexed folders: [docs]; matching files: 1; excluded or incomplete entries: []"),
+            new SourceCoverage(Source.tests, "[docs]", 0, 0, 0, "No .feature files found in [docs]; they hold 1 Markdown file: "
+                + "the documentation and test folders settings look swapped. Indexed folders: [docs]; matching files: 0; excluded or incomplete entries: []")),
+            "ready", Map.of(), null, null, null);
+        assertEquals(String.join("\n", UiState.shortState(folders),
+            UiMessages.text("documentation") + ": " + UiMessages.text("folderCounts", "1", "12"),
+            UiMessages.text("tests") + ": " + UiMessages.text("folderCounts", "0", "0") + " - " + UiMessages.text("foldersSwapped", "1", "Markdown"),
+            UiMessages.text("foldersSwappedFix")), UiState.detail(folders));
+        var both = new Coverage(Readiness.ready, List.of(
+            new SourceCoverage(Source.documentation, "[f]", 0, 0, 0, "No .md/.markdown files found in [f]; they hold 1340 .feature files: "
+                + "the documentation and test folders settings look swapped. Indexed folders: [f]; matching files: 0; excluded"),
+            new SourceCoverage(Source.tests, "[d]", 0, 0, 0, "No .feature files found in [d]; they hold 2 Markdown files: "
+                + "the documentation and test folders settings look swapped. Indexed folders: [d]; matching files: 0; excluded")),
+            "ready", Map.of(), null, null, null);
+        String detail = UiState.detail(both);
+        assertTrue("Counts keep their digits: " + detail, detail.contains(UiMessages.text("foldersSwapped", "1340", ".feature")));
+        String fix = UiMessages.text("foldersSwappedFix");
+        assertEquals("One fix line for two swapped sources: " + detail, detail.indexOf(fix), detail.lastIndexOf(fix));
+        assertFalse("Not indexed yet: no counts to show", UiState.detail(new Coverage(Readiness.ready, List.of(
+            new SourceCoverage(Source.documentation, "[d]", 0, 0, 0, "Configured folders not indexed yet; run semantic_index action=start.")),
+            "ready", Map.of(), null, null, null)).contains(UiMessages.text("folderCounts", "0", "0")));
+    }
     @Test public void copyActionsGiveCallPathAndAgentDetails() {
         var common = new MethodHit(new Location("P", "CommonModules/Stock/Module.bsl", 12, 30), "Balance", 0, "h", false, true,
             "Function Balance(Val Item, Store = Undefined, \u0417\u043d\u0430\u0447 Date = \"a,b\") Export", "Stock.Balance; exported\nReturns the stock balance.");
