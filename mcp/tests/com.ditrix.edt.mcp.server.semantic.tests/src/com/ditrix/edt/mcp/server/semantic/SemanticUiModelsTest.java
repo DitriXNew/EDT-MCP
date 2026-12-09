@@ -74,6 +74,9 @@ public class SemanticUiModelsTest {
             // The indexed path ran through a folder that is now a link to another one.
             var hit = new TestHit(new Location("P", linked.resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
             assertEquals(UiMessages.text("previewUnavailable") + "\nexcerpt", SemanticUi.preview(hit));
+            // A folder spelled other than canonically (as configured) is not a link: the file is read.
+            var spelled = new TestHit(new Location("P", real.resolve(".").resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            assertEquals("Feature: Replaced\n\nScenario: S\n  Given a step", SemanticUi.preview(spelled));
         } finally {
             java.nio.file.Files.deleteIfExists(linked);
             java.nio.file.Files.delete(real.resolve("a.feature"));

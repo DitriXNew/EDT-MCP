@@ -245,15 +245,19 @@ final class FolderCorpus {
             !path.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(path.toRealPath());
     }
     private static String exclusion(Path path) throws IOException {
-        // Check ancestors without following a symlink or redirected reparse point.
+        Path link = linkOnTheWay(path);
+        if (link != null) { return "linked entry: " + link; }
+        return excluded(path) ? "hidden or excluded directory" : null;
+    }
+    /** The first symlink or redirected reparse point from the root down to {@code path}, or null. */
+    static Path linkOnTheWay(Path path) throws IOException {
         var ancestors = new ArrayList<Path>();
         for (Path p = path; p != null; p = p.getParent()) { ancestors.add(p); }
         Collections.reverse(ancestors);
         for (Path p : ancestors) {
-            var attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (linked(p, attrs)) { return "linked entry: " + p; }
+            if (linked(p, Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS))) { return p; }
         }
-        return excluded(path) ? "hidden or excluded directory" : null;
+        return null;
     }
     static String cause(Throwable e) {
         String prefix = "";

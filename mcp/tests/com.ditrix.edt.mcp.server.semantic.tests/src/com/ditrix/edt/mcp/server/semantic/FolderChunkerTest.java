@@ -47,6 +47,31 @@ public class FolderChunkerTest {
         assertNull(FolderChunker.scenarioPreview(feature, 99, 100));
     }
 
+    @Test public void aTestPreviewLeavesOutTheVariablesSection() {
+        String feature = String.join("\n",
+            "#language: en",
+            "@tree",
+            "Feature: Receipts",
+            "  Postponed receipts.",
+            "",
+            "Variables:",
+            "import \"Variables.feature\"",
+            "",
+            "Receipt = ",
+            "\"\"\"xml",
+            "<CheckPackage>",
+            "\"\"\"",
+            "",
+            "Background:",
+            "  Given a client",
+            "",
+            "Scenario: Postpone",
+            "  When I postpone the receipt");
+        var scenario = FolderChunker.gherkin("P", "f", "a.feature", feature).get(0);
+        assertEquals(String.join("\n", "#language: en", "@tree", "Feature: Receipts", "  Postponed receipts.", "",
+            "Scenario: Postpone", "  When I postpone the receipt"), FolderChunker.scenarioPreview(feature, scenario.start(), scenario.end()));
+    }
+
     @Test public void aRussianTestPreviewKeepsTheHeaderAndSteps() {
         String feature = String.join("\n",
             "#language: ru",

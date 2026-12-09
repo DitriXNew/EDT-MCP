@@ -246,15 +246,26 @@ final class FolderChunker {
         String featureHeader = "", ruleHeader = "";
         for (int t = 0; t < outline.titles().size() && outline.titles().get(t).line() < from; t++) {
             int end = Math.min(from, t + 1 < outline.titles().size() ? outline.boundaries()[t + 1] : lines.length);
-            switch (outline.titles().get(t).kind()) {
-                case FEATURE -> { featureHeader = block(lines, outline.boundaries()[t], end); ruleHeader = ""; }
-                case RULE -> ruleHeader = block(lines, outline.boundaries()[t], end);
+            var title = outline.titles().get(t);
+            switch (title.kind()) {
+                case FEATURE -> { featureHeader = block(lines, outline.boundaries()[t], descriptionEnd(lines, title.line(), end)); ruleHeader = ""; }
+                case RULE -> ruleHeader = block(lines, outline.boundaries()[t], descriptionEnd(lines, title.line(), end));
                 default -> { }
             }
         }
         var parts = new ArrayList<String>();
         for (String part : List.of(featureHeader, ruleHeader, block(lines, from, to))) { if (!part.isEmpty()) { parts.add(part); } }
         return String.join("\n\n", parts);
+    }
+    private static final Pattern SECTION = Pattern.compile("^\\s*\\p{L}[\\p{L}\\p{N} _-]*:\\s*$");
+    // A header's description ends at a section such as Variables:, a doc string, a table, a step or an import.
+    private static int descriptionEnd(String[] lines, int title, int end) {
+        for (int i = title + 1; i < end; i++) {
+            String strip = lines[i].strip();
+            if (SECTION.matcher(lines[i]).matches() || docStringDelimiter(lines[i]) != null || strip.startsWith("|")
+                || strip.startsWith("import ") || STEP.matcher(lines[i]).matches()) { return i; }
+        }
+        return end;
     }
     private static String block(String[] lines, int from, int to) {
         while (from < to && lines[from].isBlank()) { from++; }
