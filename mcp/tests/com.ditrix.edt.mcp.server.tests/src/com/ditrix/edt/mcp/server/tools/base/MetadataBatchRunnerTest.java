@@ -397,6 +397,46 @@ public class MetadataBatchRunnerTest
     }
 
     @Test
+    public void failedStepThatReportsACommitMarksTheBatchCommittedNotUnknown()
+    {
+        answers = fqn -> "{\"success\":false,\"mutationCommitted\":true,\"error\":\"registration unconfirmed\"}";
+        JsonObject out = run(CHAIN);
+        assertFalse(out.get("success").getAsBoolean());
+        assertTrue(out.toString(), out.get("mutationCommitted").getAsBoolean());
+        assertFalse(out.toString(), out.has("mutationOutcomeUnknown"));
+    }
+
+    @Test
+    public void normalizeYoIsReadWithTheDelegatedToolsBooleanAliases()
+    {
+        String yo = "Catalog.\u0401\u043b\u043a\u0430";
+        for (String no : new String[] { "no", "0" })
+        {
+            JsonObject out = run("[{\"action\":\"create\",\"fqn\":\"" + yo + "\",\"normalizeYo\":\"" + no + "\"},"
+                + "{\"action\":\"modify\",\"fqn\":\"" + yo + "\",\"normalizeYo\":false}]");
+            assertFalse("alias " + no + ": " + out, "invalidBatch".equals(
+                out.has("reason") ? out.get("reason").getAsString() : ""));
+        }
+    }
+
+    @Test
+    public void modifyStepReachingIntoAFormKeepsItsOwnConsent()
+    {
+        model.add("Catalog.Old");
+        model.add("Catalog.M.Form.F.Attribute.A");
+        model.add("Catalog.M");
+        String ops = "[{\"action\":\"modify\",\"fqn\":\"Catalog.M.Form.F.Attribute.A\"},"
+            + "{\"action\":\"delete\",\"fqn\":\"Catalog.Old\"}]";
+        String hash = run(ops).get("contentHash").getAsString();
+        JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals("the form-member modify gets no batch grant: its own prompt shows the ext-info loss",
+            List.of("modify_metadata"), grantlessTools);
+        assertEquals(List.of("Catalog.Old"), grantByTool.get("delete_metadata").targets());
+        assertTrue(lastConsent.getTopNames().toString(), lastConsent.getTopNames().toString().contains("asks its own confirmation"));
+    }
+
+    @Test
     public void failedFirstStepCarriesNoMutationMarker()
     {
         answers = fqn -> "{\"success\":false,\"error\":\"bad\"}";

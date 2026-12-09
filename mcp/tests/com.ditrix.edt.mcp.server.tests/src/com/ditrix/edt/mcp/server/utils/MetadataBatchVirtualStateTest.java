@@ -96,6 +96,40 @@ public class MetadataBatchVirtualStateTest
     }
 
     @Test
+    public void pathBeneathAnOwnerCreatedEarlierIsLeftToTheStepsTool()
+    {
+        MetadataBatchVirtualState state = state();
+        assertNull(state.create(0, "Catalog.New", true));
+        assertNull(state.create(1, "Catalog.New.Form.F", true));
+        assertNull("the form's generated attribute is not modelled here; the tool decides",
+            state.modify(2, "Catalog.New.Form.F.Attribute.Object", true));
+        assertNull(state.delete(3, "Catalog.New.Form.F.Attribute.Object"));
+    }
+
+    @Test
+    public void pathBeneathAnOwnerTheBatchNeverCreatedIsStillRefused()
+    {
+        assertEquals(MetadataBatchVirtualState.INVALID_NOW,
+            state().modify(0, "Catalog.Missing.Form.F.Attribute.Object", true).reason());
+    }
+
+    @Test
+    public void createDuplicateCheckUsesTheNormalizedLeaf()
+    {
+        // Catalog.Ёлка exists, Catalog.Елка does not: the direct create names the object Елка, so it is accepted.
+        MetadataBatchVirtualState state = state("Catalog.\u0401\u043b\u043a\u0430");
+        assertNull(state.create(0, "Catalog.\u0401\u043b\u043a\u0430", true));
+        // With no normalization the exact spelling is the new name: it exists.
+        assertEquals(MetadataBatchVirtualState.INVALID_NOW,
+            state("Catalog.\u0401\u043b\u043a\u0430").create(0, "Catalog.\u0401\u043b\u043a\u0430", false)
+                .reason());
+        // And the folded spelling existing refuses the yo spelling.
+        assertEquals(MetadataBatchVirtualState.INVALID_NOW,
+            state("Catalog.\u0415\u043b\u043a\u0430").create(0, "Catalog.\u0401\u043b\u043a\u0430", true)
+                .reason());
+    }
+
+    @Test
     public void anAddressTheLookupCannotJudgeIsAccepted()
     {
         MetadataBatchVirtualState state = new MetadataBatchVirtualState(fqn -> null);

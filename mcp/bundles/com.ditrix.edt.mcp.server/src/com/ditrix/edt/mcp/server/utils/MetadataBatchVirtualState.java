@@ -95,7 +95,8 @@ public final class MetadataBatchVirtualState
                 return absent(step, "create", fqn, "its owner " + owner, owner, normalizeYo);
             }
         }
-        if (Boolean.TRUE.equals(present(fqn, normalizeYo)))
+        // The direct tool checks the address with its new leaf normalized (CreateMetadataTool#normalizeLeafName).
+        if (Boolean.TRUE.equals(present(normalizedLeaf(fqn, normalizeYo), false)))
         {
             return new Problem(INVALID_NOW, "step " + step + " (create): " + fqn + " already exists. If an earlier "
                 + "run of this batch created it, check that job with get_job_status before sending the batch again.");
@@ -104,6 +105,16 @@ public final class MetadataBatchVirtualState
         overlay.put(stored, Boolean.TRUE);
         createdBy.put(stored, step);
         return null;
+    }
+
+    private static String normalizedLeaf(String fqn, boolean normalizeYo)
+    {
+        if (!normalizeYo)
+        {
+            return fqn;
+        }
+        int dot = fqn.lastIndexOf('.');
+        return fqn.substring(0, dot + 1) + fqn.substring(dot + 1).replace('ё', 'е').replace('Ё', 'Е');
     }
 
     /** The step modifies {@code fqn}. */
@@ -228,6 +239,15 @@ public final class MetadataBatchVirtualState
             if (deletedBy.containsKey(recordKey(owner, normalizeYo)))
             {
                 return Boolean.FALSE;
+            }
+        }
+        // Whatever sits beneath an owner this batch created is not modelled here (a form's generated content adds
+        // members the batch never names): the step's own tool decides.
+        for (String owner = ownerOf(fqn); owner != null; owner = ownerOf(owner))
+        {
+            if (Boolean.TRUE.equals(overlay.get(recordKey(owner, normalizeYo))))
+            {
+                return null;
             }
         }
         return modelHas(fqn, normalizeYo);

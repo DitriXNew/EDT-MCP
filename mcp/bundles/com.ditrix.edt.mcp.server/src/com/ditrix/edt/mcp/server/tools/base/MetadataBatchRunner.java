@@ -547,6 +547,32 @@ public final class MetadataBatchRunner
         return runSteps(env, batch, hash, scopeHashes, readyMs, progress, committed, stop, cancelled);
     }
 
+    /**
+     * The consent grant a step runs with, or {@code null} for none. A modify step that reaches INTO a form
+     * (a form member: its {@code main} flag can empty the form's root ext-info and delete the event handlers
+     * bound in it) keeps its own consent prompt, because the batch dialog cannot show what that preflight finds in
+     * the model at the time the step runs.
+     */
+    static BatchConsentGrant grantFor(MetadataChangeBatch batch, MetadataChangeBatch.Step step, String batchId,
+        String hash)
+    {
+        if (!batch.hasDelete() || "create_metadata".equals(step.toolName())) //$NON-NLS-1$
+        {
+            return null;
+        }
+        if (MetadataChangeBatch.ACTION_MODIFY.equals(step.action()))
+        {
+            for (String target : canonicalTargets(step))
+            {
+                if (formPathOf(target) != null)
+                {
+                    return null;
+                }
+            }
+        }
+        return new BatchConsentGrant(batchId, hash, step.toolName(), canonicalTargets(step));
+    }
+
     private static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
         long readyMs,
         BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop,
@@ -568,8 +594,7 @@ public final class MetadataBatchRunner
                     + " (cancelled or out of its job budget). Steps before it stay applied."); //$NON-NLS-1$
                 break;
             }
-            BatchConsentGrant grant = batch.hasDelete() && !"create_metadata".equals(step.toolName()) //$NON-NLS-1$
-                ? new BatchConsentGrant(batchId, hash, step.toolName(), canonicalTargets(step)) : null;
+            BatchConsentGrant grant = grantFor(batch, step, batchId, hash);
             AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
                 () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
             String answer;
@@ -597,7 +622,9 @@ public final class MetadataBatchRunner
                 progress.add("Step " + step.index() + " (" + step.action() + ") applied."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 continue;
             }
-            failure = new BatchStop(reasonOf(kind, answer, stop.get()), kind, MetadataChangeBatch.messageOf(answer));
+            JsonObject failedAnswer = WriteOutcome.parse(answer);
+            failure = new BatchStop(reasonOf(kind, answer, stop.get()), kind, MetadataChangeBatch.messageOf(answer),
+                failedAnswer != null && WriteOutcome.committed(failedAnswer));
             next++;
             break;
         }
@@ -626,8 +653,12 @@ public final class MetadataBatchRunner
     }
 
     /** Why the batch stopped, and what the failed step's answer proved ({@code null}: stopped between steps). */
-    private record BatchStop(String reason, WriteOutcome.Kind kind, String message)
+    private record BatchStop(String reason, WriteOutcome.Kind kind, String message, boolean committed)
     {
+        BatchStop(String reason, WriteOutcome.Kind kind, String message)
+        {
+            this(reason, kind, message, false);
+        }
     }
 
     private static String reasonOf(WriteOutcome.Kind kind, String answer, boolean stopped)
@@ -683,7 +714,8 @@ public final class MetadataBatchRunner
         List<Map<String, Object>> problems = new ArrayList<>();
         for (MetadataChangeBatch.Step step : batch.steps())
         {
-            boolean yo = !"false".equalsIgnoreCase(step.arguments().get("normalizeYo")); //$NON-NLS-1$ //$NON-NLS-2$
+            boolean yo = com.ditrix.edt.mcp.server.protocol.JsonUtils.extractBooleanArgument(step.arguments(),
+                "normalizeYo", true); //$NON-NLS-1$
             for (String target : step.targets())
             {
                 String fqn = MetadataDeleteBatch.canonicalFqn(target);
@@ -909,7 +941,7 @@ public final class MetadataBatchRunner
         }
         // The batch's own marker, by the strongest known state: an applied step (on disk or not) is a commit, which
         // outranks an unknown outcome; an unknown first step with nothing applied before it is an unknown outcome.
-        if (!completed.isEmpty() || !notPersisted.isEmpty())
+        if (!completed.isEmpty() || !notPersisted.isEmpty() || failure.committed)
         {
             return ToolResult.markErrorAfterMutation(json);
         }
@@ -1184,6 +1216,8 @@ public final class MetadataBatchRunner
                 boolean retype = retypes(step);
                 retypes += retype ? 1 : 0;
                 names.add("modify " + String.join(", ", canonicalTargets(step)) //$NON-NLS-1$ //$NON-NLS-2$
+                    + (grantFor(batch, step, "", "") == null && batch.hasDelete() //$NON-NLS-1$ //$NON-NLS-2$
+                        ? " (reaches into a form: asks its own confirmation when it runs)" : "") //$NON-NLS-1$ //$NON-NLS-2$
                     + (retype ? " (retype: stored values may be dropped on the next database update)" : "")); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
