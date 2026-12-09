@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from harness import (
+    clean_call,
     PROJECT, PROJECT_DIR, assert_contains, assert_ok, call, e2e_test,
     reset_model, wait_for_project_ready,
 )
@@ -46,7 +47,7 @@ def _assert_platform_color_survives_reload(name, source, color_name, qualified_n
         before = _poll_style_mdo(name, qualified_name)
         assert qualified_name.encode("utf-8") in before
         wait_for_project_ready()
-        assert_ok(call("clean_project", {"projectName": PROJECT}),
+        assert_ok(clean_call({"projectName": PROJECT}),
                   "re-import the persisted platform ColorRef from its .mdo")
         wait_for_project_ready()
         details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn]})

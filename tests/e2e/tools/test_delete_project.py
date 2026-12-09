@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from harness import (
+    clean_call,
     export_call, export_output_settled, import_xml_call,
     call,
     assert_ok,
@@ -278,7 +279,7 @@ def test_delete_then_immediate_clean_of_the_base_leaves_every_fixture_project_re
 
         deleted = call("delete_project", {"projectName": name, "deleteContent": True, "confirm": True})
         # No intervening MCP call or readiness poll: reproduce the sequential caller from #789.
-        cleaned = call("clean_project", {"projectName": PROJECT})
+        cleaned = clean_call({"projectName": PROJECT})
         assert_ok(deleted, "delete extension before immediately cleaning its base")
         assert isinstance(deleted.structured, dict), "delete must return structuredContent"
         assert deleted.structured.get("action") == "deleted", deleted.structured

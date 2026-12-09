@@ -960,16 +960,23 @@ def _text_result(text, is_error=False):
 def follow_pending(result, ctx=""):
     """Return what the call would have answered had it not continued as a background job.
 
-    A Pending or running FrontMatter answer names a jobId; this polls until terminal
+    A Pending or running FrontMatter answer, or a JSON answer {success: true, status: "running",
+    jobId} (clean_project, update_database), names a jobId; this polls until terminal
     (bounded by MCP_CALL_TIMEOUT overall) and returns its Result as an ordinary success, or its
     Error as an ordinary error. Any other answer - an inline preview, a confirm report, a refusal -
     is returned unchanged, so a caller can route every call of a job-capable tool through here."""
     front_matter = result.text.split("---", 2)[1] if result.text.startswith("---\n") else ""
-    owner_pending = "\nstatus: running\n" in "\n" + front_matter
+    json_pending = (not result.is_error and isinstance(result.structured, dict)
+                    and result.structured.get("status") == "running"
+                    and bool(result.structured.get("jobId")))
+    owner_pending = json_pending or "\nstatus: running\n" in "\n" + front_matter
     if result.is_error or not (result.text.startswith(PENDING_PREFIX) or owner_pending):
         return result
-    match = (_JOB_FRONT_MATTER_ID_RE.search(front_matter) if owner_pending
-             else _JOB_ID_RE.search(result.text))
+    if json_pending:
+        match = re.match(r"(.+)", str(result.structured["jobId"]))
+    else:
+        match = (_JOB_FRONT_MATTER_ID_RE.search(front_matter) if owner_pending
+                 else _JOB_ID_RE.search(result.text))
     if not match:
         _fail("%s: a Pending answer must name its jobId:\n%s" % (ctx or "follow_pending", result.text))
     job_id = match.group(1).strip()
@@ -999,14 +1006,35 @@ def follow_pending(result, ctx=""):
                 payload = json.loads(domain)
             except ValueError:
                 payload = None
-            return _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
+            finished = _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
+            if json_pending and isinstance(payload, dict):
+                finished.structured = payload  # a JSON tool's answer is its structuredContent
+            return finished
         if state == "failed" and _JOB_ERROR_MARKER in status.text:
             failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
+            if json_pending:
+                try:
+                    parsed = json.loads(failed.text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    failed.structured = parsed
             # The mutation markers live in the job's summary table, not in its Error text.
             failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
             return failed
         _fail("%s: background job %s ended without a Result or an Error:\n%s"
               % (ctx or "follow_pending", job_id, status.text))
+
+
+def clean_call(arguments, ctx=""):
+    """clean_project, followed to its end. A clean that outlives its per-call wait (waitSeconds,
+    default 20 s) answers {success: true, status: "running", jobId}; the caller must see the finished
+    clean's own JSON, never the acceptance, or the next step runs on a model that is still
+    restarting. A tool test that needs the pending answer itself (waitSeconds: 0) calls
+    call("clean_project", ...) directly and is listed in
+    runner_tests/test_clean_project_calls.py. A mutationOutcomeUnknown result stays an ordinary
+    error result here: the reset loop already counts it as a failed attempt."""
+    return follow_pending(call("clean_project", arguments), ctx or "clean_project")
 
 
 # Preserve output directories if a test must abort with an unobserved export outcome.
@@ -3074,7 +3102,7 @@ def _revert_and_clean(project, revert, ignore_projects=()):
         # budget - otherwise a repeatable transport failure loops here forever.
         clean_attempts += 1
         try:
-            if not call("clean_project", {"projectName": project}).is_error:
+            if not clean_call({"projectName": project}).is_error:
                 return (True, clean_attempts, settle_failures, last_settle_failure)
         except E2ECallTimeout:
             # The one failure a best-effort catch must NOT swallow: the server is still running
@@ -3427,7 +3455,7 @@ def restore_extension_fixture(ctx):
 
     @param ctx what is being undone, for the failure message (e.g. "a nested-subsystem adoption")"""
     reset_all_fixtures()
-    assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+    assert_ok(clean_call({"projectName": TESTS_PROJECT}),
               "clean_project of the extension %s after %s - without it EDT's model keeps what the test "
               "wrote" % (TESTS_PROJECT, ctx))
     settle_or_fail("whatever reads the extension after %s" % ctx)

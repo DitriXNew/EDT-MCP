@@ -29,6 +29,7 @@ import os
 import time
 
 from harness import (
+    clean_call,
     rename_call,
     PROJECT, REPO_ROOT, SUPPORTED_PROJECT, SUPPORTED_REL, _fail, assert_contains, assert_error,
     assert_error_quality, assert_no_diff, assert_no_diff_rel, assert_not_contains, assert_ok,
@@ -437,7 +438,7 @@ def test_vendor_orphan_sweep_skips_a_locked_role():
     settle_or_fail("the orphan sweep")
     for role in ("LockedRole", "OpenRole"):
         _seed_orphan(role)
-    assert_ok(call("clean_project", {"projectName": SUPPORTED_PROJECT}), "re-read the seeded roles")
+    assert_ok(clean_call({"projectName": SUPPORTED_PROJECT}), "re-read the seeded roles")
     settle_or_fail("the re-read")
 
     r = call("resync_to_disk", {"projectName": SUPPORTED_PROJECT, "cleanOrphanRoleRights": True})

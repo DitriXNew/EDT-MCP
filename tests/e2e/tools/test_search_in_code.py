@@ -45,6 +45,7 @@ import time
 from pathlib import Path
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -492,7 +493,7 @@ def test_text_templates_require_current_text_document_metadata_before_reading():
         disk = Path(PROJECT_DIR, root, "Templates", name, "Template.txt")
         disk.parent.mkdir(parents=True, exist_ok=True)
         disk.write_text("MetadataNeedle1023", encoding="utf-8")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh independently seeded resources")
+    assert_ok(clean_call({"projectName": PROJECT}), "refresh independently seeded resources")
     wait_for_project_ready()
     before = tree_snapshot()
     for mode in ("full", "lines", "count", "files"):

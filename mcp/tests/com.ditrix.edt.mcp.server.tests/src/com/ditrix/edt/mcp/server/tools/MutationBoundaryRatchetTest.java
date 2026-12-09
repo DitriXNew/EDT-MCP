@@ -190,6 +190,8 @@ public class MutationBoundaryRatchetTest
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Module write evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("utils/CleanProjectJobs.java", new MarkerOwner(6, //$NON-NLS-1$
+            "clean_project job answers: the commit point of the owner decides which failure carries the unknown-outcome marker.")), //$NON-NLS-1$
         Map.entry("utils/CloneCallEvidence.java", new MarkerOwner(1, //$NON-NLS-1$
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/CommittedCloneInventory.java", new MarkerOwner(1, //$NON-NLS-1$

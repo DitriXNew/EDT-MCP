@@ -27,6 +27,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     E2ESkip,
     assert_marker_contract,
     assert_no_marker_fields,
@@ -704,7 +705,7 @@ def test_set_form_field_common_picture_persists_reference_and_round_trips():
     # mechanism (also used for planted form data below): it restarts only TestConfiguration's
     # project context and rebuilds this form from the Form.form asserted above.
     wait_for_project_ready()
-    reloaded = call("clean_project", {"projectName": PROJECT})
+    reloaded = clean_call({"projectName": PROJECT})
     assert_ok(reloaded, "reload the persisted CommonPicture reference from disk")
     wait_for_project_ready()
 
@@ -874,7 +875,7 @@ def test_form_field_title_color_references_a_configuration_style_item():
 
     # Same-session reads see the resolved item; a reload reads the persisted reference instead.
     wait_for_project_ready()
-    assert_ok(call("clean_project", {"projectName": PROJECT}),
+    assert_ok(clean_call({"projectName": PROJECT}),
               "reload the persisted style-item reference from disk")
     wait_for_project_ready()
     _assert_assignable_current(_FIELD_FQN, "titleTextColor", "COLOR", "Style." + style)
@@ -905,7 +906,7 @@ def test_form_field_title_font_references_a_configuration_style_font_with_an_ove
 
     # The reference was bound to the item re-fetched in the write transaction: a reload reads it back.
     wait_for_project_ready()
-    assert_ok(call("clean_project", {"projectName": PROJECT}),
+    assert_ok(clean_call({"projectName": PROJECT}),
               "reload the persisted style-font reference from disk")
     wait_for_project_ready()
     assert _appearance_shape(_description_item(), "titleFont") == expected, \
@@ -2020,7 +2021,7 @@ def test_form_attribute_view_flip_preserves_per_role_overrides():
 
     _plant_view_role_override(attr, role_fqn)
     wait_for_project_ready()
-    r = call("clean_project", {"projectName": PROJECT})
+    r = clean_call({"projectName": PROJECT})
     assert_ok(r, "clean_project re-imports the planted per-role override from disk")
     wait_for_project_ready()
 
@@ -3885,7 +3886,7 @@ def test_xdto_namespace_change_cascades_into_referencing_package():
     # mechanism the harness itself uses in reset_model(). The MCP-created P was force-exported to
     # disk by its create, so it survives the re-import unchanged.
     wait_for_project_ready()
-    r = call("clean_project", {"projectName": PROJECT})
+    r = clean_call({"projectName": PROJECT})
     assert_ok(r, "clean_project re-imports the planted referencing package from disk")
     wait_for_project_ready()
     # Belt-and-braces: POLL until Q's content is actually visible in the MODEL (the cascade walks
