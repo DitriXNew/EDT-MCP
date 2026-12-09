@@ -102,7 +102,7 @@ public final class BackgroundJobAdmission
     public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
     {
         return startResources(List.of(new ToolTarget(owningTool, EXCLUSIVE),
-            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), work);
+            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), null, work);
     }
 
     /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
