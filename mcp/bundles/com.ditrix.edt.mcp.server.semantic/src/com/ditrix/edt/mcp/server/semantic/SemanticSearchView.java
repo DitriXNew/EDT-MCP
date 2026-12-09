@@ -7,6 +7,9 @@ import java.util.concurrent.Future;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.*;
 import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.custom.StyleRange;
+import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.graphics.*;
 import org.eclipse.swt.widgets.*;
 import org.eclipse.ui.*;
 import org.eclipse.ui.part.ViewPart;
@@ -14,12 +17,15 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticSearchView extends ViewPart {
-    private Text query, preview, readiness;
+    private Text query, readiness;
+    private StyledText preview;
+    ToolItem copyCall, copyPath, copyInfo;
     private Combo project;
-    private Button follow, deprecated, index;
+    private Button follow, deprecated;
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
     private final Map<ModuleKind, Button> kinds = new EnumMap<>(ModuleKind.class);
-    private org.eclipse.swt.widgets.List hits;
+    private Tree hits;
+    private final Map<Source, Image> icons = new EnumMap<>(Source.class);
     private java.util.List<Hit> results = java.util.List.of();
     private java.util.List<StatusWatcher.Row> status = java.util.List.of();
     private DebouncedQuery debounce;
@@ -80,35 +86,50 @@ public final class SemanticSearchView extends ViewPart {
     }
     void build(Composite parent) { build(parent, SemanticUi.projects()); }
     void build(Composite parent, java.util.List<String> projects) {
-        // One row: a compact project selector, the query, then Start/Stop indexing.
-        parent.setLayout(new GridLayout(5, false));
+        // One row: the query takes the width, a compact project selector sits on the right.
+        parent.setLayout(new GridLayout(3, false));
+        query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
+        query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        query.setMessage(text("queryHint"));
         new Label(parent, SWT.NONE).setText(text("project"));
         project = new Combo(parent, SWT.READ_ONLY);
-        var projectData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
-        projectData.widthHint = 200;
+        var projectData = new GridData(SWT.END, SWT.CENTER, false, false);
+        projectData.widthHint = 140;
         project.setLayoutData(projectData);
         project.setItems(projects.toArray(String[]::new));
         if (project.getItemCount() > 0) { project.select(0); }
-        new Label(parent, SWT.NONE).setText(text("query"));
-        query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
-        query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        index = new Button(parent, SWT.PUSH);
-        index.setText(text("start"));
-        index.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
         var filters = new Composite(parent, SWT.NONE);
-        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 5, 1));
+        filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
         filters.setLayout(new RowLayout(SWT.HORIZONTAL));
         follow = button(filters, "follow", false);
         deprecated = button(filters, "includeDeprecated", true);
-        for (Source source : Source.values()) { sources.put(source, button(filters, source.name(), source == Source.methods)); }
+        for (Source source : Source.values()) {
+            var image = SemanticUi.image(parent, SemanticUi.iconPath(source));
+            if (image != null) { icons.put(source, image); }
+            var b = button(filters, source.name(), source == Source.methods);
+            if (image != null) { b.setImage(image); }
+            sources.put(source, b);
+        }
         for (ModuleKind kind : ModuleKind.values()) { kinds.put(kind, button(filters, kind.name(), true)); }
         readiness = new Text(parent, SWT.READ_ONLY | SWT.WRAP | SWT.MULTI | SWT.V_SCROLL);
-        var readyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 5, 1);
-        readyData.heightHint = 64; readiness.setLayoutData(readyData);
+        var readyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1);
+        readyData.heightHint = 40; readiness.setLayoutData(readyData);
         var sash = new SashForm(parent, SWT.VERTICAL);
-        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 5, 1));
-        hits = new org.eclipse.swt.widgets.List(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
-        preview = new Text(sash, SWT.READ_ONLY | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
+        sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
+        hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
+        // Copy actions between the results and the preview.
+        var bottom = new Composite(sash, SWT.NONE);
+        var bottomLayout = new GridLayout(1, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
+        bottom.setLayout(bottomLayout);
+        var actions = new ToolBar(bottom, SWT.FLAT | SWT.HORIZONTAL);
+        copyCall = copyItem(actions, SemanticUi.image(parent, SemanticUi.iconPath(Source.methods)), "copyCall",
+            () -> SemanticUi.callText(results.get(selectedHit())));
+        copyPath = copyItem(actions, sharedImage(ISharedImages.IMG_OBJ_FILE), "copyPath",
+            () -> { var hit = results.get(selectedHit()); return SemanticUi.relativePath(hit, SemanticUi.projectLocation(hit.location().projectName())); });
+        copyInfo = copyItem(actions, sharedImage(ISharedImages.IMG_TOOL_COPY), "copyInfo",
+            () -> { var hit = results.get(selectedHit()); return SemanticUi.info(hit, SemanticUi.projectLocation(hit.location().projectName())); });
+        preview = new StyledText(bottom, SWT.READ_ONLY | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
+        preview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
         preview.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
         sash.setWeights(55, 45);
         debounce = new DebouncedQuery((action, delay) -> {
@@ -118,13 +139,12 @@ public final class SemanticSearchView extends ViewPart {
         });
         query.addModifyListener(e -> { if (!programmatic) { schedule(query.getText(), false); } });
         project.addListener(SWT.Selection, e -> { filtersChanged(); showStatus(); });
-        index.addListener(SWT.Selection, e -> toggleIndexing());
         deprecated.addListener(SWT.Selection, e -> filtersChanged());
         sources.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
         kinds.values().forEach(b -> b.addListener(SWT.Selection, e -> filtersChanged()));
-        hits.addListener(SWT.Selection, e -> preview());
+        hits.addListener(SWT.Selection, e -> { updateCopyActions(); preview(); });
         hits.addListener(SWT.DefaultSelection, e -> {
-            int i = hits.getSelectionIndex();
+            int i = selectedHit();
             if (i >= 0 && i < results.size()) { SemanticUi.open(getSite().getWorkbenchWindow(), results.get(i)); }
         });
     }
@@ -150,8 +170,7 @@ public final class SemanticSearchView extends ViewPart {
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (previewTask != null) { previewTask.cancel(true); }
         previewGeneration++;
-        results = java.util.List.of();
-        hits.removeAll(); preview.setText("");
+        showHits(java.util.List.of());
         showStatus();
     }
     private void setQuery(String value) {
@@ -172,7 +191,7 @@ public final class SemanticSearchView extends ViewPart {
         if (!selection && value.strip().length() < 3) {
             if (previewTask != null) { previewTask.cancel(true); }
             previewGeneration++;
-            results = java.util.List.of(); hits.removeAll(); preview.setText("");
+            showHits(java.util.List.of());
             showStatus();
         }
         debounce.submit(value, selection, id -> execute(id, null));
@@ -190,7 +209,7 @@ public final class SemanticSearchView extends ViewPart {
         // An empty method-kind selection disables methods, not the independent folder sources.
         if (selectedKinds.isEmpty()) { selectedSources.remove(Source.methods); }
         if (selectedSources.isEmpty()) {
-            results = java.util.List.of(); hits.removeAll(); preview.setText(""); return;
+            showHits(java.util.List.of()); return;
         }
         var request = new SearchRequest(project.getText(), query.getText().strip(), selectedKinds, Visibility.all,
             deprecated.getSelection(), selectedSources, 100, 0);
@@ -204,23 +223,23 @@ public final class SemanticSearchView extends ViewPart {
                     if (disposed || query.isDisposed() || debounce.generation() != id) { return; }
                     if (previewTask != null) { previewTask.cancel(true); }
                     previewGeneration++;
-                    results = result.hits();
-                    hits.setItems(results.stream().map(SemanticUi::hitLabel).toArray(String[]::new));
-                    lastQueryStatus = UiState.detail(result.coverage());
+                    showHits(result.hits());
+                    lastQueryStatus = UiState.summary(result.coverage());
                     readiness.setText(lastQueryStatus);
+                    readiness.setToolTipText(UiState.detail(result.coverage()));
                     for (var source : result.coverage().sources()) {
                         if (source.source() != Source.methods && request.sources().contains(source.source())) {
                             readiness.append("\n" + text(source.source().name()) + ": " + source.detail());
                         }
                     }
-                    if (!results.isEmpty()) { hits.select(0); preview(); } else { preview.setText(""); }
+                    if (hits.getItemCount() > 0) { preview(); }
                 });
             } catch (Exception e) {
                 display.asyncExec(() -> {
                     if (!disposed && !query.isDisposed() && debounce.generation() == id) {
                         if (previewTask != null) { previewTask.cancel(true); }
                         previewGeneration++;
-                        results = java.util.List.of(); hits.removeAll(); preview.setText("");
+                        showHits(java.util.List.of());
                         readiness.setText(String.valueOf(e.getMessage()));
                     }
                 });
@@ -243,28 +262,83 @@ public final class SemanticSearchView extends ViewPart {
         query.setMessage(comment == null ? text("similar") : "");
         execute(debounce.generation(), similarLocation);
     }
-    private void toggleIndexing() {
-        var service = SemanticUi.service();
-        String name = project.getText();
-        if (service == null || name.isEmpty()) { return; }
-        boolean stop = running();
-        SemanticUi.async(index, () -> { if (stop) { service.stop(name); } else { service.start(name); } });
-    }
-    private boolean running() {
-        return status.stream().anyMatch(r -> r.project().equals(project.getText()) && r.status() != null && r.status().jobId() != null);
-    }
+    // One short line; the full diagnostics stay in the tooltip.
     private void showStatus() {
-        index.setText(text(running() ? "stop" : "start"));
-        index.setEnabled(project.getItemCount() > 0);
-        index.getParent().layout();
         status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r -> {
-            String current = r.status() == null ? r.error() : UiState.detail(r.status().coverage());
+            String current = r.status() == null ? r.error() : UiState.summary(r.status().coverage());
             readiness.setText(lastQueryStatus != null && r.status() != null && r.status().jobId() == null
                 ? current + "\n" + text("lastQuery") + ": " + lastQueryStatus : current);
+            readiness.setToolTipText(r.status() == null ? null : UiState.detail(r.status().coverage()));
         });
     }
+    // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
+    void showHits(java.util.List<Hit> found) {
+        results = found;
+        hits.removeAll();
+        preview.setText("");
+        var nodes = new HashMap<java.util.List<String>, TreeItem>();
+        TreeItem first = null;
+        for (int i = 0; i < found.size(); i++) {
+            var path = SemanticUi.treePath(found.get(i));
+            TreeItem parent = null;
+            for (int level = 0; level < path.size() - 1; level++) {
+                var key = path.subList(0, level + 1);
+                var node = nodes.get(key);
+                if (node == null) {
+                    node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
+                    node.setText(path.get(level));
+                    nodes.put(key, node);
+                }
+                parent = node;
+            }
+            var leaf = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
+            leaf.setText(path.get(path.size() - 1));
+            leaf.setData(i);
+            leaf.setImage(icons.get(found.get(i).source()));
+            if (first == null) { first = leaf; }
+        }
+        nodes.values().forEach(node -> node.setExpanded(true));
+        if (first != null) { hits.setSelection(first); }
+        updateCopyActions();
+        var counts = SemanticUi.counts(found);
+        sources.forEach((source, button) -> button.setText(counted(source.name(), counts.get(source.name()), found)));
+        kinds.forEach((kind, button) -> button.setText(counted(kind.name(), counts.get(kind.name()), found)));
+        sources.values().iterator().next().getParent().layout();
+    }
+    private static String counted(String key, Integer count, java.util.List<Hit> found) {
+        return found.isEmpty() ? text(key) : text(key) + " (" + (count == null ? 0 : count) + ")";
+    }
+    private static Image sharedImage(String id) {
+        return PlatformUI.isWorkbenchRunning() ? PlatformUI.getWorkbench().getSharedImages().getImage(id) : null;
+    }
+    private ToolItem copyItem(ToolBar bar, Image image, String key, java.util.function.Supplier<String> text) {
+        var item = new ToolItem(bar, SWT.PUSH);
+        if (image != null) { item.setImage(image); } else { item.setText(text(key)); }
+        item.setToolTipText(text(key));
+        item.setEnabled(false);
+        item.addListener(SWT.Selection, e -> {
+            if (selectedHit() < 0) { return; }
+            String value = text.get();
+            if (value == null) { return; }
+            var clipboard = new org.eclipse.swt.dnd.Clipboard(bar.getDisplay());
+            try {
+                clipboard.setContents(new Object[] { value }, new org.eclipse.swt.dnd.Transfer[] { org.eclipse.swt.dnd.TextTransfer.getInstance() });
+            } finally { clipboard.dispose(); }
+        });
+        return item;
+    }
+    private void updateCopyActions() {
+        int i = selectedHit();
+        copyCall.setEnabled(i >= 0 && results.get(i) instanceof MethodHit);
+        copyPath.setEnabled(i >= 0);
+        copyInfo.setEnabled(i >= 0);
+    }
+    int selectedHit() {
+        var selection = hits.getSelection();
+        return selection.length == 1 && selection[0].getData() instanceof Integer i ? i : -1;
+    }
     private void preview() {
-        int i = hits.getSelectionIndex();
+        int i = selectedHit();
         if (i < 0 || i >= results.size()) { return; }
         if (previewTask != null) { previewTask.cancel(true); }
         long id = ++previewGeneration;
@@ -274,8 +348,29 @@ public final class SemanticSearchView extends ViewPart {
             String body;
             try { body = SemanticUi.preview(hit); } catch (Exception e) { body = text("previewUnavailable") + "\n" + hit.text(); }
             String source = body;
-            display.asyncExec(() -> { if (!disposed && !preview.isDisposed() && id == previewGeneration) { preview.setText(source); } });
+            display.asyncExec(() -> {
+                if (!disposed && !preview.isDisposed() && id == previewGeneration) {
+                    preview.setText(source);
+                    if (hit instanceof MethodHit) { preview.setStyleRanges(styles(source)); }
+                }
+            });
         });
+    }
+    // The 1C editor's classic palette.
+    private StyleRange[] styles(String source) {
+        var display = preview.getDisplay();
+        var ranges = new ArrayList<StyleRange>();
+        for (var token : BslHighlighter.tokens(source)) {
+            var range = new StyleRange(token.start(), token.length(), switch (token.kind()) {
+                case KEYWORD, OPERATOR -> new Color(display, 255, 0, 0);
+                case IDENTIFIER -> new Color(display, 0, 0, 255);
+                case COMMENT -> new Color(display, 0, 128, 0);
+                case PREPROCESSOR -> new Color(display, 150, 50, 0);
+                case STRING, NUMBER -> new Color(display, 0, 0, 0);
+            }, null);
+            ranges.add(range);
+        }
+        return ranges.toArray(StyleRange[]::new);
     }
     @Override public void setFocus() { if (query != null && !query.isDisposed()) { query.setFocus(); } }
     @Override public void dispose() {

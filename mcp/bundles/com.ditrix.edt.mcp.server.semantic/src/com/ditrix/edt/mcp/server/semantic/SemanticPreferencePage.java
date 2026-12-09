@@ -18,11 +18,12 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private Button builtin, openai, none, local;
     private Combo scope, device;
     private Text key;
-    private Label cache, sourceLabel, warningLabel;
+    private Label cache, warningLabel;
+    Label gpu;
     private Map<String, String> env;
     private Composite root, builtinGroup, openaiGroup;
     private TabFolder tabs;
-    private TabItem connectionTab;
+    private TabItem engineTab, connectionTab;
     IndexingStatusPanel status;
     private String originalKey;
     private String nativeProblem;
@@ -39,8 +40,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (!PlatformUI.isWorkbenchRunning()) { return new Composite(parent, SWT.NONE); }
         String savedKey = null;
         try { savedKey = SemanticPreferences.apiKey(); } catch (Exception ignored) { /* Secure storage unavailable. */ }
-        return build(parent, SemanticPreferences.node(), savedKey, ProviderFactory::storeApiKey,
+        var control = build(parent, SemanticPreferences.node(), savedKey, ProviderFactory::storeApiKey,
             SemanticPreferences.nativeProblem());
+        showGpu(GpuProbe.detect());
+        return control;
     }
     Control build(Composite parent, org.osgi.service.prefs.Preferences prefs, String savedKey,
         KeyWriter writer, String problem) {
@@ -63,13 +66,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         effective = settings.environment();
         var values = stored;
         nativeProblem = problem;
-        // Tabs; the connection tab exists only while the OpenAI-compatible provider is selected.
+        // Tabs; a provider's own tab exists only while that provider is selected.
         tabs = new TabFolder(root, SWT.TOP);
         tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
-        var providerPage = new Composite(tabs, SWT.NONE);
-        providerPage.setLayout(new GridLayout(1, false));
-        tab(text("providerTab"), providerPage);
-        var provider = group(providerPage, "provider");
+        var generalPage = new Composite(tabs, SWT.NONE);
+        generalPage.setLayout(new GridLayout(1, false));
+        tab(text("generalTab"), generalPage);
+        var provider = group(generalPage, "provider");
         builtin = radio(provider, "builtin"); builtin.setEnabled(nativeProblem.isEmpty());
         openai = radio(provider, "openai"); none = radio(provider, "none");
         if (!nativeProblem.isEmpty()) { new Label(provider, SWT.WRAP).setText(nativeProblem); }
@@ -79,9 +82,16 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             default -> builtin.setSelection(true);
         }
         for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
-        builtinGroup = section(providerPage, "builtinGroup");
+        builtinGroup = section(tabs, "builtinGroup");
+        builtinGroup.setVisible(false);
         new Label(builtinGroup, SWT.NONE).setText(text("DEVICE"));
-        device = new Combo(builtinGroup, SWT.READ_ONLY);
+        var deviceRow = new Composite(builtinGroup, SWT.NONE);
+        var rowLayout = new GridLayout(2, false); rowLayout.marginWidth = 0; rowLayout.marginHeight = 0;
+        deviceRow.setLayout(rowLayout);
+        deviceRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        device = new Combo(deviceRow, SWT.READ_ONLY);
+        gpu = new Label(deviceRow, SWT.NONE);
+        gpu.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device.setItems(new String[] {"auto", "cpu", "gpu"});
         device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
         field(builtinGroup, "GPU_BATCH", hint("GPU_BATCH", settings), values, false);
@@ -100,6 +110,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             updateZones();
         });
         openaiGroup = section(tabs, "openaiGroup");
+        openaiGroup.setVisible(false);
         field(openaiGroup, "URL", hint("URL", settings), values, false);
         new Label(openaiGroup, SWT.NONE).setText(text("apiKey"));
         key = new Text(openaiGroup, SWT.BORDER | SWT.PASSWORD);
@@ -114,37 +125,36 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
         fields.get("MODEL").addModifyListener(e -> refreshModelHints());
         fields.get("OUTPUT_DIM").addModifyListener(e -> refreshModelHints());
-        var indexing = section(tabs, "indexingGroup");
-        tab(text("indexingGroup"), indexing);
+        var indexing = section(generalPage, "indexingGroup");
         new Label(indexing, SWT.NONE).setText(text("scope"));
         scope = new Combo(indexing, SWT.READ_ONLY);
         scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
-        var cacheGroup = group(tabs, "cache");
-        tab(text("cache"), cacheGroup);
+        var cacheGroup = group(generalPage, "cache");
         updateZones();
         cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
         button(cacheGroup, "exportCache", () -> transfer(true));
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
-        // Where inherited values come from is diagnostics: its own tab, not the page footer.
-        var sourcesPage = new Composite(tabs, SWT.NONE);
-        sourcesPage.setLayout(new GridLayout(1, false));
-        tab(text("sourcesTab"), sourcesPage);
-        sourceLabel = new Label(sourcesPage, SWT.WRAP);
-        sourceLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        new Label(providerPage, SWT.WRAP).setText(text("restart"));
+        new Label(generalPage, SWT.WRAP).setText(text("restart"));
         status = new IndexingStatusPanel(root, IndexingStatusPanel.of(SemanticUi::service),
             () -> SemanticUi.show(PlatformUI.getWorkbench().getActiveWorkbenchWindow()));
         status.group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         if (PlatformUI.isWorkbenchRunning()) { new StatusWatcher(status.group, status::show); }
         warningLabel = new Label(root, SWT.WRAP);
         warningLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
-        refreshSources(settings);
+        refreshWarnings(settings);
         refresh();
         return root;
+    }
+    // What device=auto will pick, found off the UI thread with the sidecar's own adapter enumeration.
+    void showGpu(java.util.concurrent.CompletableFuture<String> verdict) {
+        gpu.setText(text("gpuDetecting"));
+        verdict.thenAccept(text -> root.getDisplay().asyncExec(() -> {
+            if (!gpu.isDisposed()) { gpu.setText(text); gpu.setToolTipText(text); gpu.getParent().layout(); }
+        }));
     }
     private static void openDocumentation() {
         try {
@@ -155,13 +165,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
                 .warn("Cannot open semantic search documentation", e);
         }
     }
-    private void refreshSources(SemanticSettings settings) {
+    private void refreshWarnings(SemanticSettings settings) {
         boolean secure = !key.getText().isBlank();
-        var externalSources = settings.sources().entrySet().stream()
-            .filter(e -> !e.getValue().startsWith("plugin preference"))
-            .filter(e -> !e.getKey().endsWith("_API_KEY") || !secure)
-            .sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + ": " + e.getValue()).toList();
-        sourceLabel.setText(text("settingSources") + "\n" + String.join("\n", externalSources));
         var warnings = settings.inheritedProblems();
         warningLabel.setText(warnings.isEmpty() ? "" : text("inheritedWarnings") + "\n" + String.join("\n", warnings));
         ((GridData)warningLabel.getLayoutData()).exclude = warnings.isEmpty();
@@ -227,18 +232,19 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
     private void updateZones() {
-        if (openai.getSelection() && connectionTab == null) {
-            connectionTab = tab(text("openaiGroup"), openaiGroup, 1);
-        } else if (!openai.getSelection() && connectionTab != null) {
-            connectionTab.dispose(); connectionTab = null;
-            openaiGroup.setVisible(false);
-        }
+        engineTab = toggle(engineTab, builtin.getSelection(), "builtinGroup", builtinGroup);
+        connectionTab = toggle(connectionTab, openai.getSelection(), "openaiGroup", openaiGroup);
         for (var child : builtinGroup.getChildren()) {
             child.setEnabled(builtin.getSelection() && (child != fields.get("MODEL_DIR") || local.getSelection()));
         }
         for (var child : openaiGroup.getChildren()) {
             child.setEnabled(openai.getSelection() && (child != key || originalKey != null));
         }
+    }
+    private TabItem toggle(TabItem item, boolean show, String label, Composite control) {
+        if (show && item == null) { return tab(text(label), control, 1); }
+        if (!show && item != null) { item.dispose(); control.setVisible(false); return null; }
+        return item;
     }
     private Button radio(Composite parent, String label) {
         var b = new Button(parent, SWT.RADIO); b.setText(text(label)); return b;
@@ -317,7 +323,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
         scope.select(inherited.scope().ordinal());
         setErrorMessage(null);
-        refreshSources(inherited);
+        refreshWarnings(inherited);
         super.performDefaults();
     }
     private void rememberChoice(Map<String, String> values, String id, String value, String fallback) {
@@ -353,7 +359,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             if (originalKey != null) { originalKey = key.getText(); }
             stored = SemanticPreferences.load(preferences);
             inherited = SemanticSettings.from(env);
-            refreshSources(settings);
+            refreshWarnings(settings);
             setErrorMessage(originalKey == null ? text("secureError") : null);
             return super.performOk();
         } catch (Exception e) { setErrorMessage(text("secureError")); return false; }

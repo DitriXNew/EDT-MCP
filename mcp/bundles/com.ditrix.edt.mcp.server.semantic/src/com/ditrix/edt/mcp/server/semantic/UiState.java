@@ -48,6 +48,11 @@ final class UiState {
             : text("rate", p.documentsPerSecond())) + " · " + (p.etaSeconds() == null ? text("etaUnknown")
             : text("eta", p.etaSeconds() / 60, p.etaSeconds() % 60));
     }
+    static String summary(Coverage c) {
+        String problem = c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem());
+        return shortState(c) + problem + " · " + text("keywordPhase", phase(c.keywordProgress()))
+            + " · " + text("vectorPhase", phase(c.vectorProgress()));
+    }
     static String detail(Coverage c) {
         return state(c) + " · " + c.message() + "\n" + text("language", c.codeLanguages())
             + "\n" + text("keywordPhase", phase(c.keywordProgress())) + "\n" + text("vectorPhase", phase(c.vectorProgress()));

@@ -232,4 +232,110 @@ public class SemanticUiModelsTest {
         assertEquals(List.of("a", "b"), SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_TEST_DIRS",
             "a" + java.io.File.pathSeparator + "b")).testFolders());
     }
+
+    @Test public void gpuVerdictMirrorsTheSidecarAutoChoice() {
+        var basic = new GpuProbe.Adapter("Microsoft Basic Render Driver", 0, false, true);
+        var software = new GpuProbe.Adapter("WARP", 8L << 30, true, false);
+        assertEquals(UiMessages.text("gpuNone"), GpuProbe.verdict(List.of()));
+        assertEquals(UiMessages.text("gpuNone"), GpuProbe.verdict(List.of(basic, software)));
+        assertEquals(UiMessages.text("gpuNone"), GpuProbe.verdict(List.of(new GpuProbe.Adapter("Old", 4L << 30, false, false))));
+        var small = new GpuProbe.Adapter("Intel UHD", 1L << 30, false, true);
+        assertEquals(UiMessages.text("gpuSmall", "Intel UHD", "1024"), GpuProbe.verdict(List.of(small)));
+        // A nominal 2 GB card that reports slightly less still qualifies (the sidecar's 1900 MB floor).
+        var nominal = new GpuProbe.Adapter("Two", 1990L * 1024 * 1024, false, true);
+        assertEquals(UiMessages.text("gpuFound", "Two", "1.9"), GpuProbe.verdict(List.of(small, nominal)));
+        // The most dedicated memory wins; a tie keeps the first adapter.
+        var first = new GpuProbe.Adapter("First", 8L << 30, false, true);
+        var second = new GpuProbe.Adapter("Second", 8L << 30, false, true);
+        assertEquals(UiMessages.text("gpuFound", "First", "8.0"), GpuProbe.verdict(List.of(small, first, second, basic)));
+    }
+    @Test public void gpuEnumerationRunsOnWindows() {
+        org.junit.Assume.assumeTrue(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"));
+        var adapters = GpuProbe.adapters();
+        assertFalse("DXGI always lists at least the software adapter", adapters.isEmpty());
+        assertTrue(adapters.stream().allMatch(a -> a.name() != null && !a.name().isBlank() && a.vram() >= 0));
+        assertFalse(GpuProbe.verdict(adapters).isBlank());
+    }
+    @Test public void bslHighlighterClassifiesRussianAndEnglishTokens() {
+        String code = "// \u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u043e\u0441\u0442\u0430\u0442\u043e\u043a.\n&\u041d\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435\n\u0424\u0443\u043d\u043a\u0446\u0438\u044f \u041e\u0441\u0442\u0430\u0442\u043e\u043a(\u0422\u043e\u0432\u0430\u0440) \u042d\u043a\u0441\u043f\u043e\u0440\u0442\n\t\u0417\u0430\u043f\u0440\u043e\u0441 = \"\u0412\u042b\u0411\u0420\u0410\u0422\u042c\n\t|\t1 \u041a\u0410\u041a \u041f\u043e\u043b\u0435\"; // \u0445\u0432\u043e\u0441\u0442\n\t\u0412\u043e\u0437\u0432\u0440\u0430\u0442 \u041d\u0435\u043e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u043e;\n\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438";
+        var kinds = new LinkedHashMap<String, BslHighlighter.Kind>();
+        for (var token : BslHighlighter.tokens(code)) { kinds.put(code.substring(token.start(), token.start() + token.length()), token.kind()); }
+        assertEquals(BslHighlighter.Kind.COMMENT, kinds.get("// \u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u043e\u0441\u0442\u0430\u0442\u043e\u043a."));
+        assertEquals(BslHighlighter.Kind.PREPROCESSOR, kinds.get("&\u041d\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435"));
+        assertEquals(BslHighlighter.Kind.KEYWORD, kinds.get("\u0424\u0443\u043d\u043a\u0446\u0438\u044f"));
+        assertEquals(BslHighlighter.Kind.KEYWORD, kinds.get("\u042d\u043a\u0441\u043f\u043e\u0440\u0442"));
+        assertEquals(BslHighlighter.Kind.KEYWORD, kinds.get("\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438"));
+        assertEquals(BslHighlighter.Kind.KEYWORD, kinds.get("\u041d\u0435\u043e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u043e"));
+        assertEquals(BslHighlighter.Kind.IDENTIFIER, kinds.get("\u041e\u0441\u0442\u0430\u0442\u043e\u043a"));
+        assertEquals("A multi-line query string is one token", BslHighlighter.Kind.STRING, kinds.get("\"\u0412\u042b\u0411\u0420\u0410\u0422\u042c\n\t|\t1 \u041a\u0410\u041a \u041f\u043e\u043b\u0435\""));
+        assertEquals(BslHighlighter.Kind.COMMENT, kinds.get("// \u0445\u0432\u043e\u0441\u0442"));
+        assertEquals(BslHighlighter.Kind.OPERATOR, kinds.get(";"));
+        var english = BslHighlighter.tokens("If a = \"x\"\"y\" Then EndIf");
+        assertEquals(BslHighlighter.Kind.KEYWORD, english.get(0).kind());
+        assertEquals("Doubled quotes stay inside the string", 6, english.get(3).length());
+        assertEquals(BslHighlighter.Kind.KEYWORD, english.get(5).kind());
+    }
+    @Test public void previewStartsWithTheMethodCommentAndAnnotations() {
+        var lines = List.of("EndProcedure", "", "// Returns the balance.", "// Parameters: none.", "&AtServer", "Function Balance()", "EndFunction");
+        assertEquals(2, SemanticUi.withHeader(lines, 5));
+        assertEquals("A comment at the top of the file is included", 0, SemanticUi.withHeader(List.of("// other", "Function F()"), 1) );
+        assertEquals(1, SemanticUi.withHeader(List.of("EndFunction", "Function F()"), 1));
+    }
+    @Test public void hitsGroupByMetadataTypeAndObjectAndCountPerFilter() {
+        var common = method("CommonModules/Stock/Module.bsl", "Balance");
+        var manager = method("AccumulationRegisters/R5020B/ManagerModule.bsl", "Total");
+        var form = method("Documents/Order/Forms/ItemForm/Module.bsl", "OnOpen");
+        var app = method("Configuration/ManagedApplicationModule.bsl", "OnStart");
+        assertEquals(List.of("CommonModules", "Stock", "Balance \u2014 Returns stock."), SemanticUi.treePath(common));
+        assertEquals(List.of("AccumulationRegisters", "R5020B (ManagerModule)", "Total \u2014 Returns stock."), SemanticUi.treePath(manager));
+        assertEquals(List.of("Documents", "Order.Forms.ItemForm", "OnOpen \u2014 Returns stock."), SemanticUi.treePath(form));
+        assertEquals("Configuration", SemanticUi.treePath(app).get(0));
+        assertEquals("ManagedApplicationModule", SemanticUi.treePath(app).get(1));
+        var docs = new DocumentationHit(new Location("P", "D:/docs/guide.md", 1, 2), List.of("Guide", "Stock"), "text");
+        assertEquals(List.of(UiMessages.text("documentation"), "guide.md", "Guide > Stock"), SemanticUi.treePath(docs));
+        var counts = SemanticUi.counts(List.of(common, manager, form, app, docs));
+        assertEquals(Integer.valueOf(4), counts.get("methods"));
+        assertEquals(Integer.valueOf(1), counts.get("documentation"));
+        assertNull(counts.get("tests"));
+        assertEquals(Integer.valueOf(1), counts.get("common"));
+        assertEquals(Integer.valueOf(1), counts.get("manager"));
+        assertEquals(Integer.valueOf(1), counts.get("form"));
+    }
+    static MethodHit method(String path, String name) {
+        return new MethodHit(new Location("P", path, 3, 5), name, 0, "hash", false, false, name + "()",
+            "X." + name + "; exported\nReturns stock.");
+    }
+    @Test public void statusSummaryIsOneShortLine() {
+        var progress = new PhaseProgress("ready", 100.0, 22L, 22L, null, null, 0);
+        var coverage = new Coverage(Readiness.ready, List.of(), "Vector generation available; Generation a86d7c9-2674; fingerprint ebe09d5019c8",
+            Map.of("P", "English"), progress, progress, null);
+        String summary = UiState.summary(coverage);
+        assertFalse(summary, summary.contains("\n") || summary.contains("Generation") || summary.contains("fingerprint"));
+        assertTrue(summary, summary.startsWith(UiState.shortState(coverage)));
+        assertTrue(UiState.detail(coverage).contains("fingerprint"));
+        var failed = new Coverage(Readiness.ready, List.of(), "m", Map.of(), progress, progress, "Offline");
+        assertTrue(UiState.summary(failed).contains(" - Offline"));
+    }
+    @Test public void copyActionsGiveCallPathAndAgentDetails() {
+        var common = new MethodHit(new Location("P", "CommonModules/Stock/Module.bsl", 12, 30), "Balance", 0, "h", false, true,
+            "Function Balance(Val Item, Store = Undefined, \u0417\u043d\u0430\u0447 Date = \"a,b\") Export", "Stock.Balance; exported\nReturns the stock balance.");
+        assertEquals("Stock.Balance(Item, Store, Date)", SemanticUi.callText(common));
+        var manager = SemanticUiModelsTest.method("AccumulationRegisters/R5020B/ManagerModule.bsl", "Total");
+        assertEquals("X.Total()", SemanticUi.callText(manager));
+        var object = SemanticUiModelsTest.method("Catalogs/Units/ObjectModule.bsl", "Check");
+        assertEquals("Object modules are called without a prefix", "Check()", SemanticUi.callText(object));
+        var docs = new DocumentationHit(new Location("P", "D:/WS/P/docs/guide.md", 1, 2), List.of("Guide"), "text");
+        assertNull(SemanticUi.callText(docs));
+        var project = java.nio.file.Path.of("D:/WS/P");
+        assertEquals("src/CommonModules/Stock/Module.bsl", SemanticUi.relativePath(common, project));
+        assertEquals("docs/guide.md", SemanticUi.relativePath(docs, project));
+        String info = SemanticUi.info(common, project);
+        for (String line : List.of("Project: P", "Project path: " + project, "File: src/CommonModules/Stock/Module.bsl",
+            "Absolute path: " + project.resolve("src").resolve("CommonModules/Stock/Module.bsl"), "Lines: 12-30", "Source: methods",
+            "Module kind: common", "Method: Balance", "Call: Stock.Balance(Item, Store, Date)", "Deprecated: yes",
+            "Description: Returns the stock balance.")) {
+            assertTrue(info, info.lines().anyMatch(line::equals));
+        }
+        assertTrue(SemanticUi.info(docs, null).contains("Headings: Guide"));
+    }
 }

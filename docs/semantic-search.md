@@ -145,8 +145,8 @@ for the settings table, model layout, download details and configuration precede
 ## Indexing and maintenance
 
 Nothing needs to be downloaded merely to open the IDE or issue a search.
-Start indexing explicitly using the status indicator or
-`semantic_index action=start`. With a missing managed sidecar or model,
+Start indexing explicitly using the status indicator, the indexing status
+on the preferences page, or `semantic_index action=start`. With a missing managed sidecar or model,
 the keyword generation is published before the potentially long downloads.
 Both downloads report bytes and, during transfer, rate and ETA.
 
@@ -176,7 +176,8 @@ The built-in engine uses separate bulk and query sidecars. Bulk sessions
 control the number of loaded model instances; intra threads control inference
 parallelism. Reduce them if indexing competes with EDT for memory or CPU.
 The DirectML document micro-batch is configurable (`EDT_MCP_SEMANTIC_GPU_BATCH`);
-query inference remains singleton. See the [settings table](semantic-embeddings.md#model-and-settings).
+query inference remains singleton. The preferences page shows next to the device choice which GPU
+`auto` would use: the DirectX 12 adapter with the most dedicated memory, 2 GB or more. See the [settings table](semantic-embeddings.md#model-and-settings).
 
 The sidecars unload after the configured idle interval (ten minutes by
 default), freeing model memory while the index stays on disk. Repeated
@@ -189,10 +190,12 @@ reported and keyword search remains available.
   coverage and progress; click it, pick the project and choose Start indexing, Stop indexing, Full
   reindex, Clear project index and Open Semantic search.
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Select a project (Start indexing / Stop indexing sits right of the query), type a query and filter by sources, module kinds and
-  deprecated status. Methods are selected initially. Select a result for
-  a preview; double-click to navigate. Enable **Follow selection** to use
-  selected text in a BSL editor as the query.
+  Type a query (the project selector sits right of it) and filter by sources, module kinds and
+  deprecated status; after a search each filter shows its hit count. Methods are selected initially.
+  Results form a tree by metadata type and object, ordered by each group's best hit, with an icon per
+  source (code, documentation, feature file). Select a result for a highlighted preview that starts
+  with the method's comment; double-click to navigate. The status line is a one-line summary; hover
+  it for the full diagnostics. Enable **Follow selection** to use selected text in a BSL editor as the query.
 - **Quick Access** (Ctrl+3): type a query of at least three characters
   for a small result list; if the project needs an index, a start action
   can be offered.

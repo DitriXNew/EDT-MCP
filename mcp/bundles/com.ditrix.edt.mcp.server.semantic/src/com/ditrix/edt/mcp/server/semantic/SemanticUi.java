@@ -117,8 +117,137 @@ final class SemanticUi {
             var lines = new String(in.readAllBytes(), java.nio.charset.Charset.forName(file.getCharset())).lines().toList();
             int from = Math.max(0, location.startLine() - 1);
             if (from >= lines.size() || location.endLine() > lines.size()) { return text("previewUnavailable") + "\n" + hit.text(); }
-            return String.join("\n", lines.subList(from, Math.min(lines.size(), location.endLine())));
+            return String.join("\n", lines.subList(withHeader(lines, from), Math.min(lines.size(), location.endLine())));
         }
+    }
+    // The method's comment and annotations directly above its declaration.
+    static int withHeader(List<String> lines, int from) {
+        int top = from;
+        while (top > 0) {
+            String line = lines.get(top - 1).strip();
+            if (!line.startsWith("//") && !line.startsWith("&")) { break; }
+            top--;
+        }
+        return top;
+    }
+    static String iconPath(Source source) {
+        return switch (source) {
+            case methods -> "icons/hit-code.png";
+            case documentation -> "icons/hit-doc.png";
+            case tests -> "icons/hit-feature.png";
+        };
+    }
+    // Bundle images, disposed with the owner control; null outside OSGi.
+    static org.eclipse.swt.graphics.Image image(Control owner, String path) {
+        var bundle = org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
+        var url = bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
+        if (url == null) { return null; }
+        var resources = new org.eclipse.jface.resource.LocalResourceManager(org.eclipse.jface.resource.JFaceResources.getResources(), owner);
+        return resources.createImage(org.eclipse.jface.resource.ImageDescriptor.createFromURL(url));
+    }
+    // Tree position: metadata type, object (with a non-default module), then the hit; folder hits by source and file.
+    static List<String> treePath(Hit hit) {
+        if (hit instanceof MethodHit method) {
+            String[] parts = hit.location().path().split("/");
+            String file = parts[parts.length - 1];
+            String stem = file.endsWith(".bsl") ? file.substring(0, file.length() - 4) : file;
+            String object = parts.length > 2 ? String.join(".", Arrays.asList(parts).subList(1, parts.length - 1)) : "";
+            if (object.isEmpty()) { object = stem; }
+            else if (!stem.equals("Module")) { object += " (" + stem + ")"; }
+            return List.of(parts.length > 1 ? parts[0] : stem, object, method.methodName() + hitSuffix(method));
+        }
+        String file = hit.location().path().replace('\\', '/');
+        file = file.substring(file.lastIndexOf('/') + 1);
+        String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
+            : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
+        return List.of(text(hit.source().name()), file, title.isBlank() ? file : title);
+    }
+    // Hits per source and per module kind, keyed by the filter's message key.
+    static Map<String, Integer> counts(List<Hit> hits) {
+        var counts = new HashMap<String, Integer>();
+        for (var hit : hits) {
+            counts.merge(hit.source().name(), 1, Integer::sum);
+            if (hit instanceof MethodHit) { counts.merge(MethodExtractor.kind(hit.location().path()).name(), 1, Integer::sum); }
+        }
+        return counts;
+    }
+    // What to paste into code: Module.Method(parameters) for common and manager modules, Method(parameters) elsewhere.
+    static String callText(Hit hit) {
+        if (!(hit instanceof MethodHit method)) { return null; }
+        var kind = MethodExtractor.kind(hit.location().path());
+        String call = kind == ModuleKind.common || kind == ModuleKind.manager
+            ? method.text().split("\\R", 2)[0].split(";", 2)[0].strip() : method.methodName();
+        return call + "(" + String.join(", ", parameters(method.signature())) + ")";
+    }
+    static List<String> parameters(String signature) {
+        int open = signature == null ? -1 : signature.indexOf('(');
+        int close = signature == null ? -1 : signature.lastIndexOf(')');
+        if (open < 0 || close <= open) { return List.of(); }
+        var result = new ArrayList<String>();
+        int depth = 0, start = open + 1;
+        boolean quoted = false;
+        for (int i = open + 1; i <= close; i++) {
+            char c = signature.charAt(i);
+            if (c == '"') { quoted = !quoted; }
+            else if (!quoted && c == '(') { depth++; }
+            else if (!quoted && c == ')' && depth > 0) { depth--; }
+            else if (!quoted && depth == 0 && (c == ',' || i == close)) {
+                String parameter = signature.substring(start, i).split("=", 2)[0].strip();
+                String lower = parameter.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("val ")) { parameter = parameter.substring(4).strip(); }
+                else if (lower.startsWith("\u0437\u043d\u0430\u0447 ")) { parameter = parameter.substring(5).strip(); }
+                if (!parameter.isEmpty()) { result.add(parameter); }
+                start = i + 1;
+            }
+        }
+        return result;
+    }
+    static Path projectLocation(String project) {
+        try {
+            var location = ResourcesPlugin.getWorkspace().getRoot().getProject(project).getLocation();
+            return location == null ? null : location.toFile().toPath();
+        } catch (RuntimeException | LinkageError e) { return null; }
+    }
+    static Path absolutePath(Hit hit, Path project) {
+        if (hit instanceof MethodHit) { return project == null ? null : project.resolve("src").resolve(hit.location().path()); }
+        return Path.of(hit.location().path());
+    }
+    // Relative to the project when the file is inside it.
+    static String relativePath(Hit hit, Path project) {
+        if (hit instanceof MethodHit) { return "src/" + hit.location().path(); }
+        var file = Path.of(hit.location().path());
+        return project != null && file.isAbsolute() && file.startsWith(project)
+            ? project.relativize(file).toString().replace('\\', '/') : file.toString();
+    }
+    // Key: value lines to hand to an AI agent.
+    static String info(Hit hit, Path project) {
+        var lines = new LinkedHashMap<String, String>();
+        var location = hit.location();
+        lines.put("Project", location.projectName());
+        if (project != null) { lines.put("Project path", project.toString()); }
+        lines.put("File", relativePath(hit, project));
+        var absolute = absolutePath(hit, project);
+        if (absolute != null) { lines.put("Absolute path", absolute.toString()); }
+        lines.put("Lines", location.startLine() + "-" + location.endLine());
+        lines.put("Source", hit.source().name());
+        if (hit instanceof MethodHit method) {
+            lines.put("Module kind", MethodExtractor.kind(location.path()).name());
+            lines.put("Method", method.methodName());
+            lines.put("Call", callText(hit));
+            lines.put("Declaration", method.signature());
+            if (method.deprecated()) { lines.put("Deprecated", "yes"); }
+            String[] text = method.text().split("\\R", 3);
+            if (text.length > 1 && !text[1].isBlank()) { lines.put("Description", text[1].strip()); }
+        } else if (hit instanceof DocumentationHit documentation) {
+            lines.put("Headings", String.join(" > ", documentation.headings()));
+        } else if (hit instanceof TestHit test) {
+            lines.put("Feature", test.feature());
+            lines.put("Scenario", test.scenario());
+            if (!test.tags().isEmpty()) { lines.put("Tags", String.join(" ", test.tags())); }
+        }
+        var result = new StringBuilder();
+        lines.forEach((key, value) -> result.append(key).append(": ").append(value).append('\n'));
+        return result.toString();
     }
     static void open(IWorkbenchWindow window, Hit hit) {
         try {
@@ -143,13 +272,16 @@ final class SemanticUi {
             }
         } catch (Exception e) { MessageDialog.openError(window.getShell(), text("title"), e.getMessage()); }
     }
+    private static String hitSuffix(MethodHit method) {
+        String[] lines = method.text().split("\\R", 3);
+        return (lines.length > 1 && !lines[1].isBlank() ? " — " + lines[1] : "")
+            + (lines[0].contains("; non-exported") ? " [" + text("nonExported") + "]" : "")
+            + (method.deprecated() ? " [" + text("deprecated") + "]" : "");
+    }
     static String hitLabel(Hit hit) {
         if (hit instanceof MethodHit method) {
             String[] lines = method.text().split("\\R", 3);
-            String call = lines[0].split(";", 2)[0];
-            return call + (lines.length > 1 && !lines[1].isBlank() ? " — " + lines[1] : "")
-                + (lines[0].contains("; non-exported") ? " [" + text("nonExported") + "]" : "")
-                + (method.deprecated() ? " [" + text("deprecated") + "]" : "");
+            return lines[0].split(";", 2)[0] + hitSuffix(method);
         }
         String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
             : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";

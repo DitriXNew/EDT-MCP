@@ -39,7 +39,7 @@ public class SemanticWidgetsTest {
             assertFalse(disk.containsKey("API_KEY"));
             assertFalse(disk.containsValue("new-key"));
             assertFalse("Untouched inherited value is not a preference", disk.containsKey("BULK_SESSIONS"));
-            assertTrue(labels(root).contains(property));
+            assertEquals("The inherited value stays the hint", "1", bulk.getMessage());
         } finally {
             if (previous == null) { System.clearProperty(property); } else { System.setProperty(property, previous); }
             page.dispose(); shell.dispose(); if (own) { display.dispose(); }
@@ -80,7 +80,7 @@ public class SemanticWidgetsTest {
         }
     }
 
-    @Test public void inheritedSourcesRefreshAfterDefaultsAndApply() {
+    @Test public void inheritedValuesShowAsHintsAfterDefaultsAndApply() {
         assumeDisplay();
         Display display = Display.getCurrent();
         boolean own = display == null;
@@ -92,25 +92,21 @@ public class SemanticWidgetsTest {
         try {
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "",
                 java.util.Map.of("EDT_MCP_SEMANTIC_BULK_SESSIONS", "2", "EDT_MCP_SEMANTIC_API_KEY", "env-secret"));
-            String bulk = "environment variable EDT_MCP_SEMANTIC_BULK_SESSIONS";
-            String api = "environment variable EDT_MCP_SEMANTIC_API_KEY";
-            assertFalse(labels(root).contains(bulk));
-            assertTrue(labels(root).contains(api));
+            assertEquals("The stored value is the hint", "1", field(root, "BULK_SESSIONS").getMessage());
             page.performDefaults();
-            assertTrue(labels(root).contains(bulk));
+            assertEquals("", field(root, "BULK_SESSIONS").getText());
+            assertEquals("Defaults show the inherited value", "2", field(root, "BULK_SESSIONS").getMessage());
             field(root, "BULK_SESSIONS").setText("1");
             field(root, "apiKey").setText("secure-key");
             page.performApply();
             assertEquals("1", disk.get("BULK_SESSIONS"));
-            assertFalse(labels(root).contains(bulk));
-            assertFalse(labels(root).contains(api));
             field(root, "BULK_SESSIONS").setText("");
             field(root, "apiKey").setText("");
             page.performApply();
             assertFalse(disk.containsKey("BULK_SESSIONS"));
-            assertTrue(labels(root).contains(bulk));
-            assertTrue(labels(root).contains(api));
+            assertEquals("2", field(root, "BULK_SESSIONS").getMessage());
             assertFalse(labels(root).contains("env-secret"));
+            assertFalse(controls(root).anyMatch(c -> c instanceof Text t && "env-secret".equals(t.getMessage())));
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
@@ -155,15 +151,24 @@ public class SemanticWidgetsTest {
             var tabs = (TabFolder) controls(root).filter(TabFolder.class::isInstance).findFirst().orElseThrow();
             java.util.function.Supplier<java.util.List<String>> titles = () ->
                 java.util.Arrays.stream(tabs.getItems()).map(TabItem::getText).toList();
-            var withoutConnection = java.util.List.of(UiMessages.text("providerTab"), UiMessages.text("indexingGroup"),
-                UiMessages.text("cache"), UiMessages.text("sourcesTab"));
-            assertEquals(withoutConnection, titles.get());
+            // General holds provider, indexing and cache; a provider's own tab shows only while it is selected.
+            assertEquals(java.util.List.of(UiMessages.text("generalTab"), UiMessages.text("builtinGroup")), titles.get());
+            assertSame(group(root, "builtinGroup"), tabs.getItem(1).getControl());
+            assertSame(tabs.getItem(0).getControl(), group(root, "indexingGroup").getParent());
+            assertSame(tabs.getItem(0).getControl(), group(root, "cache").getParent());
             clickProvider(root, "openai");
-            assertEquals(UiMessages.text("openaiGroup"), titles.get().get(1));
+            assertEquals(java.util.List.of(UiMessages.text("generalTab"), UiMessages.text("openaiGroup")), titles.get());
             assertSame(group(root, "openaiGroup"), tabs.getItem(1).getControl());
+            assertFalse(group(root, "builtinGroup").isVisible());
             clickProvider(root, "none");
-            assertEquals(withoutConnection, titles.get());
+            assertEquals(java.util.List.of(UiMessages.text("generalTab")), titles.get());
             assertFalse(group(root, "openaiGroup").isVisible());
+            // The GPU verdict sits next to the device choice.
+            page.showGpu(java.util.concurrent.CompletableFuture.completedFuture("GPU found: Test, 8.0 GB; auto uses it"));
+            for (int i = 0; i < 100 && !"GPU found: Test, 8.0 GB; auto uses it".equals(page.gpu.getText()); i++) {
+                if (!display.readAndDispatch()) { Thread.onSpinWait(); }
+            }
+            assertEquals("GPU found: Test, 8.0 GB; auto uses it", page.gpu.getText());
             // Empty fields show the value in effect, so a blank field is never a mystery.
             assertEquals("http://localhost:1234/v1", field(root, "URL").getMessage());
             assertEquals("search_query: ", field(root, "QUERY_TEMPLATE").getMessage());
@@ -192,6 +197,51 @@ public class SemanticWidgetsTest {
             assertTrue("Hints are not saved as values", page.performOk());
             assertNotNull(group(root, "indexingStatus"));
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
+    }
+
+    @Test public void hitsShowAsATreeWithKindIconsAndFilterCounts() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var view = new SemanticSearchView();
+        try {
+            var content = new Composite(shell, SWT.NONE);
+            view.build(content, java.util.List.of("P"));
+            var tree = controls(content).filter(Tree.class::isInstance).map(Tree.class::cast).findFirst().orElseThrow();
+            var methodsFilter = controls(content).filter(c -> c instanceof Button b && b.getText().equals(UiMessages.text("methods")))
+                .map(Button.class::cast).findFirst().orElseThrow();
+            var best = SemanticUiModelsTest.method("CommonModules/Stock/Module.bsl", "Balance");
+            var manager = SemanticUiModelsTest.method("AccumulationRegisters/R5020B/ManagerModule.bsl", "Total");
+            var sibling = SemanticUiModelsTest.method("CommonModules/Stock/Module.bsl", "Reserve");
+            view.showHits(java.util.List.of(best, manager, sibling));
+            // Groups in the order of their best hit; members in rank order.
+            assertEquals(2, tree.getItemCount());
+            assertEquals("CommonModules", tree.getItem(0).getText());
+            assertEquals("AccumulationRegisters", tree.getItem(1).getText());
+            var stock = tree.getItem(0).getItem(0);
+            assertEquals("Stock", stock.getText());
+            assertEquals(2, stock.getItemCount());
+            assertTrue(stock.getItem(0).getText().startsWith("Balance"));
+            assertTrue(stock.getItem(1).getText().startsWith("Reserve"));
+            assertEquals("The best hit is selected", 0, view.selectedHit());
+            tree.setSelection(stock.getItem(1));
+            assertEquals(2, view.selectedHit());
+            tree.setSelection(tree.getItem(0));
+            assertEquals("A group is not a hit", -1, view.selectedHit());
+            tree.notifyListeners(SWT.Selection, new Event());
+            assertFalse("Nothing to copy for a group", view.copyInfo.isEnabled());
+            tree.setSelection(stock.getItem(0));
+            tree.notifyListeners(SWT.Selection, new Event());
+            assertTrue(view.copyCall.isEnabled());
+            assertTrue(view.copyPath.isEnabled());
+            assertTrue(view.copyInfo.isEnabled());
+            assertEquals(UiMessages.text("methods") + " (3)", methodsFilter.getText());
+            view.showHits(java.util.List.of());
+            assertEquals(UiMessages.text("methods"), methodsFilter.getText());
+            assertEquals(0, tree.getItemCount());
+        } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
     @Test public void statusPanelButtonsFollowTheSelectedProject() throws Exception {
@@ -318,9 +368,9 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo)children[1];
-            var query = (Text)children[3];
-            var follow = (Button)((Composite)children[5]).getChildren()[0];
+            var project = (Combo)children[2];
+            var query = (Text)children[0];
+            var follow = (Button)((Composite)children[3]).getChildren()[0];
             var base = bslEditor("base");
             var ext = bslEditor("ext");
             var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
@@ -364,7 +414,7 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
-            var query = (Text)content.getChildren()[3];
+            var query = (Text)content.getChildren()[0];
             // Generation zero was captured by the queued task. Typing advances it before the worker starts.
             query.setText("new query");
             var calls = new java.util.concurrent.atomic.AtomicInteger();
@@ -386,8 +436,8 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
             var children = content.getChildren();
-            var project = (Combo) children[1];
-            var query = (Text) children[3];
+            var project = (Combo) children[2];
+            var query = (Text) children[0];
             assertTrue(view.selectionProject("ext")); // Empty view may follow active editor.
             query.setText("typed query");
             assertFalse(view.selectionProject("base"));
@@ -498,15 +548,14 @@ public class SemanticWidgetsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base", "ext"));
-            var project = (Combo) content.getChildren()[1];
+            var project = (Combo) content.getChildren()[2];
             assertTrue(view.selectionProject("ext"));
-            var hits = controls(content).filter(org.eclipse.swt.widgets.List.class::isInstance)
-                .map(org.eclipse.swt.widgets.List.class::cast).findFirst().orElseThrow();
-            hits.add("ext hit");
+            var hits = controls(content).filter(Tree.class::isInstance).map(Tree.class::cast).findFirst().orElseThrow();
+            new TreeItem(hits, SWT.NONE).setText("ext hit");
             view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
             assertEquals("base", project.getText());
             assertEquals("The closed project's hits are gone", 0, hits.getItemCount());
-            hits.add("base hit");
+            new TreeItem(hits, SWT.NONE).setText("base hit");
             view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
             assertEquals("A refresh of the same project keeps its hits", 1, hits.getItemCount());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
@@ -563,13 +612,16 @@ public class SemanticWidgetsTest {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, java.util.List.of("base"));
             assertTrue(content.getChildren().length >= 6);
-            // Project and query share one row: a compact selector, the query takes the rest.
-            assertEquals(5, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
-            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[1].getLayoutData();
+            // One row: the query takes the width (a hint, no title), a compact project selector on the right; no indexing button.
+            assertEquals(3, ((org.eclipse.swt.layout.GridLayout) content.getLayout()).numColumns);
+            var query = (Text) content.getChildren()[0];
+            assertTrue(((org.eclipse.swt.layout.GridData) query.getLayoutData()).grabExcessHorizontalSpace);
+            assertEquals(UiMessages.text("queryHint"), query.getMessage());
+            assertEquals(UiMessages.text("project"), ((Label) content.getChildren()[1]).getText());
+            var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[2].getLayoutData();
             assertFalse(projectData.grabExcessHorizontalSpace);
-            assertEquals(200, projectData.widthHint);
-            assertTrue(((org.eclipse.swt.layout.GridData) content.getChildren()[3].getLayoutData()).grabExcessHorizontalSpace);
-            assertEquals(UiMessages.text("start"), ((Button) content.getChildren()[4]).getText());
+            assertEquals(140, projectData.widthHint);
+            assertFalse(controls(content).anyMatch(c -> c instanceof Button b && (b.getStyle() & SWT.PUSH) != 0));
             var status = indicator.build(shell, false);
             assertFalse(status.isDisposed());
             assertEquals(1, ((Composite)status).getChildren().length);
