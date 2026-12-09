@@ -347,7 +347,10 @@ def test_clean_project_invalid_wait_seconds_is_refused_before_any_clean():
     for bad in (-1, 46, 1.5, "x"):
         r = call("clean_project", {"projectName": PROJECT, "waitSeconds": bad})
         error = assert_error(r, "waitSeconds=%r" % (bad,))
-        for needle in ("waitSeconds", "0 to 45"):
+        # An out-of-range integer names the range; a non-integer is refused by the protocol's
+        # schema check, which names the type instead.
+        expected = "0 to 45" if isinstance(bad, int) else "integer"
+        for needle in ("waitSeconds", expected):
             if needle not in error:
                 raise AssertionError("error for waitSeconds=%r must name %r: %s" % (bad, needle, error))
         if isinstance(r.structured, dict) and ("jobId" in r.structured or "blockingJobId" in r.structured):
