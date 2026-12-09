@@ -76,7 +76,8 @@ public class ApplyMetadataChangesTool implements IMcpTool
         operations.addProperty("minItems", 1); //$NON-NLS-1$
         operations.addProperty("maxItems", MetadataChangeBatch.MAX_STEPS); //$NON-NLS-1$
         JsonObject item = JsonParser.parseString(JsonSchemaBuilder.object()
-            .enumProperty("action", "The delegated tool: create_metadata, modify_metadata or delete_metadata", true, //$NON-NLS-1$ //$NON-NLS-2$
+            .enumProperty("action", "The delegated tool: create_metadata, modify_metadata or delete_metadata (a rename is "
+                + "not batched: call rename_metadata_object)", true, //$NON-NLS-1$ //$NON-NLS-2$
                 "create", "modify", "delete") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .build()).getAsJsonObject();
         item.addProperty("additionalProperties", true); //$NON-NLS-1$

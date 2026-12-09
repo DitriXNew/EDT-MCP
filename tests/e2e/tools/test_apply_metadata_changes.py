@@ -18,6 +18,7 @@ from harness import (
     PROJECT,
     assert_contains,
     assert_error,
+    assert_error_quality,
     assert_no_diff,
     assert_ok,
     call,
@@ -217,9 +218,11 @@ def test_apply_metadata_changes_delete_step_requires_preview_then_confirm_with_e
 def test_apply_metadata_changes_rename_action_refused_unsupported():
     r = call("apply_metadata_changes", {"projectName": PROJECT, "operations": [
         {"action": "rename", "fqn": "Catalog.Catalog", "newName": "Renamed"}]})
-    data = r.structured
-    assert data.get("reason") == "invalidBatch" and data["errors"][0]["reason"] == "unsupportedStep", data
-    assert_contains(data["errors"][0]["error"], "rename_metadata_object", "the way on is named")
+    # The protocol's schema check refuses the undeclared action before the tool runs; the schema's
+    # action description names rename_metadata_object as the way on.
+    error = assert_error(r, "a rename step")
+    assert_error_quality(error, names=["operations[0].action", "rename"], suggests=["create", "modify", "delete"])
+    assert_contains(error, "Nothing ran", "the refusal says nothing ran")
     assert_no_diff("a refused batch writes nothing")
 
 
