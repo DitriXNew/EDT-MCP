@@ -11,7 +11,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.junit.After;
@@ -548,6 +552,50 @@ public class MetadataBatchRunnerTest
             name -> false, () -> com.ditrix.edt.mcp.server.HostKind.HEADLESS, name -> !name.equals("windowedOnly"));
         assertTrue("a headless host serves every registered tool", headless.test("create_metadata"));
         assertFalse("a windowed-only tool is refused under a headless host", headless.test("windowedOnly"));
+    }
+
+    @Test
+    public void formPathIsRecognisedInRussianAndEnglishPluralSpelling()
+    {
+        assertEquals("Catalog.A.Form.F", MetadataBatchRunner.formPathOf(
+            com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Справочник.A.Формы.F.Реквизит.X")));
+        assertEquals("Catalog.A.Form.F", MetadataBatchRunner.formPathOf(
+            com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Catalog.A.Forms.F.Attribute.X")));
+        assertEquals("a delete of the form itself does not reach INTO it", null, MetadataBatchRunner.formPathOf(
+            com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Catalog.A.Forms.F")));
+    }
+
+    @Test(timeout = 30_000)
+    public void aCancelBetweenTheFinalAnswerAndTheJobCompletionKeepsTheAnswer() throws Exception
+    {
+        BackgroundJobs jobs = new BackgroundJobs(10, 2);
+        try
+        {
+            AtomicBoolean stop = new AtomicBoolean();
+            AtomicReference<String> finalAnswer = new AtomicReference<>();
+            CountDownLatch answered = new CountDownLatch(1);
+            CountDownLatch cancelled = new CountDownLatch(1);
+            BackgroundJobs.JobSnapshot started = jobs.start("batch_stop_test", 20_000, Integer.MAX_VALUE, "queued",
+                MetadataBatchRunner.stopCapability(stop, finalAnswer), progress -> {
+                    progress.tryCommit();
+                    // The batch has its final answer; the cancel lands before the job is completed with it.
+                    finalAnswer.set("the batch answer");
+                    answered.countDown();
+                    cancelled.await(10, TimeUnit.SECONDS);
+                    return "the batch answer";
+                });
+            assertTrue(answered.await(10, TimeUnit.SECONDS));
+            jobs.cancel(started.getId());
+            cancelled.countDown();
+            BackgroundJobs.JobSnapshot done = jobs.await(started.getId(), 10_000);
+            assertEquals(BackgroundJobs.Status.CANCELLED, done.getStatus());
+            assertTrue(stop.get());
+            assertEquals("the batch answer", done.getResult());
+        }
+        finally
+        {
+            jobs.close();
+        }
     }
 
     private static Object invoke(MetadataBatchRunner.Env env, MetadataChangeBatch batch,

@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -323,10 +324,12 @@ public final class MetadataBatchRunner
         BackgroundJobAdmission admission = new BackgroundJobAdmission(env.jobs(), NAME, accepted, budgetMs, messages);
         AtomicBoolean stop = new AtomicBoolean();
         AtomicBoolean committed = new AtomicBoolean();
+        AtomicReference<String> finalAnswer = new AtomicReference<>();
         try
         {
             BackgroundJobAdmission.Submission submission = admission.startProject(projectName, null,
-                stopCapability(stop), progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop));
+                stopCapability(stop, finalAnswer),
+                progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop, finalAnswer));
             if (!submission.admitted())
             {
                 return MetadataWriteJobs.busy(NAME, "project '" + projectName + "' is held by another job", //$NON-NLS-1$ //$NON-NLS-2$
@@ -356,13 +359,16 @@ public final class MetadataBatchRunner
      * The committed-work cancellation of a batch: {@code cancel_job} after the first write asks the batch to stop
      * before its next step. The running step is never interrupted (a BM transaction is not stopped halfway), so the
      * stop is reported as initiated; the job then ends cancelled with the batch's own final answer as its result.
+     * {@code finalAnswer} holds that answer once the batch produced it, so a cancel landing after the batch finished
+     * but before the registry completed the job still hands the answer over instead of dropping it.
      */
-    static BackgroundJobs.CancellationCapability stopCapability(AtomicBoolean stop)
+    static BackgroundJobs.CancellationCapability stopCapability(AtomicBoolean stop, AtomicReference<String> finalAnswer)
     {
         return BackgroundJobs.CancellationCapability.of(STOP_WARNING, () -> {
             stop.set(true);
             return BackgroundJobs.CommittedCancellation.stopInitiated(NAME + ": " + STOP_WARNING //$NON-NLS-1$
-                + " get_job_status gives the batch's final answer: the applied steps and the steps left.", null); //$NON-NLS-1$
+                + " get_job_status gives the batch's final answer: the applied steps and the steps left.", //$NON-NLS-1$
+                finalAnswer.get());
         });
     }
 
@@ -429,13 +435,15 @@ public final class MetadataBatchRunner
 
     private static Object run(Env env, Map<String, String> params, MetadataChangeBatch batch, boolean preview,
         String hash, long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed,
-        AtomicBoolean stop) throws BackgroundJobs.MarkedFailure
+        AtomicBoolean stop, AtomicReference<String> finalAnswer) throws BackgroundJobs.MarkedFailure
     {
         try
         {
             String answer = withJobId(work(env, batch, preview, hash, params.get(KEY_EXPECTED_HASH), readyMs, progress,
                 committed, stop), progress.jobId());
-            // A batch stopped by cancel_job ends cancelled: this hands it the same final answer.
+            // A batch stopped by cancel_job ends cancelled: this hands it the same final answer. Set first, so a
+            // cancel landing right after this point already reads it in the stop handler.
+            finalAnswer.set(answer);
             progress.cancellationResult(answer);
             return answer;
         }
