@@ -2542,6 +2542,7 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
             assertEquals(2, calls.get());
             assertTrue(service.status("base").coverage().message().contains("2/2 methods have vectors"));
+            assertNull("A retried batch that succeeded is no failure", service.status("base").coverage().problem());
             service.clearCache();
             host.sourceOverrides.put("base/CommonModules/M1/Module.bsl", "Procedure FailureTarget() Export\nEndProcedure\n");
             failures.set(100);
@@ -2553,6 +2554,8 @@ public class KeywordSearchServiceTest
             assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
             assertTrue(result.coverage().message(), result.coverage().message().contains("1/2 methods have vectors"));
             assertTrue(result.coverage().message(), result.coverage().message().contains("EOFException"));
+            String problem = service.status("base").coverage().problem();
+            assertTrue(String.valueOf(problem), problem != null && problem.contains("EOFException"));
         }
     }
 
@@ -2826,6 +2829,8 @@ public class KeywordSearchServiceTest
                         ? "; last attempt: " + reason : "");
                 var coverage = s.status("base").coverage();
                 assertEquals(reason, expected, coverage.vectorProgress().state());
+                boolean failure = reason.startsWith("Offline") || reason.startsWith("Sidecar download failed");
+                assertEquals(reason, failure ? reason : null, coverage.problem());
                 assertTrue(coverage.message(), coverage.message().startsWith("Keyword-only (BM25): " + expected + "."));
             }
         }

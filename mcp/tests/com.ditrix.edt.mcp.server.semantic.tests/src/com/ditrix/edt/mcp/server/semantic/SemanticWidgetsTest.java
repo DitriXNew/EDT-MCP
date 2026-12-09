@@ -388,6 +388,39 @@ public class SemanticWidgetsTest {
             ready, SemanticStatusContribution.select(java.util.List.of(failed, ready), null));
         assertEquals("broken: Cannot determine configuration\nok: " + UiMessages.text("ready"),
             SemanticStatusContribution.tooltip(java.util.List.of(failed, ready)));
+        // A real failure carried by the status, not history text, turns the indicator red.
+        var failedRun = new StatusWatcher.Row("vec", new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.IndexStatus(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Coverage(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness.ready, java.util.List.of(),
+            "Keyword-only (BM25): EOFException", java.util.Map.of(), null, null, "EOFException: stream closed"), null), "");
+        assertEquals(SemanticStatusContribution.Kind.ERROR, SemanticStatusContribution.kind(failedRun));
+        String longError = "# Failure\n\n" + "x".repeat(500);
+        String tip = SemanticStatusContribution.tooltip(java.util.List.of(new StatusWatcher.Row("long", null, longError)));
+        assertFalse(tip, tip.contains("\n"));
+        assertTrue(tip, tip.length() <= "long: ".length() + 80);
+        assertTrue(tip, tip.startsWith("long: # Failure xxx"));
+    }
+
+    @Test public void closedProjectClearsItsResultsInsteadOfShowingThemUnderAnother() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var view = new SemanticSearchView();
+        try {
+            var content = new Composite(shell, SWT.NONE);
+            view.build(content, java.util.List.of("base", "ext"));
+            var project = (Combo) content.getChildren()[1];
+            assertTrue(view.selectionProject("ext"));
+            var hits = controls(content).filter(org.eclipse.swt.widgets.List.class::isInstance)
+                .map(org.eclipse.swt.widgets.List.class::cast).findFirst().orElseThrow();
+            hits.add("ext hit");
+            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
+            assertEquals("base", project.getText());
+            assertEquals("The closed project's hits are gone", 0, hits.getItemCount());
+            hits.add("base hit");
+            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
+            assertEquals("A refresh of the same project keeps its hits", 1, hits.getItemCount());
+        } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
     @Test public void formEditorUsesAdaptedBslEditorAndSelection() {

@@ -55,9 +55,16 @@ public interface SemanticSearchService
     }
 
     /** Code languages are each project's script variant ("Russian" or "English"), including extensions. */
+    /** problem: the latest failure (failed job, failed vector run), or null; expected unavailability is not one. */
     record Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
-        PhaseProgress keywordProgress, PhaseProgress vectorProgress)
+        PhaseProgress keywordProgress, PhaseProgress vectorProgress, String problem)
     {
+        public Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
+            PhaseProgress keywordProgress, PhaseProgress vectorProgress)
+        {
+            this(readiness, sources, message, codeLanguages, keywordProgress, vectorProgress, null);
+        }
+
         public Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages)
         {
             this(readiness, sources, message, codeLanguages, null, null);

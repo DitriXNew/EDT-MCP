@@ -45,16 +45,22 @@ public final class SemanticSearchView extends ViewPart {
             }
         };
         page.addPartListener(activationListener);
-        new StatusWatcher(parent, rows -> {
+        new StatusWatcher(parent, this::projectsChanged);
+    }
+    void projectsChanged(java.util.List<StatusWatcher.Row> rows) {
             status = rows;
             String selected = project.getText();
+            boolean listed = project.indexOf(selected) >= 0;
             project.setItems(rows.stream().map(StatusWatcher.Row::project).toArray(String[]::new));
             int position = project.indexOf(selected);
             if (position >= 0) { project.select(position); }
-            else if (project.getItemCount() > 0) { project.select(0); }
+            else {
+                if (project.getItemCount() > 0) { project.select(0); }
+                // The searched project was closed or deleted: its hits must not stay under another project.
+                if (listed && !selected.isBlank()) { resetSearch(); return; }
+            }
             if (queryTask == null || queryTask.isDone() || rows.stream().anyMatch(r -> r.project().equals(project.getText())
                 && r.status() != null && r.status().jobId() != null)) { showStatus(); }
-        });
     }
     void editorSelection(IWorkbenchPart part, org.eclipse.jface.viewers.ISelection selection) {
         if (!(part instanceof IEditorPart editor)) { return; }
@@ -133,6 +139,10 @@ public final class SemanticSearchView extends ViewPart {
         if (name == null || project == null || name.equals(project.getText())) { return false; }
         if (project.indexOf(name) == -1) { project.add(name); }
         project.select(project.indexOf(name));
+        resetSearch();
+        return true;
+    }
+    void resetSearch() {
         debounce.reset();
         lastQueryStatus = null;
         similarLocation = null;
@@ -143,7 +153,6 @@ public final class SemanticSearchView extends ViewPart {
         results = java.util.List.of();
         hits.removeAll(); preview.setText("");
         showStatus();
-        return true;
     }
     private void setQuery(String value) {
         programmatic = true;

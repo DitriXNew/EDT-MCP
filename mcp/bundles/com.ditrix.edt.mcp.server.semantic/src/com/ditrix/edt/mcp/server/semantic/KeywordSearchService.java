@@ -272,7 +272,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                             job.vectorModules = 0;
                                             rebuild(job);
                                         } catch (ModelStore.ModelUnavailable e) {
-                                            job.vectorError = reason(e);
+                                            job.vectorError = job.vectorFailure = reason(e);
                                             job.progress("Sidecar/model preparation failed: " + job.vectorError);
                                         }
                                     }
@@ -410,7 +410,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     manifest.put("canaries", vectors.canaryHeader());
                     job.vectorRate = new IndexRate(clock, total + folderTotal);
                 }
-            } catch (IOException e) { job.vectorError = reason(e); }
+            } catch (IOException e) {
+                job.vectorError = reason(e);
+                if (!job.vectorUnavailable) { job.vectorFailure = job.vectorError; }
+            }
         } else { job.vectorError = providerReason; }
         try (var run = cacheRun) {
             if (existing && vectors != null && "half16".equals(previousManifest.data().get("vectorStorage"))
@@ -977,7 +980,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 for (int i = 0; i < texts.size(); i++) {
                     if (!cached.get(i)) { remote.dirty++; remote.chars += texts.get(i).length(); }
                 }
-            } catch (IOException failure) { job.vectorError = reason(failure); }
+            } catch (IOException failure) { job.vectorError = job.vectorFailure = reason(failure); }
         }
     }
 
@@ -1029,7 +1032,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     if (job.vectorRate != null) { job.vectorRate.modulesCompleted(0, result.embedded()); }
                 } catch (IOException e) {
                     if (job.stopping()) { return false; }
-                    job.vectorError = reason(e);
+                    job.vectorError = job.vectorFailure = reason(e);
                     job.progress("Vector indexing stopped: " + job.vectorError);
                 }
             }
@@ -1077,7 +1080,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         if (vectors != null && job.vectorError == null && manifest.containsKey("vectorIdentity")) {
             try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
-            catch (IOException e) { job.vectorError = reason(e); }
+            catch (IOException e) { job.vectorError = job.vectorFailure = reason(e); }
         }
         recordVectorReason(manifest, job);
         job.tokenizerRejected = build.tokenizerRejectedCount();
@@ -1532,6 +1535,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             keyword = new PhaseProgress("Automatic refresh: " + keyword.state(), keyword.documentsPerSecond(),
                 keyword.estimatedRemainingDocuments(), keyword.etaSeconds(), null, null, keyword.percent());
         }
+        String vectorFailure = job == null ? null : job.vectorFailure;
+        String problem = jobState == State.FAILED ? "Latest job failed: " + job.error
+            : vectorFailure != null ? vectorFailure
+            : !running && data.containsKey("vectorReason") && !persistedVectorUnavailable(data) ? data.get("vectorReason")
+            : null;
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, "indexed") - sourceCount(data, Source.tests, "indexed")),
                 Math.max(0, total - processed), skipped, detail),
@@ -1539,7 +1547,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             folderCoverage(data, Source.tests, family, request)), message, languages, keyword, running ? job.vectorPhase()
                     : vectors == null ? unavailable : new PhaseProgress(
                         vectorReason, null, null, null, Long.parseLong(data.getOrDefault("embedded", "0")),
-                        Long.parseLong(data.getOrDefault("cacheHits", "0"))));
+                        Long.parseLong(data.getOrDefault("cacheHits", "0"))), problem);
     }
 
     @Override public Snapshot await(String jobId, long waitMillis)
@@ -1617,6 +1625,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile IndexRate rate;
         volatile IndexRate vectorRate;
         volatile String vectorError;
+        // A real vector failure of this run; vectorError also carries unavailability and preparation progress.
+        volatile String vectorFailure;
         boolean vectorUnavailable;
         volatile long vectorCount, embedded, cacheHits, tokenizerRejected;
         int loggedTokenizerRejections;

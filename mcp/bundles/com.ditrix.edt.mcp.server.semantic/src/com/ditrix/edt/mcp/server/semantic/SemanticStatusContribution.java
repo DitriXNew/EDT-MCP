@@ -94,8 +94,17 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
     }
     // One short line per project; the full detail lives in the Semantic search view.
     static String tooltip(List<StatusWatcher.Row> rows) {
-        return rows.stream().map(r -> r.project() + ": " + (r.status() == null ? r.error() : UiState.shortState(r.status().coverage())))
-            .collect(java.util.stream.Collectors.joining("\n"));
+        return rows.stream().map(r -> r.project() + ": " + line(r)).collect(java.util.stream.Collectors.joining("\n"));
+    }
+    static String line(StatusWatcher.Row row) {
+        if (row.status() == null) { return brief(row.error()); }
+        var coverage = row.status().coverage();
+        return UiState.shortState(coverage) + (coverage.problem() == null ? "" : " - " + brief(coverage.problem()));
+    }
+    // One line, bounded: a multi-line or very long error must not blow up the tooltip.
+    static String brief(String text) {
+        String flat = String.valueOf(text).replaceAll("\\s+", " ").strip();
+        return flat.length() <= 80 ? flat : flat.substring(0, 79) + "\u2026";
     }
     private StatusWatcher.Row selected() { return select(rows, windowProject); }
     // The window's project, else a running job, else the first project with a status.
@@ -117,10 +126,7 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         if (row == null) { return Kind.IDLE; }
         if (row.status() == null) { return Kind.ERROR; }
         var coverage = row.status().coverage();
-        String message = coverage.message();
-        if (message.contains("breaker open") || message.contains("preparation failed") || message.contains("Vector indexing stopped:")) {
-            return Kind.ERROR;
-        }
+        if (coverage.problem() != null || coverage.message().contains("breaker open")) { return Kind.ERROR; }
         if (row.status().jobId() != null) {
             var keyword = coverage.keywordProgress();
             return keyword != null && keyword.state().startsWith("Automatic refresh") ? Kind.REFRESHING : Kind.RUNNING;
@@ -170,7 +176,7 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
         var service = SemanticUi.service();
         for (var row : rows) {
             var entry = new MenuItem(menu, SWT.CASCADE);
-            entry.setText(row.project() + " — " + (row.status() == null ? row.error() : UiState.shortState(row.status().coverage())));
+            entry.setText(row.project() + " — " + line(row));
             var actions = new Menu(menu);
             entry.setMenu(actions);
             boolean running = row.status() != null && row.status().jobId() != null;
