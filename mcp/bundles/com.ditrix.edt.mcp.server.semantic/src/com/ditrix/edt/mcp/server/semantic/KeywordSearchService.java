@@ -1458,13 +1458,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     manifest = snapshot.manifest();
                     page = snapshot.page();
                     if (!snapshot.generationChanged() && page.vectorRoute() != null) {
-                        if (request.sources().stream().anyMatch(source -> source != Source.methods)) {
-                            route = page.vectorRoute() + "; folder query language " + FolderChunker.language(request.query())
-                                + "; method code script and stored folder languages determine keyword eligibility";
-                        } else {
-                            String codeScript = codeScripts(manifest, request);
-                            route = page.vectorRoute() + "; query script " + KeywordIndex.queryScript(request.query()) + ", code script " + codeScript;
-                        }
+                        String queryScript = KeywordIndex.queryScript(request.query());
+                        route = page.vectorRoute() + "; query script " + queryScript + ", code script " + codeScripts(manifest, request);
+                        boolean folders = request.sources().stream().anyMatch(source -> source != Source.methods);
+                        if (folders) { route += "; folder query language " + FolderChunker.language(request.query()); }
+                        route += denseNotes(page.vectorRoute(), request.hybrid(), queryScript, folders);
                     }
                 } else { page = new KeywordIndex.Page(0, List.of()); }
             }
@@ -1522,6 +1520,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (manifest != null) { manifest.data().keySet().stream().filter(k -> k.startsWith("lang:"))
             .map(k -> k.substring(5)).forEach(names::add); }
         return names;
+    }
+
+    // Dense ranking returns the nearest documents whatever their distance; say so, and why hybrid was not applied.
+    static String denseNotes(String vectorRoute, boolean hybridRequested, String queryScript, boolean folders) {
+        if (!vectorRoute.startsWith("Dense")) { return ""; }
+        String notes = "; Found counts the nearest 100, not relevant matches: hits far below the best KNN score are unrelated";
+        if (hybridRequested) {
+            notes += "; hybrid requested but not applied: no selected project's code script" + (folders ? " or folder language" : "")
+                + " matches the query script " + queryScript + "; write the query in the code language for keyword ranking";
+        }
+        return notes;
     }
 
     private static String codeScripts(KeywordIndex.Manifest manifest, SearchRequest request) {
@@ -1584,11 +1593,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             detail += " Requested scope includes methods outside the indexed scope.";
         }
         if (manifest != null && membershipChanged) {
-            detail += " Workspace project set changed; reindex. Not indexed: " + missing + "; no longer included: " + removed + ".";
+            detail += " Workspace project set changed; start indexing to apply it. Not indexed: " + missing + "; no longer included: " + removed + ".";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
         if (scopeChanged) {
-            detail += " Configured scope changed; reindex to apply it.";
+            detail += " Configured scope changed; start indexing to apply it.";
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
         String reason = data.getOrDefault("reason", "");
@@ -1610,7 +1619,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 // A checkpoint from an expired run may already carry the old
                 // resume instruction. Preserve its cause, not the obsolete action.
                 reason = reason.replace("; resume with semantic_index action=start", "");
-                reason = "Configured scope changed; reindex to apply it." + (reason.isBlank() ? "" : " " + reason);
+                reason = "Configured scope changed; start indexing to apply it." + (reason.isBlank() ? "" : " " + reason);
             } else if (reason.isEmpty()) {
                 reason = "Stopped at the last committed checkpoint; resume with semantic_index action=start.";
             }

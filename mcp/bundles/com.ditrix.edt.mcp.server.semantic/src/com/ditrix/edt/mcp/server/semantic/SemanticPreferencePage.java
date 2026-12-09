@@ -252,7 +252,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             var field = fields.get(id);
             String hint = hint(id, environment);
             field.setMessage(hint);
-            field.setToolTipText(inheritedTip(id, hint));
+            field.setToolTipText(inheritedTip(id, hint, environment));
         }
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
@@ -288,15 +288,19 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         // The value in effect when the field stays empty: inherited, never the stored override.
         String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, fallback);
         field.setMessage(hint);
-        field.setToolTipText(inheritedTip(id, hint));
+        field.setToolTipText(inheritedTip(id, hint, inherited.environment()));
         fields.put(id, field);
     }
     // What the field is for, then the value an empty field uses and where that value comes from.
-    String inheritedTip(String id, String hint) {
+    // The source is the environment only when the validated configuration still uses its value for this hint.
+    String inheritedTip(String id, String hint, Map<String, String> validated) {
         String purpose = text(id + "Tip");
         if (hint == null || hint.isEmpty()) { return purpose; }
         String key = SemanticPreferences.PREFIX + id;
-        return purpose + "\n\n" + (inherited.environment().containsKey(key) ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
+        boolean knownDimension = id.equals("OUTPUT_DIM") && java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
+            .anyMatch(d -> d.model().equals(validated.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model())));
+        boolean fromEnv = !knownDimension && hint.equals(validated.get(key)) && hint.equals(inherited.environment().get(key));
+        return purpose + "\n\n" + (fromEnv ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
     }
     private void refresh() {
         var service = SemanticUi.service();
@@ -349,7 +353,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setText("");
             String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, inherited));
             field.setMessage(hint);
-            field.setToolTipText(inheritedTip(id, hint));
+            field.setToolTipText(inheritedTip(id, hint, inherited.environment()));
         });
         refreshModelHints();
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));

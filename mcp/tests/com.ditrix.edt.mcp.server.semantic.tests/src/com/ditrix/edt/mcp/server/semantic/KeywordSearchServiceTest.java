@@ -1905,7 +1905,7 @@ public class KeywordSearchServiceTest
             var coverage = service.status().coverage();
             assertEquals(Readiness.stopped, coverage.readiness());
             assertTrue(coverage.message(), coverage.message().contains("Maximum run time reached"));
-            assertTrue(coverage.message(), coverage.message().contains("reindex to apply it"));
+            assertTrue(coverage.message(), coverage.message().contains("start indexing to apply it"));
             assertFalse(coverage.message(), coverage.message().contains("resume with"));
         }
     }
@@ -2084,7 +2084,47 @@ public class KeywordSearchServiceTest
         }
     }
 
-    @Test public void stoppedScopeChangeHeaderRequiresReindex() throws Exception {
+    @Test public void startAppliesAChangedProjectSetWithoutReindex() throws Exception {
+        var host = new Host(false);
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            host.family = List.of("base");
+            assertTrue(service.status().coverage().message().contains("set changed"));
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var coverage = service.status().coverage();
+            assertEquals(Readiness.ready, coverage.readiness());
+            assertFalse(coverage.message(), coverage.message().contains("set changed"));
+        }
+    }
+
+    @Test public void denseNotesExplainTheCapAndADroppedHybridRequest() {
+        assertEquals("", KeywordSearchService.denseNotes("Hybrid (RRF)", true, "ru", false));
+        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", false, "ru", false).contains("nearest 100, not relevant matches"));
+        assertFalse(KeywordSearchService.denseNotes("Dense (KNN)", false, "ru", false).contains("hybrid"));
+        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", true, "ru", true)
+            .contains("no selected project's code script or folder language matches the query script ru"));
+    }
+
+    @Test public void startAppliesAChangedScopeWithoutReindex() throws Exception
+    {
+        var host = new Host(false);
+        host.scopeFixture = true;
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+        }
+        try (var service = new KeywordSearchService(host, root,
+            SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var all = service.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all,
+                true, Set.of(Source.methods), 50, 0));
+            assertEquals(12, all.total());
+            assertEquals(Readiness.ready, all.coverage().readiness());
+            assertFalse(all.coverage().message(), all.coverage().message().contains("scope changed"));
+        }
+    }
+
+    @Test public void stoppedScopeChangeHeaderAsksToStartIndexing() throws Exception {
         var root = temp.getRoot().toPath();
         try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
@@ -2093,7 +2133,7 @@ public class KeywordSearchServiceTest
             SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
             var before = service.status().coverage();
             assertEquals(Readiness.stopped, before.readiness());
-            assertTrue(before.message(), before.message().contains("reindex to apply"));
+            assertTrue(before.message(), before.message().contains("start indexing to apply"));
             assertFalse(before.message(), before.message().contains("resume with"));
         }
     }
@@ -2334,6 +2374,9 @@ public class KeywordSearchServiceTest
             var russianOnly = new SearchRequest(Set.of("ext"), "find product", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, true);
             assertTrue(service.search(mixedLanguage).coverage().message().contains("Hybrid (RRF)"));
             assertTrue(service.search(russianOnly).coverage().message().contains("Dense (KNN)"));
+            assertTrue("A dropped hybrid request says why", service.search(russianOnly).coverage().message()
+                .contains("hybrid requested but not applied: no selected project's code script matches the query script en"));
+            assertFalse(service.search(mixedLanguage).coverage().message().contains("hybrid requested but not applied"));
 
             var unknown = new SearchRequest(Set.of("absent"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0);
             assertTrue(assertThrows(IllegalArgumentException.class, () -> service.search(unknown)).getMessage().contains("absent"));

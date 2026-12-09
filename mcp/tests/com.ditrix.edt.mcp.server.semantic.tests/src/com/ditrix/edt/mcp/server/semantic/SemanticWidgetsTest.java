@@ -401,12 +401,18 @@ public class SemanticWidgetsTest {
                 java.util.Map.of("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1024", "EDT_MCP_SEMANTIC_TRUNCATE_DIM", "512"));
             assertEquals("768", field(root, "OUTPUT_DIM").getMessage());
             assertEquals("Valid for USER2: the inherited value is in effect", "512", field(root, "TRUNCATE_DIM").getMessage());
+            String truncateEnv = "EDT_MCP_SEMANTIC_TRUNCATE_DIM", outputEnv = "EDT_MCP_SEMANTIC_OUTPUT_DIM";
+            assertTrue(field(root, "TRUNCATE_DIM").getToolTipText().contains(truncateEnv));
+            assertFalse("A known model's own dimension", field(root, "OUTPUT_DIM").getToolTipText().contains(outputEnv));
             field(root, "MODEL").setText("intfloat/multilingual-e5-small");
             assertEquals("384", field(root, "OUTPUT_DIM").getMessage());
             assertEquals("512 exceeds e5's 384: Apply would drop it", "384", field(root, "TRUNCATE_DIM").getMessage());
+            assertFalse("The rejected inherited value is not the source", field(root, "TRUNCATE_DIM").getToolTipText().contains(truncateEnv));
             field(root, "MODEL").setText("my-endpoint-model");
             assertEquals("1024", field(root, "OUTPUT_DIM").getMessage());
             assertEquals("512", field(root, "TRUNCATE_DIM").getMessage());
+            assertTrue(field(root, "OUTPUT_DIM").getToolTipText().contains(outputEnv));
+            assertTrue(field(root, "TRUNCATE_DIM").getToolTipText().contains(truncateEnv));
         } finally { page.dispose(); shell.dispose(); }
         shell = new Shell(display);
         page = new SemanticPreferencePage();
