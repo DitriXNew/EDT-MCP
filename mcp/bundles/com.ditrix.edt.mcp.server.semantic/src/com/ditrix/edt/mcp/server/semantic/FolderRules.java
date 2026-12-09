@@ -67,6 +67,11 @@ final class FolderRules {
         return out;
     }
 
+    /** The stored lines one per line, each "+:"/"-:" prefix kept whole even where ':' is the path separator. */
+    static String editorText(String stored) {
+        return String.join("\n", split(stored));
+    }
+
     private static Include include(String line, String path) {
         String[] segments = path.replace('\\', '/').split("/", -1);
         int first = -1;
@@ -76,6 +81,8 @@ final class FolderRules {
         if (first < 0) { return new Include(line, path, null, 0); }
         String base = String.join("/", java.util.Arrays.copyOfRange(segments, 0, first));
         if (base.isEmpty() && path.startsWith("/")) { base = "/"; }
+        // "D:" alone is drive-relative; a wildcard right under a drive root keeps the root.
+        if (base.matches("[A-Za-z]:")) { base += "/"; }
         String rest = String.join("/", java.util.Arrays.copyOfRange(segments, first, segments.length));
         while (rest.endsWith("/")) { rest = rest.substring(0, rest.length() - 1); }
         return new Include(line, base, compile(regex(rest)), rest.contains("**") ? Integer.MAX_VALUE : rest.split("/").length);
@@ -124,11 +131,20 @@ final class FolderRules {
                 out.append("[^/]");
                 i++;
             } else if (c == '[') {
-                int close = glob.indexOf(']', i + 2);
+                int start = i + 1;
+                boolean negated = start < n && (glob.charAt(start) == '!' || glob.charAt(start) == '^');
+                if (negated) { start++; }
+                // The first member may be ']'; it is then a literal, as in .gitignore.
+                int close = glob.indexOf(']', start + 1);
                 if (close < 0) { out.append("\\["); i++; continue; }
-                String set = glob.substring(i + 1, close).replace("\\", "\\\\");
-                if (set.startsWith("!")) { set = "^" + set.substring(1); }
-                out.append('[').append(set).append(']');
+                // A class never matches '/'; members other than letters, digits and a range '-' are literals.
+                out.append("(?!/)[").append(negated ? "^" : "");
+                for (int k = start; k < close; k++) {
+                    char m = glob.charAt(k);
+                    boolean range = m == '-' && k > start && k + 1 < close;
+                    out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
+                }
+                out.append(']');
                 i = close + 1;
             } else {
                 out.append(Pattern.quote(String.valueOf(c)));

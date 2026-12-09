@@ -54,6 +54,25 @@ public class FolderRulesTest {
         assertTrue(ignored("file[0-9].md", "file7.md", false));
         assertFalse(ignored("file[!0-9].md", "file7.md", false));
         assertEquals(java.io.File.separatorChar == '\\', ignored("external", "a/External", true));
+        // Class members are literals for the regex engine, and a class never matches '/'.
+        assertTrue(ignored("test[[]1].feature", "test[1].feature", false));
+        assertTrue(ignored("a[]x]b", "a]b", false));
+        assertTrue(ignored("a[&&]b", "a&b", false));
+        assertTrue(ignored("a[!x]b.feature", "ayb.feature", false));
+        assertFalse(ignored("a[!x]b.feature", "a/b.feature", false));
+        assertFalse(ignored("a[/]b", "a/b", false));
+    }
+
+    @Test public void aWildcardUnderADriveRootKeepsTheRoot() {
+        var rules = FolderRules.parse(List.of("+:D:\\*", "+:D:\\**\\Smoke", "+:D:\\a\\*"));
+        assertEquals(List.of("D:/", "D:/", "D:/a"),
+            rules.includes.stream().map(FolderRules.Include::base).collect(Collectors.toList()));
+    }
+
+    @Test public void theEditorShowsEachStoredLineWhole() {
+        String separator = java.io.File.pathSeparator;
+        assertEquals("docs\n+:wiki\n-:External/",
+            FolderRules.editorText("docs" + separator + "+:wiki" + separator + "-:External/"));
     }
 
     @Test public void linesAreFoldersOrIgnoresAndBarePathsStayFolders() {
@@ -104,5 +123,62 @@ public class FolderRulesTest {
         assertEquals(List.of(project.resolve("features/B/Other").toString()), deep.searched());
         var none = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("features/*/Nothing"));
         assertTrue(none.missing().toString(), none.missing().stream().anyMatch(m -> m.contains("no matching folder")));
+    }
+
+    @Test public void aWildcardBaseThatIsHiddenOrIgnoredIsNotEntered() throws Exception {
+        Path project = temp.newFolder("based").toPath();
+        for (String dir : List.of(".hidden/Smoke", "features/Smoke")) {
+            Files.createDirectories(project.resolve(dir));
+            Files.writeString(project.resolve(dir).resolve("t.feature"), "Feature: x");
+        }
+        var hidden = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:.hidden/*"));
+        assertTrue(hidden.searched().toString(), hidden.searched().isEmpty());
+        assertTrue(hidden.missing().toString(), hidden.missing().stream().anyMatch(m -> m.contains("hidden or excluded directory")));
+        String features = project.resolve("features").toString();
+        var ignoredBase = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features/*", "-:" + features + "/"));
+        assertTrue(ignoredBase.searched().toString(), ignoredBase.searched().isEmpty());
+        assertTrue(ignoredBase.missing().toString(), ignoredBase.missing().stream().anyMatch(m -> m.contains("ignored by -:")));
+        // A plain +: line still beats a -: line above it.
+        var plain = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features", "-:" + features + "/"));
+        assertEquals(List.of(features), plain.searched());
+    }
+
+    @Test public void anUnreadableFolderDuringExpansionMarksItsSubtreeIncomplete() throws Exception {
+        Path project = temp.newFolder("denied").toPath();
+        Path locked = project.resolve("features/A");
+        Files.createDirectories(locked.resolve("Smoke"));
+        Files.writeString(locked.resolve("Smoke/t.feature"), "Feature: x");
+        Runnable restore = deny(locked);
+        try {
+            org.junit.Assume.assumeFalse("the folder stays readable here", Files.isReadable(locked) && canList(locked));
+            var scan = FolderCorpus.scan(host(project), List.of("P"), Source.tests, List.of("+:features/*/Smoke"));
+            assertTrue(scan.incomplete().toString(), scan.incomplete().stream().anyMatch(p -> locked.toAbsolutePath().normalize().startsWith(p)));
+            assertTrue(scan.missing().toString(), scan.missing().stream().anyMatch(m -> m.startsWith(locked.toString())));
+        } finally {
+            restore.run();
+        }
+    }
+
+    private static boolean canList(Path dir) {
+        try (var entries = Files.list(dir)) { entries.count(); return true; } catch (Exception e) { return false; }
+    }
+
+    /** Denies listing {@code dir}; the returned action restores it. */
+    private static Runnable deny(Path dir) throws Exception {
+        var acl = Files.getFileAttributeView(dir, java.nio.file.attribute.AclFileAttributeView.class);
+        if (acl != null) {
+            var before = acl.getAcl();
+            var owner = Files.getOwner(dir);
+            var denied = java.nio.file.attribute.AclEntry.newBuilder().setType(java.nio.file.attribute.AclEntryType.DENY)
+                .setPrincipal(owner).setPermissions(java.nio.file.attribute.AclEntryPermission.READ_DATA).build();
+            var entries = new java.util.ArrayList<java.nio.file.attribute.AclEntry>();
+            entries.add(denied);
+            entries.addAll(before);
+            acl.setAcl(entries);
+            return () -> { try { acl.setAcl(before); } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); } };
+        }
+        var posix = Files.getPosixFilePermissions(dir);
+        Files.setPosixFilePermissions(dir, java.util.Set.of());
+        return () -> { try { Files.setPosixFilePermissions(dir, posix); } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); } };
     }
 }

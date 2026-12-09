@@ -303,7 +303,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
         field.setLayoutData(data);
         String value = values.getOrDefault(SemanticPreferences.PREFIX + id, "");
-        field.setText(multi ? value.replace(java.io.File.pathSeparator, "\n") : value);
+        field.setText(multi ? FolderRules.editorText(value) : value);
         // The value in effect when the field stays empty: inherited, never the stored override.
         String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, fallback);
         field.setMessage(hint);

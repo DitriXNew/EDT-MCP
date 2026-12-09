@@ -93,9 +93,12 @@ final class FolderCorpus {
             }
             for (var candidate : candidates.entrySet()) {
                 if (!include.wildcard()) { roots.putIfAbsent(candidate.getKey(), candidate.getValue()); continue; }
-                int found = expand(include, candidate.getKey(), rules, stopping, ignored,
+                Path base = candidate.getKey();
+                String refused = baseRefusal(base, rules);
+                if (refused != null) { missing.add(base + ": " + include.line() + " (" + refused + ")"); continue; }
+                int found = expand(include, base, rules, stopping, ignored, missing, incomplete,
                     dir -> roots.putIfAbsent(dir, candidate.getValue()));
-                if (found == 0) { missing.add(candidate.getKey() + ": " + include.line() + " (no matching folder)"); }
+                if (found == 0) { missing.add(base + ": " + include.line() + " (no matching folder)"); }
             }
         }
         var searched = new ArrayList<String>();
@@ -174,13 +177,34 @@ final class FolderCorpus {
         return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp, otherKind[0], ignored[0]);
     }
 
-    /** Adds the folders under {@code base} that a wildcard +: line selects; ignored and hidden folders are not entered. */
+    /** Why a wildcard base is not entered: hidden, linked or ignored by an absolute -: line; null when it is. */
+    private static String baseRefusal(Path base, FolderRules rules) {
+        try {
+            // A drive root carries the hidden attribute on Windows; it is never a hidden folder here.
+            if (!Files.isDirectory(base) || base.getParent() == null) { return rulesRefusal(base, rules); }
+            String exclusion = exclusion(base);
+            if (exclusion != null) { return exclusion; }
+        } catch (IOException | SecurityException e) { return null; }
+        return rulesRefusal(base, rules);
+    }
+    private static String rulesRefusal(Path base, FolderRules rules) {
+        String ignore = rules.rootIgnoredBy(base);
+        return ignore == null ? null : "ignored by " + ignore;
+    }
+
+    /** Adds the folders under {@code base} that a wildcard +: line selects; ignored and hidden folders are not entered.
+     * An unreadable folder on the way is incomplete, so its earlier results are kept. */
     private static int expand(FolderRules.Include include, Path base, FolderRules rules, java.util.function.BooleanSupplier stopping,
-        int[] ignored, java.util.function.Consumer<Path> add) {
+        int[] ignored, List<String> missing, List<Path> incomplete, java.util.function.Consumer<Path> add) {
         int[] found = {0};
         int depth = include.depth();
         try {
             Files.walkFileTree(base, new SimpleFileVisitor<Path>() {
+                private FileVisitResult failed(Path path, IOException e) {
+                    missing.add(path + " (" + cause(e) + ")");
+                    incomplete.add(path.toAbsolutePath().normalize());
+                    return FileVisitResult.CONTINUE;
+                }
                 @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                     if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
                     if (dir.equals(base)) { return FileVisitResult.CONTINUE; }
@@ -190,9 +214,19 @@ final class FolderCorpus {
                     if (include.below().matcher(relative).matches()) { add.accept(dir.toAbsolutePath().normalize()); found[0]++; return FileVisitResult.SKIP_SUBTREE; }
                     return dir.getNameCount() - base.getNameCount() >= depth ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
                 }
-                @Override public FileVisitResult visitFileFailed(Path file, IOException e) { return FileVisitResult.CONTINUE; }
+                @Override public FileVisitResult visitFileFailed(Path file, IOException e) {
+                    // A file is never a match; only an unreadable folder hides one.
+                    return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? FileVisitResult.CONTINUE : failed(file, e);
+                }
+                @Override public FileVisitResult postVisitDirectory(Path dir, IOException e) {
+                    return e == null ? FileVisitResult.CONTINUE : failed(dir, e);
+                }
             });
-        } catch (IOException | SecurityException e) { /* An unreadable base finds nothing; reported as no matching folder. */ }
+        } catch (NoSuchFileException e) { /* A missing base finds nothing; reported as no matching folder. */ }
+        catch (IOException | SecurityException e) {
+            missing.add(base + " (" + cause(e) + ")");
+            incomplete.add(base.toAbsolutePath().normalize());
+        }
         return found[0];
     }
     private static String scanStamp(List<String> searched, List<String> missing, List<FileEntry> files) {
