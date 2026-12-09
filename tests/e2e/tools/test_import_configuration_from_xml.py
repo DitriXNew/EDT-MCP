@@ -583,7 +583,8 @@ def test_import_configuration_from_xml_second_import_of_the_same_name_names_the_
             assert_ok(terminal, "the first import must still end in success")
             error = assert_error(second, "the second import of the same name")
             if "is already in progress" not in error:
-                print("duplicate-import attempt=%d/3: the first import ended before the second call" % attempt)
+                print("duplicate-import attempt=%d/3: the second call was refused without 'is already in progress': %s"
+                      % (attempt, error))
                 continue
             assert_error_quality(error, names=[_DUPLICATE_PROJECT, job_id],
                                  suggests=["get_job_status", "do not retry the import"])

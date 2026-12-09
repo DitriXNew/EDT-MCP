@@ -360,6 +360,13 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             String existingProjectError = existingProjectError(projectName);
             if (existing != null)
             {
+                // A running import creates its project early, so the project is already visible
+                // while the claim is still held: that duplicate must name the running job.
+                ImportClaim runningImport = importClaimedAt(projectName);
+                if (runningImport != null)
+                {
+                    return ToolResult.error(importInProgressMessage(projectName, location, runningImport)).toJson();
+                }
                 return ToolResult.error(existingProjectMessage(projectName, existing, existingProjectError,
                     IMPORT_REQUIRES_NEW_NAME, location)).toJson();
             }
