@@ -199,11 +199,27 @@ public final class LifecycleWaiter
      */
     public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs)
     {
-        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)));
+        return waitForQuiescence(pending, timeoutMs, quietMs, () -> false);
+    }
+
+    /**
+     * {@link #waitForQuiescence(BooleanSupplier, long, long)} that also ends - answering {@code false} - as soon as
+     * {@code abort} says so (a cancelled background job, or one whose budget ran out - a deadline does not interrupt the worker).
+     */
+    public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs,
+        BooleanSupplier abort)
+    {
+        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)), abort);
     }
 
     /** {@link #waitForQuiescence} with the poll interval given; package-visible for tests. */
     static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs)
+    {
+        return awaitQuiescence(pending, timeoutMs, quietMs, pollMs, () -> false);
+    }
+
+    private static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs,
+        BooleanSupplier abort)
     {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
         long quietNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, quietMs));
@@ -212,12 +228,12 @@ public final class LifecycleWaiter
         {
             while (true)
             {
-                if (Thread.currentThread().isInterrupted())
+                if (Thread.currentThread().isInterrupted() || abort.getAsBoolean())
                 {
                     return false;
                 }
                 boolean hasPending = pendingOrUnknown(pending);
-                if (Thread.currentThread().isInterrupted())
+                if (Thread.currentThread().isInterrupted() || abort.getAsBoolean())
                 {
                     return false;
                 }
