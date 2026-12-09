@@ -246,14 +246,16 @@ public class SemanticWidgetsTest {
             assertNotNull("Groups carry the metadata icon when EDT's icons are installed",
                 org.eclipse.core.runtime.Platform.getBundle(SemanticUi.MD_ICONS) == null ? "absent" : tree.getItem(0).getImage());
             assertEquals(UiMessages.text("methods") + " (3)", methodsFilter.getText());
-            // Options and sources on the first row, module kinds on the second; every option has an icon.
-            var filterRows = ((Composite) content.getChildren()[3]).getChildren();
-            assertEquals(2, filterRows.length);
-            assertSame(filterRows[0], methodsFilter.getParent());
-            for (var row : filterRows) {
-                for (var option : ((Composite) row).getChildren()) { assertNotNull(((Button) option).getText(), ((Button) option).getImage()); }
-            }
-            assertEquals(com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind.values().length, ((Composite) filterRows[1]).getChildren().length);
+            // One grid: options and sources over module kinds, columns aligned, room reserved for counts, every option with an icon.
+            var filters = (Composite) content.getChildren()[3];
+            var options = filters.getChildren();
+            int columns = ((org.eclipse.swt.layout.GridLayout) filters.getLayout()).numColumns;
+            assertEquals(5, columns);
+            assertEquals(2 * columns, options.length);
+            for (var option : options) { assertNotNull(((Button) option).getText(), ((Button) option).getImage()); }
+            assertTrue(((org.eclipse.swt.layout.GridData) methodsFilter.getLayoutData()).widthHint > 0);
+            filters.layout(true);
+            for (int i = 0; i < columns; i++) { assertEquals("Column " + i + " is aligned", options[i].getLocation().x, options[i + columns].getLocation().x); }
             view.showHits(java.util.List.of());
             assertEquals(UiMessages.text("methods"), methodsFilter.getText());
             assertEquals(0, tree.getItemCount());
@@ -424,7 +426,7 @@ public class SemanticWidgetsTest {
             var children = content.getChildren();
             var project = (Combo)children[2];
             var query = (Text)children[0];
-            var follow = (Button)((Composite)((Composite)children[3]).getChildren()[0]).getChildren()[0];
+            var follow = (Button)((Composite)children[3]).getChildren()[0];
             var base = bslEditor("base");
             var ext = bslEditor("ext");
             var caret = new org.eclipse.jface.text.TextSelection(new org.eclipse.jface.text.Document(""), 0, 0);
@@ -506,7 +508,7 @@ public class SemanticWidgetsTest {
             assertEquals("", query.getText());
             assertEquals(UiMessages.text("similar"), query.getMessage());
             query.setText("new query");
-            assertEquals("", query.getMessage());
+            assertEquals("Leaving similar mode restores the input hint", UiMessages.text("queryHint"), query.getMessage());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
@@ -671,6 +673,8 @@ public class SemanticWidgetsTest {
             var query = (Text) content.getChildren()[0];
             assertTrue(((org.eclipse.swt.layout.GridData) query.getLayoutData()).grabExcessHorizontalSpace);
             assertEquals(UiMessages.text("queryHint"), query.getMessage());
+            view.resetSearch();
+            assertEquals("A reset keeps the input hint", UiMessages.text("queryHint"), query.getMessage());
             assertEquals(UiMessages.text("project"), ((Label) content.getChildren()[1]).getText());
             var projectData = (org.eclipse.swt.layout.GridData) content.getChildren()[2].getLayoutData();
             assertFalse(projectData.grabExcessHorizontalSpace);

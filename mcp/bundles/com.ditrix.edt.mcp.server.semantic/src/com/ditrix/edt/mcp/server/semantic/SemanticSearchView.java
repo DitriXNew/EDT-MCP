@@ -102,11 +102,12 @@ public final class SemanticSearchView extends ViewPart {
         if (project.getItemCount() > 0) { project.select(0); }
         var filters = new Composite(parent, SWT.NONE);
         filters.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
-        // Two wrapping rows: search options and sources, then module kinds; every option has an icon.
-        var filtersLayout = new GridLayout(1, false); filtersLayout.marginWidth = 0; filtersLayout.marginHeight = 0; filtersLayout.verticalSpacing = 0;
+        // A grid of two rows, options and sources over module kinds, so the columns line up; every option has an icon.
+        var filtersLayout = new GridLayout(Source.values().length + 2, false);
+        filtersLayout.marginWidth = 0; filtersLayout.marginHeight = 0; filtersLayout.verticalSpacing = 2;
         filters.setLayout(filtersLayout);
-        var options = row(filters);
-        var modules = row(filters);
+        var options = filters;
+        var modules = filters;
         follow = button(options, "follow", false);
         follow.setImage(image("icons/opt-follow.png"));
         deprecated = button(options, "includeDeprecated", true);
@@ -123,6 +124,8 @@ public final class SemanticSearchView extends ViewPart {
             b.setImage(image("icons/kind-" + kind.name() + ".png"));
             kinds.put(kind, b);
         }
+        sources.values().forEach(SemanticSearchView::reserveCount);
+        kinds.values().forEach(SemanticSearchView::reserveCount);
         var sash = new SashForm(parent, SWT.VERTICAL);
         sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
         hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
@@ -166,15 +169,17 @@ public final class SemanticSearchView extends ViewPart {
             catch (RuntimeException e) { return null; }
         });
     }
-    private static Composite row(Composite parent) {
-        var row = new Composite(parent, SWT.NONE);
-        row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        var layout = new RowLayout(SWT.HORIZONTAL); layout.marginTop = 0; layout.marginBottom = 0; layout.center = true;
-        row.setLayout(layout);
-        return row;
-    }
     private static Button button(Composite parent, String key, boolean value) {
-        var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value); return b;
+        var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value);
+        b.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
+        return b;
+    }
+    // Room for a hit count, so the columns do not move when counts appear.
+    private static void reserveCount(Button b) {
+        String text = b.getText();
+        b.setText(text + " (999)");
+        ((GridData) b.getLayoutData()).widthHint = b.computeSize(SWT.DEFAULT, SWT.DEFAULT).x;
+        b.setText(text);
     }
     boolean selectionProject(String name) {
         return (follow.getSelection() || (results.isEmpty() && query.getText().isBlank() && similarLocation == null))
@@ -190,7 +195,7 @@ public final class SemanticSearchView extends ViewPart {
     void resetSearch() {
         debounce.reset();
         similarLocation = null;
-        query.setMessage("");
+        query.setMessage(text("queryHint"));
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (previewTask != null) { previewTask.cancel(true); }
         previewGeneration++;
@@ -209,7 +214,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     private void schedule(String value, boolean selection) {
         similarLocation = null;
-        query.setMessage("");
+        query.setMessage(text("queryHint"));
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (!selection && value.strip().length() < 3) {
             if (previewTask != null) { previewTask.cancel(true); }
@@ -280,7 +285,7 @@ public final class SemanticSearchView extends ViewPart {
         debounce.reset();
         similarLocation = comment == null ? location : null;
         setQuery(comment == null ? "" : comment);
-        query.setMessage(comment == null ? text("similar") : "");
+        query.setMessage(comment == null ? text("similar") : text("queryHint"));
         execute(debounce.generation(), similarLocation);
     }
     // With no results the preview area shows the project's state in one line, so an empty view explains itself.
