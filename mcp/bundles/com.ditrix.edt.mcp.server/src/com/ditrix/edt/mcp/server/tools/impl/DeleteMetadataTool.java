@@ -115,6 +115,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
@@ -447,6 +448,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     /** Input key: caller-side bound on the UI-thread delete work, in seconds. */
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
+    /** Input key: optional bounded wait for the project to become ready (#582); {@link WriteReadinessWait#KEY}. */
+    static final String KEY_WAIT_FOR_READY = "waitForReadySeconds"; //$NON-NLS-1$
+
     /**
      * Default bound on UI-thread delete work. Clear the measured 301s legitimate refactoring,
      * while reserving preflight and both possible post-delete export waits. Work already started
@@ -552,6 +556,11 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + "overrides a vendor-support lock. Default " //$NON-NLS-1$
                 + "false = on confirm=true either condition BLOCKS deletion and is listed under its " //$NON-NLS-1$
                 + "own output fields (independent of 'confirm', which is the preview gate).") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_FOR_READY,
+                "Optional: wait up to this many seconds (0.." + MetadataCascadeBudget.MAX_READY_WAIT_SECONDS //$NON-NLS-1$
+                + ") for the project to stop restarting/building before the delete, instead of refusing at once. " //$NON-NLS-1$
+                + "Still not ready then: refused as without the wait. Counts against the call budget: " //$NON-NLS-1$
+                + "timeout is lowered to what remains. Default 0.") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT,
                 "How long to wait for the UI-thread delete work, in seconds (default " //$NON-NLS-1$
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$
@@ -580,6 +589,11 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params);
             return batch.errors.isEmpty() ? null : batch.refusal();
         }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError != null)
+        {
+            return ToolResult.error(waitError).toJson();
+        }
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         if (fqn == null || fqn.isBlank())
         {
@@ -595,6 +609,23 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
     {
         return params.containsKey(MetadataDeleteBatch.OPERATIONS);
+    }
+
+    @Override
+    protected long waitForReadyMs(Map<String, String> params)
+    {
+        return readyWaitSeconds(params) * 1000L;
+    }
+
+    /** The validated {@code waitForReadySeconds}, {@code 0} when omitted (or invalid, which validation refused). */
+    static int readyWaitSeconds(Map<String, String> params)
+    {
+        if (JsonUtils.extractStringArgument(params, KEY_WAIT_FOR_READY) == null)
+        {
+            return 0;
+        }
+        Integer seconds = WriteReadinessWait.requestedSeconds(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        return seconds == null ? 0 : seconds.intValue();
     }
 
     @Override
@@ -665,7 +696,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         int configuredDefault = ToolParameterSettings.getInstance()
             .getParameterValue(NAME, KEY_TIMEOUT, DEFAULT_DELETE_TIMEOUT_SECONDS);
         int seconds = JsonUtils.extractIntArgument(params, KEY_TIMEOUT, configuredDefault);
-        return clampTimeoutSeconds(seconds) * 1000L;
+        return MetadataCascadeBudget.operationSecondsAfterReadyWait(clampTimeoutSeconds(seconds),
+            readyWaitSeconds(params)) * 1000L;
     }
 
     /**

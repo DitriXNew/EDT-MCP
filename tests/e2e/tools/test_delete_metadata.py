@@ -327,6 +327,64 @@ def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
                     "the guide's parameter list must name the timeout parameter")
 
 
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
+    # #582: on a ready project the wait is a no-op - 0 and a small positive value behave as an omitted one.
+    settle_or_fail("wait_for_ready delete")
+    assert_contains(_list_commonmodules(), "Calc", "baseline: CommonModule.Calc must exist")
+    for seconds in (0, 2):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc",
+                                     "waitForReadySeconds": seconds})
+        assert_ok(r, "preview with waitForReadySeconds=%s" % seconds)
+        assert r.structured.get("action") == "preview", r.structured
+    assert_no_diff("a preview with waitForReadySeconds must not touch the project")
+
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                 "waitForReadySeconds": 2})
+    assert_ok(r, "confirm delete with waitForReadySeconds=2")
+    assert r.structured.get("action") == "executed", r.structured
+    assert_not_contains(_list_commonmodules(), "| Calc ", "CommonModule.Calc must be gone")
+    g = call("get_tool_guide", {"toolName": "delete_metadata"})
+    assert_ok(g, "the delete_metadata guide must be readable")
+    assert_contains(g.text, "waitForReadySeconds", "the guide must document waitForReadySeconds")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_invalid_values_refused_before_any_change():
+    settle_or_fail("wait_for_ready invalid")
+    for bad in (-1, 100000, "soon", 1.5):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                     "waitForReadySeconds": bad})
+        message = assert_error(r, "waitForReadySeconds=%r" % (bad,))
+        assert_contains(message, "waitForReadySeconds", "the refusal must name the parameter")
+        if isinstance(bad, int):
+            assert_contains(message, "0 to", "an out-of-range value's refusal must state the accepted range")
+        else:
+            # A non-integer is refused by the shared schema validator before the tool runs.
+            assert_contains(message, "integer", "a non-integer value's refusal must say an integer is expected")
+    assert_contains(_list_commonmodules(), "Calc", "refused values must not delete CommonModule.Calc")
+    assert_no_diff("refused waitForReadySeconds values must not touch the project")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_batch_accepts_zero_and_small_value_and_refuses_invalid():
+    settle_or_fail("wait_for_ready batch")
+    operations = _batch_operations("Command.WaitReadyAbsent")
+    for seconds in (0, 2):
+        r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                     "waitForReadySeconds": seconds})
+        # The absent member is refused by the batch preflight - which proves the wait did not stand in the way
+        # and that the parameter is a known batch key (an unknown one would be refused by name).
+        message = assert_error(r, "batch with waitForReadySeconds=%s" % seconds)
+        assert_not_contains(message, "waitForReadySeconds", "a valid wait must not be what is refused")
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                 "waitForReadySeconds": -5})
+    assert_error(r, "batch with a negative waitForReadySeconds")
+    assert any("waitForReadySeconds" in entry["error"] for entry in r.structured["errors"]), r.structured
+    assert r.structured["applied"] == [] and r.structured["committed"] is False, r.structured
+    assert_no_diff("the batch wait checks must not touch the project")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy — FORM members (the cross-model hop: delete an item / attribute / command /
 # handler from the editable .form). Fixture: Catalog.Catalog has form "ItemForm".

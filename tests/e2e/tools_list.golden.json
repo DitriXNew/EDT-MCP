@@ -2059,6 +2059,9 @@
         },
         "timeout": {
           "type": "integer"
+        },
+        "waitForReadySeconds": {
+          "type": "integer"
         }
       },
       "required": [
