@@ -3513,11 +3513,16 @@ public class KeywordSearchServiceTest
         var locked = new KeywordIndex(root, "locked");
         var keep = new KeywordIndex(root, KeywordSearchService.WORKSPACE);
         try (var build = legacy.new Build()) { build.checkpoint(Map.of("base", "legacy")); }
+        try (var build = locked.new Build()) { build.checkpoint(Map.of("base", "locked")); }
         try (var build = keep.new Build()) { build.checkpoint(Map.of("base", KeywordSearchService.WORKSPACE)); }
+        // A hash-named directory that is not one of our indexes is never touched.
+        var foreign = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("foreign")));
+        var foreignFile = java.nio.file.Files.writeString(foreign.resolve("data.bin"), "keep");
         try (var lock = locked.new ProjectLock();
              var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertFalse(java.nio.file.Files.exists(root.resolve(MethodExtractor.hash("legacy"))));
-            assertTrue(java.nio.file.Files.isDirectory(root.resolve(MethodExtractor.hash("locked"))));
+            assertNotNull("A held writer lock keeps the directory", locked.summary());
+            assertEquals("keep", java.nio.file.Files.readString(foreignFile));
             assertNotNull(keep.summary());
         }
     }
@@ -3539,6 +3544,27 @@ public class KeywordSearchServiceTest
             }
             assertEquals(Readiness.ready, service.status().coverage().readiness());
             assertEquals(6, service.search(request()).total());
+        }
+    }
+
+    @Test public void undeterminedMembershipAtTheEndKeepsThePassAndRechecksLater() throws Exception {
+        var host = new Host(true);
+        host.methodModules = 2;
+        host.blockAt = 1;
+        var root = temp.newFolder().toPath();
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            var first = service.start();
+            try {
+                assertTrue(host.blocked.await(10, TimeUnit.SECONDS));
+                // A project opened mid-pass is still registering when the pass ends.
+                host.loading = true;
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(first, 30000).state());
+            host.family = List.of("base", "ext", "other");
+            host.loading = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (service.search(request()).total() != 6 && System.nanoTime() < deadline) { Thread.sleep(50); }
+            assertEquals("The re-check indexes the project that finished registering", 6, service.search(request()).total());
         }
     }
 }

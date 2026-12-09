@@ -772,9 +772,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             if (remoteCapExceeded(remote, job)) { return; }
                         }
                         if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                        // An undetermined set (a project restarting) is not a change; the enumeration check below still guards.
+                        // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
                         var live = liveProjects();
-                        if (live != null && !live.equals(job.projectNames)) {
+                        if (live == null) { changed(Set.of(WORKSPACE)); }
+                        else if (!live.equals(job.projectNames)) {
                             changed(Set.of(WORKSPACE));
                             throw new IOException("Workspace project set changed during indexing; retry");
                         }

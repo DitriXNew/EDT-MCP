@@ -94,6 +94,8 @@ final class KeywordIndex
                 var staged = index.staging();
                 try {
                     if (!directChild(root, index.path) || !directChild(root, staged.path)) { continue; }
+                    // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
+                    if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { continue; }
                     try (var lock = index.new ProjectLock();
                          var published = new NIOFSDirectory(index.path);
                          var pending = new NIOFSDirectory(staged.path);
@@ -108,6 +110,13 @@ final class KeywordIndex
                 removeEmptyIndexDirectory(index.path);
             }
         } catch (IOException ignored) { /* Best effort. */ }
+    }
+
+    private static boolean legacyIndex(Path path) {
+        try {
+            var manifest = readManifest(path, false);
+            return manifest != null && manifest.data().containsKey("base");
+        } catch (IOException | RuntimeException unreadable) { return false; }
     }
 
     private static boolean directChild(Path root, Path candidate) throws IOException {
