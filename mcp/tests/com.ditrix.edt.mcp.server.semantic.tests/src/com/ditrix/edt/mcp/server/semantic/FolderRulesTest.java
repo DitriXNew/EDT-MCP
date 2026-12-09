@@ -81,6 +81,9 @@ public class FolderRulesTest {
     }
 
     @Test public void aWildcardUnderADriveRootKeepsTheRoot() {
+        assertEquals("D:/", FolderRules.parse(List.of("+:D:/*")).includes.get(0).base());
+        // A backslash separates folders only on Windows; elsewhere it is an escape.
+        org.junit.Assume.assumeTrue(java.io.File.separatorChar == '\\');
         var rules = FolderRules.parse(List.of("+:D:\\*", "+:D:\\**\\Smoke", "+:D:\\a\\*"));
         assertEquals(List.of("D:/", "D:/", "D:/a"),
             rules.includes.stream().map(FolderRules.Include::base).collect(Collectors.toList()));
