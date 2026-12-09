@@ -33,7 +33,7 @@ Parameter shape (from CleanProjectTool.getInputSchema / execute)
 All parameters are OPTIONAL: projectName (string), timeout (integer, seconds) and
 waitSeconds (integer 0..45, how long THIS call waits; a clean that outlives it continues as a
 background job and the call answers {success: true, status: "running", jobId} - the harness
-follows that with clean_call).
+follows that with clean_call, and the tests marked "zero-wait" below call the tool directly).
 Omitting projectName cleans ALL open EDT projects (not an error — a real happy
 branch). timeout bounds the CLEAN BUILD itself (default 120s, clamped to 10..3600):
 on expiry the call returns a timeout error instead of holding the MCP request open
@@ -94,6 +94,7 @@ from harness import (
     settle_or_fail,
     wait_for_project_ready,
     wait_for_named_projects_ready,
+    follow_pending,
 )
 
 
@@ -259,7 +260,7 @@ def test_explicit_timeout_is_accepted_and_keeps_the_success_envelope():
     up BEFORE the server-side fuse could answer - E2ECallTimeout, the remaining suite
     aborted, EDT still working. The test proving the fuse must not be the one that defeats
     it."""
-    r = clean_call({"projectName": PROJECT, "timeout": 60})
+    r = clean_call({"projectName": PROJECT, "timeout": 60, "waitSeconds": 45})
     assert_ok(r, "clean_project with an explicit timeout")
 
     projects, cleaned = _success_envelope(r, "explicit timeout")
@@ -271,6 +272,165 @@ def test_explicit_timeout_is_accepted_and_keeps_the_success_envelope():
             "cleaning a single named project must report projectsCleaned==1: %r" % cleaned)
 
     assert_no_diff("a bounded clean must still not rewrite tracked project files")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# BACKGROUND JOB (zero-wait: these tests call the tool directly to see the pending answer)
+# ──────────────────────────────────────────────────────────────────────────────
+_RUNNING = "# Background job: running"
+_ATTEMPTS = 5
+
+
+def _pending_job_id(result):
+    """The jobId of a pending answer (success, status running), or None for any other answer."""
+    sc = result.structured
+    if not result.is_error and isinstance(sc, dict) and sc.get("status") == "running" and sc.get("jobId"):
+        return str(sc["jobId"])
+    return None
+
+
+def _finish(pending, ctx):
+    """Follow a pending answer to the clean's own JSON; asserts it is the success envelope of PROJECT."""
+    done = follow_pending(pending, ctx)
+    assert_ok(done, ctx)
+    projects, cleaned = _success_envelope(done, ctx)
+    if projects != [PROJECT] or cleaned != 1:
+        raise AssertionError("%s: expected exactly [%s] cleaned: %r" % (ctx, PROJECT, projects))
+    return done
+
+
+@e2e_test(tool="clean_project", kind="action")
+def test_clean_project_zero_wait_round_trip_sees_running_then_done():
+    """waitSeconds 0 returns at once with a jobId; get_job_status (waitSeconds 0) itself shows the
+    job running; the job ends with the same success envelope an inline call returns.
+
+    A named fixture clean takes seconds, so the start answer is reliably the pending branch and
+    the immediate status read reliably sees `running`; a clean that ended before the read is
+    retried (bounded) rather than accepted, because then the round trip was never observed. The
+    independent truth is the project reading ready and the tree unchanged."""
+    pending = None
+    try:
+        for _ in range(_ATTEMPTS):
+            started = call("clean_project", {"projectName": PROJECT, "waitSeconds": 0})
+            assert_ok(started, "zero-wait clean_project")
+            job_id = _pending_job_id(started)
+            if job_id is None:
+                _success_envelope(started, "zero-wait clean that ended before the answer")
+                continue
+            status = call("get_job_status", {"jobId": job_id, "waitSeconds": 0})
+            assert_ok(status, "get_job_status with waitSeconds 0")
+            if _RUNNING in status.text:
+                pending = started
+                break
+            _finish(started, "zero-wait clean that ended before the status read")
+        if pending is None:
+            raise AssertionError("no zero-wait clean was seen running in %d attempts" % _ATTEMPTS)
+        message = str(pending.structured.get("message") or "")
+        for needle in ("get_job_status", "cancel_job"):
+            if needle not in message:
+                raise AssertionError("pending message must name %s: %r" % (needle, message))
+        if "projects" in pending.structured or "projectsCleaned" in pending.structured:
+            raise AssertionError("a pending answer must not claim anything cleaned: %r" % pending.structured)
+    finally:
+        if pending is not None:
+            _finish(pending, "follow the zero-wait clean to its end")
+    wait_for_named_projects_ready([PROJECT], ctx="after the zero-wait clean")
+    assert_no_diff("a background clean must not rewrite tracked project files")
+
+
+@e2e_test(tool="clean_project", kind="action")
+def test_clean_project_invalid_wait_seconds_is_refused_before_any_clean():
+    """waitSeconds outside 0..45 or not an integer is refused before anything is reserved or
+    started: the error names the parameter and the range, carries no job identity, and a following
+    zero-wait clean is admitted at once (no reservation was left behind)."""
+    for bad in (-1, 46, 1.5, "x"):
+        r = call("clean_project", {"projectName": PROJECT, "waitSeconds": bad})
+        error = assert_error(r, "waitSeconds=%r" % (bad,))
+        for needle in ("waitSeconds", "0 to 45"):
+            if needle not in error:
+                raise AssertionError("error for waitSeconds=%r must name %r: %s" % (bad, needle, error))
+        if isinstance(r.structured, dict) and ("jobId" in r.structured or "blockingJobId" in r.structured):
+            raise AssertionError("a refused call started or named no job: %r" % r.structured)
+    started = call("clean_project", {"projectName": PROJECT, "waitSeconds": 0})
+    assert_ok(started, "zero-wait clean after the refusals")
+    job_id = _pending_job_id(started)
+    if job_id is None:
+        _success_envelope(started, "zero-wait clean after the refusals")
+    else:
+        _finish(started, "zero-wait clean after the refusals")
+    wait_for_named_projects_ready([PROJECT], ctx="after the refusals")
+    assert_no_diff("a refused clean must leave the tree unchanged")
+
+
+@e2e_test(tool="clean_project", kind="action")
+def test_clean_project_duplicate_names_the_running_job_and_cleans_once():
+    """A second clean of the same project while the first runs starts nothing and names the
+    running job (jobId, no blockingJobId); the first job is followed to done."""
+    pending = None
+    try:
+        for _ in range(_ATTEMPTS):
+            first = call("clean_project", {"projectName": PROJECT, "waitSeconds": 0})
+            assert_ok(first, "first zero-wait clean")
+            first_id = _pending_job_id(first)
+            if first_id is None:
+                continue
+            second = call("clean_project", {"projectName": PROJECT, "waitSeconds": 0})
+            if not second.is_error:
+                # The first clean ended between the two calls: this pair proves nothing; settle and retry.
+                _finish(first, "first clean of an unobserved pair")
+                second_id = _pending_job_id(second)
+                if second_id is not None:
+                    _finish(second, "second clean of an unobserved pair")
+                continue
+            pending = first
+            sc = second.structured
+            if not isinstance(sc, dict) or sc.get("jobId") != first_id:
+                raise AssertionError("a duplicate must name the running job %s: %r" % (first_id, sc))
+            if "blockingJobId" in sc:
+                raise AssertionError("a duplicate of the same scope is not a blocked clean: %r" % sc)
+            if "already running" not in str(sc.get("error")):
+                raise AssertionError("a duplicate must say the clean is already running: %r" % sc)
+            break
+        if pending is None:
+            raise AssertionError("no running clean was observed for the duplicate in %d attempts" % _ATTEMPTS)
+    finally:
+        if pending is not None:
+            _finish(pending, "follow the first clean to its end")
+    wait_for_named_projects_ready([PROJECT], ctx="after the duplicate")
+    assert_no_diff("a duplicate clean must leave the tree unchanged")
+
+
+@e2e_test(tool="clean_project", kind="action")
+def test_clean_project_cancel_is_cancelled_or_already_committed_never_half():
+    """cancel_job right after a zero-wait start has exactly two honest outcomes: `cancelled`
+    (before the first CLEAN_BUILD: no Result, and the project is cleanable again at once) or
+    `alreadyCommitted` (the clean runs to its end and succeeds). Anything else fails."""
+    started = call("clean_project", {"projectName": PROJECT, "waitSeconds": 0})
+    assert_ok(started, "zero-wait clean to cancel")
+    job_id = _pending_job_id(started)
+    if job_id is None:
+        _success_envelope(started, "zero-wait clean that ended before it could be cancelled")
+        return
+    cancelled = call("cancel_job", {"jobId": job_id, "confirm": True})
+    assert_ok(cancelled, "cancel_job of the clean job")
+    if "# Background job cancellation: alreadyCommitted" in cancelled.text:
+        _finish(started, "a committed clean runs to its end")
+    elif "# Background job cancellation: cancelled" in cancelled.text:
+        while True:
+            status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+            assert_ok(status, "get_job_status of the cancelled clean")
+            if _RUNNING not in status.text:
+                break
+        if "# Background job: cancelled" not in status.text:
+            raise AssertionError("a cancelled clean job must end cancelled: %s" % status.text[:400])
+        if "## Result" in status.text:
+            raise AssertionError("a cancelled clean job carries no Result: %s" % status.text[:400])
+        # The scope is free again: the next clean is admitted and runs to its end.
+        assert_ok(clean_call({"projectName": PROJECT}), "clean after a cancelled clean")
+    else:
+        raise AssertionError("cancel_job must answer cancelled or alreadyCommitted: %s" % cancelled.text[:400])
+    wait_for_named_projects_ready([PROJECT], ctx="after the cancel round trip")
+    assert_no_diff("a cancelled or committed clean must leave the tree unchanged")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

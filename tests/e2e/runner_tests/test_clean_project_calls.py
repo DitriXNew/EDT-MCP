@@ -3,8 +3,8 @@
 clean_project answers {success: true, status: "running", jobId} when the clean outlives its per-call wait
 (default 20 s; a clean-all of the fixtures sometimes takes longer). A test that then continues has run its
 next step on a model that is still restarting. Every call goes through harness.clean_call (which follows the
-job to the clean's own JSON); only a test whose subject is the pending answer itself (waitSeconds 0) may call the tool
-directly, and it is named here.
+job to the clean's own JSON); only the zero-wait tests, whose subject is the pending answer itself, call the
+tool directly, and they are named here.
 """
 
 import ast
@@ -22,6 +22,10 @@ _SPEC.loader.exec_module(H)
 # (file relative to tests/e2e, function) that may call clean_project directly.
 ALLOWED = {
     ("harness.py", "clean_call"),
+    ("tools/test_clean_project.py", "test_clean_project_zero_wait_round_trip_sees_running_then_done"),
+    ("tools/test_clean_project.py", "test_clean_project_invalid_wait_seconds_is_refused_before_any_clean"),
+    ("tools/test_clean_project.py", "test_clean_project_duplicate_names_the_running_job_and_cleans_once"),
+    ("tools/test_clean_project.py", "test_clean_project_cancel_is_cancelled_or_already_committed_never_half"),
 }
 
 
