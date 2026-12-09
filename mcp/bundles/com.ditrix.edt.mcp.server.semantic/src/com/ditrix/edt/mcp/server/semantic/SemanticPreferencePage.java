@@ -60,6 +60,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         documentation.setText("<a>" + text("documentationLink") + "</a>");
         documentation.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         documentation.addListener(SWT.Selection, e -> openDocumentation());
+        documentation.setToolTipText(text("documentationLinkTip"));
         stored = SemanticPreferences.load(prefs);
         var settings = SemanticSettings.from(env, SemanticPreferences.explicit(stored));
         inherited = SemanticSettings.from(env);
@@ -71,7 +72,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
         var generalPage = new Composite(tabs, SWT.NONE);
         generalPage.setLayout(new GridLayout(1, false));
-        tab(text("generalTab"), generalPage);
+        tab(text("generalTab"), generalPage).setToolTipText(text("generalTabTip"));
         var provider = group(generalPage, "provider");
         builtin = radio(provider, "builtin"); builtin.setEnabled(nativeProblem.isEmpty());
         openai = radio(provider, "openai"); none = radio(provider, "none");
@@ -84,12 +85,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
         builtinGroup = section(tabs, "builtinGroup");
         builtinGroup.setVisible(false);
-        new Label(builtinGroup, SWT.NONE).setText(text("DEVICE"));
+        tip(new Label(builtinGroup, SWT.NONE), "DEVICE").setText(text("DEVICE"));
         var deviceRow = new Composite(builtinGroup, SWT.NONE);
         var rowLayout = new GridLayout(2, false); rowLayout.marginWidth = 0; rowLayout.marginHeight = 0;
         deviceRow.setLayout(rowLayout);
         deviceRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device = new Combo(deviceRow, SWT.READ_ONLY);
+        tip(device, "DEVICE");
         gpu = new Label(deviceRow, SWT.NONE);
         gpu.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device.setItems(new String[] {"auto", "cpu", "gpu"});
@@ -98,8 +100,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field(builtinGroup, "BULK_SESSIONS", hint("BULK_SESSIONS", inherited), values, false);
         field(builtinGroup, "INTRA_THREADS", hint("INTRA_THREADS", inherited), values, false);
         field(builtinGroup, "SIDECAR_DIR", "", values, false);
-        new Label(builtinGroup, SWT.NONE).setText(text("modelSource"));
-        local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel"));
+        tip(new Label(builtinGroup, SWT.NONE), "localModel").setText(text("modelSource"));
+        local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel")); tip(local, "localModel");
         local.setSelection(effective.containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
         field(builtinGroup, "MODEL_DIR", "", values, false);
         local.addListener(SWT.Selection, e -> {
@@ -112,7 +114,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         openaiGroup = section(tabs, "openaiGroup");
         openaiGroup.setVisible(false);
         field(openaiGroup, "URL", hint("URL", inherited), values, false);
-        new Label(openaiGroup, SWT.NONE).setText(text("apiKey"));
+        tip(new Label(openaiGroup, SWT.NONE), "apiKey").setText(text("apiKey"));
         key = new Text(openaiGroup, SWT.BORDER | SWT.PASSWORD);
         key.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         key.setMessage(text("apiKeyHint"));
@@ -128,8 +130,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             fields.get(id).addModifyListener(e -> refreshModelHints());
         }
         var indexing = section(generalPage, "indexingGroup");
-        new Label(indexing, SWT.NONE).setText(text("scope"));
+        tip(new Label(indexing, SWT.NONE), "scope").setText(text("scope"));
         scope = new Combo(indexing, SWT.READ_ONLY);
+        tip(scope, "scope");
         scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
@@ -138,7 +141,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", inherited), values, false);
         var cacheGroup = group(generalPage, "cache");
         updateZones();
-        cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
+        cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown")); tip(cache, "cache");
         button(cacheGroup, "exportCache", () -> transfer(true));
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
@@ -176,16 +179,21 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         warningLabel.setText(warnings.isEmpty() ? "" : text("inheritedWarnings") + "\n" + String.join("\n", warnings));
         ((GridData)warningLabel.getLayoutData()).exclude = warnings.isEmpty();
         warningLabel.setVisible(!warnings.isEmpty());
-        key.setToolTipText(secure ? text("secureKeySource") : null);
+        key.setToolTipText(text("apiKeyTip") + (secure ? "\n\n" + text("secureKeySource") : ""));
         root.layout(true, true);
     }
+    // Every control explains itself on hover: the text of its key plus "Tip".
+    private static <T extends Control> T tip(T control, String key) {
+        control.setToolTipText(text(key + "Tip"));
+        return control;
+    }
     private Composite group(Composite parent, String label) {
-        var group = new Group(parent, SWT.NONE); group.setText(text(label));
+        var group = new Group(parent, SWT.NONE); group.setText(text(label)); tip(group, label);
         if (parent.getLayout() instanceof GridLayout) { group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false)); }
         group.setLayout(new RowLayout(SWT.HORIZONTAL)); return group;
     }
     private Composite section(Composite parent, String label) {
-        var group = new Group(parent, SWT.NONE); group.setText(text(label));
+        var group = new Group(parent, SWT.NONE); group.setText(text(label)); tip(group, label);
         if (parent.getLayout() instanceof GridLayout) { group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false)); }
         group.setLayout(new GridLayout(2, false)); return group;
     }
@@ -259,18 +267,18 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
     }
     private TabItem toggle(TabItem item, boolean show, String label, Composite control) {
-        if (show && item == null) { return tab(text(label), control, 1); }
+        if (show && item == null) { var created = tab(text(label), control, 1); created.setToolTipText(text(label + "Tip")); return created; }
         if (!show && item != null) { item.dispose(); control.setVisible(false); return null; }
         return item;
     }
     private Button radio(Composite parent, String label) {
-        var b = new Button(parent, SWT.RADIO); b.setText(text(label)); return b;
+        var b = new Button(parent, SWT.RADIO); b.setText(text(label)); return tip(b, label);
     }
     private void button(Composite parent, String label, Runnable action) {
-        var b = new Button(parent, SWT.PUSH); b.setText(text(label)); b.addListener(SWT.Selection, e -> action.run());
+        var b = new Button(parent, SWT.PUSH); b.setText(text(label)); tip(b, label); b.addListener(SWT.Selection, e -> action.run());
     }
     private void field(Composite parent, String id, String fallback, Map<String, String> values, boolean multi) {
-        new Label(parent, SWT.NONE).setText(text(id));
+        tip(new Label(parent, SWT.NONE), id).setText(text(id));
         var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
         var data = new GridData(SWT.FILL, SWT.CENTER, true, false);
         if (multi) { data.heightHint = 52; }
@@ -283,11 +291,12 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field.setToolTipText(inheritedTip(id, hint));
         fields.put(id, field);
     }
-    // An empty field uses this value; name its origin so a bare inherited path is not a mystery.
+    // What the field is for, then the value an empty field uses and where that value comes from.
     String inheritedTip(String id, String hint) {
-        if (hint == null || hint.isEmpty()) { return null; }
+        String purpose = text(id + "Tip");
+        if (hint == null || hint.isEmpty()) { return purpose; }
         String key = SemanticPreferences.PREFIX + id;
-        return inherited.environment().containsKey(key) ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint);
+        return purpose + "\n\n" + (inherited.environment().containsKey(key) ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
     }
     private void refresh() {
         var service = SemanticUi.service();

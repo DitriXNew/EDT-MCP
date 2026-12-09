@@ -343,7 +343,8 @@ public class SemanticWidgetsTest {
             assertEquals("50", field(root, "MIN_RELATIVE_SCORE").getText());
             assertEquals("Cleared, the default applies", "80", field(root, "MIN_RELATIVE_SCORE").getMessage());
             assertEquals("16", field(root, "GPU_BATCH").getMessage());
-            assertEquals("A default is labelled as one", UiMessages.text("inheritedDefault", "16"), field(root, "GPU_BATCH").getToolTipText());
+            assertEquals("Purpose, then the labelled default", UiMessages.text("GPU_BATCHTip") + "\n\n" + UiMessages.text("inheritedDefault", "16"),
+                field(root, "GPU_BATCH").getToolTipText());
         } finally { page.dispose(); shell.dispose(); }
         shell = new Shell(display);
         page = new SemanticPreferencePage();
@@ -351,9 +352,41 @@ public class SemanticWidgetsTest {
             // A path inherited from the environment names its variable instead of showing a bare path.
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
                 java.util.Map.of("EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"));
-            assertEquals(UiMessages.text("inheritedFromEnv", "EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"),
+            assertEquals(UiMessages.text("TEST_DIRSTip") + "\n\n" + UiMessages.text("inheritedFromEnv", "EDT_MCP_SEMANTIC_TEST_DIRS", "D:/fixtures/tests"),
                 field(root, "TEST_DIRS").getToolTipText());
         } finally { page.dispose(); shell.dispose(); }
+    }
+    @Test public void everyPreferenceControlExplainsItselfOnHover() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        if (display == null) { display = new Display(); }
+        for (String provider : java.util.List.of("builtin", "openai")) {
+            Shell shell = new Shell(display);
+            var page = new SemanticPreferencePage();
+            try {
+                var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>(java.util.Map.of("PROVIDER", provider))),
+                    "", k -> {}, "", java.util.Map.of());
+                var missing = new java.util.ArrayList<String>();
+                controls(root).forEach(c -> {
+                    boolean input = c instanceof Button || c instanceof Text || c instanceof Combo || c instanceof Group || c instanceof Link;
+                    // A field caption: the label right before an input in a two-column grid.
+                    boolean caption = false;
+                    if (c instanceof Label && c.getParent() != null) {
+                        var siblings = java.util.Arrays.asList(c.getParent().getChildren());
+                        int at = siblings.indexOf(c);
+                        caption = at + 1 < siblings.size() && (siblings.get(at + 1) instanceof Text || siblings.get(at + 1) instanceof Combo
+                            || siblings.get(at + 1) instanceof Button && (siblings.get(at + 1).getStyle() & SWT.CHECK) != 0);
+                    }
+                    if ((input || caption) && (c.getToolTipText() == null || c.getToolTipText().isBlank())) {
+                        missing.add(c.getClass().getSimpleName() + ":" + (c instanceof Label l ? l.getText() : c instanceof Button b ? b.getText()
+                            : c instanceof Group g ? g.getText() : c.toString()));
+                    }
+                });
+                assertTrue(provider + ": " + missing, missing.isEmpty());
+                var folder = controls(root).filter(TabFolder.class::isInstance).map(TabFolder.class::cast).findFirst().orElseThrow();
+                for (var item : folder.getItems()) { assertNotNull(item.getText(), item.getToolTipText()); }
+            } finally { page.dispose(); shell.dispose(); }
+        }
     }
     @Test public void modelHintsFollowTheFactoryOverInheritedDimensions() {
         assumeDisplay();

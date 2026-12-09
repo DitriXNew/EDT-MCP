@@ -35,6 +35,7 @@ final class IndexingStatusPanel {
         this.actions = actions;
         group = new Group(parent, SWT.NONE);
         group.setText(text("indexingStatus"));
+        group.setToolTipText(text("indexingStatusTip"));
         group.setLayout(new GridLayout(4, false));
         state = new Label(group, SWT.WRAP);
         state.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 4, 1));
@@ -48,6 +49,7 @@ final class IndexingStatusPanel {
     private Button button(String label, Runnable action) {
         var b = new Button(group, SWT.PUSH);
         b.setText(text(label));
+        b.setToolTipText(text(label + "Tip"));
         b.addListener(SWT.Selection, e -> action.run());
         return b;
     }
