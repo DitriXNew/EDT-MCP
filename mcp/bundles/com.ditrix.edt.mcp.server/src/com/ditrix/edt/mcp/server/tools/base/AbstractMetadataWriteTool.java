@@ -280,6 +280,15 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     }
 
     /**
+     * What a background job of this call targets, for its accepted message (so a call refused because this job
+     * holds the project learns what it is doing); {@code null}: only the project.
+     */
+    protected String jobTarget(Map<String, String> params)
+    {
+        return null;
+    }
+
+    /**
      * The total budget of this call as a background job: the readiness wait plus the synchronous phases. Writers
      * with a precise phase registry override it.
      */
@@ -295,13 +304,25 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     }
 
     /**
-     * How one run of the gated pipeline is driven: the readiness wait it makes first, the check made immediately
-     * before the UI hand-off (a job's {@code tryCommit}; its answer decides whether the hand-off happens at all) and
-     * whether the run was cancelled. {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed.
+     * Test seam: whether the caller is the SWT thread (#1158: the UI thread never waits). Such a call still runs as a
+     * job, but returns its {@code jobId} at once: the job itself needs the UI thread for the hand-off.
      */
-    record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled)
+    protected boolean callerOnUiThread()
     {
-        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false);
+        return ProjectLifecycle.onUiThread();
+    }
+
+    /**
+     * How one run of the gated pipeline is driven: the readiness wait it makes first, the check made immediately
+     * before the UI hand-off (a job's {@code tryCommit}; its answer decides whether the hand-off happens at all),
+     * whether the run was cancelled, and the hold a bounded hand-off takes (a job retains its project reservation
+     * until the UI work really ends, even when the bounded wait for it ends first; {@code null}: none).
+     * {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed, nothing held.
+     */
+    record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+        Supplier<Runnable> handOffHold)
+    {
+        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null);
     }
 
     /**
@@ -483,9 +504,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {
+                // A job keeps its project reserved until the UI work really ends: the bounded wait below may end
+                // first while the UI runnable can still delete (released by the bounded job's completion).
                 BoundedJob.Result bounded = ConsentOperationBudget.run(getName() + ": UI-thread work", //$NON-NLS-1$
                     boundMs, budget,
-                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)), null);
+                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)),
+                    run.handOffHold().get());
                 if (bounded.getOutcome() != BoundedJob.Outcome.COMPLETED)
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or

@@ -47,11 +47,45 @@ public class DeleteMetadataWaitForReadyTest
     private volatile String preUiAnswer;
     private final AtomicInteger registryAsked = new AtomicInteger();
     private final BackgroundJobs jobs = new BackgroundJobs(20, 4);
+    /** Open the pre-flight (settle) so the call reaches the hand-off. */
+    private volatile boolean preUiOpen;
+    /** Runs in the worker immediately before the hand-off (the last read before tryCommit). */
+    private volatile Runnable atHandOff;
+    /** The UI work's answer once handed off ({@code null}: the hand-off is a test failure). */
+    private volatile java.util.function.Supplier<String> uiAnswer;
+    /** A job budget override ({@code -1}: the tool's own). */
+    private volatile long budgetMs = -1L;
+    /** A UI-thread bound override ({@code -1}: the tool's own). */
+    private volatile long boundMs = -1L;
+    private volatile boolean onUiThread;
+
+    private String previousApplication;
+    private boolean headlessSet;
 
     @After
     public void closeJobs()
     {
         jobs.close();
+        if (!headlessSet)
+        {
+            return;
+        }
+        if (previousApplication != null)
+        {
+            System.setProperty("eclipse.application", previousApplication); //$NON-NLS-1$
+        }
+        else
+        {
+            System.clearProperty("eclipse.application"); //$NON-NLS-1$
+        }
+    }
+
+    /** The hand-off as in a headless EDT (the UI work runs on the calling thread); undone after the test. */
+    private void headless()
+    {
+        headlessSet = true;
+        previousApplication = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID); //$NON-NLS-1$
     }
 
     private static boolean inWait()
@@ -102,7 +136,52 @@ public class DeleteMetadataWaitForReadyTest
             protected String beforeUiThreadOrError(Map<String, String> params)
             {
                 boundSeen.set(DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+                if (preUiOpen)
+                {
+                    return null;
+                }
                 return preUiAnswer != null ? preUiAnswer : super.beforeUiThreadOrError(params);
+            }
+
+            @Override
+            protected Boolean registeredBeforeHandOffOrNull(String projectName)
+            {
+                Runnable hook = atHandOff;
+                if (hook != null)
+                {
+                    hook.run();
+                }
+                return Boolean.TRUE;
+            }
+
+            @Override
+            protected String checkoutReloadOnUiThreadOrNull(String projectName)
+            {
+                return null;
+            }
+
+            @Override
+            protected String uiThreadLifecycleRefusalOrNull(String projectName, boolean registeredBefore)
+            {
+                return null;
+            }
+
+            @Override
+            protected long jobBudgetMs(Map<String, String> params)
+            {
+                return budgetMs >= 0L ? budgetMs : super.jobBudgetMs(params);
+            }
+
+            @Override
+            protected long uiThreadBoundMs(Map<String, String> params)
+            {
+                return boundMs >= 0L ? boundMs : super.uiThreadBoundMs(params);
+            }
+
+            @Override
+            protected boolean callerOnUiThread()
+            {
+                return onUiThread;
             }
 
             @Override
@@ -122,7 +201,12 @@ public class DeleteMetadataWaitForReadyTest
             protected String executeOnUiThread(Map<String, String> params)
             {
                 uiWork.incrementAndGet();
-                throw new AssertionError("UI work started"); //$NON-NLS-1$
+                java.util.function.Supplier<String> answer = uiAnswer;
+                if (answer == null)
+                {
+                    throw new AssertionError("UI work started"); //$NON-NLS-1$
+                }
+                return answer.get();
             }
         };
     }
@@ -350,16 +434,184 @@ public class DeleteMetadataWaitForReadyTest
     }
 
     @Test
-    public void secondCallOnTheSameProjectGetsTheRunningJobIdAndStartsNothing()
+    public void secondCallOnTheSameProjectIsRefusedNamingTheHolderAndStartsNothing()
     {
         String jobId = pendingJobId(delete(-1).execute(params("30", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject second = json(delete(-1).execute(params("30", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(second.toString(), second.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertEquals(jobId, second.get("jobId").getAsString()); //$NON-NLS-1$
-        assertTrue(second.toString(), second.get("error").getAsString().contains("no second job was started")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the holder's id is not this call's jobId", second.has("jobId")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(jobId, second.get("blockingJobId").getAsString()); //$NON-NLS-1$
+        assertEquals(WriteReadinessWait.REASON_BUSY, second.get("reason").getAsString()); //$NON-NLS-1$
+        String error = second.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(error, error.contains("was refused") && error.contains("Nothing ran.") && error.contains(jobId) //$NON-NLS-1$
+            && error.contains("CommonModule.Calc") && error.contains("Repeat this call after that job ends")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(error, error.contains("Poll get_job_status with this jobId")); //$NON-NLS-1$
         assertEquals(1, jobs.running().size());
+        JsonObject batch = json(delete(-1).execute(batch("30"))); //$NON-NLS-1$
+        assertEquals(jobId, batch.get("blockingJobId").getAsString()); //$NON-NLS-1$
+        assertTrue(batch.toString(), batch.getAsJsonObject("retry").get("safe").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        String instruction = batch.getAsJsonObject("retry").get("instruction").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(instruction, instruction.contains("Another job holds the project") //$NON-NLS-1$
+            && instruction.contains("repeat this call after that job ends")); //$NON-NLS-1$
+        assertEquals(WriteReadinessWait.REASON_BUSY,
+            batch.getAsJsonObject("failedOperation").get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         jobs.cancel(jobId);
         finished(jobId);
+    }
+
+    @Test
+    public void aUiThreadCallerNeverWaitsForTheJob()
+    {
+        onUiThread = true;
+        long start = System.nanoTime();
+        String jobId = pendingJobId(delete(-1).execute(params("30", "45"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("returned at once", (System.nanoTime() - start) / 1_000_000L < 2_000L); //$NON-NLS-1$
+        jobs.cancel(jobId);
+        assertEquals(BackgroundJobs.Status.CANCELLED, finished(jobId).getStatus());
+    }
+
+    @Test
+    public void atMostTwoWriteJobsWaitAtOnce()
+    {
+        Map<String, String> first = params("30", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> second = params("30", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        second.put("projectName", "Second"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> third = params("30", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        third.put("projectName", "Third"); //$NON-NLS-1$ //$NON-NLS-2$
+        String a = pendingJobId(delete(-1).execute(first));
+        String b = pendingJobId(delete(-1).execute(second));
+        try
+        {
+            JsonObject refused = json(delete(-1).execute(third));
+            assertFalse(refused.toString(), refused.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(WriteReadinessWait.REASON_BUSY, refused.get("reason").getAsString()); //$NON-NLS-1$
+            assertTrue(refused.toString(), refused.get("error").getAsString().contains("limit of 2")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the third started nothing", 2, jobs.running().size()); //$NON-NLS-1$
+        }
+        finally
+        {
+            jobs.cancel(a);
+            jobs.cancel(b);
+            finished(a);
+            finished(b);
+        }
+    }
+
+    private Map<String, String> confirm(String wait, String waitSeconds)
+    {
+        Map<String, String> params = params(wait, waitSeconds);
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        return params;
+    }
+
+    private String runningJobId()
+    {
+        return jobs.running().get(0).getId();
+    }
+
+    @Test
+    public void aCancelLandingJustBeforeTheHandOffWinsAndNothingIsHandedOver()
+    {
+        preUiOpen = true;
+        atHandOff = () -> jobs.cancel(runningJobId());
+        String answer = delete(0).execute(confirm("5", "10")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject json = json(answer);
+        assertFalse(answer, json.get("success").getAsBoolean()); //$NON-NLS-1$
+        String jobId = json.get("jobId").getAsString(); //$NON-NLS-1$
+        assertEquals(BackgroundJobs.Status.CANCELLED, finished(jobId).getStatus());
+        assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aBudgetExpiringJustBeforeTheHandOffFailsTheJobAndNothingIsHandedOver()
+    {
+        preUiOpen = true;
+        budgetMs = 1_000L;
+        atHandOff = () -> {
+            String jobId = runningJobId();
+            long start = System.nanoTime();
+            while (jobs.get(jobId).getStatus() == BackgroundJobs.Status.RUNNING
+                && (System.nanoTime() - start) < 5_000_000_000L)
+            {
+                try
+                {
+                    Thread.sleep(10L);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt(); // the deadline cancels the uncommitted worker
+                    return;
+                }
+            }
+        };
+        String answer = delete(0).execute(confirm("5", "10")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject json = json(answer);
+        assertFalse(answer, json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(answer, json.get("error").getAsString().contains("expired before the write")); //$NON-NLS-1$ //$NON-NLS-2$
+        BackgroundJobs.JobSnapshot failed = finished(json.get("jobId").getAsString()); //$NON-NLS-1$
+        assertEquals(BackgroundJobs.Status.FAILED, failed.getStatus());
+        assertTrue("a poller sees the finished JSON answer", ToolResult.isErrorPayload(failed.getErrorMessage())); //$NON-NLS-1$
+        long start = System.nanoTime();
+        while (jobs.get(failed.getId()).isSlotHeld() && (System.nanoTime() - start) < 5_000_000_000L)
+        {
+            Thread.onSpinWait();
+        }
+        assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void budgetExpiryAfterCommitKeepsTheDeleteOutcome()
+    {
+        headless();
+        preUiOpen = true;
+        budgetMs = 500L;
+        boundMs = 0L; // the direct hand-off: the UI work itself outlives the budget
+        uiAnswer = () -> {
+            try
+            {
+                Thread.sleep(1_200L);
+            }
+            catch (InterruptedException e)
+            {
+                throw new AssertionError("a committed worker is not interrupted by the deadline", e); //$NON-NLS-1$
+            }
+            return "{\"success\":true,\"action\":\"executed\",\"fqn\":\"CommonModule.Calc\"}"; //$NON-NLS-1$
+        };
+        String jobId = pendingJobId(delete(0).execute(confirm("5", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        BackgroundJobs.JobSnapshot done = finished(jobId);
+        assertEquals("the deadline after the commit does not fail the job", BackgroundJobs.Status.DONE, //$NON-NLS-1$
+            done.getStatus());
+        // The job's result is the delete's own answer (its post-delete phase needs a workspace, absent here), never
+        // the budget's "nothing ran" failure.
+        String result = String.valueOf(done.getResult());
+        assertFalse(result, result.contains("expired before the write")); //$NON-NLS-1$
+        assertEquals("handed over exactly once", 1, uiWork.get()); //$NON-NLS-1$
+        assertTrue("the budget expiry after the commit is recorded", done.getProgress().stream() //$NON-NLS-1$
+            .anyMatch(entry -> entry.getMessage().contains("expired after the write was handed to EDT"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anErrorAfterTheCommitFailsTheJobAsOutcomeUnknownWithTheBatchFacts()
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 0L;
+        uiAnswer = () -> {
+            throw new LinkageError("boom"); //$NON-NLS-1$
+        };
+        Map<String, String> batch = batch("5"); //$NON-NLS-1$
+        batch.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        batch.put(WriteReadinessWait.KEY_WAIT_SECONDS, "10"); //$NON-NLS-1$
+        String answer = delete(0).execute(batch);
+        JsonObject json = json(answer);
+        assertTrue(answer, json.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
+        assertFalse(answer, json.getAsJsonObject("retry").get("safe").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        BackgroundJobs.JobSnapshot failed = finished(json.get("jobId").getAsString()); //$NON-NLS-1$
+        assertEquals(BackgroundJobs.Status.FAILED, failed.getStatus());
+        assertEquals(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN, failed.getErrorMarker());
+        JsonObject polled = json(failed.getErrorMessage());
+        assertTrue("get_job_status keeps the batch facts", polled.has("failedOperation") && polled.has("retry")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(polled.getAsJsonObject("retry").get("safe").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -374,7 +626,8 @@ public class DeleteMetadataWaitForReadyTest
         try
         {
             JsonObject second = json(delete(0).execute(params("5"))); //$NON-NLS-1$
-            assertEquals(export.getId(), second.get("jobId").getAsString()); //$NON-NLS-1$
+            assertEquals(export.getId(), second.get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertFalse(second.has("jobId")); //$NON-NLS-1$
             assertEquals("nothing ran", 0, settles.get() + gateCalls.get()); //$NON-NLS-1$
         }
         finally

@@ -204,7 +204,7 @@ public final class LifecycleWaiter
 
     /**
      * {@link #waitForQuiescence(BooleanSupplier, long, long)} that also ends - answering {@code false} - as soon as
-     * {@code abort} says so (a cancelled background job, whose worker is never interrupted).
+     * {@code abort} says so (a cancelled background job, or one whose budget ran out - a deadline does not interrupt the worker).
      */
     public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs,
         BooleanSupplier abort)

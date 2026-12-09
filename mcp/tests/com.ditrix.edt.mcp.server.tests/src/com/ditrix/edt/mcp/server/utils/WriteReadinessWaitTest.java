@@ -115,7 +115,7 @@ public class WriteReadinessWaitTest
     }
 
     @Test
-    public void aCancelledJobStopsWaitingWithoutAnInterrupt()
+    public void theCancelPredicateAloneStopsTheWaitWithoutNeedingAnInterrupt()
     {
         java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         AtomicInteger asked = new AtomicInteger();

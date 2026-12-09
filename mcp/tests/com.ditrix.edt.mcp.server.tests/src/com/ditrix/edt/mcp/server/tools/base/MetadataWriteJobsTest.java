@@ -36,6 +36,14 @@ public class MetadataWriteJobsTest
         final AtomicInteger commits = new AtomicInteger();
         volatile boolean cancelled;
         volatile long remaining = Long.MAX_VALUE;
+        final AtomicInteger retained = new AtomicInteger();
+
+        @Override
+        public Runnable retainSlot()
+        {
+            retained.incrementAndGet();
+            return retained::decrementAndGet;
+        }
 
         @Override
         public void add(String message)
@@ -110,8 +118,56 @@ public class MetadataWriteJobsTest
     }
 
     @Test
+    public void aBoundedHandOffRetainsTheJobSlotUntilTheUiWorkEnds()
+    {
+        Reporter reporter = new Reporter();
+        AbstractMetadataWriteTool.WriteRun run = MetadataWriteJobs.writeRun(1000L, true, reporter, new AtomicBoolean());
+        Runnable release = run.handOffHold().get();
+        assertEquals("the hand-off holds the slot (and the project reservation)", 1, reporter.retained.get()); //$NON-NLS-1$
+        release.run();
+        assertEquals(0, reporter.retained.get());
+    }
+
+    @Test
+    public void aSlotRetainedForTheUiWorkKeepsTheProjectReservedAfterTheWorkerReturns() throws Exception
+    {
+        CountDownLatch uiEnds = new CountDownLatch(1);
+        com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission admission =
+            new com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission(jobs, "delete_metadata", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+        BackgroundJobs.JobSnapshot job = admission.startProject("P", null, progress -> { //$NON-NLS-1$
+            Runnable release = MetadataWriteJobs.writeRun(0L, true, progress, new AtomicBoolean()).handOffHold().get();
+            Thread ui = new Thread(() -> {
+                try
+                {
+                    uiEnds.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                release.run();
+            });
+            ui.start();
+            return "bounded wait ended first"; //$NON-NLS-1$
+        }).job();
+        assertEquals(BackgroundJobs.Status.DONE, jobs.await(job.getId(), 5_000L).getStatus());
+        com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.Submission second =
+            admission.startProject("P", null, progress -> "second"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the UI work still runs: the project stays reserved", second.admitted()); //$NON-NLS-1$
+        uiEnds.countDown();
+        long start = System.nanoTime();
+        while (jobs.get(job.getId()).isSlotHeld() && (System.nanoTime() - start) < TimeUnit.SECONDS.toNanos(5))
+        {
+            Thread.sleep(10L);
+        }
+        assertTrue("released when the UI work ended", //$NON-NLS-1$
+            admission.startProject("P", null, progress -> "third").admitted()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void theDirectRunNeverWaitsAndAlwaysHandsOff()
     {
+        assertEquals(null, AbstractMetadataWriteTool.WriteRun.DIRECT.handOffHold().get());
         assertEquals(0L, AbstractMetadataWriteTool.WriteRun.DIRECT.readyWaitMs());
         assertTrue(AbstractMetadataWriteTool.WriteRun.DIRECT.beforeHandOff().getAsBoolean());
         assertFalse(AbstractMetadataWriteTool.WriteRun.DIRECT.cancelled().getAsBoolean());

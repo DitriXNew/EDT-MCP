@@ -44,11 +44,12 @@ After a forced md-refactoring delete, the tool waits for export and reads the re
 
 With `waitForReadySeconds` > 0 the request is validated at once (invalid input starts nothing), then runs as a background job reserved for the project:
 
-1. The call waits up to `waitSeconds`. If the job ended by then, the answer is the final delete answer, exactly as without the wait. Otherwise it is `{success:true, status:"running", jobId, message}`: accepted, nothing deleted yet. Expiry of `waitSeconds` cancels nothing.
-2. Poll `get_job_status` with the `jobId`; its `## Result` is the same final JSON answer, with every outcome fact (`action`, `committed`, `persistenceState`, `failedOperation`, `retry`, `mutationOutcomeUnknown`, ...). Do not repeat the delete while it runs: a second call on the project (or any other project job, e.g. an export) gets the running `jobId` and starts nothing.
+1. The call waits up to `waitSeconds` (a call made on EDT's UI thread returns the `jobId` at once). If the job ended by then, the answer is the final delete answer, exactly as without the wait. Otherwise it is `{success:true, status:"running", jobId, message}`: accepted, nothing deleted yet. Expiry of `waitSeconds` cancels nothing.
+2. Poll `get_job_status` with the `jobId`; its `## Result` is the same final JSON answer, with every outcome fact (`action`, `committed`, `persistenceState`, `failedOperation`, `retry`, `mutationOutcomeUnknown`, ...). Do not repeat the delete while it runs. A second call while another job holds the project (this delete's job, or any other project job, e.g. an export) is refused: nothing ran, `reason:"busyWithAnotherJob"`, and `blockingJobId` names that job - it is not your job and its result is not your answer; repeat your own call after it ends.
 3. `waitForReadySeconds` is the readiness deadline. A project still not ready then ends the job `done` with the ordinary refusal plus a "Waited N s" note: nothing changed, `retry.safe:true`.
 4. `cancel_job` before the delete is handed to EDT cancels the wait: nothing ran. Once handed over (`confirm=true` only; a preview never commits) it answers `alreadyCommitted` and the job reports the delete's own outcome; `timeout` still bounds the delete itself.
-5. Retry rule: check the previous job with `get_job_status` first. A job unknown to `get_job_status` (EDT restarted) has an unknown outcome: inspect the target before deleting again.
+5. A waiting job occupies one worker of the shared job pool (also used by exports, builds and revalidations) until it ends, so at most 2 delete jobs wait at once; a third call is refused the same way (nothing ran, `blockingJobId`). Prefer short `waitForReadySeconds`.
+6. Retry rule: check the previous job with `get_job_status` first. A job unknown to `get_job_status` (EDT restarted) has an unknown outcome: inspect the target before deleting again.
 
 ## Timeout, and what the model is left in
 This section describes single-`fqn` calls. A batch rejects `timeout` and waits for its UI work to finish; an HTTP client disconnect does not cancel EDT work. Inspect the form before retrying a disconnected call.

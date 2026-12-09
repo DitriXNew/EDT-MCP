@@ -345,10 +345,12 @@ def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
         assert "jobId" not in r.structured and "status" not in r.structured, r.structured
     assert_no_diff("a preview with waitForReadySeconds must not touch the project")
 
+    # The confirm job may outlive the default waitSeconds (export barrier): wait the maximum, poll if still pending.
     r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
-                                 "waitForReadySeconds": 2})
+                                 "waitForReadySeconds": 2, "waitSeconds": 45})
     assert_ok(r, "confirm delete with waitForReadySeconds=2")
-    assert r.structured.get("action") == "executed", r.structured
+    result = _final_delete_answer(r, "confirm delete with waitForReadySeconds=2")
+    assert result.get("action") == "executed", result
     assert_not_contains(_list_commonmodules(), "| Calc ", "CommonModule.Calc must be gone")
     g = call("get_tool_guide", {"toolName": "delete_metadata"})
     assert_ok(g, "the delete_metadata guide must be readable")
@@ -429,10 +431,64 @@ def _poll_delete_job(job_id, ctx):
         assert time.monotonic() < deadline, "%s: delete job %s still running: %s" % (ctx, job_id, status.text)
 
 
+def _job_result(status, ctx):
+    """The final JSON answer a done delete job carries in its get_job_status ## Result."""
+    assert "# Background job: done" in status.text and _JOB_RESULT_MARKER in status.text, \
+        "%s: %s" % (ctx, status.text)
+    return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1])
+
+
+def _final_delete_answer(r, ctx):
+    """The final delete answer: inline, or (a still-running job) the polled job result."""
+    s = r.structured or {}
+    if s.get("status") == "running" and s.get("jobId"):
+        return _job_result(_poll_delete_job(s["jobId"], ctx), ctx)
+    assert "jobId" not in s, "%s: a finished job answers inline without a jobId: %r" % (ctx, s)
+    return s
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_confirm_job_deletes_once_and_duplicate_gets_running_job_id():
+    # #582: a confirm job started with waitSeconds=0 deletes its target exactly once; a second call while the job
+    # runs is refused (nothing ran) and names the running job as blockingJobId - never as its own jobId.
+    cmd = "E2EWaitJobCmd"
+    fqn = "Catalog.Catalog.Command." + cmd
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed command for the job delete")
+    wait_for_project_ready()
+    args = {"projectName": PROJECT, "fqn": fqn, "confirm": True, "waitForReadySeconds": 30, "waitSeconds": 0}
+    r = call("delete_metadata", args)
+    assert_ok(r, "a zero-wait confirm job start")
+    s = r.structured
+    job_id = s.get("jobId")
+    assert job_id and s.get("status") == "running", "waitSeconds=0 returns the pending jobId: %r" % (s,)
+    assert "action" not in s, "pending = accepted, nothing reported deleted: %r" % (s,)
+    second = call("delete_metadata", args)
+    s2 = second.structured or {}
+    status = _poll_delete_job(job_id, "confirm job")
+    result = _job_result(status, "confirm job")
+    assert result.get("success") is True and result.get("action") == "executed", result
+    if s2.get("status") == "running":
+        # The first job had already ended: the second is a fresh job and must find nothing to delete.
+        late = _job_result(_poll_delete_job(s2["jobId"], "late second job"), "late second job")
+        assert late.get("success") is False, "the second delete must not delete again: %r" % (late,)
+    elif s2.get("blockingJobId") is None:
+        # The first job had already ended and the second ran inline: nothing left to delete.
+        assert s2.get("success") is False, "the second delete must not delete again: %r" % (s2,)
+    else:
+        message = assert_error(second, "a second call while the job runs")
+        assert s2.get("blockingJobId") == job_id, "the refusal names the running job: %r" % (s2,)
+        assert "jobId" not in s2, "the holder is not the second call's job: %r" % (s2,)
+        assert s2.get("reason") == "busyWithAnotherJob", s2
+        assert_contains(message, "Nothing ran.", "the refused call did not run")
+        assert_contains(message, "Repeat this call after that job ends", "the refusal says to repeat later")
+    assert_not_contains(_list_catalogs(), "| " + cmd + " ", "the command row must be gone")
+    poll_disk_lacks("src/Catalogs/Catalog/Catalog.mdo", cmd, ctx="the job-deleted command must be gone from the .mdo")
+
+
 @e2e_test(tool="delete_metadata", kind="write-metadata")
 def test_wait_for_ready_job_round_trip_wait_seconds_zero_returns_job_id_then_the_preview():
     # #582: waitSeconds=0 returns the pending jobId at once (accepted, nothing changed); get_job_status then
-    # carries the final preview answer verbatim. A second call while it runs gets the same jobId.
+    # carries the final preview answer verbatim. A second call while it runs is refused naming it (blockingJobId).
     settle_or_fail("wait_for_ready job round trip")
     args = {"projectName": PROJECT, "fqn": "CommonModule.Calc", "waitForReadySeconds": 30, "waitSeconds": 0}
     r = call("delete_metadata", args)
@@ -451,13 +507,12 @@ def test_wait_for_ready_job_round_trip_wait_seconds_zero_returns_job_id_then_the
             jobs.append(s2["jobId"])  # the first job had already ended: a fresh job, polled below
         else:
             message = assert_error(second, "a second call while the job runs")
-            assert_contains(message, "owned by an active project job", "the duplicate names the running job")
-            assert s2.get("jobId") == job_id, "the duplicate must get the running jobId: %r" % (s2,)
+            assert_contains(message, "Nothing ran.", "the duplicate did not run")
+            assert s2.get("blockingJobId") == job_id, "the duplicate names the running job: %r" % (s2,)
+            assert "jobId" not in s2, "the holder is not the duplicate's own job: %r" % (s2,)
     finally:
         statuses = [_poll_delete_job(j, "delete job round trip") for j in jobs]
-    status = statuses[0]
-    assert "# Background job: done" in status.text and _JOB_RESULT_MARKER in status.text, status.text
-    result = json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1])
+    result = _job_result(statuses[0], "delete job round trip")
     assert result.get("success") is True and result.get("action") == "preview", result
     assert result.get("fqn") == "CommonModule.Calc", result
     assert_contains(_list_commonmodules(), "Calc", "a preview job must not delete CommonModule.Calc")

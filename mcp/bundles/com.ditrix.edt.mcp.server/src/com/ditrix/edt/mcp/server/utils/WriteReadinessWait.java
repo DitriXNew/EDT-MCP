@@ -30,6 +30,12 @@ public final class WriteReadinessWait
     /** The caller-side wait for the background job a positive {@link #KEY} starts (#582). */
     public static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
 
+    /**
+     * The {@code reason} of a write job refused because another job holds the project (or the write-job limit is
+     * reached): it did not run, and the caller repeats its own call after that job ends.
+     */
+    public static final String REASON_BUSY = "busyWithAnotherJob"; //$NON-NLS-1$
+
     /** Default {@link #KEY_WAIT_SECONDS}. */
     public static final int DEFAULT_WAIT_SECONDS = 20;
 
@@ -130,7 +136,7 @@ public final class WriteReadinessWait
      * @param gate the writer's own gate: a refusal text while the project is not ready, else {@code null}
      * @param waitMs the bound in milliseconds
      * @param quietMs how long the gate must stay open
-     * @param cancelled whether the job that waits was cancelled (its worker is never interrupted)
+     * @param cancelled whether the job that waits was cancelled or ran out of its budget (asked as well as the interrupt: a cancel before the commit interrupts the worker, a budget expiry may not)
      * @return how the wait ended
      */
     public static Outcome await(Supplier<String> gate, long waitMs, long quietMs, BooleanSupplier cancelled)

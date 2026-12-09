@@ -2,12 +2,18 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.base;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
+import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -18,19 +24,24 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * The background-job mode of a metadata writer (#582): a call that asks to wait for the project to become ready
  * ({@code waitForReadySeconds} > 0) runs the SAME gated pipeline in a job instead of on the HTTP call.
  * <p>
  * Request validation runs first, on the calling thread, and an invalid request starts nothing. Admission is per
- * project and shared with every other project job (export, external-object build): a second call while one runs gets
- * the running {@code jobId} and starts nothing. The caller then waits up to {@code waitSeconds}: a job that ended in
- * time answers inline with exactly the synchronous answer, otherwise the pending JSON with the {@code jobId}, whose
- * {@code get_job_status} result is that same answer later. The worker waits for readiness (cancellable), then runs
- * the writer's gates and pre-flight; a writing call commits ({@code tryCommit}) immediately before the UI hand-off, a
- * preview never commits. Every answer of the pipeline - refusals, the readiness-deadline refusal and an
- * outcome-unknown confirm included - is the job's DONE result; FAILED is only a job-level failure.
+ * project and shared with every other project job (export, external-object build): a second call while one runs is
+ * refused - it did not run, and the answer names the job that holds the project so the caller repeats its OWN call
+ * after that job ends. At most {@link #MAX_WAITING_WRITE_JOBS} write jobs run at once: each holds a worker of the
+ * shared job pool while it waits. The caller then waits up to {@code waitSeconds} (never on the SWT thread, which
+ * returns the {@code jobId} at once): a job that ended in time answers inline with exactly the synchronous answer,
+ * otherwise the pending JSON with the {@code jobId}, whose {@code get_job_status} result is that same answer later.
+ * The worker waits for readiness (cancellable), then runs the writer's gates and pre-flight; a writing call commits
+ * ({@code tryCommit}) immediately before the UI hand-off, a preview never commits. Every answer of the pipeline -
+ * refusals, the readiness-deadline refusal and an outcome-unknown confirm included - is the job's DONE result; FAILED
+ * is only a job-level failure, and its error is the writer's finished JSON answer too.
  */
 final class MetadataWriteJobs
 {
@@ -40,49 +51,68 @@ final class MetadataWriteJobs
     /** Output key: the background job's status on the pending branch. */
     static final String KEY_STATUS = "status"; //$NON-NLS-1$
 
+    /** Output key of a refused call: the job that holds the project (not this call's job: this call started none). */
+    static final String KEY_BLOCKING_JOB_ID = "blockingJobId"; //$NON-NLS-1$
+
+    /**
+     * How many write jobs may run at once. Each holds one worker of the shared job pool (4 workers, shared with
+     * exports, builds and revalidations) for up to its readiness deadline, so the rest stays free for them.
+     */
+    static final int MAX_WAITING_WRITE_JOBS = 2;
+
+    /** The owning-tool names of the write jobs started here, for the {@link #MAX_WAITING_WRITE_JOBS} count. */
+    private static final Set<String> WRITER_TOOLS = ConcurrentHashMap.newKeySet();
+
     private MetadataWriteJobs()
     {
     }
 
-    static String submit(AbstractMetadataWriteTool tool, Map<String, String> params)
+    static String submit(AbstractMetadataWriteTool tool, Map<String, String> requested)
     {
+        // The job reads its own copy: the caller's map is not shared with a worker that outlives the call.
+        Map<String, String> params = new LinkedHashMap<>(requested);
         String validationError = tool.validateRequest(params);
         if (validationError != null)
         {
             return tool.finishAnswer(params, validationError);
         }
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WriteReadinessWait.KEY_WAIT_SECONDS,
-            WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
-        if (waitSeconds == null)
-        {
-            return tool.finishAnswer(params, BackgroundJobPolling.waitSecondsError(WriteReadinessWait.KEY_WAIT_SECONDS,
-                params.get(WriteReadinessWait.KEY_WAIT_SECONDS), WriteReadinessWait.DEFAULT_WAIT_SECONDS,
-                WriteReadinessWait.MAX_WAIT_SECONDS));
-        }
+        // #1158: the UI thread never waits - the job needs it for the hand-off. Otherwise validateRequest has
+        // already refused an invalid waitSeconds (WriteReadinessWait.waitSecondsInvalidMessage).
+        int waitSeconds = tool.callerOnUiThread() ? 0 : requestedWaitSeconds(params);
         String name = tool.getName();
         String projectName = params.get(McpKeys.PROJECT_NAME);
         boolean mutating = tool.mutatingCall(params);
         long budgetMs = tool.jobBudgetMs(params);
         long readyWaitMs = tool.waitForReadyMs(params);
         BackgroundJobs jobs = tool.backgroundJobs();
-        String accepted = name + " accepted: waiting for project '" + projectName //$NON-NLS-1$
-            + "' to become ready, then " + (mutating ? "the write" : "the preview") + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String target = tool.jobTarget(params);
+        String accepted = name + " accepted" + (target == null ? "" : " (" + target + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + ": waiting for project '" + projectName + "' to become ready, then " //$NON-NLS-1$ //$NON-NLS-2$
+            + (mutating ? "the write" : "the preview") + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, name, accepted, budgetMs,
-            timeoutMessages(name, budgetMs));
+            timeoutMessages(tool, params, budgetMs));
         try
         {
-            BackgroundJobAdmission.Submission submission = admission.startProject(projectName, null,
-                progress -> run(tool, params, readyWaitMs, mutating, progress));
+            BackgroundJobAdmission.Submission submission;
+            synchronized (WRITER_TOOLS)
+            {
+                List<JobSnapshot> writing = runningWriteJobs(jobs);
+                if (writing.size() >= MAX_WAITING_WRITE_JOBS)
+                {
+                    return tool.finishAnswer(params, busy(name, "the limit of " + MAX_WAITING_WRITE_JOBS //$NON-NLS-1$
+                        + " metadata write jobs waiting at once is reached", writing.get(0))); //$NON-NLS-1$
+                }
+                submission = admission.startProject(projectName, null,
+                    progress -> run(tool, params, readyWaitMs, mutating, progress));
+                WRITER_TOOLS.add(name);
+            }
             if (!submission.admitted())
             {
-                return tool.finishAnswer(params, ToolResult.error("Project '" + projectName //$NON-NLS-1$
-                    + "' is owned by an active project job (" + submission.job().getOwningTool() //$NON-NLS-1$
-                    + "). Poll get_job_status with this jobId; no second job was started.") //$NON-NLS-1$
-                    .put(KEY_JOB_ID, submission.job().getId())
-                    .put(KEY_STATUS, submission.job().getStatus().value()).toJson());
+                return tool.finishAnswer(params,
+                    busy(name, "project '" + projectName + "' is held by another job", submission.job())); //$NON-NLS-1$ //$NON-NLS-2$
             }
             String jobId = submission.job().getId();
-            JobSnapshot latest = admission.await(jobId, waitSeconds.intValue());
+            JobSnapshot latest = admission.await(jobId, waitSeconds);
             if (latest == null)
             {
                 return tool.finishAnswer(params, ToolResult.errorWithUnknownMutationOutcome(name
@@ -99,6 +129,45 @@ final class MetadataWriteJobs
         }
     }
 
+    /** The validated {@code waitSeconds} (validation refused an invalid one), the default when omitted. */
+    private static int requestedWaitSeconds(Map<String, String> params)
+    {
+        Integer seconds = BackgroundJobPolling.readWaitSeconds(params, WriteReadinessWait.KEY_WAIT_SECONDS,
+            WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
+        return seconds == null ? WriteReadinessWait.DEFAULT_WAIT_SECONDS : seconds.intValue();
+    }
+
+    private static List<JobSnapshot> runningWriteJobs(BackgroundJobs jobs)
+    {
+        List<JobSnapshot> writing = new ArrayList<>();
+        for (JobSnapshot job : jobs.running())
+        {
+            if (WRITER_TOOLS.contains(job.getOwningTool()))
+            {
+                writing.add(job);
+            }
+        }
+        return writing;
+    }
+
+    /**
+     * The refusal of a call that another job keeps from starting: it did not run and started no job. The holder's
+     * id is reported as {@link #KEY_BLOCKING_JOB_ID}, never as this call's {@code jobId}: its result is not this
+     * call's answer, so the caller repeats its own call after that job ends.
+     */
+    private static String busy(String name, String why, JobSnapshot holder)
+    {
+        String holderTarget = holder.getProgress().isEmpty() ? holder.getOwningTool()
+            : holder.getProgress().get(0).getMessage();
+        return ToolResult.error(name + " was refused: " + why + " (job " + holder.getId() + ", " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + holderTarget + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
+            + "is not the answer to this request. Repeat this call after that job ends (get_job_status " //$NON-NLS-1$
+            + holder.getId() + " shows when).") //$NON-NLS-1$
+            .put("reason", WriteReadinessWait.REASON_BUSY) //$NON-NLS-1$
+            .put(KEY_BLOCKING_JOB_ID, holder.getId())
+            .toJson();
+    }
+
     /**
      * The answer for a job snapshot: the job's own result when DONE (the synchronous answer, byte for byte), the
      * job-level failure or cancellation, or the pending JSON. Package-visible for tests.
@@ -111,7 +180,9 @@ final class MetadataWriteJobs
         case DONE:
             return String.valueOf(latest.getResult());
         case FAILED:
-            String failed = ToolResult.error(latest.getErrorMessage()).put(KEY_JOB_ID, jobId).toJson();
+            String error = latest.getErrorMessage();
+            String failed = ToolResult.isErrorPayload(error) ? withJobId(error, jobId)
+                : ToolResult.error(error).put(KEY_JOB_ID, jobId).toJson();
             return tool.finishAnswer(params, latest.getErrorMarker() == null ? failed
                 : ToolResult.markErrorWithUnknownMutationOutcome(failed));
         case CANCELLED:
@@ -129,7 +200,25 @@ final class MetadataWriteJobs
         }
     }
 
-    /** The worker: the gated pipeline with the readiness wait, the cancel check and the hand-off commit. */
+    private static String withJobId(String errorJson, String jobId)
+    {
+        try
+        {
+            JsonObject json = JsonParser.parseString(errorJson).getAsJsonObject();
+            json.addProperty(KEY_JOB_ID, jobId);
+            return json.toString();
+        }
+        catch (RuntimeException e)
+        {
+            return errorJson;
+        }
+    }
+
+    /**
+     * The worker: the gated pipeline with the readiness wait, the cancel check and the hand-off commit. A failure
+     * that escapes it is published as the writer's finished JSON answer (so a poller sees the same facts as the
+     * caller); after the commit it is of unknown outcome, whatever it is (an {@link Error} included).
+     */
     private static Object run(AbstractMetadataWriteTool tool, Map<String, String> params, long readyWaitMs,
         boolean mutating, BackgroundJobs.ProgressReporter progress) throws BackgroundJobs.MarkedFailure
     {
@@ -139,22 +228,32 @@ final class MetadataWriteJobs
         {
             return tool.finishAnswer(params, tool.executeGated(params, run));
         }
-        catch (RuntimeException e)
+        catch (RuntimeException | Error e)
         {
-            if (committed.get())
+            if (!committed.get())
             {
-                throw new BackgroundJobs.MarkedFailure(tool.getName() + " failed after the write was handed to EDT: " //$NON-NLS-1$
-                    + PlatformFailures.describe(e) + ". " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL //$NON-NLS-1$
-                    + " Inspect the target before retrying.", ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN); //$NON-NLS-1$
+                if (e instanceof Error)
+                {
+                    throw (Error)e;
+                }
+                throw new BackgroundJobs.MarkedFailure(tool.finishAnswer(params, ToolResult.error(tool.getName()
+                    + " failed before the write was handed to EDT: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                    + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()), null);
             }
-            throw e;
+            Activator.logError(tool.getName() + " job failed after the write was handed to EDT", e); //$NON-NLS-1$
+            throw new BackgroundJobs.MarkedFailure(tool.finishAnswer(params,
+                ToolResult.errorWithUnknownMutationOutcome(tool.getName()
+                    + " failed after the write was handed to EDT: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                    + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " Inspect the target before retrying.").toJson()), //$NON-NLS-1$
+                ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
         }
     }
 
     /**
      * The job's drive of the gated pipeline. Cancelled: a cancellation won, or the job budget ran out. Before the
      * hand-off a writing call commits ({@code tryCommit}, recorded in {@code committed}) and proceeds only when that
-     * won; a preview never commits and proceeds unless cancelled. Package-visible for tests.
+     * won; a preview never commits and proceeds unless cancelled. A bounded hand-off retains the job's slot (and so
+     * its project reservation) until the UI work really ends. Package-visible for tests.
      */
     static AbstractMetadataWriteTool.WriteRun writeRun(long readyWaitMs, boolean mutating,
         BackgroundJobs.ProgressReporter progress, AtomicBoolean committed)
@@ -172,15 +271,18 @@ final class MetadataWriteJobs
                 progress.add("Project ready; the write was handed to EDT."); //$NON-NLS-1$
             }
             return go;
-        }, cancelled);
+        }, cancelled, progress::retainSlot);
     }
 
-    private static TimeoutMessages timeoutMessages(String name, long budgetMs)
+    /** The deadline answers: before the commit the writer's finished refusal (nothing ran), after it a note. */
+    private static TimeoutMessages timeoutMessages(AbstractMetadataWriteTool tool, Map<String, String> params,
+        long budgetMs)
     {
+        String name = tool.getName();
         String budget = budgetMs / 1000L + " s"; //$NON-NLS-1$
-        return new TimeoutMessages(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, name,
-            "the job budget of " + budget + " expired before the write") + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE,
+        return new TimeoutMessages(tool.finishAnswer(params, ToolResult.error(String.format(Locale.ROOT,
+            McpConstants.EDT_DID_NOT_START, name, "the job budget of " + budget + " expired before the write") //$NON-NLS-1$ //$NON-NLS-2$
+            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()), //$NON-NLS-1$
             "The job budget of " + budget + " expired after the write was handed to EDT; the job reports its " //$NON-NLS-1$ //$NON-NLS-2$
                 + "outcome when the write ends. Poll get_job_status; do not repeat the call."); //$NON-NLS-1$
     }

@@ -300,6 +300,10 @@ public final class MetadataDeleteBatch
             instruction = "Do not resend the batch blindly: operations may be applied. Read back every target "
                 + "with get_metadata_details and inspect Form.form first.";
         }
+        else if (WriteReadinessWait.REASON_BUSY.equals(string(result.get("reason"))))
+        {
+            instruction = McpConstants.NOTHING_RAN + " Another job holds the project: repeat this call after that job ends.";
+        }
         else
         {
             instruction = "Nothing was applied. Correct the cause, preview the complete batch again, then confirm.";

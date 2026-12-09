@@ -636,6 +636,16 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         return JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
     }
 
+    /** The delete's target for a job's accepted message: the fqn, or the batch size. */
+    @Override
+    protected String jobTarget(Map<String, String> params)
+    {
+        String what = params.containsKey(MetadataDeleteBatch.OPERATIONS) ? "an operations batch" //$NON-NLS-1$
+            : params.get("fqn"); //$NON-NLS-1$
+        return what == null ? null
+            : what + (JsonUtils.extractBooleanArgument(params, "confirm", false) ? ", confirm" : ", preview"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
     /** The readiness deadline plus every phase a synchronous delete with this bound may take (#582). */
     @Override
     protected long jobBudgetMs(Map<String, String> params)
@@ -843,6 +853,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             .stringProperty("jobId", "Background job of a waitForReadySeconds call; poll get_job_status") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("status", "Job status when the call returned before the job ended ('running'): " //$NON-NLS-1$ //$NON-NLS-2$
                 + "accepted, nothing reported changed yet") //$NON-NLS-1$
+            .stringProperty("blockingJobId", "A refused waitForReadySeconds call: the other job that holds the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "project (not this call's job; repeat this call after it ends)") //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview', 'executed' or 'blocked'") //$NON-NLS-1$
             .stringProperty("fqn", "FQN of the node targeted for deletion") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("contentHash", "Form-attribute/column preview token; pass as expectedHash on confirm") //$NON-NLS-1$ //$NON-NLS-2$
