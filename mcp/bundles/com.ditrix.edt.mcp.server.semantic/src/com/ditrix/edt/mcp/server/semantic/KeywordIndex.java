@@ -635,8 +635,11 @@ final class KeywordIndex
                 append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
             }
             int offset = Math.max(0, request.offset() - pins);
+            // A hybrid hit the dense ranking also found carries its similarity next to the fused score.
+            var similarity = new java.util.HashMap<Integer, Float>();
+            if (useHybrid) { for (var near : nearest) { similarity.put(near.doc, near.score); } }
             for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
-                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results);
+                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(ranked.get(i).doc));
             }
             return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)");
         }
@@ -726,6 +729,12 @@ final class KeywordIndex
     private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits)
         throws IOException
     {
+        appendHit(searcher, score, pinned, mode, hits, null);
+    }
+
+    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits, Float similarity)
+        throws IOException
+    {
             var doc = searcher.storedFields().document(score.doc);
             var location = new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end"));
             if (Source.documentation.name().equals(doc.get("source"))) {
@@ -742,7 +751,8 @@ final class KeywordIndex
             String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + visibility
                 + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
                 + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
-                + (pinned ? "; exact-name match" : "; " + mode + " score: " + score.score) + "\n" + excerpt(doc.get("description"));
+                + (pinned ? "; exact-name match" : "; " + mode + " score: " + score.score)
+                + (similarity == null ? "" : "; KNN score: " + similarity) + "\n" + excerpt(doc.get("description"));
             hits.add(new MethodHit(new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end")),
                 doc.get("name"), number(doc,"ordinal"), doc.get("hash"), Boolean.parseBoolean(doc.get("duplicate")),
                 Boolean.parseBoolean(doc.get("deprecated")), doc.get("signature"), text));

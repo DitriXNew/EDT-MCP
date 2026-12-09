@@ -1106,6 +1106,41 @@ public class KeywordSearchServiceTest
             assertEquals(1, waits.get());
         }
     }
+    @Test public void interactiveFindSimilarWaitsForAColdModel() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.customSource = "Procedure FindProduct() Export\nEndProcedure\n";
+        var cold = new AtomicInteger();
+        var waits = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
+                if (cold.getAndDecrement() > 0) { throw new EmbeddingProvider.QueryNotReady("Query sidecar is still starting; retry later"); }
+                return super.rawEmbed(texts);
+            }
+            @Override public boolean awaitQueryReady(java.time.Duration wait, java.util.function.BooleanSupplier superseded) {
+                waits.incrementAndGet();
+                return !superseded.getAsBoolean();
+            }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().getAbsolutePath()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start("base"), 30000).state());
+            // A changed description is embedded afresh: the document query meets the cold model.
+            host.sourceOverrides.put("base/CommonModules/M0/Module.bsl",
+                "// changed description\nProcedure FindProduct() Export\nEndProcedure\n");
+            var location = new Location("base", "CommonModules/M0/Module.bsl", 2, 2);
+            cold.set(1);
+            var ui = service.similar(request(), location, () -> false);
+            assertTrue(ui.coverage().message(), ui.coverage().message().startsWith("Dense"));
+            assertEquals(1, waits.get());
+            cold.set(1);
+            var tool = service.similar(request(), location);
+            assertTrue(tool.coverage().message(), tool.coverage().message().contains("Keyword-only"));
+            assertEquals("The agent API does not wait", 1, waits.get());
+        }
+    }
     @Test public void supersededSearchNeverReachesTheQueryProvider() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");

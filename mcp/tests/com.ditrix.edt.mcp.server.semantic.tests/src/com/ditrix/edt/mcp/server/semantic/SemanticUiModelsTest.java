@@ -376,6 +376,13 @@ public class SemanticUiModelsTest {
         assertEquals("100%", SemanticUi.confidence(best, top));
         assertEquals("53%", SemanticUi.confidence(tail, top));
         assertEquals("Keyword hits have no confidence", "", SemanticUi.confidence(keyword, top));
+        var negative = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 7, 8), "Far", 3, "h", false, false,
+            "Function Far() Export", "S.Far; common; exported; KNN score: -0.1\n");
+        assertFalse("0 hides even a negative similarity", SemanticUi.weak(negative, top, 0));
+        assertTrue(SemanticUi.weak(negative, top, 80));
+        assertEquals("0%", SemanticUi.confidence(negative, top));
+        assertFalse("A negative best hides nothing", SemanticUi.weak(negative, -0.05, 80));
+        assertEquals("", SemanticUi.confidence(negative, -0.05));
         assertFalse("A 0% threshold keeps every hit", SemanticUi.weak(tail, top, 0));
         assertTrue("A 100% threshold keeps only the best", SemanticUi.weak(near, top, 100));
         assertFalse("Keyword and hybrid hits are never weak", SemanticUi.weak(keyword, top, 80));

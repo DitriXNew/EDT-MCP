@@ -1277,6 +1277,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     // How long an interactive search waits for a cold query model before falling back to keywords.
     static final java.time.Duration QUERY_MODEL_WAIT = java.time.Duration.ofSeconds(60);
 
+    @FunctionalInterface private interface VectorCall { float[] embed() throws IOException; }
+
+    // An interactive search waits for a cold query model and embeds again; the agent tool reports it and moves on.
+    private float[] waitingForModel(VectorCall call, boolean wait, BooleanSupplier superseded) throws IOException {
+        try { return call.embed(); }
+        catch (EmbeddingProvider.QueryNotReady e) {
+            if (!wait || !vectors.provider.awaitQueryReady(QUERY_MODEL_WAIT, superseded)) { throw e; }
+            checkSuperseded(superseded);
+            return call.embed();
+        }
+    }
+
     private static void checkSuperseded(BooleanSupplier superseded) {
         if (superseded.getAsBoolean()) { throw new java.util.concurrent.CancellationException("Search superseded"); }
     }
@@ -1334,18 +1346,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         String generation = manifest.data().get("vectorIdentity");
                         if (!vectors.storedGenerationValid(generation, manifest.data().get("canaries"))) { queryVector = null; }
                         if (queryVector == null) {
-                            queryVector = vectors.documentQuery(request.query(), generation, manifest.data().get("canaries"), superseded);
+                            var query = request.query();
+                            var canaries = manifest.data().get("canaries");
+                            queryVector = waitingForModel(() -> vectors.documentQuery(query, generation, canaries, superseded),
+                                waitForModel, superseded);
                         }
                         hybrid = false;
                     } else {
-                        try {
-                            queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
-                        } catch (EmbeddingProvider.QueryNotReady e) {
-                            // An interactive search waits for a cold query model; the agent tool reports it and moves on.
-                            if (!waitForModel || !vectors.provider.awaitQueryReady(QUERY_MODEL_WAIT, superseded)) { throw e; }
-                            checkSuperseded(superseded);
-                            queryVector = vectors.query(request.query(), manifest.data().get("vectorIdentity"), manifest.data().get("canaries"), superseded);
-                        }
+                        var query = request.query();
+                        var identity = manifest.data().get("vectorIdentity");
+                        var canaries = manifest.data().get("canaries");
+                        queryVector = waitingForModel(() -> vectors.query(query, identity, canaries, superseded),
+                            waitForModel, superseded);
                     }
                     route = (hybrid ? "Hybrid (RRF)" : "Dense (KNN)") + "; query script " + script + ", code script " + codeScript;
                     queryProblems.remove(base);

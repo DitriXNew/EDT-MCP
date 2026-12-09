@@ -41,6 +41,11 @@ public class KeywordIndexTest
             assertEquals("Meaning", ((MethodHit)dense.hits().get(0)).methodName());
             var hybrid = index.search(request, Set.of("base"), new float[]{1,0}, true);
             assertEquals("Needle", ((MethodHit)hybrid.hits().get(0)).methodName());
+            String head = hybrid.hits().get(0).text().split("\\R", 2)[0];
+            assertTrue("A hybrid hit carries its dense similarity: " + head, head.matches(".*; RRF score: [0-9.]+; KNN score: [0-9.]+"));
+            assertNotNull(SemanticUi.confidence(hybrid.hits().get(0), 1.0));
+            assertFalse("A hybrid hit is never hidden", SemanticUi.weak(hybrid.hits().get(0), 100.0, 80));
+            assertFalse(dense.hits().get(0).text().contains("RRF"));
             var pinned = index.search(request("Needle", Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
             assertEquals("Needle", ((MethodHit)pinned.hits().get(0)).methodName());
             assertTrue(pinned.hits().get(0).text().contains("exact-name match"));

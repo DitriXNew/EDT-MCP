@@ -175,11 +175,14 @@ final class SemanticUi {
     static String confidence(Hit hit, Double best) {
         Double score = knnScore(hit);
         if (score == null || best == null || best <= 0) { return ""; }
-        return Math.round(score / best * 100) + "%";
+        return Math.max(0, Math.round(score / best * 100)) + "%";
     }
+    // Only a pure dense hit can be weak: a hybrid hit also matched the query's words.
     static boolean weak(Hit hit, Double best, int percent) {
+        if (hit.text().split("\\R", 2)[0].contains("; RRF score: ")) { return false; }
         Double score = knnScore(hit);
-        return best != null && score != null && score < best * percent / 100.0;
+        // Similarities can be negative: a share of a non-positive best means nothing, and 0 hides nothing.
+        return percent > 0 && best != null && best > 0 && score != null && score < best * percent / 100.0;
     }
     private static final Map<String, String> TYPE_ICONS = Map.ofEntries(
         Map.entry("AccumulationRegisters", "accumulation_register"), Map.entry("AccountingRegisters", "accounting_register"),

@@ -210,9 +210,11 @@ reported and keyword search remains available.
   icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon
   (function or procedure, exported or not), other hits an icon per source (documentation, feature
   file). The **Confidence** column shows each match by meaning as a share of the best one (the best is
-  100%); keyword and hybrid matches have none. A search by meaning always returns its nearest methods,
-  however far they are, so matches below 80% of the best are hidden: **Show all (+N)**, right of the
-  copy buttons, shows them greyed. The threshold is the "Hide matches below this % of the best" setting
+  100%); a match found only by its words has none. A search by meaning alone (a query in another
+  language than the code) always returns its nearest methods, however far they are, so its matches
+  below 80% of the best are hidden: **Show all (+N)**, right of the copy buttons, shows them greyed.
+  A hybrid search (query and code in the same language) hides nothing, because its matches also
+  matched the query's words. The threshold is the "Hide matches below this % of the best" setting
   on the preference page (`EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`; 0 hides nothing).
   Select a result for a highlighted preview that starts with the method's comment; double-click to
   navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported
