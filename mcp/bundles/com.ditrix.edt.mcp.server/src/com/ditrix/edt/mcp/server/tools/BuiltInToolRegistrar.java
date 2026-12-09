@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.tools.impl.DebugStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.DebugYaxunitTestsTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteLaunchConfigTool;
+import com.ditrix.edt.mcp.server.tools.impl.ApplyMetadataChangesTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.DcsTool;
@@ -277,6 +278,7 @@ public final class BuiltInToolRegistrar
         catalogue.add(new CreateMetadataTool());
         catalogue.add(new SortMetadataTool());
         catalogue.add(new ModifyMetadataTool());
+        catalogue.add(new ApplyMetadataChangesTool());
         catalogue.add(new TemplateContentTool());
         catalogue.add(new AdoptMetadataObjectTool());
         catalogue.add(new SetExtensionObjectMappingTool());

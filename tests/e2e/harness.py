@@ -1080,7 +1080,7 @@ def rename_call(arguments):
 # broadly enough (cascades, cross-object rewrites, whole-configuration import) that an
 # unchanged inventory is not evidence of an unchanged model.
 DEEP_MUTATION_TOOLS = frozenset({
-    "rename_metadata_object", "delete_metadata", "adopt_metadata_object",
+    "rename_metadata_object", "delete_metadata", "adopt_metadata_object", "apply_metadata_changes",
     "update_database", "import_configuration_from_xml", "resync_to_disk",
     "clean_project", "create_project", "delete_project",
     # Creates a NEW project from a 1C file; a failed import is rolled back by the tool.
@@ -1135,6 +1135,8 @@ MODEL_MUTATION_TOOLS = frozenset({
     # A conflict-dialog Import press can rewrite project sources through EDT.
     "edt_dialog",
     "sort_metadata", "create_metadata", "modify_metadata", "template_content", "write_module_source",
+    # A batch of create/modify/delete steps; a delete step previews first and never writes without the hash.
+    "apply_metadata_changes",
     "apply_quick_fix", "build_external_objects",
     # The preview never writes; a confirmed clone writes only after validation and the hash check.
     "clone_metadata_object",

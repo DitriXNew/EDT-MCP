@@ -203,6 +203,9 @@ public class MutationBoundaryRatchetTest
         Map.entry("tools/base/MetadataWriteJobs.java", new MarkerOwner(4, //$NON-NLS-1$
             "Metadata-write job (#582): a lost job record, a FAILED snapshot's marker, a job failure after tryCommit " //$NON-NLS-1$
             + "and its marked failure.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchRunner.java", new MarkerOwner(5, //$NON-NLS-1$
+            "Metadata batch (#582): a lost job record, a failure after the first write, a step that threw " //$NON-NLS-1$
+            + "(classified unknown), the FAILED snapshot's marker and its marked failure.")), //$NON-NLS-1$
         Map.entry("utils/WriteOutcome.java", new MarkerOwner(1, //$NON-NLS-1$
             "Reads the unknown-outcome marker of a finished write answer; no marker construction.")), //$NON-NLS-1$
         Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$
