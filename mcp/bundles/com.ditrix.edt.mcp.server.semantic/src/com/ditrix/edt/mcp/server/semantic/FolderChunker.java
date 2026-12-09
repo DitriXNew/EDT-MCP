@@ -257,13 +257,14 @@ final class FolderChunker {
         for (String part : List.of(featureHeader, ruleHeader, block(lines, from, to))) { if (!part.isEmpty()) { parts.add(part); } }
         return String.join("\n\n", parts);
     }
-    private static final Pattern SECTION = Pattern.compile("^\\s*\\p{L}[\\p{L}\\p{N} _-]*:\\s*$");
-    // A header's description ends at a section such as Variables:, a doc string, a table, a step or an import.
+    // Vanessa Automation's variables section and its import directive (import "file.feature").
+    private static final Pattern VARIABLES = Pattern.compile("^\\s*(?:Variables|\\u041f\\u0435\\u0440\\u0435\\u043c\\u0435\\u043d\\u043d\\u044b\\u0435)\\s*:\\s*$");
+    private static final Pattern IMPORT = Pattern.compile("^\\s*import\\s+\"[^\"]*\"\\s*$");
+    // A header's description ends at the variables section, an import, a doc string, a table or a step.
     private static int descriptionEnd(String[] lines, int title, int end) {
         for (int i = title + 1; i < end; i++) {
-            String strip = lines[i].strip();
-            if (SECTION.matcher(lines[i]).matches() || docStringDelimiter(lines[i]) != null || strip.startsWith("|")
-                || strip.startsWith("import ") || STEP.matcher(lines[i]).matches()) { return i; }
+            if (VARIABLES.matcher(lines[i]).matches() || IMPORT.matcher(lines[i]).matches() || docStringDelimiter(lines[i]) != null
+                || lines[i].strip().startsWith("|") || STEP.matcher(lines[i]).matches()) { return i; }
         }
         return end;
     }

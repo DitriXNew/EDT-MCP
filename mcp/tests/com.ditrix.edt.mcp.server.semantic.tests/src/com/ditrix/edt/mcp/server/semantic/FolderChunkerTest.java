@@ -70,6 +70,12 @@ public class FolderChunkerTest {
         var scenario = FolderChunker.gherkin("P", "f", "a.feature", feature).get(0);
         assertEquals(String.join("\n", "#language: en", "@tree", "Feature: Receipts", "  Postponed receipts.", "",
             "Scenario: Postpone", "  When I postpone the receipt"), FolderChunker.scenarioPreview(feature, scenario.start(), scenario.end()));
+        // Ordinary prose that starts with "import" or ends with a colon stays in the description.
+        String prose = String.join("\n", "Feature: Duties", "  Calculates", "  import duties for overseas orders.", "  Notes:",
+            "  rounded per line.", "", "\u041f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u044b\u0435:", "X = 1", "", "Scenario: S", "  When I calculate");
+        var first = FolderChunker.gherkin("P", "f", "a.feature", prose).get(0);
+        assertEquals(String.join("\n", "Feature: Duties", "  Calculates", "  import duties for overseas orders.", "  Notes:",
+            "  rounded per line.", "", "Scenario: S", "  When I calculate"), FolderChunker.scenarioPreview(prose, first.start(), first.end()));
     }
 
     @Test public void aRussianTestPreviewKeepsTheHeaderAndSteps() {
