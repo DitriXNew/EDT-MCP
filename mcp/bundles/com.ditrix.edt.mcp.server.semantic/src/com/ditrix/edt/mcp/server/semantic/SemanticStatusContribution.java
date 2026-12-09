@@ -42,7 +42,8 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             drawIcon(e.gc, kind(selected()), 2, (height - icon) / 2, icon);
             e.gc.setForeground(canvas.getForeground());
             var extent = e.gc.textExtent(summary);
-            e.gc.drawText(summary, 2 + icon + 4, Math.max(0, (height - extent.y) / 2), true);
+            // Centred like the MCP indicator: the toolbar row can be shorter than the text, which then overflows evenly.
+            e.gc.drawText(summary, 2 + icon + 4, (height - extent.y) / 2, true);
         });
         if (!workbench) { return container; }
         canvas.addListener(SWT.MouseDown, e -> {
