@@ -327,6 +327,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
                 if (job.followUp != null) { active.replace(job.base, job, job.followUp); }
                 else { active.remove(job.base, job); }
+                // Scheduled only now: a refresh while this job is still active would merge into it and be lost.
+                if (job.recheckMembership) { changed(Set.of(WORKSPACE)); }
             }
             settingsSnapshot.remove();
             fireChanged();
@@ -774,9 +776,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
                         // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
                         var live = liveProjects();
-                        if (live == null) { changed(Set.of(WORKSPACE)); }
+                        if (live == null) { job.recheckMembership = true; }
                         else if (!live.equals(job.projectNames)) {
-                            changed(Set.of(WORKSPACE));
+                            job.recheckMembership = true;
                             throw new IOException("Workspace project set changed during indexing; retry");
                         }
                         for (var entry : projects.entrySet()) {
@@ -1773,6 +1775,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
+        volatile boolean recheckMembership;
         volatile IndexRate rate;
         volatile IndexRate vectorRate;
         volatile String vectorError;
