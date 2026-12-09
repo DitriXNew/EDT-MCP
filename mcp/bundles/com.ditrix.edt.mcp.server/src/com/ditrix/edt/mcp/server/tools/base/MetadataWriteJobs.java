@@ -93,19 +93,14 @@ final class MetadataWriteJobs
             timeoutMessages(tool, params, budgetMs));
         try
         {
-            BackgroundJobAdmission.Submission submission;
-            synchronized (WRITER_TOOLS)
+            Capped capped = startCapped(jobs, name,
+                () -> admission.startProject(projectName, null,
+                    progress -> run(tool, params, readyWaitMs, mutating, progress)));
+            if (capped.limitHolder() != null)
             {
-                List<JobSnapshot> writing = runningWriteJobs(jobs);
-                if (writing.size() >= MAX_WAITING_WRITE_JOBS)
-                {
-                    return tool.finishAnswer(params, busy(name, "the limit of " + MAX_WAITING_WRITE_JOBS //$NON-NLS-1$
-                        + " metadata write jobs waiting at once is reached", writing.get(0))); //$NON-NLS-1$
-                }
-                submission = admission.startProject(projectName, null,
-                    progress -> run(tool, params, readyWaitMs, mutating, progress));
-                WRITER_TOOLS.add(name);
+                return tool.finishAnswer(params, limitRefusal(name, capped.limitHolder()));
             }
+            BackgroundJobAdmission.Submission submission = capped.submission();
             if (!submission.admitted())
             {
                 return tool.finishAnswer(params,
@@ -127,6 +122,44 @@ final class MetadataWriteJobs
                 McpConstants.EDT_DID_NOT_START, name, PlatformFailures.describe(e)) + " " //$NON-NLS-1$
                 + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson());
         }
+    }
+
+    /** The outcome of {@link #startCapped}: the submission, or the running write job that made the cap refuse. */
+    record Capped(BackgroundJobAdmission.Submission submission, JobSnapshot limitHolder)
+    {
+    }
+
+    /**
+     * Starts a write job of {@code name} under the shared cap of {@link #MAX_WAITING_WRITE_JOBS} waiting writers and
+     * registers {@code name} in that count. Every metadata writer that holds a pool worker while it waits for
+     * readiness (the single writers and the batch) goes through here, so together they never take more than the cap.
+     *
+     * @param jobs the job registry
+     * @param name the owning tool
+     * @param start starts the job; called only when the cap allows
+     * @return the submission, or the holder when the cap is reached (nothing started)
+     */
+    static Capped startCapped(BackgroundJobs jobs, String name,
+        java.util.function.Supplier<BackgroundJobAdmission.Submission> start)
+    {
+        synchronized (WRITER_TOOLS)
+        {
+            List<JobSnapshot> writing = runningWriteJobs(jobs);
+            if (writing.size() >= MAX_WAITING_WRITE_JOBS)
+            {
+                return new Capped(null, writing.get(0));
+            }
+            BackgroundJobAdmission.Submission submission = start.get();
+            WRITER_TOOLS.add(name);
+            return new Capped(submission, null);
+        }
+    }
+
+    /** The refusal of a call the waiting-writer cap keeps from starting: nothing ran, the holder is named. */
+    static String limitRefusal(String name, JobSnapshot holder)
+    {
+        return busy(name, "the limit of " + MAX_WAITING_WRITE_JOBS //$NON-NLS-1$
+            + " metadata write jobs waiting at once is reached", holder); //$NON-NLS-1$
     }
 
     /** The validated {@code waitSeconds} (validation refused an invalid one), the default when omitted. */
