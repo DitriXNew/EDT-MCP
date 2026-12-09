@@ -348,4 +348,31 @@ public class SemanticUiModelsTest {
         }
         assertTrue(SemanticUi.info(docs, null).contains("Headings: Guide"));
     }
+    @Test public void methodIconsSplitFunctionsAndProceduresAndExportState() {
+        var function = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 1, 2), "Get", 0, "h", false, false,
+            "Function Get() Export", "S.Get; exported");
+        var procedure = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 3, 4), "Run", 1, "h", false, false,
+            "Procedure Run()", "S.Run; non-exported");
+        var asyncRu = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 5, 6), "A", 2, "h", false, false,
+            "\u0410\u0441\u0438\u043d\u0445 \u0424\u0443\u043d\u043a\u0446\u0438\u044f A() \u042d\u043a\u0441\u043f\u043e\u0440\u0442", "S.A; exported");
+        assertEquals(List.of("bsl/obj16/meth_exp_obj", "bsl/ovr16/function_co"), SemanticUi.methodIcon(function));
+        assertEquals(List.of("bsl/obj16/meth_obj", "bsl/ovr16/procedure_co"), SemanticUi.methodIcon(procedure));
+        assertEquals(List.of("bsl/obj16/meth_exp_obj", "bsl/ovr16/function_co"), SemanticUi.methodIcon(asyncRu));
+    }
+    @Test public void weakDenseHitsAreTheTailBelowTheBest() {
+        var best = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 1, 2), "Pause", 0, "h", false, false,
+            "Procedure Pause(Time) Export", "S.Pause; common; exported; KNN score: 0.5957773\nPause.");
+        var tail = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 3, 4), "Close", 1, "h", false, false,
+            "Function Close() Export", "S.Close; common; exported; KNN score: 0.31365708\nClose.");
+        var near = new MethodHit(new Location("P", "CommonModules/S/Module.bsl", 5, 6), "Wait", 2, "h", false, false,
+            "Function Wait() Export", "S.Wait; common; exported; KNN score: 0.52\n");
+        var keyword = SemanticUiModelsTest.method("CommonModules/S/Module.bsl", "Other");
+        assertEquals(0.5957773, SemanticUi.knnScore(best), 1e-9);
+        assertNull(SemanticUi.knnScore(keyword));
+        Double top = SemanticUi.knnScore(best);
+        assertFalse(SemanticUi.weak(best, top));
+        assertFalse(SemanticUi.weak(near, top));
+        assertTrue(SemanticUi.weak(tail, top));
+        assertFalse("Keyword and hybrid hits are never greyed", SemanticUi.weak(keyword, top));
+    }
 }

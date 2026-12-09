@@ -25,6 +25,8 @@ public final class SemanticSearchView extends ViewPart {
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
     private final Map<ModuleKind, Button> kinds = new EnumMap<>(ModuleKind.class);
     private Tree hits;
+    // The preview shows a search's own explanation or error; a status refresh must not replace it.
+    private boolean searchOutput;
     private org.eclipse.jface.resource.LocalResourceManager resources;
     private final Map<String, Image> images = new HashMap<>();
     private final Map<Source, Image> icons = new EnumMap<>(Source.class);
@@ -169,6 +171,25 @@ public final class SemanticSearchView extends ViewPart {
             catch (RuntimeException e) { return null; }
         });
     }
+    // The BSL outline icon (export state plus function/procedure overlay); the code icon without EDT's BSL UI.
+    private Image methodImage(MethodHit method) {
+        var keys = SemanticUi.methodIcon(method);
+        String key = String.join("+", keys);
+        if (images.containsKey(key)) { return images.get(key); }
+        var base = SemanticUi.iconUrl(keys.get(0));
+        var overlay = SemanticUi.iconUrl(keys.get(1));
+        Image image;
+        if (base == null || overlay == null) { image = image(SemanticUi.iconPath(Source.methods)); }
+        else {
+            try {
+                image = resources.createImage(new org.eclipse.jface.viewers.DecorationOverlayIcon(
+                    org.eclipse.jface.resource.ImageDescriptor.createFromURL(base),
+                    org.eclipse.jface.resource.ImageDescriptor.createFromURL(overlay), org.eclipse.jface.viewers.IDecoration.TOP_LEFT));
+            } catch (RuntimeException e) { image = image(SemanticUi.iconPath(Source.methods)); }
+        }
+        images.put(key, image);
+        return image;
+    }
     private static Button button(Composite parent, String key, boolean value) {
         var b = new Button(parent, SWT.CHECK); b.setText(text(key)); b.setSelection(value);
         b.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
@@ -259,7 +280,7 @@ public final class SemanticSearchView extends ViewPart {
                             why.append("\n").append(text(source.source().name())).append(": ").append(source.detail());
                         }
                     }
-                    preview.setText(why.toString());
+                    showSearchMessage(why.toString());
                 });
             } catch (Exception e) {
                 display.asyncExec(() -> {
@@ -267,7 +288,7 @@ public final class SemanticSearchView extends ViewPart {
                         if (previewTask != null) { previewTask.cancel(true); }
                         previewGeneration++;
                         showHits(java.util.List.of());
-                        preview.setText(String.valueOf(e.getMessage()));
+                        showSearchMessage(String.valueOf(e.getMessage()));
                     }
                 });
             }
@@ -289,17 +310,23 @@ public final class SemanticSearchView extends ViewPart {
         execute(debounce.generation(), similarLocation);
     }
     // With no results the preview area shows the project's state in one line, so an empty view explains itself.
+    void showSearchMessage(String message) {
+        preview.setText(message);
+        searchOutput = true;
+    }
     private void showStatus() {
-        if (!results.isEmpty()) { return; }
+        if (!results.isEmpty() || searchOutput) { return; }
         status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r ->
             preview.setText(r.status() == null ? String.valueOf(r.error()) : UiState.summary(r.status().coverage())));
     }
     // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
     void showHits(java.util.List<Hit> found) {
         results = found;
+        searchOutput = false;
         hits.removeAll();
         preview.setText("");
         var nodes = new HashMap<java.util.List<String>, TreeItem>();
+        Double best = found.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
         TreeItem first = null;
         for (int i = 0; i < found.size(); i++) {
             var path = SemanticUi.treePath(found.get(i));
@@ -319,7 +346,8 @@ public final class SemanticSearchView extends ViewPart {
             var leaf = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
             leaf.setText(path.get(path.size() - 1));
             leaf.setData(i);
-            leaf.setImage(icons.get(found.get(i).source()));
+            leaf.setImage(found.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(found.get(i).source()));
+            if (SemanticUi.weak(found.get(i), best)) { leaf.setForeground(hits.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY)); }
             if (first == null) { first = leaf; }
         }
         nodes.values().forEach(node -> node.setExpanded(true));

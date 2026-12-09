@@ -138,12 +138,38 @@ final class SemanticUi {
         };
     }
     static final String MD_ICONS = "com._1c.g5.v8.dt.md.ui.shared";
-    // An icon key: "md/<name>" is EDT's metadata icon, anything else a path in this bundle; null when absent.
+    static final String BSL_ICONS = "com._1c.g5.v8.dt.bsl.ui";
+    // An icon key: "md/<name>" is EDT's metadata icon, "bsl/<path>" its BSL outline icon, anything else a path
+    // in this bundle; null when absent.
     static java.net.URL iconUrl(String key) {
-        boolean md = key.startsWith("md/");
-        var bundle = md ? Platform.getBundle(MD_ICONS) : org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
-        String path = md ? "icons/obj16/" + key.substring(3) + ".png" : key;
+        boolean md = key.startsWith("md/"), bsl = key.startsWith("bsl/");
+        var bundle = md ? Platform.getBundle(MD_ICONS) : bsl ? Platform.getBundle(BSL_ICONS)
+            : org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
+        String path = md ? "icons/obj16/" + key.substring(3) + ".png" : bsl ? "icons/" + key.substring(4) + ".png" : key;
         return bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
+    }
+    // The BSL outline's method icon: exported or not, with the function or procedure overlay.
+    static List<String> methodIcon(MethodHit method) {
+        boolean exported = !method.text().split("\\R", 2)[0].contains("; non-exported");
+        String declaration = method.signature() == null ? "" : method.signature().strip().toLowerCase(Locale.ROOT);
+        for (String prefix : List.of("async ", "\u0430\u0441\u0438\u043d\u0445 ")) {
+            if (declaration.startsWith(prefix)) { declaration = declaration.substring(prefix.length()).strip(); }
+        }
+        boolean function = declaration.startsWith("function") || declaration.startsWith("\u0444\u0443\u043d\u043a\u0446\u0438\u044f");
+        return List.of(exported ? "bsl/obj16/meth_exp_obj" : "bsl/obj16/meth_obj", function ? "bsl/ovr16/function_co" : "bsl/ovr16/procedure_co");
+    }
+    private static final java.util.regex.Pattern KNN_SCORE = java.util.regex.Pattern.compile("; KNN score: ([0-9.Ee+-]+)");
+    // The dense similarity the index reports for a method hit, or null (keyword, hybrid or folder hits).
+    static Double knnScore(Hit hit) {
+        if (!(hit instanceof MethodHit)) { return null; }
+        var match = KNN_SCORE.matcher(hit.text().split("\\R", 2)[0]);
+        try { return match.find() ? Double.valueOf(match.group(1)) : null; } catch (NumberFormatException e) { return null; }
+    }
+    // KNN always returns the nearest neighbours; hits far below the best one are the tail, not matches.
+    static final double WEAK_RATIO = 0.8;
+    static boolean weak(Hit hit, Double best) {
+        Double score = knnScore(hit);
+        return best != null && score != null && score < best * WEAK_RATIO;
     }
     private static final Map<String, String> TYPE_ICONS = Map.ofEntries(
         Map.entry("AccumulationRegisters", "accumulation_register"), Map.entry("AccountingRegisters", "accounting_register"),

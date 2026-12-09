@@ -123,8 +123,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION")) {
             field(openaiGroup, id, hint(id, settings), values, false);
         }
-        fields.get("MODEL").addModifyListener(e -> refreshModelHints());
-        fields.get("OUTPUT_DIM").addModifyListener(e -> refreshModelHints());
+        // Any field that feeds a model hint refreshes them, including when an override is cleared.
+        for (String id : List.of("MODEL", "OUTPUT_DIM", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "TRUNCATE_DIM")) {
+            fields.get(id).addModifyListener(e -> refreshModelHints());
+        }
         var indexing = section(generalPage, "indexingGroup");
         new Label(indexing, SWT.NONE).setText(text("scope"));
         scope = new Combo(indexing, SWT.READ_ONLY);

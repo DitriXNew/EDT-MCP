@@ -221,6 +221,7 @@ public class SemanticWidgetsTest {
             assertEquals("CommonModules", tree.getItem(0).getText());
             assertEquals("AccumulationRegisters", tree.getItem(1).getText());
             var stock = tree.getItem(0).getItem(0);
+            assertNotNull("Methods carry an icon", stock.getItem(0).getImage());
             assertEquals("Stock", stock.getText());
             assertEquals(2, stock.getItemCount());
             assertTrue(stock.getItem(0).getText().startsWith("Balance"));
@@ -297,6 +298,21 @@ public class SemanticWidgetsTest {
             page.performDefaults();
             assertEquals("Defaults use the same precedence", "384", field(root, "OUTPUT_DIM").getMessage());
             assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
+        } finally { page.dispose(); shell.dispose(); }
+        shell = new Shell(display);
+        page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        disk.put("TRUNCATE_DIM", "128");
+        disk.put("CHAIN", "endpoint");
+        try {
+            // Clearing a stored override shows the inherited value Apply would then use.
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> {}, "",
+                java.util.Map.of("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "512"));
+            assertEquals("128", field(root, "TRUNCATE_DIM").getText());
+            field(root, "TRUNCATE_DIM").setText("");
+            assertEquals("512", field(root, "TRUNCATE_DIM").getMessage());
+            field(root, "CHAIN").setText("");
+            assertEquals("mean+normalize", field(root, "CHAIN").getMessage());
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
@@ -614,6 +630,15 @@ public class SemanticWidgetsTest {
             new TreeItem(hits, SWT.NONE).setText("base hit");
             view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
             assertEquals("A refresh of the same project keeps its hits", 1, hits.getItemCount());
+            // A search's own explanation survives status refreshes; an idle preview follows the status.
+            var preview = controls(content).filter(org.eclipse.swt.custom.StyledText.class::isInstance)
+                .map(org.eclipse.swt.custom.StyledText.class::cast).findFirst().orElseThrow();
+            view.showHits(java.util.List.of());
+            view.showSearchMessage("search failed: offline");
+            view.projectsChanged(java.util.List.of(new StatusWatcher.Row("base", null, "not ready")));
+            assertEquals("search failed: offline", preview.getText());
+            view.resetSearch();
+            assertEquals("not ready", preview.getText());
         } finally { view.dispose(); shell.dispose(); if (own) { display.dispose(); } }
     }
 
