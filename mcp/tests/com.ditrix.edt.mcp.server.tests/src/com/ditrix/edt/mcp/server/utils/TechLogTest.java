@@ -106,8 +106,33 @@ public class TechLogTest
     {
         var i = TechLogReader.read(file(event("CALL", "782006") + "\nnot-json\n{\"ts\":"), 1, 10, null, null);
         assertEquals(1, i.events.size()); assertEquals(1, i.rejected); assertEquals(1, i.incompleteTail);
-        assertTrue(i.errors.get(0).contains("sample=not-json"));
+        assertTrue(i.errors.get(0), i.errors.get(0).endsWith(":" + (event("CALL", "782006").length() + 1)
+            + " not a JSON technological-log record (IllegalArgumentException)"));
         assertEquals("782.006", TechLogAnalysis.ms(i.events.get(0).durationUs()));
+    }
+
+    /** #1182: the path may name any file, so a rejected line is reported without anything read from it. */
+    @Test public void aFileThatIsNotALogLeaksNoContentThroughItsRejections() throws Exception
+    {
+        String[] lines = { "{\"user\":\"u-1182\"}", "API_KEY=s3cret-1182", "{\"password\":1182}",
+            "{\"ts\":\"tok-1182\",\"name\":\"X\"}", "{\"ts\":\"2026-11-15T23:43:10.000000\",\"name\":\"X\",\"duration\":\"d-1182\"}" };
+        for (int shift = 0; shift < 3; shift++)
+        {
+            // Only the first three rejections are listed: rotate so every line is listed in some round.
+            List<String> round = new ArrayList<>();
+            for (int k = 0; k < lines.length; k++) round.add(lines[(k + shift * 2) % lines.length]);
+            var index = TechLogReader.read(file(String.join("\n", round) + "\n"), 1, 10, null, null);
+            assertEquals(5, index.rejected);
+            String summary = TechLogAnalysis.summary(index, 100, 0);
+            for (String leak : List.of("u-1182", "s3cret", "password", "tok-1182", "d-1182", "1182}"))
+            {
+                assertFalse(leak + " in " + index.errors, String.join(" ", index.errors).contains(leak));
+                assertFalse(leak + " in the summary", summary.contains(leak));
+            }
+            assertTrue(summary, summary.contains("Rejected lines (showing 3 of 5)"));
+            if (round.get(0).startsWith("{\"user\""))
+                assertTrue(index.errors.get(0), index.errors.get(0).endsWith(" Expected JSON ts and name properties"));
+        }
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception

@@ -60,3 +60,19 @@ def test_reference_and_actionable_refusals():
         error = assert_error(call("get_tech_log", params), "invalid tech log input")
         assert_error_quality(error, names=names, suggests=suggests)
     assert_no_diff()
+
+
+@e2e_test(tool="get_tech_log", kind="read")
+def test_a_file_that_is_not_a_log_returns_none_of_its_content():
+    """#1182: path may name any file; its rejected lines are reported by file and offset only, never quoted."""
+    import json
+    import tempfile
+    marker = "e2e1182marker"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "not-a-log.env"
+        path.write_text("API_KEY=%s\n{\"password\":\"%s\"}\n" % (marker, marker), encoding="utf-8")
+        result = call("get_tech_log", {"path": str(path)})
+    seen = (result.text or "") + json.dumps(result.structured or {}) + json.dumps(result.raw)
+    assert marker not in seen and "password" not in seen, \
+        "the answer quotes the file it was pointed at: %s" % seen[:600]
+    assert_no_diff()

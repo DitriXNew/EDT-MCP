@@ -424,11 +424,25 @@ public final class TechLogReader
                 else
                 {
                     index.rejected++;
-                    if (index.errors.size() < 3) index.errors.add(source.file() + ":" + offset + " "
-                        + e.getMessage() + "; sample=" + text.substring(0, Math.min(160, text.length())));
+                    if (index.errors.size() < 3) index.errors.add(source.file() + ":" + offset + " " + reason(e));
                 }
             }
         }
+    }
+
+    /** Messages of this reader that quote nothing from the line. */
+    private static final java.util.Set<String> CONTENT_FREE_REASONS = java.util.Set.of(
+        "Line exceeds 4 MB; narrow capture properties", "Trailing JSON data", "Expected JSON ts and name properties",
+        "Invalid duration in microseconds");
+
+    /**
+     * Why a line was rejected, without anything read from it: the path may name any file, and parser messages quote
+     * its keys and values (a JSON path, {@code For input string}, {@code Text '...' could not be parsed}).
+     */
+    static String reason(RuntimeException e)
+    {
+        return CONTENT_FREE_REASONS.contains(e.getMessage()) ? e.getMessage()
+            : "not a JSON technological-log record (" + e.getClass().getSimpleName() + ")";
     }
 
     private static boolean isIncomplete(Throwable failure)

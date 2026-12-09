@@ -302,7 +302,7 @@ public final class TechLogAnalysis
                     + " (infobase names for server processes)"
                 : "; infobases: " + MarkdownUtils.escapeMarkdown(index.infobases.toString())) + ".\n";
         if (index.limited) text += "\nINCOMPLETE: " + index.limitReason + ".\n";
-        if (index.rejected > 0) text += "\nCorrupt samples (showing " + index.errors.size() + " of " + index.rejected
+        if (index.rejected > 0) text += "\nRejected lines (showing " + index.errors.size() + " of " + index.rejected
             + "): " + MarkdownUtils.escapeMarkdown(String.join("; ", index.errors)) + "\n";
         return text;
     }
