@@ -74,6 +74,35 @@ public class CleanProjectToolJobTest
         return map;
     }
 
+    /**
+     * Runs a call that follows an earlier call's finished job. That job is DONE a moment before its worker returns
+     * the admission slot (the production contract: one clean per server, held until its platform work has ended), so
+     * a refusal naming such a holder is retried once its slot is released; a holder that never lets go still fails.
+     */
+    private String settled(CleanProjectTool tool, Map<String, String> params)
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true)
+        {
+            String out = tool.execute(params);
+            JsonObject answer = json(out);
+            String holder = answer.has("blockingJobId") ? answer.get("blockingJobId").getAsString()
+                : answer.has("success") && !answer.get("success").getAsBoolean() && answer.has("jobId")
+                    ? answer.get("jobId").getAsString() : null;
+            if (holder == null || System.nanoTime() > deadline)
+            {
+                return out;
+            }
+            JobSnapshot job = jobs.get(holder);
+            while (job != null && job.isSlotHeld() && System.nanoTime() < deadline)
+            {
+                Thread.onSpinWait();
+                Thread.yield();
+                job = jobs.get(holder);
+            }
+        }
+    }
+
     private static JsonObject json(String text)
     {
         return JsonParser.parseString(text).getAsJsonObject();
@@ -104,7 +133,7 @@ public class CleanProjectToolJobTest
         assertEquals(45, CleanProjectTool.MAX_WAIT_SECONDS);
         CleanProjectTool fast = tool((name, timeoutMs, hooks) -> DONE_JSON);
         assertEquals(DONE_JSON, fast.execute(params("projectName", "X")));
-        assertEquals(DONE_JSON, fast.execute(params("projectName", "X", "waitSeconds", "45")));
+        assertEquals(DONE_JSON, settled(fast, params("projectName", "X", "waitSeconds", "45")));
         AtomicInteger calls = new AtomicInteger();
         JsonObject pending = json(tool(blocked(calls)).execute(params("projectName", "Y", "waitSeconds", "0")));
         assertEquals("running", pending.get("status").getAsString());
@@ -118,11 +147,11 @@ public class CleanProjectToolJobTest
             AtomicReference<Long> cleanMs = new AtomicReference<>();
             AtomicReference<CleanJobHooks> seen = new AtomicReference<>();
             long before = System.nanoTime();
-            tool((name, timeoutMs, hooks) -> {
+            settled(tool((name, timeoutMs, hooks) -> {
                 cleanMs.set(timeoutMs);
                 seen.set(hooks);
                 return DONE_JSON;
-            }).execute(params("projectName", "X", "timeout", String.valueOf(row[0])));
+            }), params("projectName", "X", "timeout", String.valueOf(row[0])));
             long after = System.nanoTime();
             assertEquals(row[1] * 1000L, cleanMs.get().longValue());
             long budgetNanos = TimeUnit.SECONDS.toNanos(row[1] + 180);
