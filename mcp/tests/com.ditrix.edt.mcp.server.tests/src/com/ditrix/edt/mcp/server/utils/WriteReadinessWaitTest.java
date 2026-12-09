@@ -37,7 +37,7 @@ public class WriteReadinessWaitTest
         assertEquals(WriteReadinessWait.Outcome.READY, WriteReadinessWait.await(() -> {
             asked.incrementAndGet();
             return null;
-        }, 5_000L, 30L));
+        }, 5_000L, 30L, () -> false));
         assertEquals(1, asked.get());
     }
 
@@ -47,7 +47,7 @@ public class WriteReadinessWaitTest
         AtomicInteger asked = new AtomicInteger();
         long start = System.nanoTime();
         assertEquals(WriteReadinessWait.Outcome.READY, WriteReadinessWait.await(
-            () -> asked.incrementAndGet() <= 4 ? "restarting" : null, 10_000L, 30L));
+            () -> asked.incrementAndGet() <= 4 ? "restarting" : null, 10_000L, 30L, () -> false));
         assertTrue("polled until it opened", asked.get() > 4);
         assertTrue("did not run out the bound", (System.nanoTime() - start) / 1_000_000L < 5_000L);
     }
@@ -57,7 +57,7 @@ public class WriteReadinessWaitTest
     {
         long start = System.nanoTime();
         assertEquals(WriteReadinessWait.Outcome.TIMED_OUT,
-            WriteReadinessWait.await(() -> "restarting", 200L, 30L));
+            WriteReadinessWait.await(() -> "restarting", 200L, 30L, () -> false));
         long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
         assertTrue("waited the bound: " + elapsedMs, elapsedMs >= 150L);
         assertTrue("and no longer: " + elapsedMs, elapsedMs < 3_000L);
@@ -71,7 +71,7 @@ public class WriteReadinessWaitTest
         try
         {
             assertEquals(WriteReadinessWait.Outcome.INTERRUPTED,
-                WriteReadinessWait.await(() -> "restarting", 10_000L, 30L));
+                WriteReadinessWait.await(() -> "restarting", 10_000L, 30L, () -> false));
             assertTrue("the flag is kept for the caller", Thread.currentThread().isInterrupted());
         }
         finally
@@ -114,30 +114,55 @@ public class WriteReadinessWaitTest
         assertTrue(interrupted, interrupted.contains("interrupted"));
     }
 
-    /** The wait, the shortened delete bound and every other phase fit the HTTP deadline on both hosts. */
     @Test
-    public void theWaitAndTheShortenedDeleteBoundStayWithinTheHttpDeadline()
+    public void aCancelledJobStopsWaitingWithoutAnInterrupt()
     {
-        int max = MetadataCascadeBudget.MAX_READY_WAIT_SECONDS;
-        assertTrue(max > 0);
-        assertEquals(60, MetadataCascadeBudget.operationSecondsAfterReadyWait(
-            MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, max));
-        assertEquals("no wait, no change", MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS,
-            MetadataCascadeBudget.operationSecondsAfterReadyWait(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, 0));
-        assertEquals("a short bound is not lengthened", 60, MetadataCascadeBudget.operationSecondsAfterReadyWait(60, 5));
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicInteger asked = new AtomicInteger();
+        long start = System.nanoTime();
+        assertEquals(WriteReadinessWait.Outcome.CANCELLED, WriteReadinessWait.await(() -> {
+            if (asked.incrementAndGet() == 3)
+            {
+                cancelled.set(true);
+            }
+            return "restarting";
+        }, 10_000L, 30L, cancelled::get));
+        assertTrue("stopped soon after the cancel", (System.nanoTime() - start) / 1_000_000L < 3_000L);
+        assertFalse(Thread.currentThread().isInterrupted());
+        String refusal = WriteReadinessWait.refusal("Project is building.", WriteReadinessWait.Outcome.CANCELLED, 10);
+        assertTrue(refusal, refusal.contains("cancelled") && refusal.contains("Nothing ran."));
+    }
+
+    @Test
+    public void waitSecondsIsRefusedWithoutAPositiveReadyWaitAndRangeChecked()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put(WriteReadinessWait.KEY_WAIT_SECONDS, "5");
+        assertTrue(WriteReadinessWait.waitSecondsInvalidMessage(params, 900).contains("applies only with"));
+        params.put(WriteReadinessWait.KEY, "0");
+        assertTrue(WriteReadinessWait.waitSecondsInvalidMessage(params, 900).contains("applies only with"));
+        params.put(WriteReadinessWait.KEY, "10");
+        assertNull(WriteReadinessWait.waitSecondsInvalidMessage(params, 900));
+        for (String bad : new String[] {"-1", "46", "abc", "1.5"})
+        {
+            params.put(WriteReadinessWait.KEY_WAIT_SECONDS, bad);
+            assertTrue(bad, WriteReadinessWait.waitSecondsInvalidMessage(params, 900).contains("0 to 45"));
+        }
+        params.remove(WriteReadinessWait.KEY_WAIT_SECONDS);
+        assertNull(WriteReadinessWait.waitSecondsInvalidMessage(params, 900));
+    }
+
+    /** A positive wait runs as a job, off the HTTP call: the cap is no longer derived from the call budget. */
+    @Test
+    public void theReadyWaitCapIsTheJobCapAndTheJobBudgetCoversWaitAndPhases()
+    {
+        assertEquals(900, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        int t = MetadataCascadeBudget.DEFAULT_DELETE_TIMEOUT_SECONDS;
         for (HostKind host : HostKind.values())
         {
-            for (MetadataCascadeBudget.Path path : new MetadataCascadeBudget.Path[] {
-                MetadataCascadeBudget.Path.DELETE_PREVIEW, MetadataCascadeBudget.Path.DELETE_CONFIRM})
-            {
-                for (int wait : new int[] {0, 1, max / 2, max})
-                {
-                    int bound = MetadataCascadeBudget.operationSecondsAfterReadyWait(
-                        MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, wait);
-                    assertTrue(path + " " + host + " wait=" + wait,
-                        path.totalMs(bound * 1000L, host) + wait * 1000L <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
-                }
-            }
+            assertTrue(host.toString(), MetadataCascadeBudget.jobBudgetMs(30, t)
+                >= 30_000L + MetadataCascadeBudget.Path.DELETE_CONFIRM.totalMs(t * 1000L, host));
         }
+        assertTrue(MetadataCascadeBudget.jobBudgetMs(0, t) <= McpServer.DEFERRED_RESPONSE_DEADLINE_MS);
     }
 }

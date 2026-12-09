@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -26,10 +27,13 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
@@ -250,7 +254,54 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     @Override
     public final String execute(Map<String, String> params)
     {
-        return finishAnswer(params, executeGated(params));
+        if (jobModeRequested(params))
+        {
+            return MetadataWriteJobs.submit(this, params);
+        }
+        return finishAnswer(params, executeGated(params, WriteRun.DIRECT));
+    }
+
+    /**
+     * Whether this call runs as a background job (#582): by default when it asks to wait for the project to become
+     * ready ({@link #waitForReadyMs} positive). Otherwise the synchronous path, unchanged.
+     */
+    protected boolean jobModeRequested(Map<String, String> params)
+    {
+        return waitForReadyMs(params) > 0L;
+    }
+
+    /**
+     * Whether the call writes the model (a preview does not). A writing job commits ({@code tryCommit}) immediately
+     * before the UI hand-off; one that does not stays abandonable throughout.
+     */
+    protected boolean mutatingCall(Map<String, String> params)
+    {
+        return true;
+    }
+
+    /**
+     * The total budget of this call as a background job: the readiness wait plus the synchronous phases. Writers
+     * with a precise phase registry override it.
+     */
+    protected long jobBudgetMs(Map<String, String> params)
+    {
+        return waitForReadyMs(params) + McpServer.DEFERRED_RESPONSE_DEADLINE_MS;
+    }
+
+    /** Test seam: the registry background writes run in. */
+    protected BackgroundJobs backgroundJobs()
+    {
+        return BackgroundJobs.shared();
+    }
+
+    /**
+     * How one run of the gated pipeline is driven: the readiness wait it makes first, the check made immediately
+     * before the UI hand-off (a job's {@code tryCommit}; its answer decides whether the hand-off happens at all) and
+     * whether the run was cancelled. {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed.
+     */
+    record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled)
+    {
+        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false);
     }
 
     /**
@@ -267,39 +318,33 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return answer;
     }
 
-    private String executeGated(Map<String, String> requested)
+    String executeGated(Map<String, String> params, WriteRun run)
     {
-        String validationError = validateRequest(requested);
+        String validationError = validateRequest(params);
         if (validationError != null)
         {
             return validationError;
         }
-        String projectName = requested.get("projectName"); //$NON-NLS-1$
+        String projectName = params.get("projectName"); //$NON-NLS-1$
         // #1106: a project EDT is known to be restarting or starting is refused at once - before the tool's own
         // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction. Every
         // project the call writes is gated (#1154: a cross-project clone's destination too).
-        List<String> gated = lifecycleGatedProjects(requested);
-        long waitMs = waitForReadyMs(requested);
-        Map<String, String> params = requested;
-        if (waitMs > 0L && !onUiThreadForWait())
+        List<String> gated = lifecycleGatedProjects(params);
+        if (run.readyWaitMs() > 0L)
         {
-            long started = System.nanoTime();
-            String notReady = awaitReadyOrRefusal(waitMs, projectName, gated);
+            // #582: only a background job waits (its worker is never the SWT thread), before the pre-flight,
+            // consent, the hand-off and any change; a project still not ready is refused with nothing run.
+            String notReady = awaitReadyOrRefusal(run, projectName, gated);
             if (notReady != null)
             {
                 return preMutationRefusal(notReady);
             }
-            // The wait comes out of the same call budget as the delete bound and the consent budget (both built
-            // below): charge the time actually waited - whole seconds, rounded up, never more than asked.
-            long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
-            params = new java.util.HashMap<>(requested);
-            params.put(WriteReadinessWait.KEY,
-                Long.toString(Math.min(waitMs / 1000L, (elapsedMs + 999L) / 1000L)));
         }
-        return executeAfterWait(params, projectName, gated);
+        return executeAfterWait(params, projectName, gated, run);
     }
 
-    private String executeAfterWait(Map<String, String> params, String projectName, List<String> gated)
+    private String executeAfterWait(Map<String, String> params, String projectName, List<String> gated,
+        WriteRun run)
     {
         String lifecycle = lifecycleRefusalOrNull(gated);
         if (lifecycle != null)
@@ -333,7 +378,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
-            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget));
+            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget, run));
     }
 
     /** The derived-data build gate of the project the call names (#922): a refusal text, or {@code null} when open; a test seam. */
@@ -347,7 +392,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
 
     /**
      * Optional wait for the write gates to open (#582, {@code waitForReadySeconds}): zero (the default) leaves the
-     * gates to refuse at once, exactly as without the feature.
+     * gates to refuse at once, exactly as without the feature; positive runs the call as a background job that waits.
      *
      * @param params the tool parameters, already validated
      * @return the wait in milliseconds, {@code 0} for none
@@ -363,19 +408,14 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return WriteReadinessWait.QUIET_MS;
     }
 
-    /** Test seam: whether the caller is the SWT thread, which never waits. */
-    protected boolean onUiThreadForWait()
-    {
-        return ProjectLifecycle.onUiThread();
-    }
-
     /**
-     * Waits - off the UI thread, before the pre-flight and any change - for the lifecycle and build gates to open.
-     * Returns {@code null} to go on (no wait asked, the SWT thread, or ready); the ordinary gates that follow then
-     * decide as always. Otherwise the refusal those gates would give, naming the wait.
+     * Waits - in a background job, before the pre-flight and any change - for the lifecycle and build gates to
+     * open. Returns {@code null} to go on (ready); the ordinary gates that follow then decide as always. Otherwise
+     * the refusal those gates would give, naming the wait (or the cancellation).
      */
-    private String awaitReadyOrRefusal(long waitMs, String projectName, List<String> gated)
+    private String awaitReadyOrRefusal(WriteRun run, String projectName, List<String> gated)
     {
+        long waitMs = run.readyWaitMs();
         AtomicReference<String> last = new AtomicReference<>();
         Supplier<String> gate = () -> {
             String refusal = lifecycleRefusalOrNull(gated);
@@ -386,7 +426,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             last.set(refusal);
             return refusal;
         };
-        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(gate, waitMs, waitForReadyQuietMs());
+        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(gate, waitMs, waitForReadyQuietMs(),
+            run.cancelled());
         if (outcome == WriteReadinessWait.Outcome.READY)
         {
             return null;
@@ -399,7 +440,8 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     }
 
     private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,
-        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget)
+        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget,
+        WriteRun run)
     {
         try
         {
@@ -431,6 +473,13 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 }
             });
 
+            // #582: the irreversible step of a background job. Its tryCommit is asked HERE, immediately before the
+            // hand-off, and its answer decides whether the hand-off happens at all (the direct call always may).
+            if (!run.beforeHandOff().getAsBoolean())
+            {
+                return preMutationRefusal(getName() + " was cancelled or ran out of its job budget before the " //$NON-NLS-1$
+                    + "write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE); //$NON-NLS-1$
+            }
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {

@@ -202,6 +202,8 @@ public class MutationBoundaryRatchetTest
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
         Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
             "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataWriteJobs.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Metadata-write job (#582): a lost job record, a job failure after tryCommit, its marked failure.")), //$NON-NLS-1$
         Map.entry("utils/MetadataDeleteBatch.java", new MarkerOwner(1, //$NON-NLS-1$
             "Reads an existing marker in the batch final-boundary normaliser; no marker construction.")), //$NON-NLS-1$
         Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$
