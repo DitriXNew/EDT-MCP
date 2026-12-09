@@ -36,8 +36,8 @@ public class SemanticUiModelsTest {
         assertTrue(rendered.contains("ETA 1m 5s"));
         assertFalse("The tooltip leaves code languages to semantic_index status", rendered.contains("English"));
         assertTrue(rendered.contains("ETA unavailable"));
-        String confirm = UiState.clearMessage(new CacheStatus(1024, 3));
-        assertTrue(confirm.contains("1,024")); assertTrue(confirm.contains("3"));
+        String confirm = UiState.clearMessage(new CacheStatus(48234496L, 3));
+        assertTrue(confirm, confirm.contains("46.0 MiB") && confirm.contains("3"));
     }
     @Test public void debounceCancellationAndSelectionDedupe() {
         var pending = new ArrayList<Runnable>();

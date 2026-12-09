@@ -45,6 +45,10 @@ public class SemanticScreenshotsTest {
         };
     }
 
+    private static Image workbenchIcon(java.nio.file.Path jar, String path) throws Exception {
+        return org.eclipse.jface.resource.ImageDescriptor.createFromURL(new java.net.URL("jar:" + jar.toUri() + "!/icons/full/" + path)).createImage();
+    }
+
     private static java.nio.file.Path jar(java.nio.file.Path plugins, String bundle) throws Exception {
         try (var files = java.nio.file.Files.list(plugins)) {
             return files.filter(f -> f.getFileName().toString().startsWith(bundle + "_") && f.getFileName().toString().endsWith(".jar"))
@@ -65,8 +69,11 @@ public class SemanticScreenshotsTest {
         if (display == null) { display = new Display(); }
         var coverage = new Coverage(Readiness.ready, List.of(
             new SourceCoverage(Source.methods, "workspace", 8014, 0, 0, ""),
-            new SourceCoverage(Source.documentation, "docs", 312, 0, 0, "Indexed folders: [docs]; matching files: 48; excluded or incomplete entries: []"),
-            new SourceCoverage(Source.tests, "features", 57, 0, 0, "Indexed folders: [features]; matching files: 19; excluded or incomplete entries: []")), "ready", Map.of("Base", "English", "Extension", "English"));
+            new SourceCoverage(Source.documentation, "docs", 312, 0, 0, "Indexed folders: [docs]; matching files: 48; excluded or incomplete entries: []; ignored by -: lines: 0;"),
+            new SourceCoverage(Source.tests, "features", 57, 0, 0, "Indexed folders: [features]; matching files: 19; excluded or incomplete entries: []; ignored by -: lines: 4;")),
+            "ready", Map.of("Base", "English", "Extension", "English"), null, null, null,
+            new Freshness(FreshnessState.upToDate, java.time.LocalDateTime.of(2026, 12, 9, 18, 40).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                null, false, null, List.of()));
         var row = new StatusWatcher.Row("workspace", new IndexStatus(coverage, null), "");
         for (String provider : List.of("builtin", "openai")) {
             Shell shell = shell(display, 720, 1000);
@@ -80,13 +87,13 @@ public class SemanticScreenshotsTest {
                 page.status.reindex.setEnabled(true);
                 var cache = SemanticPreferencePage.class.getDeclaredField("cache");
                 cache.setAccessible(true);
-                ((Label) cache.get(page)).setText(UiMessages.text("cacheSize", 48234496L, 2));
+                ((Label) cache.get(page)).setText(UiMessages.text("cacheSize", 48234496L / 1048576.0, 2));
                 // Example folder lines and what Check reports for them.
                 var fields = SemanticPreferencePage.class.getDeclaredField("fields");
                 fields.setAccessible(true);
                 @SuppressWarnings("unchecked") var texts = (Map<String, Text>) fields.get(page);
                 texts.get("DOC_DIRS").setText("docs");
-                texts.get("TEST_DIRS").setText("+:D:\\CF\\IRP\\features\n-:External/\n-:**/Import*.feature");
+                texts.get("TEST_DIRS").setText("+:D:\\Projects\\Trade\\features\n-:External/\n-:**/Import*.feature");
                 var results = new java.util.ArrayList<Label>();
                 collectCheckResults(root, results);
                 results.get(1).setText(UiMessages.text("checkFound", 19, 1) + "; " + UiMessages.text("briefIgnored", 4));
@@ -103,12 +110,25 @@ public class SemanticScreenshotsTest {
         try {
             var content = new Composite(shell, SWT.NONE);
             view.build(content, List.of("Base", "Extension"));
+            // The workbench's shared images, which the real view takes from the running workbench.
+            var ui = jar(java.nio.file.Path.of(System.getenv("EDT_MCP_DOC_EDT"), "plugins"), "org.eclipse.ui");
+            view.copyPath.setImage(workbenchIcon(ui, "obj16/file_obj.png"));
+            view.copyInfo.setImage(workbenchIcon(ui, "etool16/copy_edit.png"));
+            view.showAll.setImage(workbenchIcon(ui, "elcl16/forward_nav.png"));
             find(content, Text.class).setText("reserve goods in stock");
             view.showHits(List.of(
-                method("Base", "CommonModules/InventoryReservation/Module.bsl", "ReserveGoods", "0.86", "Reserves goods for a sales order."),
-                method("Extension", "CommonModules/ext_InventoryReservation/Module.bsl", "ext_ReserveGoods", "0.83", "Reserves goods, the extension's override."),
-                method("Base", "Documents/SalesOrder/ObjectModule.bsl", "FillReservation", "0.79", "Fills the order's reservation rows."),
-                method("Base", "AccumulationRegisters/GoodsInStock/ManagerModule.bsl", "FreeBalance", "0.74", "Returns the free balance of goods in stock."),
+                method("Base", "CommonModules/InventoryReservation/Module.bsl", "InventoryReservation.ReserveGoods",
+                    "Function ReserveGoods(Order, Goods) Export", "0.86", "Reserves goods for a sales order."),
+                method("Extension", "CommonModules/ext_InventoryReservation/Module.bsl", "ext_InventoryReservation.ext_ReserveGoods",
+                    "Function ext_ReserveGoods(Order, Goods) Export", "0.83", "Reserves goods, the extension's override."),
+                method("Base", "Documents/SalesOrder/ObjectModule.bsl", "FillReservation",
+                    "Procedure FillReservation(Goods) Export", "0.79", "Fills the order's reservation rows."),
+                method("Base", "AccumulationRegisters/GoodsInStock/ManagerModule.bsl", "AccumulationRegisters.GoodsInStock.FreeBalance",
+                    "Function FreeBalance(Goods) Export", "0.74", "Returns the free balance of goods in stock."),
+                method("Base", "CommonModules/StockNotifications/Module.bsl", "StockNotifications.NotifyLowStock",
+                    "Procedure NotifyLowStock(Goods) Export", "0.58", "Notifies the warehouse of goods below the minimum stock."),
+                method("Base", "Catalogs/Products/ManagerModule.bsl", "Catalogs.Products.UnitOfMeasure",
+                    "Function UnitOfMeasure(Product) Export", "0.52", "Returns the product's base unit of measure."),
                 new DocumentationHit(new Location("Base", "D:/Projects/Trade/docs/reservation.md", 12, 30), List.of("Reservation", "Free balance"),
                     "Goods are reserved against the free balance of the warehouse."),
                 new TestHit(new Location("Base", "D:/Projects/Trade/features/Reservation.feature", 5, 18), TestKind.scenario,
@@ -132,23 +152,23 @@ public class SemanticScreenshotsTest {
         "// Parameters:",
         "//  Order - DocumentRef.SalesOrder - the order to reserve for.",
         "//  Goods - ValueTable - the rows to reserve.",
-        "//",
         "// Returns:",
         "//  Boolean - True when every row is reserved.",
-        "//",
         "Function ReserveGoods(Order, Goods) Export",
-        "\tBalance = FreeBalance(Goods);",
+        "\tBalance = AccumulationRegisters.GoodsInStock.FreeBalance(Goods);",
         "\tFor Each Row In Goods Do",
         "\t\tIf Balance.Get(Row.Item) < Row.Quantity Then",
         "\t\t\tReturn False;",
         "\t\tEndIf;",
         "\tEndDo;",
+        "\tOrder.GetObject().FillReservation(Goods);",
         "\tReturn True;",
         "EndFunction");
 
-    private static MethodHit method(String project, String path, String name, String score, String summary) {
-        return new MethodHit(new Location(project, path, 12, 40), name, 0, "hash", false, false, name + "(Order, Goods)",
-            "X." + name + "; exported; KNN score: " + score + "\n" + summary);
+    private static MethodHit method(String project, String path, String call, String declaration, String score, String summary) {
+        String name = call.substring(call.lastIndexOf('.') + 1);
+        return new MethodHit(new Location(project, path, 12, 40), name, 0, "hash", false, false, declaration,
+            call + "; exported; KNN score: " + score + "\n" + summary);
     }
 
     private static Shell shell(Display display, int width, int height) {

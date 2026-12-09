@@ -329,6 +329,16 @@ public class SemanticWidgetsTest {
             view.showHits(java.util.List.of(pause, close));
             assertEquals("A 0% threshold hides nothing", 2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
             assertFalse(view.showAll.isEnabled());
+            // Two files named alike in different folders stay two nodes, each naming its folder.
+            var salesDoc = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.DocumentationHit(
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "D:/w/docs/sales/README.md", 1, 5), java.util.List.of("Sales"), "Sales.");
+            var stockDoc = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.DocumentationHit(
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "D:/w/docs/stock/README.md", 1, 5), java.util.List.of("Stock"), "Stock.");
+            view.showHits(java.util.List.of(salesDoc, stockDoc));
+            var files = tree.getItem(0).getItem(0);
+            assertEquals(2, files.getItemCount());
+            assertEquals("README.md (sales)", files.getItem(0).getText());
+            assertEquals("README.md (stock)", files.getItem(1).getText());
             view.showHits(java.util.List.of());
             assertEquals(UiMessages.text("methods"), methodsFilter.getText());
             assertEquals(0, tree.getItemCount());
@@ -372,14 +382,17 @@ public class SemanticWidgetsTest {
             for (String id : java.util.List.of("DOC_DIRS", "TEST_DIRS")) {
                 Text text = field(root, id);
                 int at = all.indexOf(text);
-                // Check, then the field caption, then the field itself.
-                assertTrue(id, all.get(at - 2) instanceof Button button && button.getText().equals(UiMessages.text("checkFolders"))
+                // One row of caption, result and Check, then the full-width field below it.
+                assertTrue(id, all.get(at - 1) instanceof Button button && button.getText().equals(UiMessages.text("checkFolders"))
                     && UiMessages.text("checkFoldersTip").equals(button.getToolTipText()));
                 if (SemanticUi.service() == null) {
-                    var check = (Button) all.get(at - 2);
-                    var result = (Label) all.get(at - 3);
+                    var check = (Button) all.get(at - 1);
+                    var result = (Label) all.get(at - 2);
+                    assertEquals(UiMessages.text(id), ((Label) all.get(at - 3)).getText());
                     check.notifyListeners(SWT.Selection, new org.eclipse.swt.widgets.Event());
                     assertEquals(UiMessages.text("checkNoService"), result.getText());
+                    text.setText(text.getText() + "\n-:x");
+                    assertEquals("An edit clears a shown result", "", result.getText());
                 }
             }
         } finally { page.dispose(); shell.dispose(); }
@@ -660,7 +673,10 @@ public class SemanticWidgetsTest {
     private static Text field(Composite root, String id) {
         var all = controls(root).toList();
         for (int i = 0; i + 1 < all.size(); i++) {
-            if (all.get(i) instanceof Label label && label.getText().equals(UiMessages.text(id))) { return (Text)all.get(i + 1); }
+            if (all.get(i) instanceof Label label && label.getText().equals(UiMessages.text(id))) {
+                // A folder field's caption shares a row with its Check result and button.
+                return (Text) all.subList(i + 1, all.size()).stream().filter(Text.class::isInstance).findFirst().orElseThrow();
+            }
         }
         throw new AssertionError("Missing field: " + id);
     }

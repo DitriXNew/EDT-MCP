@@ -207,6 +207,30 @@ final class SemanticUi {
         path.addAll(treePath(hit));
         return path;
     }
+    // The tree path with the file level replaced by the full path, so two files with one name stay apart.
+    static List<String> workspaceTreeKey(Hit hit) {
+        var key = new ArrayList<>(workspaceTreePath(hit));
+        if (!(hit instanceof MethodHit) && key.size() > 3) { key.set(2, hit.location().path()); }
+        return key;
+    }
+    // File names that more than one folder hit file carries.
+    static java.util.Set<String> sharedFileNames(List<Hit> hits) {
+        var paths = new HashMap<String, java.util.Set<String>>();
+        for (var hit : hits) {
+            if (hit instanceof MethodHit) { continue; }
+            paths.computeIfAbsent(workspaceTreePath(hit).get(2), k -> new java.util.HashSet<>()).add(hit.location().path());
+        }
+        var shared = new java.util.HashSet<String>();
+        paths.forEach((name, files) -> { if (files.size() > 1) { shared.add(name); } });
+        return shared;
+    }
+    // "name.md (folder)": the file name with its parent folder.
+    static String fileWithFolder(Hit hit) {
+        String file = FolderRules.separators(hit.location().path());
+        int slash = file.lastIndexOf('/');
+        int parent = slash > 0 ? file.lastIndexOf('/', slash - 1) : -1;
+        return slash < 0 ? file : file.substring(slash + 1) + " (" + file.substring(parent + 1, slash) + ")";
+    }
     static List<String> treePath(Hit hit) {
         if (hit instanceof MethodHit method) {
             String[] parts = hit.location().path().split("/");

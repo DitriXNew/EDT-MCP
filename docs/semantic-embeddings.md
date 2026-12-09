@@ -43,10 +43,10 @@ A selected code fragment is not a separate search mode.
 Documentation and test folder lists are opt-in. In Preferences → MCP Server → Semantic search,
 enter one folder per line. Absolute paths are scanned once by real path; outside-project folders have an empty project name. Relative paths resolve against each open project root.
 A `+:path` line (or a bare path) adds folders and may use wildcards; a `-:pattern` line ignores matching files and
-folders under every listed folder, in .gitignore pattern syntax. A folder on its own `+:` line is indexed even inside
+folders under every listed folder, with gitignore-style wildcards (no `!` negation or `#` comments). A folder on its own `+:` line is indexed even inside
 an ignored one. Settings store the lines joined by the path separator; on Unix the `+:`/`-:` prefix survives that split.
 A backslash separates folders on Windows and escapes the next character elsewhere. The **Check** button over each
-field scans its current lines without indexing and reports files, folders, ignored entries, oversize files and unread entries.
+field lists its current lines' folders without reading or indexing files and reports matching files, folders, ignored entries, oversize files and unread entries.
 Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
 methods. A scenario is one document: its title, tags, description and comments plus the feature and rule

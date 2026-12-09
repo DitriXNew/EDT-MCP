@@ -407,16 +407,19 @@ public final class SemanticSearchView extends ViewPart {
         hits.removeAll();
         preview.setText("");
         var nodes = new HashMap<java.util.List<String>, TreeItem>();
+        var shared = SemanticUi.sharedFileNames(found);
         TreeItem first = null;
         for (int i = 0; i < found.size(); i++) {
             var path = SemanticUi.workspaceTreePath(found.get(i));
+            var identity = SemanticUi.workspaceTreeKey(found.get(i));
             TreeItem parent = null;
             for (int level = 0; level < path.size() - 1; level++) {
-                var key = path.subList(0, level + 1);
+                var key = identity.subList(0, level + 1);
                 var node = nodes.get(key);
                 if (node == null) {
                     node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
-                    node.setText(level == 0 && path.get(level).isEmpty() ? text("workspaceFolders") : path.get(level));
+                    node.setText(level == 0 && path.get(level).isEmpty() ? text("workspaceFolders")
+                        : level == 2 && shared.contains(path.get(level)) ? SemanticUi.fileWithFolder(found.get(i)) : path.get(level));
                     var keys = SemanticUi.groupIcons(found.get(i));
                     Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
                     node.setImage(level == 0 ? (projectIcon == null ? image("icons/project.png") : projectIcon)

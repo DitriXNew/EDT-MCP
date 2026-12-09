@@ -137,6 +137,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
+        var rules = new Label(indexing, SWT.WRAP);
+        var rulesData = new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1);
+        rulesData.widthHint = 300;
+        rules.setLayoutData(rulesData);
+        rules.setText(text("folderRules"));
         // Say at once, before Apply, that an edited scope or folder list needs an indexing pass.
         indexingBaseline = indexingInput();
         scope.addListener(SWT.Selection, e -> indexingEdited());
@@ -293,12 +298,29 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var b = new Button(parent, SWT.PUSH); b.setText(text(label)); tip(b, label); b.addListener(SWT.Selection, e -> action.run());
     }
     private void field(Composite parent, String id, String fallback, Map<String, String> values, boolean multi) {
-        if (multi) { checkRow(parent, id); }
-        tip(new Label(parent, SWT.NONE), id).setText(text(id));
-        var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
-        var data = new GridData(SWT.FILL, SWT.CENTER, true, false);
+        Label result = null;
+        Button check = null;
         if (multi) {
-            data.heightHint = 52;
+            // A folder field is one block: caption, Check result and button on top, the full-width field below.
+            var row = new Composite(parent, SWT.NONE);
+            row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+            var layout = new GridLayout(3, false);
+            layout.marginWidth = 0;
+            layout.marginHeight = 0;
+            row.setLayout(layout);
+            tip(new Label(row, SWT.NONE), id).setText(text(id));
+            result = new Label(row, SWT.RIGHT);
+            result.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+            check = new Button(row, SWT.PUSH);
+            check.setText(text("checkFolders"));
+            tip(check, "checkFolders");
+        } else {
+            tip(new Label(parent, SWT.NONE), id).setText(text(id));
+        }
+        var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
+        var data = new GridData(SWT.FILL, SWT.CENTER, true, false, multi ? 2 : 1, 1);
+        if (multi) {
+            data.heightHint = 64;
             // Paths and .gitignore patterns line up in a fixed-width font.
             field.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
         }
@@ -310,29 +332,25 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field.setMessage(hint);
         field.setToolTipText(inheritedTip(id, hint, inherited));
         fields.put(id, field);
+        if (multi) {
+            Label shown = result;
+            Button button = check;
+            button.addListener(SWT.Selection, e -> checkFolders(id, shown, button));
+            // An edit makes a shown or running check stale: clear it, and a running one is dropped when it ends.
+            field.addModifyListener(e -> {
+                checkEdits.merge(id, 1, Integer::sum);
+                if (!shown.getText().isEmpty()) { showCheck(shown, ""); }
+            });
+        }
     }
-    /** A Check button over a folder field: counts what its current lines select, before Apply. */
-    private void checkRow(Composite parent, String id) {
-        new Label(parent, SWT.NONE);
-        var row = new Composite(parent, SWT.NONE);
-        row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        var layout = new GridLayout(2, false);
-        layout.marginWidth = 0;
-        layout.marginHeight = 0;
-        row.setLayout(layout);
-        var result = new Label(row, SWT.NONE);
-        result.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        var check = new Button(row, SWT.PUSH);
-        check.setText(text("checkFolders"));
-        tip(check, "checkFolders");
-        check.addListener(SWT.Selection, e -> checkFolders(id, result, check));
-    }
+    private final Map<String, Integer> checkEdits = new HashMap<>();
     private void checkFolders(String id, Label result, Button check) {
         var service = SemanticUi.service();
         if (service == null) { showCheck(result, text("checkNoService")); return; }
         var source = "DOC_DIRS".equals(id) ? com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation
             : com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests;
         var lines = checkLines(id);
+        int edits = checkEdits.getOrDefault(id, 0);
         check.setEnabled(false);
         showCheck(result, text("checkRunning"));
         var display = result.getDisplay();
@@ -341,8 +359,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             catch (java.io.IOException | RuntimeException e) { return text("checkFailed", String.valueOf(e.getMessage())); }
         }).thenAccept(summary -> display.asyncExec(() -> {
             if (result.isDisposed()) { return; }
-            showCheck(result, summary);
             check.setEnabled(true);
+            if (checkEdits.getOrDefault(id, 0) == edits) { showCheck(result, summary); }
         }));
     }
     /** The lines Apply would put in effect: the field, or the inherited value when the field is blank. */
@@ -389,7 +407,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
                 var status = service.cacheStatus();
                 display.asyncExec(() -> {
                     if (!cache.isDisposed()) {
-                        cache.setText(text("cacheSize", status.vectorBytes(), status.registeredWorkspaces()));
+                        cache.setText(text("cacheSize", status.vectorBytes() / 1048576.0, status.registeredWorkspaces()));
                         cache.getParent().layout();
                     }
                 });

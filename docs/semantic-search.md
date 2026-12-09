@@ -189,17 +189,18 @@ The page has the **General** tab and, while **Built-in** or
 | Control | What it sets and why |
 | --- | --- |
 | Embedding provider | Where vectors come from. **Built-in** runs a local engine: the first explicit indexing downloads the pinned sidecar and model once, and nothing leaves the machine. **OpenAI-compatible** sends method signatures and descriptions, documentation and test text, and search queries to an embeddings server. **Keyword only** builds no vectors; search uses the keyword (BM25) index. A provider change applies after an EDT restart. |
-| Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including private ones. A wider scope finds more and takes longer to index. |
-| Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path (`docs`) is looked up under the root of every workspace project; a project without it is listed in the status as a missing entry. An absolute path (`D:\wiki`) is scanned once; its hits carry the project that contains it, or none. Empty: documentation is not indexed. |
-| Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: tests are not indexed. |
-| Hide matches below this % of the best score (0..100) | The Semantic search view hides matches by meaning weaker than this share of the best match behind **Show all**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
-| Shared vector cache | Size of the vector cache and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
+| Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including non-exported ones. A wider scope finds more and takes longer to index. |
+| Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path (`docs`) is looked up under the root of every workspace project; a project without it is listed in the status as a missing entry. An absolute path (`D:\wiki`) is scanned once; its hits carry the project that contains it, or none. Empty: the folders set by `EDT_MCP_SEMANTIC_DOC_DIRS` (environment or JVM property) apply, and with none documentation is not indexed. |
+| Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: `EDT_MCP_SEMANTIC_TEST_DIRS` applies, and with none tests are not indexed. |
+| Hide method matches below this % of the best (0..100) | The Semantic search view hides methods matched by meaning weaker than this share of the best one behind **Show weaker matches**; `0` hides nothing. Default 80. Applies at the next search; the `semantic_search` tool is not affected. |
+| Shared vector cache | Size of the vector cache in MiB and the number of workspaces that use it. Vectors are computed once per model and text and reused by every workspace on this machine, so a reindex or a second workspace costs little. |
 | Export / Import | Save the current model's vectors to a file, or load a file exported elsewhere with the same model (entries of another model are skipped). Use it to hand a colleague a ready cache. |
 | Clear shared cache | Delete the cache for all workspaces after a confirmation. Vectors already stored in a workspace index are kept and reused; only texts missing from it are embedded again. It frees disk space; it does not force fresh embeddings. |
 
 Both folder lists also take ignore lines. `+:path`, or a bare path, adds a
 folder; `-:pattern` ignores the files and folders it matches, in every listed
-folder. Patterns use [.gitignore syntax](https://git-scm.com/docs/gitignore#_pattern_format):
+folder. Patterns are [gitignore-style](https://git-scm.com/docs/gitignore#_pattern_format) wildcards, not a full
+.gitignore file: `!` negation and `#` comments are not supported.
 `*` and `?` match within a name, `[abc]` one of a set, `**` any depth. A pattern
 without `/` matches a name at any depth, one with a leading or inner `/` is
 relative to the indexed folder, a trailing `/` matches only a folder, and an
@@ -232,10 +233,10 @@ and in the status bar, so a stale index never looks finished.
 
 | Control | What it sets and why |
 | --- | --- |
-| Embedding device | `auto` (default) uses a DirectX 12 GPU with at least 1900 MiB of dedicated memory, otherwise the CPU; the page shows which adapter `auto` would take. `cpu` always uses the CPU. `gpu` takes the best GPU and fails if there is none. GPU inference is Windows-only. |
+| Embedding device | The device for bulk indexing; search queries always run on the CPU. `auto` (default) uses a DirectX 12 GPU with at least 1900 MiB of dedicated memory, otherwise the CPU; the page shows which adapter `auto` would take. `cpu` always uses the CPU. `gpu` takes the best GPU and fails if there is none. GPU inference is Windows-only. |
 | GPU micro-batch | How many documents one GPU inference call embeds (1..32, default 16). If the GPU runs out of memory, halve it (8, then 4) or switch the device to `cpu`. |
 | Bulk sessions | Parallel model instances loaded for bulk indexing (1..4). More sessions index faster and use more memory. Default: half the CPU cores, 1..4. |
-| Intra threads | Threads inside one model session. Default: 2 (1 on a single-core machine). Keep bulk sessions times intra threads at or below the CPU core count so indexing does not compete with EDT; the page warns above twice the core count. For example, 4 cores: 2 x 2 (the default). |
+| Intra threads | Threads inside one model session. Default: 2 (1 on a single-core machine). Keep bulk sessions times intra threads at or below the CPU core count so indexing does not compete with EDT; the page refuses a product above twice the core count, and such a product from environment variables falls back to the defaults. For example, 4 cores: 2 x 2 (the default). |
 | Self-provided sidecar folder | A folder with your own sidecar executable and its runtime files. When set, the plugin downloads no sidecar. |
 | Built-in model: Local folder | Checked: use the model files from **Local model folder** and never download or change them. Unchecked: the plugin downloads and verifies the pinned model. |
 | Local model folder | The folder with the model files (ONNX model, tokenizer, config); used only while **Local folder** is checked. |
@@ -277,7 +278,7 @@ with Ctrl+Alt+Shift+K or from the status-bar menu.
 | Button | What it does |
 | --- | --- |
 | Start indexing | Index what changed since the last pass, or everything on the first run. |
-| Stop indexing | Stop after the current module; what is already indexed stays searchable. |
+| Stop indexing | Stop at a safe point; the last published index stays searchable, and the next start resumes from a compatible checkpoint. |
 | Full reindex | Rebuild the whole index from scratch; vectors still come from the shared cache. |
 
 Stop indexing is enabled only while an indexing job runs; Start indexing and
@@ -289,7 +290,7 @@ indicator in the status bar; the full machine-readable report is
 
 | Action | Where | What it removes | What the next pass costs |
 | --- | --- | --- | --- |
-| Start indexing | Panel, status-bar menu, `semantic_index action=start` | Nothing | Only changed modules and files; applies changed scope, folders and project set. |
+| Start indexing | Panel, status-bar menu, `semantic_index action=start` | Nothing | Reconciles the projects and folders with the index, reusing unchanged entries and cached vectors; applies changed scope, folders and project set. |
 | Full reindex | Panel, status-bar menu, `action=reindex` | Nothing until the new index is published | Re-reads every module; vectors come from the shared cache. |
 | Clear workspace index | Status-bar menu, `action=clearIndex` | This workspace's index (search is empty until the next pass) | A full pass; vectors come from the shared cache. |
 | Clear shared cache | General tab | The cache files of every workspace | Texts already in a workspace index keep their vectors; the rest are embedded again. |
@@ -347,9 +348,9 @@ reported and keyword search remains available.
 ![Semantic search view](../img/semantic-search-view.png)
 
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
-  Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type and ranks by
-  meaning. The toggle right of the query (two rings) switches to a hybrid search that also ranks by
-  the query's words; the Confidence column is hidden then. After a search each filter shows its hit
+  Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type, ranks by
+  meaning and returns up to 100 results. The toggle right of the query (two rings) switches to a hybrid search that also ranks by
+  the query's words; the Similarity column is hidden then. After a search each filter shows its hit
   count. Methods, Documentation and Tests are all checked when the view opens. Hover a filter for
   the same explanation as in the table below.
 
@@ -359,28 +360,28 @@ reported and keyword search remains available.
   | Follow selection | Uses the text selected in a BSL editor as the query without changing the project filter. |
   | Include deprecated | Also shows deprecated methods: a description comment marked deprecated, or a method in a `Deprecated` / `УстаревшиеПроцедурыИФункции` region. They are labelled `[deprecated]`. |
   | Methods | Searches BSL methods by name, signature and description comment (not the body). |
-  | Documentation | Searches the documentation folders listed in Preferences > MCP Server > Semantic search. |
-  | Tests | Searches the Gherkin feature files in the test folders listed in Preferences > MCP Server > Semantic search. |
+  | Documentation | Searches Markdown files (`.md`, `.markdown`) in the documentation folders listed in Preferences > MCP Server > Semantic search. |
+  | Tests | Searches Gherkin scenarios in the test folders listed in Preferences > MCP Server > Semantic search, by title, tags, description and comments; steps are not indexed. |
   | Common | Methods of common modules. |
   | Manager | Methods of manager modules (catalogs, documents, registers and so on). |
   | Object | Methods of object, record set and value manager modules. |
   | Other | Methods of every other module: commands, session, application, external connection and others. |
   | Form | Methods of form modules; indexed only when the indexing scope includes them (Preferences > MCP Server > Semantic search > Scope). |
 
-  Only Methods is selected initially. Results form a tree by project, then metadata type and object (EDT's metadata
+  Results form a tree by project, then metadata type and object (EDT's metadata
   icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon
   (function or procedure, exported or not), other hits an icon per source (documentation, feature
-  file). The **Confidence** column shows each match by meaning as a share of the best one (the best is
-  100%); a match found only by its words has none. A search by meaning (hybrid off) always returns its nearest methods,
-  however far they are, so its matches below 80% of the best are hidden: **Show all (+N)**, right of the copy buttons, shows them greyed.
-  A hybrid search hides nothing, because its matches also matched the query's words. The threshold is the "Hide matches below this % of the best" setting
+  file). The **Similarity** column shows each method matched by meaning relative to the best one (the best is
+  100%); a match found only by its words, documentation and tests have none. A search by meaning (hybrid off) always returns its nearest methods,
+  however far they are, so its methods below 80% of the best are hidden: **Show weaker matches (+N)**, right of the copy buttons, shows those
+  of the returned results greyed. A hybrid search fuses the keyword and vector rankings and hides nothing. The threshold is the "Hide method matches below this % of the best" setting
   on the preference page (`EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`; 0 hides nothing).
   Each method row reads `Method(parameters) — first line of its description`; an object's row names
   the module in parentheses, for example `SalesOrder (ObjectModule)`. The cross in the query field clears it.
-  Select a result for a highlighted preview that starts with the method's comment; double-click to
-  navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported
-  method of a common or manager module; otherwise `Method(parameters)`), **Path** copies the file path
-  relative to the project, and **For AI** copies key: value details (project, paths, lines, call,
+  Select a method for a highlighted preview of its saved source that starts with its comment; a documentation or
+  test result shows its indexed excerpt (up to 600 characters). Double-click to open the file there. Between the tree and the preview, **Copy call** copies `Module.Method(parameters)` (an exported
+  method of a common or manager module; otherwise `Method(parameters)`), **Copy path** copies the file path
+  relative to its project (absolute for a file outside every project), and **Copy for AI** copies key: value details (project, paths, lines, call,
   declaration). The first search after EDT starts loads the query model; the view waits for it (up to a
   minute) instead of falling back to keyword search. With no results the preview explains why (not
   indexed, indexing progress).
@@ -391,7 +392,8 @@ reported and keyword search remains available.
   comment for a natural-language search; otherwise place the caret or
   select code inside a saved method. The enclosing method's description and signature
   (not the selected code fragment) are used for similarity.
-  Save any unsaved method edits first. The method itself is excluded.
+  Save any unsaved method edits first. Searching from a method excludes that method; a selected comment
+  runs an ordinary search.
 
 ## Search from an MCP agent
 

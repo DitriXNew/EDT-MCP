@@ -12,11 +12,12 @@ Default scope: exported methods of common, manager, object and other modules (fo
 Phrase the query like the first line of the desired method's doc comment, in an indexed project's code language
 (reported in coverage): "Returns the value of an object's attribute by reference" /
 "Возвращает значение реквизита объекта по ссылке".
-For exact text or lines in code use `search_in_code`; for callers or usages use `find_references`.
+For exact text in code use `search_in_code`; for a method's callers `get_method_call_hierarchy`;
+for usages of a metadata object `find_references`.
 
 - `sources`: `methods`, `documentation`, `tests` (all by default).
 - `moduleKinds`: `common`, `manager`, `object`, `other`, `form` (indexed scope by default).
-- `visibility` and `moduleKinds` filter methods, not documentation or tests.
+- `visibility` (default `exported`) and `moduleKinds` filter methods, not documentation or tests.
 - `includeDeprecated`: deprecated methods included and flagged by default.
 - `hybrid` (false): results rank by meaning only. Set it only when the user asks for hybrid search;
   it also ranks by the query's words when the query is in the code language.
@@ -24,7 +25,7 @@ For exact text or lines in code use `search_in_code`; for callers or usages use 
 
 Use the method locator with `read_method_source` for unique method names or
 `read_module_source` with the indicated line range for duplicated declarations.
-If source has moved, re-search or re-index. Documentation hits include their text. A test hit
+If source has moved, re-search or re-index. Documentation hits include an excerpt of up to 600 characters. A test hit
 holds a scenario's title, tags, description and comments, not its steps: read the file at its line range.
 
 Act on the `Index:` line at the top of Coverage. `needs indexing` or `not indexed`: call

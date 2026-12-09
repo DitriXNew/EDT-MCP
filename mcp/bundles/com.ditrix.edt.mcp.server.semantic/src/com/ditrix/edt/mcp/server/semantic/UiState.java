@@ -126,7 +126,7 @@ final class UiState {
         return String.join("\n", lines);
     }
     static String clearMessage(CacheStatus status) {
-        return text("clearConfirm", status.vectorBytes(), status.registeredWorkspaces());
+        return text("clearConfirm", status.vectorBytes() / 1048576.0, status.registeredWorkspaces());
     }
     private static long ignored(String detail) {
         var m = IGNORED.matcher(detail);
