@@ -147,6 +147,6 @@ final class ModelStore {
     }
 
     static void checkCancelled(BooleanSupplier cancelled) throws IOException {
-        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) { throw new IOException("Embedding stopped"); }
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) { throw new EmbeddingProvider.Stopped("Embedding stopped"); }
     }
 }

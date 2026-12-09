@@ -1387,6 +1387,15 @@ public class KeywordSearchServiceTest
         }
     }
     @Test public void stopDuringProviderCheckIsNotPersistedAsAFailure() throws Exception {
+        stopDuringProviderCheck(new EmbeddingProvider.Stopped("Embedding stopped"), null);
+    }
+
+    @Test public void failureRaisedBeforeAStopStillCounts() throws Exception {
+        // The stop arrives while the real failure propagates; the flag alone must not hide it.
+        stopDuringProviderCheck(new java.io.IOException("Sidecar exited"), "Sidecar exited");
+    }
+
+    private void stopDuringProviderCheck(java.io.IOException thrown, String expectedProblem) throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 2;
@@ -1399,7 +1408,7 @@ public class KeywordSearchServiceTest
                     entered.countDown();
                     try { release.await(30, TimeUnit.SECONDS); }
                     catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                    throw new java.io.IOException("Embedding stopped");
+                    throw thrown;
                 }
                 return super.rawEmbed(texts);
             }
@@ -1413,13 +1422,13 @@ public class KeywordSearchServiceTest
             service.cancel(id);
             release.countDown();
             assertNotEquals(State.RUNNING, service.await(id, 30000).state());
-            assertNull(service.status("base").coverage().problem());
+            assertEquals(expectedProblem, service.status("base").coverage().problem());
         }
-        // After a restart only the persisted reason is left; a stop must not read as a failure.
+        // After a restart only the persisted reason is left.
         try (var service = new KeywordSearchService(host, root, settings,
             System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
             var coverage = service.status("base").coverage();
-            assertNull(coverage.message(), coverage.problem());
+            assertEquals(coverage.message(), expectedProblem, coverage.problem());
         }
     }
 

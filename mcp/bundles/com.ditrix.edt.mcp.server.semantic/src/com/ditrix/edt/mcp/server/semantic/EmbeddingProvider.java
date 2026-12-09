@@ -35,6 +35,11 @@ interface EmbeddingProvider {
         FallbackArmed(String message, IOException cause) { super(message, cause); }
     }
 
+    // A cooperative stop of the run, never a failed embedding attempt.
+    final class Stopped extends IOException {
+        Stopped(String message) { super(message); }
+        Stopped(String message, Throwable cause) { super(message, cause); }
+    }
     // Waiting for a resident query process is not a failed embedding request.
     final class QueryNotReady extends IOException {
         QueryNotReady(String message) { super(message); }

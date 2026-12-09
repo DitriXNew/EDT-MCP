@@ -42,8 +42,11 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         if (token != null && token.getAsBoolean()) { throw new InterruptedException("Embedding stopped"); }
     }
     private IOException interrupted() {
-        if (cancellation.get() == null || !cancellation.get().getAsBoolean()) { Thread.currentThread().interrupt(); }
-        return new IOException("Embedding request interrupted");
+        if (cancellation.get() == null || !cancellation.get().getAsBoolean()) {
+            Thread.currentThread().interrupt();
+            return new IOException("Embedding request interrupted");
+        }
+        return new Stopped("Embedding request interrupted");
     }
     private void waitDelay(long millis) throws InterruptedException {
         if (cancellation.get() == null) { delay.waitMillis(millis); return; }

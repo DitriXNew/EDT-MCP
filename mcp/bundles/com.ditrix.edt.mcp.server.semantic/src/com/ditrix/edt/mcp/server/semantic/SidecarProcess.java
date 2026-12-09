@@ -190,7 +190,7 @@ final class SidecarProcess implements AutoCloseable {
         var request = send(method, params, timeout, System::nanoTime);
         try { return request.await(deadline, cancelled); }
         catch (EmbeddingProvider.QueryNotReady e) {
-            if (Thread.currentThread().isInterrupted()) { throw new IOException("Embedding stopped", e); }
+            if (Thread.currentThread().isInterrupted()) { throw new EmbeddingProvider.Stopped("Embedding stopped", e); }
             throw new RequestTimeout();
         } finally { if (!request.reply.isDone()) { close(); } }
     }

@@ -272,7 +272,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                             job.vectorModules = 0;
                                             rebuild(job);
                                         } catch (ModelStore.ModelUnavailable e) {
-                                            job.failVector(reason(e));
+                                            job.failVector(e);
                                             job.progress("Sidecar/model preparation failed: " + job.vectorError);
                                         }
                                     }
@@ -412,7 +412,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             } catch (IOException e) {
                 job.vectorError = reason(e);
-                if (!job.vectorUnavailable) { job.failVector(job.vectorError); }
+                if (!job.vectorUnavailable) { job.failVector(e); }
             }
         } else { job.vectorError = providerReason; }
         try (var run = cacheRun) {
@@ -980,7 +980,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 for (int i = 0; i < texts.size(); i++) {
                     if (!cached.get(i)) { remote.dirty++; remote.chars += texts.get(i).length(); }
                 }
-            } catch (IOException failure) { job.failVector(reason(failure)); }
+            } catch (IOException failure) { job.failVector(failure); }
         }
     }
 
@@ -1032,7 +1032,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     if (job.vectorRate != null) { job.vectorRate.modulesCompleted(0, result.embedded()); }
                 } catch (IOException e) {
                     if (job.stopping()) { return false; }
-                    job.failVector(reason(e));
+                    job.failVector(e);
                     job.progress("Vector indexing stopped: " + job.vectorError);
                 }
             }
@@ -1072,7 +1072,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             manifest.put("vectorReason", job.vectorError);
             if (job.vectorUnavailable) { manifest.put("vectorReasonKind", "unavailable"); }
             // A stop surfaces as an IOException too; failVector kept it out of vectorFailure.
-            else if (job.vectorFailure == null && job.stopping()) { manifest.put("vectorReasonKind", "stopped"); }
+            else if (job.vectorFailure == null && job.vectorStopped) { manifest.put("vectorReasonKind", "stopped"); }
             else { manifest.remove("vectorReasonKind"); }
         }
     }
@@ -1082,7 +1082,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         if (vectors != null && job.vectorError == null && manifest.containsKey("vectorIdentity")) {
             try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
-            catch (IOException e) { job.failVector(reason(e)); }
+            catch (IOException e) { job.failVector(e); }
         }
         recordVectorReason(manifest, job);
         job.tokenizerRejected = build.tokenizerRejectedCount();
@@ -1392,6 +1392,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (count != null) { counts.put(key, Long.parseLong(count)); }
     }
 
+    static boolean stopped(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof EmbeddingProvider.Stopped || t instanceof InterruptedException) { return true; }
+        }
+        return false;
+    }
+
     private static boolean persistedVectorUnavailable(Map<String, String> data) {
         String kind = data.get("vectorReasonKind");
         if (kind != null) { return "unavailable".equals(kind) || "stopped".equals(kind); }
@@ -1638,6 +1645,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile String vectorError;
         // A real vector failure of this run; vectorError also carries unavailability and preparation progress.
         volatile String vectorFailure;
+        volatile boolean vectorStopped;
         boolean vectorUnavailable;
         volatile long vectorCount, embedded, cacheHits, tokenizerRejected;
         int loggedTokenizerRejections;
@@ -1713,10 +1721,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
 
         boolean stopping() { return stopReason != null; }
-        // A stop surfaces as an IOException ("Embedding stopped") too; that is not a failure.
-        void failVector(String reason) {
+        // Classified by the exception, not by the stop flag: a real failure raised before a stop still counts.
+        void failVector(IOException e) {
+            String reason = reason(e);
             vectorError = reason;
-            if (!stopping()) { vectorFailure = reason; }
+            if (stopped(e)) { vectorStopped = true; } else { vectorFailure = reason; }
         }
 
         synchronized boolean stop(String reason)

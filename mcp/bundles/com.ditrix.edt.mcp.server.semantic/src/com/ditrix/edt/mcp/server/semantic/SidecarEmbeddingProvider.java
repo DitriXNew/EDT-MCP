@@ -398,7 +398,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (deadline != null) { throw new QueryNotReady("Embedding stopped"); }
-            throw new IOException("Embedding stopped", e);
+            throw new Stopped("Embedding stopped", e);
         }
         try {
             // The query slot never takes the bulk lock, including during canary checks.
@@ -637,7 +637,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("Embedding stopped", e);
+            throw new Stopped("Embedding stopped", e);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof IOException io) { throw io; }
             throw new IOException("CPU canary startup failed", e.getCause());
@@ -715,7 +715,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 catch (TimeoutException e) { /* Check stop and the deadline. */ }
             }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt(); throw new IOException("Embedding stopped", e);
+            Thread.currentThread().interrupt(); throw new Stopped("Embedding stopped", e);
         } catch (ExecutionException | RejectedExecutionException | TimeoutException e) {
             if (e.getCause() instanceof Error fatal) { throw fatal; }
             if (e.getCause() instanceof ModelStore.ModelUnavailable unavailable) { throw unavailable; }
