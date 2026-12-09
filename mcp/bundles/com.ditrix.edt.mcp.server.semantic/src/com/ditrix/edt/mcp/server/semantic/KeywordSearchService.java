@@ -341,6 +341,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     private void rebuild(Job job) throws IOException
     {
+        job.appliedSettings = indexingSettings();
         var projects = new LinkedHashMap<String, SemanticHost.ProjectModules>();
         var manifest = new LinkedHashMap<String, String>();
         int total = 0;
@@ -1149,6 +1150,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         manifest.put("processed", Integer.toString(processed));
         manifest.put("skipped", Integer.toString(skipped));
         manifest.put("complete", Boolean.toString(complete));
+        if (complete) { manifest.put("indexedAt", Long.toString(System.currentTimeMillis())); }
         manifest.put("reason", job.stopping() ? job.stopReason : skipped > 0 ? "Some modules were unavailable or partially extracted" : "");
         for (Source source : List.of(Source.documentation, Source.tests)) { recountFiles(manifest, source); }
         build.checkpoint(manifest);
@@ -1201,6 +1203,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             } catch (RuntimeException e) { resolved.add("unavailable:" + folder); }
         }
         return SemanticHash.text(new com.google.gson.Gson().toJson(List.of(version, configuredFolders(source), resolved)));
+    }
+    private String indexingSettings() {
+        return effectiveSettings().scope().name() + "|" + folderSettings(Source.documentation) + "|" + folderSettings(Source.tests);
     }
     private String folderSettings(Source source) {
         return SemanticHash.text(new com.google.gson.Gson().toJson(configuredFolders(source)));
@@ -1605,7 +1610,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (readiness == Readiness.ready) { readiness = Readiness.stopped; }
         }
         String reason = data.getOrDefault("reason", "");
-        if (!changedSettings.isEmpty()) { reason += " Settings changed: " + String.join(", ", changedSettings) + " not indexed yet; start indexing."; }
+        // A running pass that enumerated the current settings is already applying them.
+        boolean runningApplies = running && !job.clear && indexingSettings().equals(job.appliedSettings);
+        if (!changedSettings.isEmpty()) {
+            reason += " Settings changed: " + String.join(", ", changedSettings)
+                + (runningApplies ? "; the running job is indexing them." : " not indexed yet; start indexing.");
+        }
         if (loading) { reason += " Workspace project list is still loading."; }
         if (membershipChanged && manifest != null) { reason += " Workspace project set changed; start indexing."; }
         if (skipped > 0) {
@@ -1706,6 +1716,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             : vectorFailure != null ? vectorFailure
             : !running && data.containsKey("vectorReason") && !persistedVectorUnavailable(data) ? data.get("vectorReason")
             : null;
+        var freshness = freshness(manifest, data, job, running, readiness, changedSettings, membershipChanged, loading, complete);
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, "indexed") - sourceCount(data, Source.tests, "indexed")),
                 Math.max(0, total - processed), skipped, detail),
@@ -1713,7 +1724,30 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             folderCoverage(data, Source.tests, loading ? null : projectNames, request)), message, languages, keyword, running ? job.vectorPhase()
                     : vectors == null ? unavailable : new PhaseProgress(
                         vectorReason, null, null, null, Long.parseLong(data.getOrDefault("embedded", "0")),
-                        Long.parseLong(data.getOrDefault("cacheHits", "0"))), problem);
+                        Long.parseLong(data.getOrDefault("cacheHits", "0"))), problem, freshness);
+    }
+
+    private Freshness freshness(KeywordIndex.Manifest manifest, Map<String, String> data, Job job, boolean running,
+        Readiness readiness, List<String> changedSettings, boolean membershipChanged, boolean loading, boolean complete)
+    {
+        Long indexedAt = null;
+        try { if (data.containsKey("indexedAt")) { indexedAt = Long.valueOf(data.get("indexedAt")); } }
+        catch (NumberFormatException e) { /* An unreadable time reads as unknown. */ }
+        if (!settings.enabled()) { return new Freshness(FreshnessState.disabled, indexedAt, null, false, null, List.of()); }
+        if (running) {
+            Job queued = job.followUp == null || job.followUp.stopping() ? null : job.followUp;
+            return new Freshness(FreshnessState.indexing, indexedAt, job.id, job.automatic, queued == null ? null : queued.id, List.of());
+        }
+        if (manifest == null) { return new Freshness(FreshnessState.notIndexed, null, null, false, null, List.of()); }
+        var reasons = new ArrayList<String>();
+        if (!changedSettings.isEmpty()) { reasons.add("settings changed since the last pass: " + String.join(", ", changedSettings)); }
+        if (membershipChanged) { reasons.add("the workspace project set changed"); }
+        if (!complete) { reasons.add("the last pass stopped before it finished"); }
+        if (vectors != null && vectors.provider.unavailableReason() == null && !data.containsKey("vectorIdentity")) {
+            reasons.add("vectors are not built yet");
+        }
+        if (reasons.isEmpty() && readiness != Readiness.ready && !loading) { reasons.add("the index is " + readiness); }
+        return new Freshness(reasons.isEmpty() ? FreshnessState.upToDate : FreshnessState.needsIndexing, indexedAt, null, false, null, reasons);
     }
 
     @Override public Snapshot await(String jobId, long waitMillis)
@@ -1788,6 +1822,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
+        // The scope and folder settings this pass indexes, captured when it enumerates.
+        volatile String appliedSettings;
         volatile boolean recheckMembership;
         volatile IndexRate rate;
         volatile IndexRate vectorRate;

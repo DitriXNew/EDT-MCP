@@ -26,5 +26,6 @@ Use the method locator with `read_method_source` for unique method names or
 `read_module_source` with the indicated line range for duplicated declarations.
 If source has moved, re-search or re-index. Documentation and test hits include their text.
 
-Use `semantic_index action=status` to inspect readiness; start indexing with
-`semantic_index action=start` or the indicator.
+Act on the `Index:` line at the top of Coverage. `needs indexing` or `not indexed`: call
+`semantic_index action=start` and poll `get_job_status` with its job ID. `indexing now`: results come
+from the last published index; wait on the given job ID instead of starting another pass.

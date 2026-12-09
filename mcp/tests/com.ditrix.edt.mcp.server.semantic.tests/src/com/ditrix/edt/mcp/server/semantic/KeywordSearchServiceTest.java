@@ -2156,6 +2156,61 @@ public class KeywordSearchServiceTest
     }
 
 
+    @Test public void freshnessSaysWhetherToIndexWhenItLastCompletedAndWhoRuns() throws Exception {
+        var root = temp.getRoot().toPath();
+        try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
+            assertEquals(FreshnessState.notIndexed, service.status().coverage().freshness().state());
+            long before = System.currentTimeMillis();
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var done = service.status().coverage().freshness();
+            assertEquals(FreshnessState.upToDate, done.state());
+            assertTrue(done.lastIndexedAtMs() + " after " + before, done.lastIndexedAtMs() >= before
+                && done.lastIndexedAtMs() <= System.currentTimeMillis());
+            assertTrue(done.reasons().isEmpty());
+        }
+        var scopeAll = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var host = new Host(false);
+        try (var service = new KeywordSearchService(host, root, scopeAll)) {
+            var stale = service.status().coverage().freshness();
+            assertEquals(FreshnessState.needsIndexing, stale.state());
+            assertTrue(stale.reasons().toString(), stale.reasons().toString().contains("SCOPES"));
+            assertNotNull("The published index keeps its completion time", stale.lastIndexedAtMs());
+            host.blockEnumeration = true;
+            String id = service.start();
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var coverage = service.status().coverage();
+                var running = coverage.freshness();
+                assertEquals(FreshnessState.indexing, running.state());
+                assertEquals(id, running.jobId());
+                assertFalse("An explicit start", running.automaticJob());
+                assertTrue(coverage.message(), coverage.message().contains("Settings changed: SCOPES; the running job is indexing them."));
+                assertFalse(coverage.message(), coverage.message().contains("not indexed yet; start indexing"));
+                assertEquals("A second start joins the running pass", id, service.start());
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(id, 30000).state());
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
+        }
+        var refresh = new Host(false);
+        refresh.blockEnumeration = true;
+        try (var service = new KeywordSearchService(refresh, root, scopeAll)) {
+            String automatic = service.autoRefresh();
+            String queued = null;
+            try {
+                assertTrue(refresh.blocked.await(30, TimeUnit.SECONDS));
+                var running = service.status().coverage().freshness();
+                assertEquals(FreshnessState.indexing, running.state());
+                assertEquals(automatic, running.jobId());
+                assertTrue("A change started it", running.automaticJob());
+                queued = service.start();
+                assertNotEquals("An explicit start queues after an automatic pass", automatic, queued);
+                assertEquals(queued, service.status().coverage().freshness().queuedJobId());
+            } finally { refresh.resume.countDown(); }
+            assertEquals(State.DONE, service.await(automatic, 30000).state());
+            assertEquals(State.DONE, service.await(queued, 30000).state());
+        }
+    }
+
     @Test public void automaticRefreshKeepsCompleteGenerationReady() throws Exception {
         var root = temp.getRoot().toPath();
         try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {

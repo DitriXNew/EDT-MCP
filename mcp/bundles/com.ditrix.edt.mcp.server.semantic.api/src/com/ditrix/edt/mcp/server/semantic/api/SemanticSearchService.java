@@ -63,9 +63,16 @@ public interface SemanticSearchService
 
     /** Code languages are each project's script variant ("Russian" or "English"), including extensions. */
     /** problem: the latest failure (failed job, failed vector run), or null; expected unavailability is not one. */
+    /** freshness: whether the index needs a pass, when it was last completed and which job runs; null when unknown. */
     record Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
-        PhaseProgress keywordProgress, PhaseProgress vectorProgress, String problem)
+        PhaseProgress keywordProgress, PhaseProgress vectorProgress, String problem, Freshness freshness)
     {
+        public Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
+            PhaseProgress keywordProgress, PhaseProgress vectorProgress, String problem)
+        {
+            this(readiness, sources, message, codeLanguages, keywordProgress, vectorProgress, problem, null);
+        }
+
         public Coverage(Readiness readiness, List<SourceCoverage> sources, String message, Map<String, String> codeLanguages,
             PhaseProgress keywordProgress, PhaseProgress vectorProgress)
         {
@@ -83,6 +90,20 @@ public interface SemanticSearchService
             codeLanguages = Map.copyOf(codeLanguages);
         }
     }
+
+    /**
+     * The index verdict for a caller deciding whether to start a pass.
+     * lastIndexedAtMs: when the published index was last completed (epoch ms), or null;
+     * jobId and automaticJob: the running pass and whether a change started it rather than an explicit start;
+     * queuedJobId: an explicit pass queued after a running automatic one; reasons: why a pass is needed.
+     */
+    record Freshness(FreshnessState state, Long lastIndexedAtMs, String jobId, boolean automaticJob, String queuedJobId,
+        List<String> reasons)
+    {
+        public Freshness { reasons = reasons == null ? List.of() : List.copyOf(reasons); }
+    }
+
+    enum FreshnessState { upToDate, indexing, needsIndexing, notIndexed, disabled }
 
     record IndexStatus(Coverage coverage, String jobId) { }
 

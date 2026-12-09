@@ -328,6 +328,14 @@ public class SemanticUiModelsTest {
         var failed = new Coverage(Readiness.ready, List.of(), "m", Map.of(), progress, progress, "Offline");
         assertTrue(UiState.summary(failed).contains(" - Offline"));
     }
+    @Test public void detailShowsWhenTheIndexLastCompletedAndARunningPassApplyingSettings() {
+        long last = java.time.LocalDateTime.of(2026, 12, 9, 15, 40).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        var coverage = new Coverage(Readiness.indexing, List.of(), "Keyword-only. Settings changed: DOC_DIRS; the running job is indexing them. Provider: none.",
+            Map.of(), null, null, null, new Freshness(FreshnessState.indexing, last, "job", false, null, List.of()));
+        String detail = UiState.detail(coverage);
+        assertTrue(detail, detail.startsWith(UiState.shortState(coverage) + " · " + UiMessages.text("lastIndexed", "2026-12-09 15:40")));
+        assertTrue(detail, detail.endsWith("\nSettings changed: DOC_DIRS; the running job is indexing them."));
+    }
     @Test public void folderLinesCountFilesAndNameASwapOnce() {
         var folders = new Coverage(Readiness.ready, List.of(
             new SourceCoverage(Source.documentation, "[docs]", 12, 0, 0, "Indexed folders: [docs]; matching files: 1; excluded or incomplete entries: []"),

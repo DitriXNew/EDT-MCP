@@ -82,13 +82,20 @@ final class UiState {
     private static String settingsReason(Coverage c) {
         int start = c.message().indexOf("Settings changed:");
         if (start < 0) { return ""; }
-        int end = c.message().indexOf("; start indexing.", start);
-        return " - " + (end < 0 ? c.message().substring(start) : c.message().substring(start, end + "; start indexing.".length()));
+        for (String tail : java.util.List.of("; start indexing.", "; the running job is indexing them.")) {
+            int end = c.message().indexOf(tail, start);
+            if (end >= 0) { return " - " + c.message().substring(start, end + tail.length()); }
+        }
+        return " - " + c.message().substring(start);
     }
     // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
     static String detail(Coverage c) {
         var lines = new java.util.ArrayList<String>();
-        lines.add(shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem())));
+        var freshness = c.freshness();
+        lines.add(shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem()))
+            + (freshness == null || freshness.lastIndexedAtMs() == null ? ""
+                : " · " + text("lastIndexed", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                    .format(java.time.Instant.ofEpochMilli(freshness.lastIndexedAtMs()).atZone(java.time.ZoneId.systemDefault())))));
         var keyword = c.keywordProgress();
         if (c.readiness() == Readiness.indexing || keyword != null && keyword.percent() != null) {
             lines.add(text("keywordPhase", phase(keyword)));

@@ -100,6 +100,16 @@ can still work with usable vectors. For folders, use the documents’ own langua
 Before trusting an empty result or assuming the whole workspace was
 searched, read **Coverage** in the MCP response (or the IDE status):
 
+- The `Index:` line, written for an agent to act on: **up to date** with the
+  time the index was last completed; **indexing now** with the job ID, whether
+  an automatic refresh or an explicit start (the user or a `semantic_index`
+  call) began it, and the estimated finish; **needs indexing** with the
+  reasons (changed settings or project set, an unfinished pass, vectors not
+  built); or **not indexed**. While a pass runs, search answers from the last
+  published index. `semantic_index action=start` during a pass joins it and
+  returns its job ID, or queues an explicit pass after an automatic refresh;
+  the response says which, so an agent waits on that job ID with
+  `get_job_status` instead of starting another pass.
 - Readiness: `notIndexed`, `indexing`, `stopped` or `ready`.
   A ready keyword snapshot does not imply that vectors are ready.
 - Code language for each project, based on the BSL script variant.
@@ -222,8 +232,8 @@ and in the status bar, so a stale index never looks finished.
 
 The panel shows the whole workspace index: every configuration, extension
 and external-objects project in one index. Its first line is the state
-(Ready, Indexing, Incomplete, Keyword only, an error with its reason); while
-indexing it adds the keyword and vector phases with their progress. Then one
+(Ready, Indexing, Incomplete, Keyword only, an error with its reason) and the
+time the index was last completed; while indexing it adds the keyword and vector phases with their progress. Then one
 line per source: the method count, and for documentation and tests the
 matching files found and the chunks indexed from them; plus the pending and
 skipped counts when they are not zero, and the reason when settings changed

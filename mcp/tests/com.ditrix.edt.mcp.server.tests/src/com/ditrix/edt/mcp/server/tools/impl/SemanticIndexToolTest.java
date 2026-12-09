@@ -58,7 +58,73 @@ public class SemanticIndexToolTest
         verify(service).start();
         verify(service).reindex();
         verify(service).clearIndex();
-        verify(service).status();
+        // Once for the status action, and once before start and reindex to see what was running.
+        verify(service, times(3)).status();
+    }
+
+    private static Coverage withFreshness(Freshness freshness, PhaseProgress keyword, PhaseProgress vector)
+    {
+        return new Coverage(freshness.state() == FreshnessState.indexing ? Readiness.indexing : Readiness.ready,
+            List.of(), "m", Map.of(), keyword, vector, null, freshness);
+    }
+
+    @Test public void startSaysWhetherItStartedJoinedOrQueued()
+    {
+        var service = mock(SemanticSearchService.class);
+        var tool = new SemanticIndexTool(() -> service);
+        when(service.status()).thenReturn(new IndexStatus(withFreshness(
+            new Freshness(FreshnessState.upToDate, 1L, null, false, null, List.of()), null, null), null));
+        when(service.start()).thenReturn("new-job");
+        String started = tool.execute(Map.of("action", "start"));
+        assertTrue(started, started.contains("Started a new indexing pass."));
+        assertTrue(started, started.contains("new-job"));
+
+        when(service.status()).thenReturn(new IndexStatus(withFreshness(
+            new Freshness(FreshnessState.indexing, 1L, "user-job", false, null, List.of()), null, null), "user-job"));
+        when(service.start()).thenReturn("user-job");
+        when(service.reindex()).thenReturn("user-job");
+        String joined = tool.execute(Map.of("action", "start"));
+        assertTrue(joined, joined.contains("Indexing was already running (an explicit start by the user or an earlier call); joined it, no second pass was started."));
+        assertTrue(joined, joined.contains("`user-job`"));
+        String reindex = tool.execute(Map.of("action", "reindex"));
+        assertTrue(reindex, reindex.contains("The full rebuild was not applied: wait for this job to end, then call reindex again."));
+
+        when(service.status()).thenReturn(new IndexStatus(withFreshness(
+            new Freshness(FreshnessState.indexing, 1L, "auto-job", true, null, List.of()), null, null), "auto-job"));
+        when(service.start()).thenReturn("explicit-job");
+        String queued = tool.execute(Map.of("action", "start"));
+        assertTrue(queued, queued.contains("An automatic refresh, job `auto-job`, is running; this explicit pass is queued and starts when it ends."));
+        assertTrue(queued, queued.contains("**jobId:** `explicit-job`"));
+    }
+
+    @Test public void indexLineGivesTheVerdictTheLastTimeAndTheEstimatedFinish()
+    {
+        var utc = java.time.ZoneOffset.UTC;
+        long last = java.time.Instant.parse("2026-12-09T15:40:00Z").toEpochMilli();
+        long now = java.time.Instant.parse("2026-12-09T17:00:00Z").toEpochMilli();
+        assertEquals("Index: up to date; last indexed 2026-12-09 15:40 +00:00. No indexing needed.",
+            com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+                new Freshness(FreshnessState.upToDate, last, null, false, null, List.of()), null, null), now, utc));
+        String stale = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(new Freshness(FreshnessState.needsIndexing,
+            last, null, false, null, List.of("settings changed since the last pass: DOC_DIRS")), null, null), now, utc);
+        assertTrue(stale, stale.startsWith("Index: needs indexing (settings changed since the last pass: DOC\\_DIRS); last completed 2026-12-09 15:40 +00:00."));
+        assertTrue(stale, stale.contains("call semantic_index action=start: it returns a jobId; poll get_job_status"));
+        String running = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+            new Freshness(FreshnessState.indexing, last, "job-1", true, "job-2", List.of()),
+            new PhaseProgress("Indexing", 5.0, 100L, 600L), new PhaseProgress("Embedding", 4.0, 400L, 5_400L)), now, utc);
+        assertTrue(running, running.startsWith("Index: indexing now, job `job-1` (an automatic refresh after a change); "
+            + "an explicit pass `job-2` is queued after it; estimated finish about 2026-12-09 18:30 +00:00 (in 1 h 30 min)."));
+        assertTrue(running, running.contains("Results come from the last published index (completed 2026-12-09 15:40 +00:00) until it ends."));
+        assertTrue(running, running.contains("Do not start another pass"));
+        String warming = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+            new Freshness(FreshnessState.indexing, null, "job-1", false, null, List.of()),
+            new PhaseProgress("Warming up", null, null, null), null), now, utc);
+        assertTrue(warming, warming.contains("(an explicit start: the user, or a semantic_index call); estimated finish not known yet."));
+        assertTrue(com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+            new Freshness(FreshnessState.notIndexed, null, null, false, null, List.of()), null, null), now, utc)
+            .startsWith("Index: not indexed yet; call semantic_index action=start"));
+        assertNull("No verdict from an older provider", com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(
+            new Coverage(Readiness.ready, List.of(), "m", Map.of()), now, utc));
     }
 
     @Test public void validationDoesNotCallProvider()

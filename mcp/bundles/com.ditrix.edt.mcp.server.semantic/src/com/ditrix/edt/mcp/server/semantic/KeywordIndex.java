@@ -148,6 +148,13 @@ final class KeywordIndex
 
     private static Manifest readManifest(Path path, DirectoryReader reader, boolean details) throws IOException {
         var data = new HashMap<>(reader.getIndexCommit().getUserData());
+        // An index completed before the time was recorded: its commit file was written then.
+        if (!data.containsKey("indexedAt") && Boolean.parseBoolean(data.get("complete"))) {
+            try {
+                data.put("indexedAt", Long.toString(Files.getLastModifiedTime(
+                    path.resolve(reader.getIndexCommit().getSegmentsFileName())).toMillis()));
+            } catch (IOException | RuntimeException e) { /* The time stays unknown. */ }
+        }
         if (data.containsKey("details")) {
             String file = data.get("details");
             if (details) { data.remove("details"); }
