@@ -213,7 +213,7 @@ final class SemanticUi {
             return List.of(parts.length > 1 ? parts[0] : stem, object,
                 method.methodName() + "(" + String.join(", ", parameters(method.signature())) + ")" + hitSuffix(method));
         }
-        String file = hit.location().path().replace('\\', '/');
+        String file = FolderRules.separators(hit.location().path());
         file = file.substring(file.lastIndexOf('/') + 1);
         String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
             : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
@@ -277,7 +277,7 @@ final class SemanticUi {
         if (hit instanceof MethodHit) { return "src/" + hit.location().path(); }
         var file = Path.of(hit.location().path());
         return project != null && file.isAbsolute() && file.startsWith(project)
-            ? project.relativize(file).toString().replace('\\', '/') : file.toString();
+            ? FolderRules.separators(project.relativize(file).toString()) : file.toString();
     }
     // Key: value lines to hand to an AI agent.
     static String info(Hit hit, Path project) {

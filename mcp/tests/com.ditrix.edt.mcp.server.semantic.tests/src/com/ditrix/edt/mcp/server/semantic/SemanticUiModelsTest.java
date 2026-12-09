@@ -382,6 +382,12 @@ public class SemanticUiModelsTest {
         assertEquals("A non-exported method is not callable through its module", "Helper(Value)", SemanticUi.callText(helper));
         assertEquals("src/CommonModules/Stock/Module.bsl", SemanticUi.relativePath(common, project));
         assertEquals("docs/guide.md", SemanticUi.relativePath(docs, project));
+        if (java.io.File.separatorChar == '/') {
+            // Off Windows a backslash is part of a name: copied paths and tree labels keep it.
+            var named = new DocumentationHit(new Location("P", project.resolve("docs").resolve("a\\b.md").toString(), 1, 2), List.of("A"), "text");
+            assertEquals("docs/a\\b.md", SemanticUi.relativePath(named, project));
+            assertEquals("a\\b.md", SemanticUi.treePath(named).get(1));
+        }
         String info = SemanticUi.info(common, project);
         for (String line : List.of("Project: P", "Project path: " + project, "File: src/CommonModules/Stock/Module.bsl",
             "Absolute path: " + project.resolve("src").resolve("CommonModules/Stock/Module.bsl"), "Lines: 12-30", "Source: methods",

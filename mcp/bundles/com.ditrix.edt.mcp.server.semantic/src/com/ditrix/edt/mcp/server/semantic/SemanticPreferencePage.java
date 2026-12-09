@@ -332,7 +332,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (service == null) { showCheck(result, text("checkNoService")); return; }
         var source = "DOC_DIRS".equals(id) ? com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation
             : com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests;
-        var lines = fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList();
+        var lines = checkLines(id);
         check.setEnabled(false);
         showCheck(result, text("checkRunning"));
         var display = result.getDisplay();
@@ -344,6 +344,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             showCheck(result, summary);
             check.setEnabled(true);
         }));
+    }
+    /** The lines Apply would put in effect: the field, or the inherited value when the field is blank. */
+    List<String> checkLines(String id) {
+        var lines = fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList();
+        return lines.isEmpty() ? FolderRules.split(inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, "")) : lines;
     }
     private static void showCheck(Label result, String summary) {
         result.setText(summary);
