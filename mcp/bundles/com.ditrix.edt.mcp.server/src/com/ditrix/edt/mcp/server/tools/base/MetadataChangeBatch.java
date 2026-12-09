@@ -83,12 +83,15 @@ public final class MetadataChangeBatch
     private final String projectName;
     private final List<Step> steps;
     private final List<Map<String, Object>> errors;
+    private final JsonArray operations;
 
-    private MetadataChangeBatch(String projectName, List<Step> steps, List<Map<String, Object>> errors)
+    private MetadataChangeBatch(String projectName, List<Step> steps, List<Map<String, Object>> errors,
+        JsonArray operations)
     {
         this.projectName = projectName;
         this.steps = steps;
         this.errors = errors;
+        this.operations = operations;
     }
 
     /**
@@ -119,7 +122,7 @@ public final class MetadataChangeBatch
         {
             errors.add(error(-1, INVALID_ARGUMENT, "operations must be a JSON array of 1 to " + MAX_STEPS //$NON-NLS-1$
                 + " steps, each {action, ...that tool's own arguments}.")); //$NON-NLS-1$
-            return new MetadataChangeBatch(projectName, steps, errors);
+            return new MetadataChangeBatch(projectName, steps, errors, null);
         }
         for (int i = 0; i < array.size(); i++)
         {
@@ -129,7 +132,7 @@ public final class MetadataChangeBatch
                 steps.add(step);
             }
         }
-        return new MetadataChangeBatch(projectName, steps, errors);
+        return new MetadataChangeBatch(projectName, steps, errors, array);
     }
 
     private static Step parseStep(int index, JsonElement element, String projectName,
@@ -267,6 +270,19 @@ public final class MetadataChangeBatch
     public List<Step> steps()
     {
         return steps;
+    }
+
+    /**
+     * The operation as it was sent, at its original position: an invalid operation has no {@link Step}, so a report
+     * about it reads its identifying fields from here.
+     *
+     * @param index the operation index
+     * @return the operation object, or {@code null} when there is none or it is not an object
+     */
+    public JsonObject rawOperation(int index)
+    {
+        return operations != null && index >= 0 && index < operations.size() && operations.get(index).isJsonObject()
+            ? operations.get(index).getAsJsonObject() : null;
     }
 
     /** Every error found, all steps at once; empty when the batch may run. */

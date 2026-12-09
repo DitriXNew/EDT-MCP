@@ -126,4 +126,34 @@ public class MetadataBatchVirtualStateTest
         org.junit.Assert.assertEquals("the exact-reading step does not",
             MetadataBatchVirtualState.INVALID_NOW, state.modify(1, yo, false).reason());
     }
+
+    @Test
+    public void recreatingAnOwnerAfterDeleteAcceptsAFreshMemberCreate()
+    {
+        MetadataBatchVirtualState state = state("Catalog.A");
+        assertNull(state.create(0, "Catalog.A.Attribute.X", true));
+        assertNull(state.delete(1, "Catalog.A"));
+        assertNull(state.create(2, "Catalog.A", true));
+        assertNull("the earlier X went with its owner", state.create(3, "Catalog.A.Attribute.X", true));
+        assertNull(state.modify(4, "Catalog.A.Attribute.X", true));
+    }
+
+    @Test
+    public void modifyOfAMemberCreatedBeforeItsOwnerWasDeletedIsRefused()
+    {
+        MetadataBatchVirtualState state = state("Catalog.A");
+        assertNull(state.create(0, "Catalog.A.Attribute.X", true));
+        assertNull(state.delete(1, "Catalog.A"));
+        Problem problem = state.modify(2, "Catalog.A.Attribute.X", true);
+        assertEquals(MetadataBatchVirtualState.DEPENDS_ON_PRIOR, problem.reason());
+        assertNull(state.createdByStep("Catalog.A.Attribute.X"));
+    }
+
+    @Test
+    public void aMemberCreatedUnderAYoOwnerIsFoundWithoutYoFolding()
+    {
+        MetadataBatchVirtualState state = state("Catalog.\u0401\u043b\u043a\u0430");
+        assertNull(state.create(0, "Catalog.\u0401\u043b\u043a\u0430.Attribute.X", true));
+        assertNull(state.modify(1, "Catalog.\u0401\u043b\u043a\u0430.Attribute.X", false));
+    }
 }

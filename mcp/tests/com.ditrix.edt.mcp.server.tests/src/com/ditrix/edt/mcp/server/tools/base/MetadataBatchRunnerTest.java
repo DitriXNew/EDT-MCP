@@ -626,4 +626,54 @@ public class MetadataBatchRunnerTest
     {
         return MetadataBatchRunner.runForTest(env, batch, reporter);
     }
+
+    @Test
+    public void invalidOperationKeepsItsOwnIndexAndFieldsNotTheFilteredStepsOnes()
+    {
+        JsonObject out = run("[{\"action\":\"create\",\"fqn\":\"Catalog.A\",\"bogus\":1},"
+            + "{\"action\":\"modify\",\"fqn\":\"Catalog.B\"}]");
+        assertEquals("invalidBatch", out.get("reason").getAsString());
+        JsonObject failed = out.getAsJsonObject("failedStep");
+        assertEquals(0, failed.get("index").getAsInt());
+        assertEquals("create", failed.get("action").getAsString());
+        assertEquals("Catalog.A", failed.get("fqn").getAsString());
+    }
+
+    @Test
+    public void batchesShareTheWaitingWriterCapOfTheWriteJobs() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission admission =
+                new com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission(jobs, "create_metadata", "accepted");
+            String holder = null;
+            for (String project : new String[] {"X1", "X2"})
+            {
+                MetadataWriteJobs.Capped started = MetadataWriteJobs.startCapped(jobs, "create_metadata",
+                    () -> admission.startProject(project, null, progress -> {
+                        release.await();
+                        return "done";
+                    }));
+                assertTrue(started.submission().admitted());
+                holder = started.submission().job().getId();
+            }
+            Map<String, String> params = new java.util.LinkedHashMap<>();
+            params.put("projectName", "P");
+            params.put("operations", "[{\"action\":\"create\",\"fqn\":\"Catalog.A\"}]");
+            params.put("waitSeconds", "0");
+            params.put("waitForReadySeconds", "0");
+            JsonObject out = JsonParser.parseString(MetadataBatchRunner.execute(env(), params)).getAsJsonObject();
+            assertFalse(out.toString(), out.get("success").getAsBoolean());
+            assertTrue(out.toString(), out.has("blockingJobId"));
+            assertTrue(out.toString(), out.get("error").getAsString().contains("Nothing ran"));
+            assertTrue(out.toString(), out.get("error").getAsString().contains("limit of 2"));
+            assertTrue("the refused batch started no job", executed.isEmpty());
+            assertEquals(2, jobs.running().size());
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
 }

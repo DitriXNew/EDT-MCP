@@ -100,7 +100,7 @@ public final class MetadataBatchVirtualState
             return new Problem(INVALID_NOW, "step " + step + " (create): " + fqn + " already exists. If an earlier "
                 + "run of this batch created it, check that job with get_job_status before sending the batch again.");
         }
-        String stored = key(fqn, normalizeYo);
+        String stored = storedKey(fqn, owner, normalizeYo);
         overlay.put(stored, Boolean.TRUE);
         createdBy.put(stored, step);
         return null;
@@ -129,15 +129,50 @@ public final class MetadataBatchVirtualState
         {
             return absent(step, "delete", fqn, fqn, fqn, normalizeYo);
         }
+        String key = resolvedKey(fqn, normalizeYo);
+        // Everything created or deleted under the owner goes with it: a later create establishes a fresh entry.
+        forgetDescendants(key(fqn, false) + '.');
+        forgetDescendants(key(fqn, true) + '.');
+        forgetDescendants(key + '.');
+        overlay.put(key, Boolean.FALSE);
+        deletedBy.put(key, step);
+        return null;
+    }
+
+    private void forgetDescendants(String prefix)
+    {
+        overlay.keySet().removeIf(k -> k.startsWith(prefix));
+        createdBy.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    /**
+     * The key a create is recorded under: the resolved owner's own spelling, then the new leaf only, folded the way
+     * the create tool names it ({@code CreateMetadataTool#normalizeLeafName}). A later step with the other yo
+     * setting still finds the member under the owner's spelling.
+     */
+    private String storedKey(String fqn, String owner, boolean normalizeYo)
+    {
+        if (owner == null)
+        {
+            return key(fqn, normalizeYo);
+        }
+        String rest = fqn.substring(owner.length());
+        int leafDot = rest.lastIndexOf('.');
+        String leaf = rest.substring(leafDot + 1);
+        return resolvedKey(owner, normalizeYo) + key(rest.substring(0, leafDot + 1), false)
+            + key(leaf, normalizeYo);
+    }
+
+    /** The record key of an address a step finds: the existing record, else how the real model spells it. */
+    private String resolvedKey(String fqn, boolean normalizeYo)
+    {
         String key = recordKey(fqn, normalizeYo);
         if (!overlay.containsKey(key) && !deletedBy.containsKey(key) && normalizeYo
             && !Boolean.TRUE.equals(modelHas(fqn, false)))
         {
             key = key(fqn, true); // the model holds it under its yo-folded name
         }
-        overlay.put(key, Boolean.FALSE);
-        deletedBy.put(key, step);
-        return null;
+        return key;
     }
 
     /**

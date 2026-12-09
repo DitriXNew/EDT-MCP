@@ -327,9 +327,15 @@ public final class MetadataBatchRunner
         AtomicReference<String> finalAnswer = new AtomicReference<>();
         try
         {
-            BackgroundJobAdmission.Submission submission = admission.startProject(projectName, null,
-                stopCapability(stop, finalAnswer),
-                progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop, finalAnswer));
+            MetadataWriteJobs.Capped capped = MetadataWriteJobs.startCapped(env.jobs(), NAME,
+                () -> admission.startProject(projectName, null, stopCapability(stop, finalAnswer),
+                    progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop,
+                        finalAnswer)));
+            if (capped.limitHolder() != null)
+            {
+                return MetadataWriteJobs.limitRefusal(NAME, capped.limitHolder());
+            }
+            BackgroundJobAdmission.Submission submission = capped.submission();
             if (!submission.admitted())
             {
                 return MetadataWriteJobs.busy(NAME, "project '" + projectName + "' is held by another job", //$NON-NLS-1$ //$NON-NLS-2$
@@ -780,21 +786,19 @@ public final class MetadataBatchRunner
         out.put(ToolResult.KEY_ERROR, "The batch was refused before anything was written: " + errors.size() //$NON-NLS-1$
             + " error(s). Correct all listed errors and send the batch again."); //$NON-NLS-1$
         out.put("errors", errors); //$NON-NLS-1$
-        MetadataChangeBatch.Step step = index >= 0 && index < batch.steps().size() ? batch.steps().get(index) : null;
-        if (step == null)
+        MetadataChangeBatch.Step step = null;
+        for (MetadataChangeBatch.Step candidate : batch.steps())
         {
-            for (MetadataChangeBatch.Step candidate : batch.steps())
+            if (candidate.index() == index)
             {
-                if (candidate.index() == index)
-                {
-                    step = candidate;
-                }
+                step = candidate;
             }
         }
+        JsonObject raw = step == null ? batch.rawOperation(index) : null;
         Map<String, Object> failed = new LinkedHashMap<>();
         failed.put("index", index); //$NON-NLS-1$
-        failed.put(McpKeys.ACTION, step == null ? null : step.action());
-        failed.put("fqn", step == null ? null : step.fqn()); //$NON-NLS-1$
+        failed.put(McpKeys.ACTION, step != null ? step.action() : rawString(raw, McpKeys.ACTION));
+        failed.put("fqn", step != null ? step.fqn() : rawString(raw, "fqn")); //$NON-NLS-1$ //$NON-NLS-2$
         failed.put(KEY_REASON, first.get(KEY_REASON));
         failed.put("message", first.get(ToolResult.KEY_ERROR)); //$NON-NLS-1$
         out.put("failedStep", failed); //$NON-NLS-1$
@@ -803,6 +807,11 @@ public final class MetadataBatchRunner
         out.put(KEY_PERSISTENCE, "unchanged"); //$NON-NLS-1$
         out.put("retry", MetadataDeleteBatch.retry(true, "Correct all listed errors and send the batch again.")); //$NON-NLS-1$ //$NON-NLS-2$
         return com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
+    }
+
+    private static String rawString(JsonObject raw, String key)
+    {
+        return raw != null && raw.has(key) && raw.get(key).isJsonPrimitive() ? raw.get(key).getAsString() : null;
     }
 
     private static String hashMismatch(MetadataChangeBatch batch, String expected, String hash)
