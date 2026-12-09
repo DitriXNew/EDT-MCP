@@ -356,6 +356,30 @@ public class SemanticWidgetsTest {
                 field(root, "TEST_DIRS").getToolTipText());
         } finally { page.dispose(); shell.dispose(); }
     }
+    @Test public void eachFolderFieldHasACheckButtonAboveIt() {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        if (display == null) { display = new Display(); }
+        var shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "", java.util.Map.of());
+            var all = controls(root).toList();
+            for (String id : java.util.List.of("DOC_DIRS", "TEST_DIRS")) {
+                Text text = field(root, id);
+                int at = all.indexOf(text);
+                // Check, then the field caption, then the field itself.
+                assertTrue(id, all.get(at - 2) instanceof Button button && button.getText().equals(UiMessages.text("checkFolders"))
+                    && UiMessages.text("checkFoldersTip").equals(button.getToolTipText()));
+                if (SemanticUi.service() == null) {
+                    var check = (Button) all.get(at - 2);
+                    var result = (Label) all.get(at - 3);
+                    check.notifyListeners(SWT.Selection, new org.eclipse.swt.widgets.Event());
+                    assertEquals(UiMessages.text("checkNoService"), result.getText());
+                }
+            }
+        } finally { page.dispose(); shell.dispose(); }
+    }
     @Test public void everyPreferenceControlExplainsItselfOnHover() {
         assumeDisplay();
         Display display = Display.getCurrent();

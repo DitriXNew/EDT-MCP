@@ -293,6 +293,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var b = new Button(parent, SWT.PUSH); b.setText(text(label)); tip(b, label); b.addListener(SWT.Selection, e -> action.run());
     }
     private void field(Composite parent, String id, String fallback, Map<String, String> values, boolean multi) {
+        if (multi) { checkRow(parent, id); }
         tip(new Label(parent, SWT.NONE), id).setText(text(id));
         var field = new Text(parent, SWT.BORDER | (multi ? SWT.MULTI | SWT.V_SCROLL : SWT.SINGLE));
         var data = new GridData(SWT.FILL, SWT.CENTER, true, false);
@@ -309,6 +310,56 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         field.setMessage(hint);
         field.setToolTipText(inheritedTip(id, hint, inherited));
         fields.put(id, field);
+    }
+    /** A Check button over a folder field: counts what its current lines select, before Apply. */
+    private void checkRow(Composite parent, String id) {
+        new Label(parent, SWT.NONE);
+        var row = new Composite(parent, SWT.NONE);
+        row.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        var layout = new GridLayout(2, false);
+        layout.marginWidth = 0;
+        layout.marginHeight = 0;
+        row.setLayout(layout);
+        var result = new Label(row, SWT.NONE);
+        result.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        var check = new Button(row, SWT.PUSH);
+        check.setText(text("checkFolders"));
+        tip(check, "checkFolders");
+        check.addListener(SWT.Selection, e -> checkFolders(id, result, check));
+    }
+    private void checkFolders(String id, Label result, Button check) {
+        var service = SemanticUi.service();
+        if (service == null) { showCheck(result, text("checkNoService")); return; }
+        var source = "DOC_DIRS".equals(id) ? com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation
+            : com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests;
+        var lines = fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList();
+        check.setEnabled(false);
+        showCheck(result, text("checkRunning"));
+        var display = result.getDisplay();
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try { return checkSummary(service.checkFolders(source, lines), source); }
+            catch (java.io.IOException | RuntimeException e) { return text("checkFailed", String.valueOf(e.getMessage())); }
+        }).thenAccept(summary -> display.asyncExec(() -> {
+            if (result.isDisposed()) { return; }
+            showCheck(result, summary);
+            check.setEnabled(true);
+        }));
+    }
+    private static void showCheck(Label result, String summary) {
+        result.setText(summary);
+        result.setToolTipText(summary);
+        result.getParent().layout();
+    }
+    /** Files the lines select now (those over the size limit apart), plus what was ignored or could not be read. */
+    static String checkSummary(FolderCorpus.Scan scan, com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source source) {
+        long max = FolderCorpus.maxBytes(source);
+        long over = scan.files().stream().filter(f -> f.size() > max).count();
+        var parts = new ArrayList<String>();
+        parts.add(text("checkFound", scan.files().size() - over, scan.searched().size()));
+        if (scan.ignored() > 0) { parts.add(text("briefIgnored", scan.ignored())); }
+        if (over > 0) { parts.add(text("checkOversize", over, max / (1024 * 1024))); }
+        if (!scan.missing().isEmpty()) { parts.add(text("checkProblems", scan.missing().size(), scan.missing().get(0))); }
+        return String.join("; ", parts);
     }
     // What the field is for, then the value an empty field uses and where that value comes from.
     // The source comes from the freshly validated settings the hint was computed from: an environment

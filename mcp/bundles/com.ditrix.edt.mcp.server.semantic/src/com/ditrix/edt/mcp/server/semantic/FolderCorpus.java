@@ -22,7 +22,7 @@ final class FolderCorpus {
         return attrs.isRegularFile() || otherFiles && attrs.isOther() && !attrs.isDirectory();
     }
     record FileEntry(Source source, String project, Path folder, Path file, long size, java.nio.file.attribute.FileTime mtime, boolean other) {
-        String relative() { return folder.relativize(file).toString().replace('\\', '/'); }
+        String relative() { return FolderRules.separators(folder.relativize(file).toString()); }
         String address() { return source + ":" + file; }
         String stamp() { return address() + ":" + size + ":" + mtime; }
     }

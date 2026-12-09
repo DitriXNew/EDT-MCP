@@ -49,6 +49,15 @@ public class SemanticScreenshotsTest {
                 var cache = SemanticPreferencePage.class.getDeclaredField("cache");
                 cache.setAccessible(true);
                 ((Label) cache.get(page)).setText(UiMessages.text("cacheSize", 48234496L, 2));
+                // Example folder lines and what Check reports for them.
+                var fields = SemanticPreferencePage.class.getDeclaredField("fields");
+                fields.setAccessible(true);
+                @SuppressWarnings("unchecked") var texts = (Map<String, Text>) fields.get(page);
+                texts.get("DOC_DIRS").setText("docs");
+                texts.get("TEST_DIRS").setText("+:D:\\CF\\IRP\\features\n-:External/\n-:**/Import*.feature");
+                var results = new java.util.ArrayList<Label>();
+                collectCheckResults(root, results);
+                results.get(1).setText(UiMessages.text("checkFound", 19, 1) + "; " + UiMessages.text("briefIgnored", 4));
                 var folder = find(root, TabFolder.class);
                 if (provider.equals("builtin")) {
                     save(display, shell, root, "semantic-preferences-general.png");
@@ -105,8 +114,10 @@ public class SemanticScreenshotsTest {
     }
 
     private static Shell shell(Display display, int width, int height) {
-        Shell shell = new Shell(display);
+        // On top, so the screen capture below sees only this shell.
+        Shell shell = new Shell(display, SWT.SHELL_TRIM | SWT.ON_TOP);
         shell.setLayout(new FillLayout());
+        shell.setLocation(0, 0);
         shell.setSize(width, height);
         return shell;
     }
@@ -117,6 +128,17 @@ public class SemanticScreenshotsTest {
             if (child instanceof Composite c) { var found = findOrNull(c, type); if (found != null) { return found; } }
         }
         throw new IllegalStateException(type.getSimpleName());
+    }
+
+    /** The result label beside each Check button, in page order. */
+    private static void collectCheckResults(Composite root, List<Label> out) {
+        var children = root.getChildren();
+        for (int i = 0; i < children.length; i++) {
+            if (children[i] instanceof Button b && b.getText().equals(UiMessages.text("checkFolders")) && i > 0 && children[i - 1] instanceof Label l) {
+                out.add(l);
+            }
+            if (children[i] instanceof Composite c) { collectCheckResults(c, out); }
+        }
     }
 
     private static <T extends Control> T findOrNull(Composite root, Class<T> type) {
@@ -131,14 +153,18 @@ public class SemanticScreenshotsTest {
         }
         shell.layout(true, true);
         shell.open();
-        long until = System.currentTimeMillis() + 600;
+        shell.forceActive();
+        long until = System.currentTimeMillis() + 900;
         while (System.currentTimeMillis() < until) { if (!display.readAndDispatch()) { Thread.sleep(20); } }
         var bounds = control.getBounds();
         Image image = new Image(display, bounds.width, bounds.height);
-        GC gc = new GC(image);
-        try { control.print(gc); } finally { gc.dispose(); }
+        // Copy the screen: Control.print drops glyphs of ClearType text, monospace most of all.
+        var origin = control.toDisplay(0, 0);
+        GC gc = new GC(display);
+        try { gc.copyArea(image, origin.x, origin.y); } finally { gc.dispose(); }
         try {
-            ImageData data = image.getImageData();
+            // At the monitor's own zoom: the 100% copy is scaled down and loses one-pixel strokes (hyphens, stems).
+            ImageData data = image.getImageData(control.getMonitor().getZoom());
             var loader = new ImageLoader();
             loader.data = new ImageData[] { data };
             var file = java.nio.file.Path.of(OUT, name);

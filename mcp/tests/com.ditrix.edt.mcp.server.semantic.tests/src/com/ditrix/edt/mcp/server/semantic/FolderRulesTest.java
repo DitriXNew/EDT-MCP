@@ -171,6 +171,27 @@ public class FolderRulesTest {
         var scan = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of(root.toString(), "-:a\\\\b.feature"));
         assertEquals(List.of("c.feature"), scan.files().stream().map(f -> f.file().getFileName().toString()).collect(Collectors.toList()));
         assertEquals(1, scan.ignored());
+        // The indexed location keeps the name, so a hit opens the right file.
+        var kept = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of(root.toString()));
+        assertTrue(kept.files().stream().map(FolderCorpus.FileEntry::relative).collect(Collectors.toList()).contains("a\\b.feature"));
+        // A wildcard line's literal base decodes its escapes.
+        Files.createDirectories(root.resolve("x\\y/Smoke"));
+        Files.writeString(root.resolve("x\\y/Smoke/t.feature"), "Feature: t");
+        var based = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of("+:" + root.resolve("x\\\\y") + "/*"));
+        assertEquals(List.of(root.resolve("x\\y/Smoke").toString()), based.searched());
+    }
+
+    @Test public void theCheckSummaryCountsWhatTheLinesSelect() throws Exception {
+        Path root = temp.newFolder("checked").toPath();
+        Files.createDirectories(root.resolve("External"));
+        Files.writeString(root.resolve("a.feature"), "Feature: a");
+        Files.writeString(root.resolve("b.feature"), "Feature: b");
+        Files.writeString(root.resolve("External/c.feature"), "Feature: c");
+        String absent = root.resolve("absent").toString();
+        var scan = FolderCorpus.scan(host(null), List.of("P"), Source.tests, List.of(root.toString(), absent, "-:External/"));
+        assertEquals(UiMessages.text("checkFound", 2, 1) + "; " + UiMessages.text("briefIgnored", 1) + "; "
+            + UiMessages.text("checkProblems", 1, scan.missing().get(0)), SemanticPreferencePage.checkSummary(scan, Source.tests));
+        assertTrue(scan.missing().get(0), scan.missing().get(0).startsWith(absent));
     }
 
     @Test public void aDeletedWildcardBaseIsGoneNotIncomplete() throws Exception {

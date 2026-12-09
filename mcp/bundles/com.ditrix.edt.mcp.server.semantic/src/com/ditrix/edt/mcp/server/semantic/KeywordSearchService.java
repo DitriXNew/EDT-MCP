@@ -1533,6 +1533,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             .stream().anyMatch(reason::startsWith);
     }
 
+    /** What a folder list selects now, before it is saved; nothing is indexed. */
+    FolderCorpus.Scan checkFolders(Source source, List<String> lines) throws java.io.IOException {
+        return FolderCorpus.scan(host, host.workspaceProjects(), source, lines, () -> false, folderWalker);
+    }
+
     private List<String> liveProjects() {
         try { return host.workspaceProjects(); }
         catch (IllegalStateException loading) { return null; }

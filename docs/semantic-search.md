@@ -209,6 +209,11 @@ several folders. An ignored folder is skipped with everything below it, but a
 folder named on its own `+:` line is always indexed. The status counts what the
 `-:` lines ignored.
 
+**Check** above each folder field counts what its lines select right now,
+before Apply: the files and folders, the entries the `-:` lines ignored, files
+over the size limit, and the first entry that could not be read. It indexes
+nothing, so try a pattern there before saving it.
+
 ```text
 +:D:\CF\IRP\features
 -:External/

@@ -81,6 +81,8 @@ final class FolderRules {
         if (first < 0) { return new Include(line, path, null, 0); }
         String base = String.join("/", java.util.Arrays.copyOfRange(segments, 0, first));
         if (base.isEmpty() && path.startsWith("/")) { base = "/"; }
+        // The base is a literal path: off Windows its glob escapes are decoded.
+        if (!WINDOWS) { base = base.replaceAll("\\\\(.)", "$1"); }
         // "D:" alone is drive-relative; a wildcard right under a drive root keeps the root.
         if (base.matches("[A-Za-z]:")) { base += "/"; }
         String rest = String.join("/", java.util.Arrays.copyOfRange(segments, first, segments.length));
