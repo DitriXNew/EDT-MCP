@@ -10,6 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     PROJECT,
     PROJECT_DIR,
     assert_contains,
@@ -62,7 +63,7 @@ def test_form_write_preserves_negative_item_and_companion_ids():
         form_path.write_bytes(seeded)
         wait_for_project_ready()
         # Re-import deterministically; filesystem auto-refresh alone is not sufficient on Windows.
-        assert_ok(call("clean_project", {"projectName": PROJECT}), "import the seeded negative ids")
+        assert_ok(clean_call({"projectName": PROJECT}), "import the seeded negative ids")
         wait_for_project_ready()
 
         result = call("modify_metadata", {
@@ -94,6 +95,6 @@ def test_form_write_preserves_negative_item_and_companion_ids():
         if not calls_aborted():
             form_path.write_bytes(original)
             wait_for_project_ready()
-            assert_ok(call("clean_project", {"projectName": PROJECT}), "reload the restored form fixture")
+            assert_ok(clean_call({"projectName": PROJECT}), "reload the restored form fixture")
             wait_for_project_ready()
             assert form_path.read_bytes() == original, "restoration must preserve the fixture bytes"

@@ -30,7 +30,10 @@ layer marks the result isError; assert_error returns that error string.
 
 Parameter shape (from CleanProjectTool.getInputSchema / execute)
 ----------------------------------------------------------------
-Both parameters are OPTIONAL: projectName (string) and timeout (integer, seconds).
+All parameters are OPTIONAL: projectName (string), timeout (integer, seconds) and
+waitSeconds (integer 0..45, how long THIS call waits; a clean that outlives it continues as a
+background job and the call answers {success: true, status: "running", jobId} - the harness
+follows that with clean_call).
 Omitting projectName cleans ALL open EDT projects (not an error — a real happy
 branch). timeout bounds the CLEAN BUILD itself (default 120s, clamped to 10..3600):
 on expiry the call returns a timeout error instead of holding the MCP request open
@@ -77,6 +80,7 @@ import os
 
 import harness
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -146,7 +150,7 @@ def test_clean_named_project_succeeds_and_does_not_mutate_tree():
     tree must stay clean. A clean that secretly rewrote an .mdo/.bsl (or a no-op that
     returned a bogus success without actually cleaning the requested project) is caught:
     the first by assert_no_diff, the second by the project-name assertion below."""
-    r = call("clean_project", {"projectName": PROJECT})
+    r = clean_call({"projectName": PROJECT})
     assert_ok(r, "clean_project on the fixture project")
 
     projects, cleaned = _success_envelope(r, "named-project clean")
@@ -182,7 +186,7 @@ def test_clean_extension_after_a_write_reimports_the_restored_fixture():
     # Match the failing cleanup sequence. The harness owns fixture recovery if this test fails or times out.
     if not harness.reset_all_fixtures():
         raise AssertionError("extension fixture revert was refused")
-    cleaned = call("clean_project", {"projectName": TESTS_PROJECT})
+    cleaned = clean_call({"projectName": TESTS_PROJECT})
     assert_ok(cleaned, "clean the written extension after reverting its files")
     assert _success_envelope(cleaned, "written extension") == ([TESTS_PROJECT], 1)
     assert cleaned.structured["dependentsStillBuilding"] == []
@@ -200,7 +204,7 @@ def test_clean_all_projects_succeeds_and_includes_fixture():
     project. A tool that ignored the omitted-param branch (e.g. erroring on a missing
     'required' arg, or cleaning nothing) would fail here. The fixture tree must remain
     unchanged."""
-    r = call("clean_project", {})
+    r = clean_call({})
     assert_ok(r, "clean_project with no projectName (clean all)")
 
     projects, cleaned = _success_envelope(r, "clean-all")
@@ -226,7 +230,7 @@ def test_empty_projectname_falls_through_to_clean_all():
     mistaken for a project literally named "" (which would error). A tool that routed
     "" into the named branch would hit ProjectContext.of("") / a "Project not found"
     error and fail assert_ok here."""
-    r = call("clean_project", {"projectName": ""})
+    r = clean_call({"projectName": ""})
     assert_ok(r, "empty-string projectName -> clean all branch")
 
     projects, cleaned = _success_envelope(r, "empty-string projectName")
@@ -255,7 +259,7 @@ def test_explicit_timeout_is_accepted_and_keeps_the_success_envelope():
     up BEFORE the server-side fuse could answer - E2ECallTimeout, the remaining suite
     aborted, EDT still working. The test proving the fuse must not be the one that defeats
     it."""
-    r = call("clean_project", {"projectName": PROJECT, "timeout": 60})
+    r = clean_call({"projectName": PROJECT, "timeout": 60})
     assert_ok(r, "clean_project with an explicit timeout")
 
     projects, cleaned = _success_envelope(r, "explicit timeout")
@@ -293,7 +297,7 @@ def test_nonexistent_project_errors_and_does_not_mutate():
     projects.", so the error names the offending value AND points at the next-step
     discovery tool."""
     bad = "NoSuchProject_ZZZ_e2e"
-    r = call("clean_project", {"projectName": bad})
+    r = clean_call({"projectName": bad})
     err = assert_error(r, "non-existent project")
     # Assert the REAL downstream message contract ("Project not found: <bad>. Use
     # list_projects ..."), which names the offending value AND the discovery tool. Still
@@ -323,7 +327,7 @@ def test_whitespace_project_name_errors_and_does_not_mutate():
     list_projects discovery tail that the migrated ProjectContext.notFoundMessage now
     appends."""
     bad = "   "
-    r = call("clean_project", {"projectName": bad})
+    r = clean_call({"projectName": bad})
     err = assert_error(r, "whitespace-only projectName")
     # The whitespace handle is not an existing project -> the downstream not-found error
     # fires. Asserting the stable text (not the blank value) plus the list_projects
@@ -363,7 +367,7 @@ def test_clean_names_a_dependent_the_platform_could_not_restart_and_brings_the_s
         assert os.path.isfile(manifest), "expected the created extension's manifest: %s" % manifest
         os.remove(manifest)
 
-        cleaned = call("clean_project", {"projectName": PROJECT})
+        cleaned = clean_call({"projectName": PROJECT})
         error = assert_error(cleaned, "the broken dependent must make a failed restart visible")
         assert_error_quality(error, names=[name], suggests=["list_projects", "restart EDT"],
                              ctx="failed restart names the broken project and recovery steps")
@@ -458,7 +462,7 @@ def test_clean_names_a_dependent_the_platform_could_not_restart_and_brings_the_s
 @e2e_test(tool="clean_project", kind="action")
 def test_clean_waits_for_the_dependents_it_restarted():
     """The response covers derived data of both extension and external-object dependents."""
-    cleaned = call("clean_project", {"projectName": PROJECT})
+    cleaned = clean_call({"projectName": PROJECT})
     assert_ok(cleaned, "clean with dependent settlement")
     listed = call("list_projects", {"format": "json"})
     assert_ok(listed, "dependent states immediately after clean")

@@ -30,6 +30,7 @@ import tempfile
 import time
 
 from harness import (
+    clean_call,
     export_call, export_output_settled,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains,
@@ -1347,7 +1348,7 @@ def test_adopted_common_module_gets_extended_module_state():
                     shutil.rmtree(out_dir, ignore_errors=True)
 
         # A re-import from disk rebuilds the model from the files; the recorded state stays in the .mdo.
-        assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+        assert_ok(clean_call({"projectName": TESTS_PROJECT}),
                   "re-import the extension from disk")
         settle_or_fail("the extension after its re-import")
         poll_disk_contains_all(_DRY_SIGNAL_MDO, [_ADOPTED, "<module>Extended</module>"],
@@ -1506,7 +1507,7 @@ def test_adopted_root_without_its_extension_block_answers_a_success_with_a_note(
         if "<sessionModule>" in block:
             raise E2EAssertion("precondition: the fixture root must not carry a sessionModule state yet")
         settle_or_fail("the extension before its root is re-imported without the block")
-        assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+        assert_ok(clean_call({"projectName": TESTS_PROJECT}),
                   "re-import the extension root without its extension block")
         settle_or_fail("the extension after its root was re-imported without the block")
         before = _read_extension_bytes(mdo)
@@ -1596,7 +1597,7 @@ def test_adopted_module_in_state_checked_is_kept_and_named():
         settle_or_fail("the extension after the adoption")
         _plant_module_state(_DRY_SIGNAL_MDO, "Checked")
         settle_or_fail("the extension before its re-import with the planted state")
-        assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+        assert_ok(clean_call({"projectName": TESTS_PROJECT}),
                   "re-import the extension with the planted Checked state")
         settle_or_fail("the extension after its re-import with the planted state")
         before = _read_extension_bytes(_DRY_SIGNAL_MDO)

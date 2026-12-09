@@ -25,6 +25,7 @@ Cyrillic is written as escapes so a non-UTF-8 checkout cannot corrupt it.
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     EXT_OBJECTS_PROJECT,
     EXT_OBJECTS_REL,
     PROJECT,
@@ -224,7 +225,7 @@ def test_form_object_of_an_external_data_processor():
         assert_ok(r, "set the synonym of an external data processor's form")
     finally:
         reset_fixture_rel(EXT_OBJECTS_REL)
-        call("clean_project", {"projectName": EXT_OBJECTS_PROJECT})
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
     assert_no_diff_rel(EXT_OBJECTS_REL, "the external-objects fixture is back at its baseline")
     assert_no_diff("the base project is never touched by this test")
 
