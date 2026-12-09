@@ -66,7 +66,7 @@ public class SemanticScreenshotsTest {
                 save(display, shell, root, "semantic-preferences-" + provider + ".png");
             } finally { page.dispose(); shell.dispose(); }
         }
-        Shell shell = shell(display, 1060, 640);
+        Shell shell = shell(display, 1060, 800);
         var view = new SemanticSearchView();
         try {
             var content = new Composite(shell, SWT.NONE);
@@ -76,7 +76,12 @@ public class SemanticScreenshotsTest {
                 method("Base", "CommonModules/InventoryReservation/Module.bsl", "ReserveGoods", "0.86", "Reserves goods for a sales order."),
                 method("Extension", "CommonModules/ext_InventoryReservation/Module.bsl", "ext_ReserveGoods", "0.83", "Reserves goods, the extension's override."),
                 method("Base", "Documents/SalesOrder/ObjectModule.bsl", "FillReservation", "0.79", "Fills the order's reservation rows."),
-                method("Base", "AccumulationRegisters/GoodsInStock/ManagerModule.bsl", "FreeBalance", "0.74", "Returns the free balance of goods in stock.")));
+                method("Base", "AccumulationRegisters/GoodsInStock/ManagerModule.bsl", "FreeBalance", "0.74", "Returns the free balance of goods in stock."),
+                new DocumentationHit(new Location("Base", "D:/Projects/Trade/docs/reservation.md", 12, 30), List.of("Reservation", "Free balance"),
+                    "Goods are reserved against the free balance of the warehouse."),
+                new TestHit(new Location("Base", "D:/Projects/Trade/features/Reservation.feature", 5, 18), TestKind.scenario,
+                    "Goods reservation", "Reserve goods for a sales order", List.of("@reservation"),
+                    "Scenario: Reserve goods for a sales order\n# Checks that the free balance covers every row.", 0, List.of())));
             var preview = SemanticSearchView.class.getDeclaredField("preview");
             preview.setAccessible(true);
             var text = (org.eclipse.swt.custom.StyledText) preview.get(view);

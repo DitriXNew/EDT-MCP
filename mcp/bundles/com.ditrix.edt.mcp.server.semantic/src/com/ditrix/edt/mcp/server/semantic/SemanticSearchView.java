@@ -163,7 +163,7 @@ public final class SemanticSearchView extends ViewPart {
         for (Source source : Source.values()) {
             var image = image(SemanticUi.iconPath(source));
             if (image != null) { icons.put(source, image); }
-            var b = button(options, source.name(), source == Source.methods);
+            var b = button(options, source.name(), true);
             b.setImage(image);
             sources.put(source, b);
         }

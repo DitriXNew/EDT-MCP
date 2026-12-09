@@ -213,6 +213,10 @@ public class SemanticWidgetsTest {
             var tree = controls(content).filter(Tree.class::isInstance).map(Tree.class::cast).findFirst().orElseThrow();
             var methodsFilter = controls(content).filter(c -> c instanceof Button b && b.getText().equals(UiMessages.text("methods")))
                 .map(Button.class::cast).findFirst().orElseThrow();
+            // Every source is searched when the view opens.
+            for (String source : java.util.List.of("methods", "documentation", "tests")) {
+                assertTrue(source, controls(content).anyMatch(c -> c instanceof Button b && b.getText().equals(UiMessages.text(source)) && b.getSelection()));
+            }
             var best = SemanticUiModelsTest.method("CommonModules/Stock/Module.bsl", "Balance");
             var manager = SemanticUiModelsTest.method("AccumulationRegisters/R5020B/ManagerModule.bsl", "Total");
             var sibling = SemanticUiModelsTest.method("CommonModules/Stock/Module.bsl", "Reserve");

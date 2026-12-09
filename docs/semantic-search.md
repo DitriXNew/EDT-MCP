@@ -350,7 +350,8 @@ reported and keyword search remains available.
   Type a query (the multi-project filter sits right of the hybrid toggle); the search runs as you type and ranks by
   meaning. The toggle right of the query (two rings) switches to a hybrid search that also ranks by
   the query's words; the Confidence column is hidden then. After a search each filter shows its hit
-  count. Hover a filter for the same explanation as in the table below.
+  count. Methods, Documentation and Tests are all checked when the view opens. Hover a filter for
+  the same explanation as in the table below.
 
   | Filter | What it does |
   | --- | --- |
