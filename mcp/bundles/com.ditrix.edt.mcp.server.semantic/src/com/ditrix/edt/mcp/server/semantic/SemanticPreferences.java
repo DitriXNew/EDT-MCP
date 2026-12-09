@@ -10,7 +10,7 @@ final class SemanticPreferences {
     static final String ID = "com.ditrix.edt.mcp.server.semantic";
     static final String PREFIX = "EDT_MCP_SEMANTIC_";
     static final List<String> KEYS = List.of("PROVIDER", "URL", "MODEL", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE",
-        "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS", "MODEL_DIR", "SIDECAR_DIR", "DEVICE", "GPU_BATCH", "SCOPES", "DOC_DIRS", "TEST_DIRS", "BULK_SESSIONS", "INTRA_THREADS");
+        "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS", "MODEL_DIR", "SIDECAR_DIR", "DEVICE", "GPU_BATCH", "SCOPES", "DOC_DIRS", "TEST_DIRS", "BULK_SESSIONS", "INTRA_THREADS", "MIN_RELATIVE_SCORE");
     static Preferences node() { return InstanceScope.INSTANCE.getNode(ID); }
     static Map<String, String> load(Preferences preferences) {
         var mapped = new HashMap<String, String>();

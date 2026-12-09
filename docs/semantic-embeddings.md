@@ -115,6 +115,7 @@ checks for incompatible vectors.
 | `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | Base URL of the pinned release semantic-sidecar-rcore-0.1.0 |
 | `EDT_MCP_SEMANTIC_DEVICE` | `auto` (default), `cpu`, or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | 16, integer 1–32; document micro-batch on DirectML |
+| `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | 80, integer 0–100; the Semantic search view hides dense matches below this % of the best (0 hides nothing) |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | Self-provided model directory; never downloaded or modified by the plugin |
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned release semantic-model-user2-1c-onnx-int8-1.0.0 |
 | `EDT_MCP_SEMANTIC_BULK_SESSIONS` | min(4, max(1, CPU logical cores / 2)) |

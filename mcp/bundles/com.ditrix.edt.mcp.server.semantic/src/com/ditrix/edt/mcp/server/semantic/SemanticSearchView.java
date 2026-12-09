@@ -19,7 +19,10 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 public final class SemanticSearchView extends ViewPart {
     private Text query;
     private StyledText preview;
-    ToolItem copyCall, copyPath, copyInfo;
+    ToolItem copyCall, copyPath, copyInfo, showAll;
+    private TreeColumn confidence;
+    // Percent of the best dense score below which a hit is weak; read at each search from the preferences.
+    java.util.function.IntSupplier cutoff = SemanticSearchView::configuredCutoff;
     private Combo project;
     private Button follow, deprecated;
     private final Map<Source, Button> sources = new EnumMap<>(Source.class);
@@ -30,7 +33,7 @@ public final class SemanticSearchView extends ViewPart {
     private org.eclipse.jface.resource.LocalResourceManager resources;
     private final Map<String, Image> images = new HashMap<>();
     private final Map<Source, Image> icons = new EnumMap<>(Source.class);
-    private java.util.List<Hit> results = java.util.List.of();
+    private java.util.List<Hit> results = java.util.List.of(), found = java.util.List.of();
     private java.util.List<StatusWatcher.Row> status = java.util.List.of();
     private DebouncedQuery debounce;
     private Future<?> queryTask, previewTask;
@@ -130,20 +133,37 @@ public final class SemanticSearchView extends ViewPart {
         kinds.values().forEach(SemanticSearchView::reserveCount);
         var sash = new SashForm(parent, SWT.VERTICAL);
         sash.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
-        hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
+        hits = new Tree(sash, SWT.SINGLE | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER | SWT.FULL_SELECTION);
+        hits.setHeaderVisible(true);
+        var resultColumn = new TreeColumn(hits, SWT.LEFT);
+        resultColumn.setText(text("resultColumn"));
+        confidence = new TreeColumn(hits, SWT.RIGHT);
+        confidence.setText(text("confidence"));
+        confidence.setToolTipText(text("confidenceTip"));
+        confidence.pack();
+        // The result column takes the width the confidence column leaves.
+        hits.addListener(SWT.Resize, e -> resultColumn.setWidth(Math.max(120, hits.getClientArea().width - confidence.getWidth())));
         // Copy actions between the results and the preview.
         var bottom = new Composite(sash, SWT.NONE);
-        var bottomLayout = new GridLayout(1, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
+        var bottomLayout = new GridLayout(2, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
         bottom.setLayout(bottomLayout);
         var actions = new ToolBar(bottom, SWT.FLAT | SWT.HORIZONTAL | SWT.RIGHT);
+        actions.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         copyCall = copyItem(actions, image(SemanticUi.iconPath(Source.methods)), "copyCall",
             () -> SemanticUi.callText(results.get(selectedHit())));
         copyPath = copyItem(actions, sharedImage(ISharedImages.IMG_OBJ_FILE), "copyPath",
             () -> { var hit = results.get(selectedHit()); return SemanticUi.relativePath(hit, SemanticUi.projectLocation(hit.location().projectName())); });
         copyInfo = copyItem(actions, sharedImage(ISharedImages.IMG_TOOL_COPY), "copyInfo",
             () -> { var hit = results.get(selectedHit()); return SemanticUi.info(hit, SemanticUi.projectLocation(hit.location().projectName())); });
+        var shownBar = new ToolBar(bottom, SWT.FLAT | SWT.HORIZONTAL | SWT.RIGHT);
+        shownBar.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
+        showAll = new ToolItem(shownBar, SWT.CHECK);
+        showAll.setImage(sharedImage(ISharedImages.IMG_TOOL_FORWARD));
+        showAll.setText(text("showAllLabel"));
+        showAll.setEnabled(false);
+        showAll.addListener(SWT.Selection, e -> { showHits(found); if (hits.getItemCount() > 0) { preview(); } });
         preview = new StyledText(bottom, SWT.READ_ONLY | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
-        preview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+        preview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
         preview.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
         sash.setWeights(55, 45);
         debounce = new DebouncedQuery((action, delay) -> {
@@ -319,14 +339,27 @@ public final class SemanticSearchView extends ViewPart {
         status.stream().filter(r -> r.project().equals(project.getText())).findFirst().ifPresent(r ->
             preview.setText(r.status() == null ? String.valueOf(r.error()) : UiState.summary(r.status().coverage())));
     }
+    static int configuredCutoff() {
+        try { return SemanticPreferences.settings(SemanticPreferences.node()).minRelativeScore(); }
+        catch (RuntimeException e) { return 80; }
+    }
     // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
-    void showHits(java.util.List<Hit> found) {
+    // Dense hits below the cutoff share of the best score are hidden until "Show all" is pressed.
+    void showHits(java.util.List<Hit> all) {
+        this.found = all;
+        Double best = all.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
+        int percent = cutoff.getAsInt();
+        long weak = all.stream().filter(h -> SemanticUi.weak(h, best, percent)).count();
+        var found = showAll.getSelection() ? all : all.stream().filter(h -> !SemanticUi.weak(h, best, percent)).toList();
+        showAll.setEnabled(weak > 0);
+        showAll.setText(weak > 0 ? text("showAllCount", weak) : text("showAllLabel"));
+        showAll.setToolTipText(weak > 0 ? text("showAll", weak, percent) : null);
+        showAll.getParent().getParent().layout(true);
         results = found;
         searchOutput = false;
         hits.removeAll();
         preview.setText("");
         var nodes = new HashMap<java.util.List<String>, TreeItem>();
-        Double best = found.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
         TreeItem first = null;
         for (int i = 0; i < found.size(); i++) {
             var path = SemanticUi.treePath(found.get(i));
@@ -346,11 +379,14 @@ public final class SemanticSearchView extends ViewPart {
             var leaf = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
             leaf.setText(path.get(path.size() - 1));
             leaf.setData(i);
+            leaf.setText(1, SemanticUi.confidence(found.get(i), best));
             leaf.setImage(found.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(found.get(i).source()));
-            if (SemanticUi.weak(found.get(i), best)) { leaf.setForeground(hits.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY)); }
+            if (SemanticUi.weak(found.get(i), best, percent)) { leaf.setForeground(hits.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY)); }
             if (first == null) { first = leaf; }
         }
         nodes.values().forEach(node -> node.setExpanded(true));
+        confidence.pack();
+        hits.notifyListeners(SWT.Resize, new org.eclipse.swt.widgets.Event());
         if (first != null) { hits.setSelection(first); }
         updateCopyActions();
         var counts = SemanticUi.counts(found);

@@ -98,6 +98,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | `-Dedt.mcp.semantic.sidecarMirror` | Pinned sidecar release URL (semantic-sidecar-rcore-0.1.0) |
 | `EDT_MCP_SEMANTIC_DEVICE` | `-Dedt.mcp.semantic.device` | `auto`; `cpu` or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
+| `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | `-Dedt.mcp.semantic.minRelativeScore` | 80 (0–100); the Semantic search view hides dense matches below this % of the best |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |

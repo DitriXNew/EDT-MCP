@@ -171,10 +171,15 @@ final class SemanticUi {
         try { return match.find() ? Double.valueOf(match.group(1)) : null; } catch (NumberFormatException e) { return null; }
     }
     // KNN always returns the nearest neighbours; hits far below the best one are the tail, not matches.
-    static final double WEAK_RATIO = 0.8;
-    static boolean weak(Hit hit, Double best) {
+    // The confidence column: the share of the best dense score, then the model's own similarity.
+    static String confidence(Hit hit, Double best) {
         Double score = knnScore(hit);
-        return best != null && score != null && score < best * WEAK_RATIO;
+        if (score == null || best == null || best <= 0) { return ""; }
+        return String.format(Locale.ROOT, "%d%% (%.2f)", Math.round(score / best * 100), score);
+    }
+    static boolean weak(Hit hit, Double best, int percent) {
+        Double score = knnScore(hit);
+        return best != null && score != null && score < best * percent / 100.0;
     }
     private static final Map<String, String> TYPE_ICONS = Map.ofEntries(
         Map.entry("AccumulationRegisters", "accumulation_register"), Map.entry("AccountingRegisters", "accounting_register"),

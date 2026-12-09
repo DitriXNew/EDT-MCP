@@ -198,7 +198,11 @@ reported and keyword search remains available.
   navigate. Between the tree and the preview, **Call** copies `Module.Method(parameters)` (an exported
   method of a common or manager module; otherwise `Method(parameters)`), **Path** copies the file path
   relative to the project, and **For AI** copies key: value details (project, paths, lines, call,
-  declaration). With no results the preview explains why (not indexed, indexing progress). Enable
+  declaration). A **Confidence** column shows a dense match's share of the best one, with the model's
+  similarity in brackets. Dense matches below 80% of the best are hidden; **Show all (+N)**, right of
+  the copy buttons, shows them greyed (the threshold is `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE`, also on
+  the preference page; 0 hides nothing). With no results the preview explains why (not indexed,
+  indexing progress). Enable
   **Follow selection** to use selected text in a BSL editor as the query.
 - **Quick Access** (Ctrl+3): type a query of at least three characters
   for a small result list; if the project needs an index, a start action

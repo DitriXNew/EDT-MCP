@@ -134,6 +134,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
         field(indexing, "DOC_DIRS", "", values, true);
         field(indexing, "TEST_DIRS", "", values, true);
+        var search = section(generalPage, "searchGroup");
+        field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", settings), values, false);
         var cacheGroup = group(generalPage, "cache");
         updateZones();
         cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown"));
@@ -196,6 +198,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         return switch (id) {
             case "TIMEOUT_SECONDS" -> Long.toString(settings.embeddingTimeout().toSeconds());
             case "GPU_BATCH" -> Integer.toString(settings.gpuBatch());
+            case "MIN_RELATIVE_SCORE" -> Integer.toString(settings.minRelativeScore());
             case "BULK_SESSIONS" -> Integer.toString(settings.bulkSessions());
             case "INTRA_THREADS" -> Integer.toString(settings.intraThreads());
             default -> hint(id, settings.environment());

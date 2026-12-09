@@ -370,9 +370,20 @@ public class SemanticUiModelsTest {
         assertEquals(0.5957773, SemanticUi.knnScore(best), 1e-9);
         assertNull(SemanticUi.knnScore(keyword));
         Double top = SemanticUi.knnScore(best);
-        assertFalse(SemanticUi.weak(best, top));
-        assertFalse(SemanticUi.weak(near, top));
-        assertTrue(SemanticUi.weak(tail, top));
-        assertFalse("Keyword and hybrid hits are never greyed", SemanticUi.weak(keyword, top));
+        assertFalse(SemanticUi.weak(best, top, 80));
+        assertFalse(SemanticUi.weak(near, top, 80));
+        assertTrue(SemanticUi.weak(tail, top, 80));
+        assertEquals("100% (0.60)", SemanticUi.confidence(best, top));
+        assertEquals("53% (0.31)", SemanticUi.confidence(tail, top));
+        assertEquals("Keyword hits have no confidence", "", SemanticUi.confidence(keyword, top));
+        assertFalse("A 0% threshold keeps every hit", SemanticUi.weak(tail, top, 0));
+        assertTrue("A 100% threshold keeps only the best", SemanticUi.weak(near, top, 100));
+        assertFalse("Keyword and hybrid hits are never weak", SemanticUi.weak(keyword, top, 80));
+        var settings = SemanticSettings.from(java.util.Map.of());
+        assertEquals(80, settings.minRelativeScore());
+        assertEquals(50, SemanticSettings.from(java.util.Map.of("EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE", "50")).minRelativeScore());
+        var invalid = SemanticSettings.from(java.util.Map.of("EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE", "150"));
+        assertEquals("An invalid threshold falls back to the default", 80, invalid.minRelativeScore());
+        assertTrue(invalid.problems().toString(), invalid.problems().stream().anyMatch(p -> p.contains("MIN_RELATIVE_SCORE")));
     }
 }

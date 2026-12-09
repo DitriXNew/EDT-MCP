@@ -257,6 +257,33 @@ public class SemanticWidgetsTest {
             assertTrue(((org.eclipse.swt.layout.GridData) methodsFilter.getLayoutData()).widthHint > 0);
             filters.layout(true);
             for (int i = 0; i < columns; i++) { assertEquals("Column " + i + " is aligned", options[i].getLocation().x, options[i + columns].getLocation().x); }
+            assertFalse("Nothing weak to show", view.showAll.isEnabled());
+            // Dense hits below the threshold share of the best score stay hidden until "Show all".
+            view.cutoff = () -> 80;
+            var pause = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "CommonModules/S/Module.bsl", 1, 2), "Pause", 0, "h", false, false,
+                "Procedure Pause(Time) Export", "S.Pause; common; exported; KNN score: 0.5957773\nPause.");
+            var close = new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit(new com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location("P", "CommonModules/S/Module.bsl", 3, 4), "Close", 1, "h", false, false,
+                "Function Close() Export", "S.Close; common; exported; KNN score: 0.31365708\nClose.");
+            view.showHits(java.util.List.of(pause, close));
+            assertEquals(1, tree.getItem(0).getItem(0).getItemCount());
+            assertEquals(2, tree.getColumnCount());
+            assertEquals(UiMessages.text("confidence"), tree.getColumn(1).getText());
+            assertEquals("100% (0.60)", tree.getItem(0).getItem(0).getItem(0).getText(1));
+            assertEquals(UiMessages.text("methods") + " (1)", methodsFilter.getText());
+            assertTrue(view.showAll.isEnabled());
+            assertEquals(UiMessages.text("showAllCount", 1), view.showAll.getText());
+            assertEquals(UiMessages.text("showAll", 1, 80), view.showAll.getToolTipText());
+            view.showAll.setSelection(true);
+            view.showAll.notifyListeners(SWT.Selection, new Event());
+            assertEquals(2, tree.getItem(0).getItem(0).getItemCount());
+            assertEquals("53% (0.31)", tree.getItem(0).getItem(0).getItem(1).getText(1));
+            assertEquals("The weak hit is shown greyed", tree.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY),
+                tree.getItem(0).getItem(0).getItem(1).getForeground());
+            view.showAll.setSelection(false);
+            view.cutoff = () -> 0;
+            view.showHits(java.util.List.of(pause, close));
+            assertEquals("A 0% threshold hides nothing", 2, tree.getItem(0).getItem(0).getItemCount());
+            assertFalse(view.showAll.isEnabled());
             view.showHits(java.util.List.of());
             assertEquals(UiMessages.text("methods"), methodsFilter.getText());
             assertEquals(0, tree.getItemCount());
