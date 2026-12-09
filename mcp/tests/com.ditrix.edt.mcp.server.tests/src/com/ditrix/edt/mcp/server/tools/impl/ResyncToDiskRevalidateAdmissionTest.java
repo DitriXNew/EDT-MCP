@@ -52,4 +52,15 @@ public class ResyncToDiskRevalidateAdmissionTest
         assertTrue(warning, warning.contains("job-7"));
         assertNull(ResyncToDiskTool.revalidateWarningFrom("{\"success\":true,\"projectsCleaned\":1}")); //$NON-NLS-1$
     }
+
+    /**
+     * Pins the precondition of the revalidation path: resync_to_disk has no job mode, so its internal clean never
+     * runs inside a job that already reserves the project (it would be refused by that reservation).
+     */
+    @Test
+    public void resyncToDiskNeverRunsAsAJob()
+    {
+        ResyncToDiskTool tool = new ResyncToDiskTool();
+        assertFalse(tool.jobModeRequested(java.util.Map.of("projectName", "P", "waitForReadySeconds", "30"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
 }

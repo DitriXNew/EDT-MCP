@@ -199,6 +199,18 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
         return NAME;
     }
 
+    /**
+     * resync_to_disk never runs as a background job. Its {@code revalidate=true} step calls
+     * {@link CleanProjectTool#cleanProject}, which reserves the project for a clean job of its own; inside a write
+     * job that already holds the project that reservation would refuse itself. Giving this tool a job mode needs the
+     * clean to run under the caller's reservation first (#1080).
+     */
+    @Override
+    protected boolean jobModeRequested(Map<String, String> params)
+    {
+        return false;
+    }
+
     @Override
     public String getDescription()
     {
