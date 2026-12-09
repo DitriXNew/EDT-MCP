@@ -111,12 +111,17 @@ public class FolderChunkerTest {
         assertEquals("Orders", first.feature());
         assertEquals("Add item", first.scenario());
         assertEquals(List.of("@feature", "@rule", "@example", "@smoke"), first.tags());
+        // The range covers the whole scenario, steps included, for the reader.
         assertEquals(11, first.start());
-        assertTrue(first.text().contains("# example comment"));
-        assertFalse(first.text().contains("Given a user"));
-        assertTrue(first.embedText().contains("Given a user"));
-        assertTrue(first.embedText().contains("Given stock"));
-        assertTrue(chunks.get(1).text().contains("| 2 |"));
+        assertEquals(14, first.end());
+        assertEquals("Example: Add item\n# example comment", first.text());
+        assertTrue(first.embedText().contains("Description"));
+        assertTrue(first.embedText().contains("Rule: Ordering"));
+        for (String step : List.of("Given a user", "Given stock", "When I add it")) {
+            assertFalse(step, first.embedText().contains(step));
+        }
+        assertEquals("Scenario Outline: Pay", chunks.get(1).text());
+        assertEquals(20, chunks.get(1).end());
         assertEquals("tests:[\"folder\",\"a.feature\",1,0]", chunks.get(1).key());
     }
 
@@ -139,13 +144,15 @@ public class FolderChunkerTest {
         assertEquals(2, chunks.size());
         assertEquals("Купить", chunks.get(0).scenario());
         assertEquals(List.of("@тег"), chunks.get(0).tags());
-        assertTrue(chunks.get(0).embedText().contains("Дано склад"));
-        assertTrue(chunks.get(1).text().contains("Примеры:"));
+        assertFalse(chunks.get(0).embedText().contains("Дано склад"));
+        assertEquals("Структура сценария: Оплата", chunks.get(1).text());
         assertEquals("ru", chunks.get(1).language());
         var mixed = FolderChunker.gherkin("P", "folder", "mixed.feature",
             "Feature: mixed\n" + "header ".repeat(100) + "\nСценарий: split\n" + "Given data\n".repeat(300));
-        assertTrue(mixed.size() >= 3);
-        assertTrue(mixed.stream().allMatch(c -> c.scenario().equals("split") && !c.header().contains("header ".repeat(65))));
+        assertEquals(1, mixed.size());
+        assertEquals("Сценарий: split", mixed.get(0).text());
+        assertFalse(mixed.get(0).header().contains("header ".repeat(65)));
+        assertEquals(303, mixed.get(0).end());
     }
     @Test public void characterBudgetIncludesAllMetadata() {
         for (String body : List.of("длинноеслово ".repeat(256), "LongIdentifier".repeat(300))) {
@@ -154,8 +161,9 @@ public class FolderChunkerTest {
             assertTrue(chunks.size() > 1);
             assertTrue(chunks.stream().allMatch(c -> c.embedText().length() <= 768));
             var scenarios = FolderChunker.gherkin("P", "folder", "long.feature",
-                "Feature: " + "header ".repeat(70) + "\n@tag\nScenario: Long\nGiven " + body);
-            assertTrue(scenarios.size() > 1);
+                "Feature: " + "header ".repeat(70) + "\n@tag\nScenario: Long\n" + body + "\n# " + body + "\nGiven " + body);
+            assertEquals(1, scenarios.size());
+            assertTrue(scenarios.get(0).text().length() <= 4 * 768);
             assertTrue(scenarios.stream().allMatch(c -> c.embedText().length() <= 768));
         }
     }
@@ -177,7 +185,7 @@ public class FolderChunkerTest {
             assertEquals(2, chunks.size());
             assertEquals("Orders", chunks.get(0).feature());
             assertEquals(List.of("@feature", "@scenario"), chunks.get(0).tags());
-            assertTrue(chunks.get(0).text().contains("Scenario: fake"));
+            assertEquals("Сценарий: One\n# comment", chunks.get(0).text());
         }
     }
     @Test public void setextHeadingsOutsideFencesOnly() {
@@ -218,16 +226,57 @@ public class FolderChunkerTest {
             "Feature: Orders\nScenario: Real\nGiven text\n  \"\"\"\nScenario: Fake\n  \"\"\"\nThen done");
         assertEquals(1, chunks.size());
         assertEquals("Real", chunks.get(0).scenario());
-        assertTrue(chunks.get(0).text().contains("Scenario: Fake"));
+        assertEquals("Scenario: Real", chunks.get(0).text());
+        assertEquals(7, chunks.get(0).end());
     }
 
-    @Test public void russianStepAliasesAreBoundaries() {
-        for (String step : List.of("То", "Затем", "Также", "К тому же", "А", "Иначе", "Значения:")) {
+    @Test public void russianStepAliasesEndTheDescriptionAndAreNotIndexed() {
+        for (String step : List.of("Дано", "То", "Затем", "Также", "К тому же", "А", "Иначе", "Значения:")) {
             var chunks = FolderChunker.gherkin("P", "folder", "a.feature",
-                "Функционал: Заказ\nСценарий: Split\nДано " + "a".repeat(350)
-                + "\nКогда " + "b".repeat(270) + "\n" + step + " " + "c".repeat(250));
-            assertTrue(step, chunks.stream().anyMatch(c -> c.text().startsWith(step + " ")));
+                "Функционал: Заказ\nСценарий: Split\nОписание сценария\n" + step + " шаг\nне описание\n# комментарий");
+            assertEquals(step, "Сценарий: Split\nОписание сценария\n# комментарий", chunks.get(0).text());
         }
+    }
+
+    @Test public void commentsKeepHumanTextNotCommentedOutStepsTablesOrTitles() {
+        var chunks = FolderChunker.gherkin("P", "folder", "a.feature", """
+            #language: en
+            # Sales acceptance suite
+            Feature: Orders
+              Checks the order flow.
+              # TODO: split the suite
+              Background:
+                # background note
+                Given a user
+              Scenario: Pay
+                The customer pays the order.
+                # Step group: fill the header
+                Given an order
+                # And I click "Post" button
+                # | amount |
+                # Scenario: retired
+                # @wip
+                # check the totals: they must match
+                Then it is paid
+            """);
+        assertEquals(1, chunks.size());
+        assertEquals("Scenario: Pay\nThe customer pays the order.\n# Step group: fill the header\n# check the totals: they must match",
+            chunks.get(0).text());
+        assertTrue(chunks.get(0).header(), chunks.get(0).header().contains("# Sales acceptance suite"));
+        assertTrue(chunks.get(0).header(), chunks.get(0).header().contains("Checks the order flow."));
+        assertTrue(chunks.get(0).header(), chunks.get(0).header().contains("# TODO: split the suite"));
+        assertFalse(chunks.get(0).header(), chunks.get(0).header().contains("background note"));
+        assertFalse(chunks.get(0).header(), chunks.get(0).header().contains("language"));
+    }
+
+    @Test public void exportScenariosAreNotIndexed() {
+        assertEquals(List.of(), FolderChunker.gherkin("P", "folder", "a.feature",
+            "#language: en\n@ExportScenarios\n@tree\nFeature: export scenarios\nScenario: open the price list\nGiven I open it"));
+        var chunks = FolderChunker.gherkin("P", "folder", "b.feature",
+            "Feature: Mixed\n@exportscenarios\nScenario: Library\nGiven a\nScenario: Real test\nGiven b");
+        assertEquals(1, chunks.size());
+        assertEquals("Real test", chunks.get(0).scenario());
+        assertEquals("Ordinals keep their place in the file", 1, chunks.get(0).ordinal());
     }
 
     @Test public void yamlListAndContinuationFrontMatterIsDropped() {

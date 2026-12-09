@@ -139,6 +139,7 @@ public class SemanticSearchTool implements IMcpTool
                 var test = (TestHit) hit;
                 title = test.kind() == TestKind.scenario
                     ? "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
+                        + "; steps are not indexed: read the file at these lines"
                     : "step";
                 if (test.kind() == TestKind.step) {
                     title += "; usage=" + test.usageCount() + "; examples=" + test.examples().stream()

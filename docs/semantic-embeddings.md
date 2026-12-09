@@ -44,7 +44,9 @@ Documentation and test folder lists are opt-in. In Preferences â†’ MCP Server â†
 enter one folder per line. Absolute paths are scanned once by real path; outside-project folders have an empty project name. Relative paths resolve against each open project root.
 Only user settings can supply folders; no MCP parameter accepts a path.
 Markdown (.md/.markdown) sections and Gherkin (.feature) scenarios are indexed recursively with
-methods. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
+methods. A scenario is one document: its title, tags, description and comments plus the feature and rule
+headers; steps, tables and doc strings are left out (the line range covers the whole scenario), and
+scenarios tagged `@ExportScenarios` are skipped. Hidden folders, .git, node_modules, symlinks, files larger than 2 MiB and invalid UTF-8 files
 are excluded; status counts excluded entries and reports up to the first ten paths and reasons per problem list (and the exact remaining count).
 Windows reparse points are excluded only if they redirect to another real path (junctions and mount points);
 non-redirecting placeholders and deduplicated files are eligible, and 8.3 aliases are expanded for the comparison.
@@ -77,7 +79,7 @@ Folder churn does not invalidate a method checkpoint.
 Markdown front matter is omitted when a bounded initial delimited block matches the YAML key heuristic.
 A block whose first nonblank line starts with `#` is kept as Markdown (that line reads as a heading),
 so front matter that opens with a YAML comment is indexed as text rather than dropped.
-Folder embeddings have a 768-character budget including path, titles, tags and header; long sections split
+Folder embeddings have a 768-character budget including path, titles, tags and header; long Markdown sections split
 at paragraphs, lines and characters, with one-paragraph overlap when it fits. Extremely long prefixes/headers are clipped only for the vector; full metadata remains searchable.
 Document and test chunks use their own stored script for hybrid versus dense routing.
 Use `sources=["documentation"]` or `sources=["tests"]` for separate searches, or omit `sources` for all three.

@@ -676,7 +676,7 @@ public class KeywordSearchServiceTest
         var doc = docs.resolve("Guide.MD");
         var feature = tests.resolve("orders.feature");
         java.nio.file.Files.writeString(doc, "# Documentation\nquartzfication");
-        java.nio.file.Files.writeString(feature, "Feature: Orders\n@smoke\nScenario: Purchase\nGiven quartzfication");
+        java.nio.file.Files.writeString(feature, "Feature: Orders\n@smoke\nScenario: Purchase\n# quartzfication of the order\nGiven an order");
         var provider = new VectorLayerTest.Provider();
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", "docs",
             "EDT_MCP_SEMANTIC_TEST_DIRS", tests.toString(), "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
@@ -1031,7 +1031,7 @@ public class KeywordSearchServiceTest
         }
         var nested = java.nio.file.Files.createDirectory(dir.resolve("nested"));
         java.nio.file.Files.writeString(nested.resolve("Good.MARKDOWN"), "\uFEFF# Heading\nsearchneedle");
-        java.nio.file.Files.writeString(nested.resolve("Acceptance.FEATURE"), "Feature: Inventory\nScenario: Verify\nGiven searchneedle");
+        java.nio.file.Files.writeString(nested.resolve("Acceptance.FEATURE"), "Feature: Inventory\nScenario: Verify\n  searchneedle description\nGiven stock");
         java.nio.file.Files.writeString(dir.resolve("not-markdown.txt"), "unwantedword");
         java.nio.file.Files.write(dir.resolve("bad.md"), new byte[] {(byte) 0xff});
         try (var big = new java.io.RandomAccessFile(dir.resolve("large.md").toFile(), "rw")) {

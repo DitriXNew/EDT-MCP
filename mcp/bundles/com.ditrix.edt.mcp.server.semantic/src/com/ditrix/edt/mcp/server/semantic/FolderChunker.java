@@ -8,7 +8,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Provider-independent character budget shared with method embeddings. */
 final class FolderChunker {
-    static final String VERSION = "6";
+    static final String VERSION = "7";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
@@ -16,6 +16,10 @@ final class FolderChunker {
     private static final Pattern THEMATIC_BREAK = Pattern.compile(" {0,3}([-*_])(?:[ \t]*\\1){2,}[ \t]*");
     private static final String FEATURE = "Feature|Business Need|Ability|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u044f|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b\\u044c\\u043d\\u043e\\u0441\\u0442\\u044c|\\u0424\\u0438\\u0447\\u0430|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b|\\u0421\\u0432\\u043e\\u0439\\u0441\\u0442\\u0432\\u043e";
     private static final String RULE = "Rule|\\u041f\\u0440\\u0430\\u0432\\u0438\\u043b\\u043e";
+    private static final String BACKGROUND = "Background|\\u041a\\u043e\\u043d\\u0442\\u0435\\u043a\\u0441\\u0442|\\u041f\\u0440\\u0435\\u0434\\u044b\\u0441\\u0442\\u043e\\u0440\\u0438\\u044f";
+    /** The Vanessa Automation tag of a step library: its scenarios are reusable steps, not tests. */
+    static final String EXPORT_SCENARIOS = "@ExportScenarios";
+    private static final int SCENARIO_TEXT_LIMIT = 4 * 768;
     private static final String SCENARIO = "Scenario Outline|Scenario Template|Scenario|Example|\\u0421\\u0442\\u0440\\u0443\\u043a\\u0442\\u0443\\u0440\\u0430 \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0428\\u0430\\u0431\\u043b\\u043e\\u043d \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0421\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u0439|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440";
     private static final Pattern STEP = Pattern.compile("^\\s*(?:(?:Given|When|Then|And|But|\\*|"
         + "\\u0414\\u0430\\u043d\\u043e|\\u041a\\u043e\\u0433\\u0434\\u0430|\\u0422\\u043e\\u0433\\u0434\\u0430|"
@@ -40,34 +44,23 @@ final class FolderChunker {
         long other = text.codePoints().filter(Character::isLetter).count() - ru - en;
         return ru == 0 && en == 0 || other > Math.max(ru, en) ? "other" : ru >= en ? "ru" : "en";
     }
-    private static List<Block> paragraphs(String[] lines, int from, int to, boolean steps) {
+    private static List<Block> paragraphs(String[] lines, int from, int to) {
         var out = new ArrayList<Block>();
         int start = from;
         String fence = null;
         for (int i = from; i < to; i++) {
-            if (steps) {
-                String delimiter = docStringDelimiter(lines[i]);
-                if (fence != null) {
-                    if (fence.equals(delimiter)) { fence = null; }
-                    continue;
-                }
-                if (delimiter != null) { fence = delimiter; continue; }
+            var marker = FENCE.matcher(lines[i]);
+            if (marker.matches()) {
+                String value = marker.group(1);
+                if (fence == null) { fence = value; }
+                else if (value.charAt(0) == fence.charAt(0) && value.length() >= fence.length()
+                    && lines[i].strip().equals(value)) { fence = null; }
+                continue;
             }
-            if (!steps) {
-                var marker = FENCE.matcher(lines[i]);
-                if (marker.matches()) {
-                    String value = marker.group(1);
-                    if (fence == null) { fence = value; }
-                    else if (value.charAt(0) == fence.charAt(0) && value.length() >= fence.length()
-                        && lines[i].strip().equals(value)) { fence = null; }
-                    continue;
-                }
-                if (fence != null) { continue; }
-            }
-            if (steps ? i > start && STEP.matcher(lines[i]).matches()
-                : lines[i].isBlank() && (i + 1 == to || !lines[i + 1].isBlank())) {
-                addBlock(out, lines, start, steps ? i : i + 1);
-                start = steps ? i : i + 1;
+            if (fence != null) { continue; }
+            if (lines[i].isBlank() && (i + 1 == to || !lines[i + 1].isBlank())) {
+                addBlock(out, lines, start, i + 1);
+                start = i + 1;
             }
         }
         addBlock(out, lines, start, to);
@@ -188,13 +181,22 @@ final class FolderChunker {
         List<String> chain, String[] lines, int start, int end) {
         var key = List.copyOf(chain);
         int part = ordinals.getOrDefault(key, 0);
-        for (var b : chunks(paragraphs(lines, start, end, false), true, TextDocument.bodyBudget(relative + "\n" + String.join(" > ", chain) + "\n", ""))) {
+        for (var b : chunks(paragraphs(lines, start, end), true, TextDocument.bodyBudget(relative + "\n" + String.join(" > ", chain) + "\n", ""))) {
             result.add(new TextDocument(Source.documentation, project, folder, relative, chain, "", "", List.of(),
                 0, part++, b.start(), b.end(), b.text(), "", language(b.text())));
         }
         ordinals.put(key, part);
     }
 
+    private enum Kind { FEATURE, RULE, BACKGROUND, SCENARIO }
+    private record Title(int line, Kind kind, String name) {}
+    private static final Pattern ANY_TITLE = title(FEATURE + "|" + RULE + "|" + BACKGROUND + "|" + SCENARIO, "");
+
+    /**
+     * One document per scenario: the feature and rule headers, the scenario title, tags, description
+     * and comments. Steps, tables and doc strings are not indexed; a hit's line range covers the whole
+     * scenario for the reader. Scenarios tagged {@value #EXPORT_SCENARIOS} are skipped.
+     */
     static List<TextDocument> gherkin(String project, String folder, String relative, String content) {
         var result = new ArrayList<TextDocument>();
         String[] lines = content.split("\\R", -1);
@@ -203,69 +205,109 @@ final class FolderChunker {
             if (line.strip().matches("#\\s*language:\\s*(ru|en)")) { dialect = line.substring(line.indexOf(':') + 1).strip(); break; }
             if (!line.isBlank() && !line.stripLeading().startsWith("#")) { break; }
         }
-        var featurePattern = title(FEATURE, dialect);
-        var rulePattern = title(RULE, dialect);
-        var scenarioPattern = title(SCENARIO, dialect);
-        String feature = "", scenario = "";
-        var ruleHeader = new StringBuilder();
-        StringBuilder header = new StringBuilder();
-        List<String> featureTags = List.of(), ruleTags = List.of(), tags = List.of();
-        int start = -1, ordinal = 0;
-        boolean rule = false;
-        String docString = null;
+        var patterns = new java.util.EnumMap<Kind, Pattern>(Kind.class);
+        patterns.put(Kind.FEATURE, title(FEATURE, dialect));
+        patterns.put(Kind.RULE, title(RULE, dialect));
+        patterns.put(Kind.BACKGROUND, title(BACKGROUND, dialect));
+        patterns.put(Kind.SCENARIO, title(SCENARIO, dialect));
+        boolean[] docString = new boolean[lines.length];
+        var titles = new ArrayList<Title>();
+        String delimiterOpen = null;
         for (int i = 0; i < lines.length; i++) {
             String delimiter = docStringDelimiter(lines[i]);
-            if (docString != null) {
-                if (docString.equals(delimiter)) { docString = null; }
-                if (start < 0) { (rule ? ruleHeader : header).append(lines[i]).append('\n'); }
+            if (delimiterOpen != null) {
+                docString[i] = true;
+                if (delimiterOpen.equals(delimiter)) { delimiterOpen = null; }
                 continue;
             }
-            if (delimiter != null) {
-                docString = delimiter;
-                if (start < 0) { (rule ? ruleHeader : header).append(lines[i]).append('\n'); }
-                continue;
-            }
-            var f = featurePattern.matcher(lines[i]);
-            var r = rulePattern.matcher(lines[i]);
-            var s = scenarioPattern.matcher(lines[i]);
-            if (f.matches() || r.matches() || s.matches()) {
-                int boundary = i;
-                while (boundary > 0 && (lines[boundary-1].stripLeading().startsWith("@")
-                    || lines[boundary-1].stripLeading().startsWith("#") || lines[boundary-1].isBlank())) { boundary--; }
-                if (start < 0) {
-                    // Tags and comments immediately above the new boundary are not header text.
-                    var currentHeader = rule ? ruleHeader : header;
-                    for (int j = i - 1; j >= boundary; j--) {
-                        int length = lines[j].length() + 1;
-                        if (currentHeader.length() >= length) { currentHeader.setLength(currentHeader.length() - length); }
-                    }
-                }
-                if (start >= 0) {
-                    scenarioParts(result, project, folder, relative, feature, scenario, tags,
-                        cap(header + "\n" + ruleHeader, 64), ordinal++, lines, start, boundary);
-                }
-                start = -1;
-                var own = tags(lines, boundary, i);
-                if (f.matches()) {
-                    feature = f.group(1); featureTags = own; rule = false; ruleHeader.setLength(0); ruleTags = List.of();
-                    header.setLength(0); header.append(lines[i]).append('\n');
-                } else if (r.matches()) {
-                    rule = true; ruleHeader.setLength(0); ruleHeader.append(lines[i]).append('\n'); ruleTags = own;
-                } else {
-                    start = boundary; scenario = s.group(1);
-                    var all = new java.util.LinkedHashSet<String>(featureTags);
-                    all.addAll(ruleTags); all.addAll(own); tags = List.copyOf(all);
-                }
-            } else if (start < 0) {
-                (rule ? ruleHeader : header).append(lines[i]).append('\n');
+            if (delimiter != null) { docString[i] = true; delimiterOpen = delimiter; continue; }
+            for (var entry : patterns.entrySet()) {
+                var m = entry.getValue().matcher(lines[i]);
+                if (m.matches()) { titles.add(new Title(i, entry.getKey(), m.group(1).strip())); break; }
             }
         }
-        if (start >= 0) {
-            scenarioParts(result, project, folder, relative, feature, scenario, tags,
-                cap(header + "\n" + ruleHeader, 64), ordinal, lines, start, lines.length);
+        int[] boundaries = new int[titles.size()];
+        for (int t = 0; t < titles.size(); t++) {
+            int floor = t == 0 ? 0 : titles.get(t - 1).line() + 1;
+            int boundary = titles.get(t).line();
+            while (boundary > floor && !docString[boundary - 1] && (lines[boundary - 1].stripLeading().startsWith("@")
+                || lines[boundary - 1].stripLeading().startsWith("#") || lines[boundary - 1].isBlank())) { boundary--; }
+            boundaries[t] = boundary;
+        }
+        String feature = "";
+        String featureHeader = "", ruleHeader = "";
+        List<String> featureTags = List.of(), ruleTags = List.of();
+        int ordinal = 0;
+        boolean inRule = false;
+        for (int t = 0; t < titles.size(); t++) {
+            var title = titles.get(t);
+            int end = t + 1 < titles.size() ? boundaries[t + 1] : lines.length;
+            var own = tags(lines, boundaries[t], title.line());
+            String text = headerText(lines, docString, boundaries[t], title.line(), end);
+            switch (title.kind()) {
+                case FEATURE -> {
+                    feature = title.name(); featureTags = own; ruleTags = List.of(); ruleHeader = ""; inRule = false;
+                    featureHeader = join(lines[title.line()].strip(), text);
+                }
+                case RULE -> { ruleTags = own; ruleHeader = join(lines[title.line()].strip(), text); inRule = true; }
+                case BACKGROUND -> {
+                    // Its steps are not indexed; comments above it still describe the feature or rule.
+                    String above = headerText(lines, docString, boundaries[t], title.line(), title.line() + 1);
+                    if (!above.isEmpty()) {
+                        if (inRule) { ruleHeader = join(ruleHeader, above); } else { featureHeader = join(featureHeader, above); }
+                    }
+                }
+                case SCENARIO -> {
+                    int ordinalOfScenario = ordinal++;
+                    var all = new java.util.LinkedHashSet<String>(featureTags);
+                    all.addAll(ruleTags); all.addAll(own);
+                    if (all.stream().anyMatch(EXPORT_SCENARIOS::equalsIgnoreCase)) { continue; }
+                    int first = boundaries[t], last = end - 1;
+                    while (first < title.line() && lines[first].isBlank()) { first++; }
+                    while (last > title.line() && lines[last].isBlank()) { last--; }
+                    String body = join(lines[title.line()].strip(), text);
+                    if (body.length() > SCENARIO_TEXT_LIMIT) {
+                        int cut = body.lastIndexOf('\n', SCENARIO_TEXT_LIMIT);
+                        body = body.substring(0, cut > 0 ? cut : SCENARIO_TEXT_LIMIT);
+                    }
+                    result.add(new TextDocument(Source.tests, project, folder, relative, List.of(), feature, title.name(),
+                        List.copyOf(all), ordinalOfScenario, 0, first + 1, last + 1, body,
+                        cap(featureHeader + "\n" + ruleHeader, 64), language(body)));
+                }
+            }
         }
         return result;
     }
+
+    private static String join(String first, String rest) { return rest.isEmpty() ? first : first + "\n" + rest; }
+
+    /** Comments above a title, then the description and comments below it; steps end the description. */
+    private static String headerText(String[] lines, boolean[] docString, int boundary, int title, int end) {
+        var kept = new ArrayList<String>();
+        for (int i = boundary; i < title; i++) {
+            if (comment(lines[i])) { kept.add(lines[i].strip()); }
+        }
+        boolean steps = false;
+        for (int i = title + 1; i < end; i++) {
+            if (docString[i]) { continue; }
+            String line = lines[i].strip();
+            if (line.isEmpty() || line.startsWith("@") || line.startsWith("|")) { continue; }
+            if (line.startsWith("#")) { if (comment(line)) { kept.add(line); } continue; }
+            if (STEP.matcher(line).matches()) { steps = true; continue; }
+            if (!steps) { kept.add(line); }
+        }
+        return String.join("\n", kept);
+    }
+
+    /** A human comment: not the dialect line and not a commented-out step, table row, tag or title. */
+    private static boolean comment(String line) {
+        String strip = line.strip();
+        if (!strip.startsWith("#")) { return false; }
+        String body = strip.substring(1).strip();
+        return !body.isEmpty() && !body.matches("language:.*") && !body.startsWith("|") && !body.startsWith("@")
+            && !STEP.matcher(body).matches() && !ANY_TITLE.matcher(body).matches();
+    }
+
     static String scenarioBody(String text, int part) {
         if (part != 0) { return text; }
         String[] lines = text.split("\\R", -1);
@@ -291,13 +333,5 @@ final class FolderChunker {
             }
         }
         return tags;
-    }
-    private static void scenarioParts(List<TextDocument> result, String project, String folder, String relative,
-        String feature, String scenario, List<String> tags, String header, int ordinal, String[] lines, int start, int end) {
-        int part = 0;
-        for (var b : chunks(paragraphs(lines, start, end, true), false, TextDocument.bodyBudget(relative + "\n" + feature + "\n" + scenario + "\n" + String.join(" ", tags) + "\n", "\n" + header))) {
-            result.add(new TextDocument(Source.tests, project, folder, relative, List.of(), feature, scenario, tags,
-                ordinal, part++, b.start(), b.end(), b.text(), header, language(b.text())));
-        }
     }
 }

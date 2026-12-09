@@ -49,6 +49,12 @@ The index can include Markdown sections and Gherkin scenarios alongside
 methods. Results identify the file, line range, heading or scenario and
 an excerpt; test hits also report tags.
 
+A scenario is indexed by its title, tags, description and comments, with
+the feature and rule headers and their comments. Steps, tables and doc
+strings are not indexed: the hit's line range covers the whole scenario, so
+read the file there for the steps. Step-library features and scenarios tagged
+`@ExportScenarios` (Vanessa Automation export scenarios) are skipped.
+
 Enter one folder per line (relative to each project root, or shared absolute paths; each is scanned once and an outside-project folder has no project name).
 Only user configuration can supply folders, not an MCP request. See the
 [folder rules](semantic-embeddings.md#ide-setup-and-search) for exclusions,

@@ -42,7 +42,8 @@ For exact text or lines in code use `search_in_code`; for callers or usages use 
 
 Use the method locator with `read_method_source` for unique method names or
 `read_module_source` with the indicated line range for duplicated declarations.
-If source has moved, re-search or re-index. Documentation and test hits include their text.
+If source has moved, re-search or re-index. Documentation hits include their text. A test hit
+holds a scenario's title, tags, description and comments, not its steps: read the file at its line range.
 
 Act on the `Index:` line at the top of Coverage. `needs indexing` or `not indexed`: call
 `semantic_index action=start` and poll `get_job_status` with its job ID. `indexing now`: results come

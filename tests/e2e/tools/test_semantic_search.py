@@ -86,7 +86,7 @@ def test_configured_folders_and_method_only_filters():
             "visibility": "internalApi", "includeDeprecated": False}
     for source, filename, title, excerpt in (
         ("documentation", "guide.md", "Indexing acceptance", "quartzfication workflow checks inventory"),
-        ("tests", "acceptance.feature", "Quartzfication workflow", "When quartzfication runs"),
+        ("tests", "acceptance.feature", "Quartzfication workflow", "quartzfication checks every warehouse"),
     ):
         result = call("semantic_search", {**base, "sources": [source]})
         assert_ok(result, source)
@@ -94,9 +94,10 @@ def test_configured_folders_and_method_only_filters():
         rows = [line for line in result.text.splitlines() if line.startswith("| " + source + " |") and filename in line]
         assert len(rows) == 1, result.text
         assert title in rows[0] and excerpt in rows[0], rows[0]
-        assert ("1-2" if source == "documentation" else "2-6") in rows[0], rows[0]
+        assert ("1-2" if source == "documentation" else "4-9") in rows[0], rows[0]
         if source == "tests":
             assert "@smoke" in rows[0], rows[0]
+            assert "Given an inventory" not in rows[0], rows[0]
         unrestricted = call("semantic_search", {**base, "sources": [source], "projects": []})
         assert_ok(unrestricted, "empty projects means all")
         assert "**Found:** 1" in unrestricted.text, unrestricted.text
