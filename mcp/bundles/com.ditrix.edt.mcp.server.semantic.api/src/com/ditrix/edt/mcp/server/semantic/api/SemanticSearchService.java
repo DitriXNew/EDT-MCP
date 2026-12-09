@@ -107,6 +107,12 @@ public interface SemanticSearchService
 
     record IndexStatus(Coverage coverage, String jobId) { }
 
+    /** How a start or reindex request was placed, decided where the job is enqueued. */
+    enum Placement { started, joined, queued }
+
+    /** The job a request was given; {@code runningJobId} is the pass it joined or queued behind. */
+    record Submission(String jobId, Placement placement, String runningJobId, boolean runningAutomatic) { }
+
     record Location(String projectName, String path, int startLine, int endLine) { }
 
     sealed interface Hit permits MethodHit, DocumentationHit, TestHit
@@ -156,6 +162,10 @@ public interface SemanticSearchService
     String start();
     IndexStatus status();
     String reindex();
+    /** A start ({@code fullRebuild=false}) or reindex that also says whether it started, joined or queued a pass. */
+    default Submission submit(boolean fullRebuild) {
+        return new Submission(fullRebuild ? reindex() : start(), null, null, false);
+    }
     /** Returns a jobId, or null if the index was cleared synchronously. */
     String clearIndex();
 }

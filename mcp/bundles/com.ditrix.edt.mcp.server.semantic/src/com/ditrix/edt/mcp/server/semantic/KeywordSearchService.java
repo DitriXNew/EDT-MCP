@@ -194,21 +194,27 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
 
-    @Override public String start() { return submit(false, false); }
-    @Override public String reindex() { return submit(false, true); }
-    @Override public String clearIndex() { return submit(true, false); }
+    @Override public String start() { return request(false, false).jobId(); }
+    @Override public String reindex() { return request(false, true).jobId(); }
+    @Override public String clearIndex() { return request(true, false).jobId(); }
+    @Override public Submission submit(boolean fullRebuild) { return request(false, fullRebuild); }
 
-    private String submit(boolean clear, boolean force)
+    private Submission request(boolean clear, boolean force)
     {
         if (!settings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
         List<String> projectNames = clear ? List.of() : host.workspaceProjects();
         synchronized (this) {
             paused.remove(WORKSPACE);
-            return enqueue(projectNames, clear, false, force);
+            return place(projectNames, clear, false, force);
         }
     }
 
     private synchronized String enqueue(List<String> projectNames, boolean clear, boolean automatic, boolean force)
+    {
+        return place(projectNames, clear, automatic, force).jobId();
+    }
+
+    private synchronized Submission place(List<String> projectNames, boolean clear, boolean automatic, boolean force)
     {
         if (draining) { throw new IllegalStateException("Semantic indexing is stopping"); }
         String base = WORKSPACE;
@@ -226,9 +232,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         previous.progress("Explicit indexing queued: " + previous.followUp.id);
                         fireChanged();
                     } else if (force) { previous.followUp.force = true; }
-                    return previous.followUp.id;
+                    return new Submission(previous.followUp.id, Placement.queued, previous.id, true);
                 }
-                return previous.id;
+                return new Submission(previous.id, Placement.joined, previous.id, previous.automatic);
             }
             String queued = previous.followUp == null || previous.followUp.stopping() ? "" : ", then " + previous.followUp.id;
             throw new IllegalStateException("An index job is running (" + previous.id + queued
@@ -238,7 +244,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         active.put(base, job);
         register(job);
         fireChanged();
-        return job.id;
+        return new Submission(job.id, Placement.started, null, false);
     }
 
     private void register(Job job) {
@@ -1743,8 +1749,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (!changedSettings.isEmpty()) { reasons.add("settings changed since the last pass: " + String.join(", ", changedSettings)); }
         if (membershipChanged) { reasons.add("the workspace project set changed"); }
         if (!complete) { reasons.add("the last pass stopped before it finished"); }
-        if (vectors != null && vectors.provider.unavailableReason() == null && !data.containsKey("vectorIdentity")) {
-            reasons.add("vectors are not built yet");
+        // An older complete generation stays published when the latest pass fails or is cancelled.
+        else if (job != null && job.state != State.DONE) {
+            reasons.add("the latest pass, job " + job.id + ", did not finish"
+                + (job.stopReason != null ? ": " + job.stopReason : job.error != null ? ": " + job.error : ""));
+        }
+        if (data.containsKey("detailsProblem")) { reasons.add(data.get("detailsProblem")); }
+        if (vectors != null && vectors.provider.unavailableReason() == null) {
+            long withVectors = Long.parseLong(data.getOrDefault("vectorCount", "0"));
+            long rejected = Long.parseLong(data.getOrDefault("tokenizerRejected", "0"));
+            if (!data.containsKey("vectorIdentity")) { reasons.add("vectors are not built yet"); }
+            else if (withVectors + rejected < manifest.count()) {
+                reasons.add("vectors are incomplete: " + withVectors + " of " + manifest.count() + " documents have one");
+            }
         }
         if (reasons.isEmpty() && readiness != Readiness.ready && !loading) { reasons.add("the index is " + readiness); }
         return new Freshness(reasons.isEmpty() ? FreshnessState.upToDate : FreshnessState.needsIndexing, indexedAt, null, false, null, reasons);

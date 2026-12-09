@@ -35,8 +35,8 @@ public class SemanticIndexToolTest
     @Test public void mapsEveryActionAndEscapesCoverage()
     {
         var service = mock(SemanticSearchService.class);
-        when(service.start()).thenReturn("job-start");
-        when(service.reindex()).thenReturn("job-reindex");
+        when(service.submit(false)).thenReturn(new Submission("job-start", Placement.started, null, false));
+        when(service.submit(true)).thenReturn(new Submission("job-reindex", Placement.started, null, false));
         when(service.clearIndex()).thenReturn("job-clear");
         when(service.status()).thenReturn(new IndexStatus(new Coverage(Readiness.indexing,
             List.of(new SourceCoverage(Source.documentation, "docs|team", 2, 1, 0, "partial")), "Indexing",
@@ -55,11 +55,10 @@ public class SemanticIndexToolTest
         assertTrue(status, status.contains("job-start"));
         assertTrue(status, status.contains("Keyword progress: Indexing; 12.5 documents/s; estimated remaining documents: 250; ETA: 20 s"));
         assertTrue(status, status.contains("Vector progress: Not supported"));
-        verify(service).start();
-        verify(service).reindex();
+        verify(service).submit(false);
+        verify(service).submit(true);
         verify(service).clearIndex();
-        // Once for the status action, and once before start and reindex to see what was running.
-        verify(service, times(3)).status();
+        verify(service, times(1)).status();
     }
 
     private static Coverage withFreshness(Freshness freshness, PhaseProgress keyword, PhaseProgress vector)
@@ -72,29 +71,46 @@ public class SemanticIndexToolTest
     {
         var service = mock(SemanticSearchService.class);
         var tool = new SemanticIndexTool(() -> service);
-        when(service.status()).thenReturn(new IndexStatus(withFreshness(
-            new Freshness(FreshnessState.upToDate, 1L, null, false, null, List.of()), null, null), null));
-        when(service.start()).thenReturn("new-job");
+        when(service.submit(false)).thenReturn(new Submission("new-job", Placement.started, null, false));
         String started = tool.execute(Map.of("action", "start"));
         assertTrue(started, started.contains("Started a new indexing pass."));
         assertTrue(started, started.contains("new-job"));
 
-        when(service.status()).thenReturn(new IndexStatus(withFreshness(
-            new Freshness(FreshnessState.indexing, 1L, "user-job", false, null, List.of()), null, null), "user-job"));
-        when(service.start()).thenReturn("user-job");
-        when(service.reindex()).thenReturn("user-job");
+        when(service.submit(false)).thenReturn(new Submission("user-job", Placement.joined, "user-job", false));
+        when(service.submit(true)).thenReturn(new Submission("user-job", Placement.joined, "user-job", false));
         String joined = tool.execute(Map.of("action", "start"));
         assertTrue(joined, joined.contains("Indexing was already running (an explicit start by the user or an earlier call); joined it, no second pass was started."));
         assertTrue(joined, joined.contains("`user-job`"));
+        assertFalse(joined, joined.contains("full rebuild"));
         String reindex = tool.execute(Map.of("action", "reindex"));
         assertTrue(reindex, reindex.contains("The full rebuild was not applied: wait for this job to end, then call reindex again."));
 
-        when(service.status()).thenReturn(new IndexStatus(withFreshness(
-            new Freshness(FreshnessState.indexing, 1L, "auto-job", true, null, List.of()), null, null), "auto-job"));
-        when(service.start()).thenReturn("explicit-job");
+        when(service.submit(false)).thenReturn(new Submission("explicit-job", Placement.queued, "auto-job", true));
         String queued = tool.execute(Map.of("action", "start"));
         assertTrue(queued, queued.contains("An automatic refresh, job `auto-job`, is running; this explicit pass is queued and starts when it ends."));
         assertTrue(queued, queued.contains("**jobId:** `explicit-job`"));
+        // The placement comes from the submission itself, never from a status read that can race it.
+        verify(service, never()).status();
+    }
+
+    @Test public void providerWithoutPlacementMakesNoStartClaim()
+    {
+        // A provider that only implements start/reindex inherits the default submit().
+        var service = new SemanticSearchService() {
+            @Override public SearchResult search(SearchRequest request) { throw new UnsupportedOperationException(); }
+            @Override public String start() { return "job-a"; }
+            @Override public IndexStatus status() { throw new UnsupportedOperationException(); }
+            @Override public String reindex() { return "job-b"; }
+            @Override public String clearIndex() { throw new UnsupportedOperationException(); }
+        };
+        var tool = new SemanticIndexTool(() -> service);
+        for (String action : List.of("start", "reindex")) {
+            String result = tool.execute(Map.of("action", action));
+            assertTrue(result, result.contains("job-" + (action.equals("start") ? "a" : "b")));
+            assertFalse(result, result.contains("Started a new"));
+            assertFalse(result, result.contains("joined"));
+            assertFalse(result, result.contains("queued"));
+        }
     }
 
     @Test public void indexLineGivesTheVerdictTheLastTimeAndTheEstimatedFinish()

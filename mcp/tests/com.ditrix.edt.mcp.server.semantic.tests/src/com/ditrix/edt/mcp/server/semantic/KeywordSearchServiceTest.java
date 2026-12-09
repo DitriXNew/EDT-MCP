@@ -1629,9 +1629,13 @@ public class KeywordSearchServiceTest
                 }
             }
             var warning = service.status().coverage().message();
+            var broken = service.status().coverage().freshness();
+            assertEquals(FreshnessState.needsIndexing, broken.state());
+            assertTrue(broken.reasons().toString(), broken.reasons().toString().contains("rebuild required"));
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             assertTrue(warning, warning.contains("details"));
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
         }
     }
     @Test public void vectorRoutingReconciliationAndFallback() throws Exception
@@ -2161,7 +2165,9 @@ public class KeywordSearchServiceTest
         try (var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertEquals(FreshnessState.notIndexed, service.status().coverage().freshness().state());
             long before = System.currentTimeMillis();
-            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var first = service.submit(false);
+            assertEquals(Placement.started, first.placement());
+            assertEquals(State.DONE, service.await(first.jobId(), 30000).state());
             var done = service.status().coverage().freshness();
             assertEquals(FreshnessState.upToDate, done.state());
             assertTrue(done.lastIndexedAtMs() + " after " + before, done.lastIndexedAtMs() >= before
@@ -2187,6 +2193,10 @@ public class KeywordSearchServiceTest
                 assertTrue(coverage.message(), coverage.message().contains("Settings changed: SCOPES; the running job is indexing them."));
                 assertFalse(coverage.message(), coverage.message().contains("not indexed yet; start indexing"));
                 assertEquals("A second start joins the running pass", id, service.start());
+                var joined = service.submit(true);
+                assertEquals(Placement.joined, joined.placement());
+                assertEquals(id, joined.jobId());
+                assertFalse(joined.runningAutomatic());
             } finally { host.resume.countDown(); }
             assertEquals(State.DONE, service.await(id, 30000).state());
             assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
@@ -2202,7 +2212,11 @@ public class KeywordSearchServiceTest
                 assertEquals(FreshnessState.indexing, running.state());
                 assertEquals(automatic, running.jobId());
                 assertTrue("A change started it", running.automaticJob());
-                queued = service.start();
+                var placed = service.submit(false);
+                queued = placed.jobId();
+                assertEquals(Placement.queued, placed.placement());
+                assertEquals(automatic, placed.runningJobId());
+                assertTrue(placed.runningAutomatic());
                 assertNotEquals("An explicit start queues after an automatic pass", automatic, queued);
                 assertEquals(queued, service.status().coverage().freshness().queuedJobId());
             } finally { refresh.resume.countDown(); }
@@ -2700,6 +2714,9 @@ public class KeywordSearchServiceTest
             } finally { host.resume.countDown(); }
             assertEquals(State.CANCELLED, service.await(job, 30000).state());
             assertEquals(Readiness.ready, service.status().coverage().readiness());
+            var freshness = service.status().coverage().freshness();
+            assertEquals("The complete generation predates the cancelled pass", FreshnessState.needsIndexing, freshness.state());
+            assertTrue(freshness.reasons().toString(), freshness.reasons().toString().contains("job " + job + ", did not finish: Cancelled by user"));
             assertEquals(40, service.search(request()).total());
         }
         try (var service = new KeywordSearchService(host, root, keywordSettings())) {
@@ -3032,6 +3049,9 @@ public class KeywordSearchServiceTest
             var request = new SearchRequest(Set.of(), "OfflineTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
             assertEquals(1, service.search(request).total());
             assertTrue(service.status().coverage().message(), service.status().coverage().message().contains("EOFException"));
+            var freshness = service.status().coverage().freshness();
+            assertEquals(FreshnessState.needsIndexing, freshness.state());
+            assertTrue(freshness.reasons().toString(), freshness.reasons().toString().contains("vectors are incomplete"));
         }
     }
 
