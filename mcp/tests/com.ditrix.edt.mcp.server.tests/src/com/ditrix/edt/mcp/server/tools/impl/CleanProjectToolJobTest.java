@@ -251,7 +251,7 @@ public class CleanProjectToolJobTest
         assertTrue(answer.toString(), answer.get("error").getAsString().contains("ended its wait"));
         assertTrue(answer.has("blockingJobId"));
         slot.get().run();
-        assertEquals(DONE_JSON, tool.execute(params("projectName", "Y")));
+        assertEquals(DONE_JSON, settled(tool, params("projectName", "Y")));
     }
 
     @Test
@@ -271,7 +271,7 @@ public class CleanProjectToolJobTest
         assertTrue(answer.toString(), answer.has("jobId"));
         assertFalse(answer.has("blockingJobId"));
         slot.get().run();
-        assertEquals(DONE_JSON, tool.execute(params("projectName", "X")));
+        assertEquals(DONE_JSON, settled(tool, params("projectName", "X")));
     }
 
     @Test
