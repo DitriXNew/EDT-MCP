@@ -179,6 +179,15 @@ public class DeleteMetadataWaitForReadyTest
             }
 
             @Override
+            protected com.ditrix.edt.mcp.server.utils.ConsentOperationBudget consentOperationBudget(
+                Map<String, String> params)
+            {
+                // The real bound is at least a minute: a shorter override makes the bounded wait testable.
+                return boundMs > 0L ? new com.ditrix.edt.mcp.server.utils.ConsentOperationBudget(boundMs,
+                    com.ditrix.edt.mcp.server.HostKind.HEADLESS) : super.consentOperationBudget(params);
+            }
+
+            @Override
             protected boolean callerOnUiThread()
             {
                 return onUiThread;
@@ -507,6 +516,53 @@ public class DeleteMetadataWaitForReadyTest
     private String runningJobId()
     {
         return jobs.running().get(0).getId();
+    }
+
+    @Test
+    public void aBoundedHandOffThatTimesOutKeepsTheProjectHeldUntilTheUiWorkEnds() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 300L; // the caller's bound ends long before the UI work does
+        java.util.concurrent.CountDownLatch uiEnds = new java.util.concurrent.CountDownLatch(1);
+        uiAnswer = () -> {
+            try
+            {
+                uiEnds.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "{\"success\":true,\"action\":\"executed\",\"fqn\":\"CommonModule.Calc\"}"; //$NON-NLS-1$
+        };
+        try
+        {
+            String jobId = pendingJobId(delete(0).execute(confirm("5", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+            BackgroundJobs.JobSnapshot ended = finished(jobId);
+            assertTrue("the UI work still runs: the ended job keeps its slot (handOffHold wired)", //$NON-NLS-1$
+                jobs.get(jobId).isSlotHeld());
+            assertTrue(ended.getStatus() != BackgroundJobs.Status.RUNNING);
+            JsonObject second = json(delete(0).execute(params("5", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(second.toString(), second.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(jobId, second.get("blockingJobId").getAsString()); //$NON-NLS-1$
+            String error = second.get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(error, error.contains("UI work") && error.contains("Nothing ran.")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("the ended holder is not signalled by get_job_status", error.contains("get_job_status")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("only the first call handed anything over", 1, uiWork.get()); //$NON-NLS-1$
+            uiEnds.countDown();
+            long start = System.nanoTime();
+            while (jobs.get(jobId).isSlotHeld()
+                && (System.nanoTime() - start) < java.util.concurrent.TimeUnit.SECONDS.toNanos(10))
+            {
+                Thread.sleep(10L);
+            }
+            assertFalse("released when the UI work ended", jobs.get(jobId).isSlotHeld()); //$NON-NLS-1$
+        }
+        finally
+        {
+            uiEnds.countDown();
+        }
     }
 
     @Test

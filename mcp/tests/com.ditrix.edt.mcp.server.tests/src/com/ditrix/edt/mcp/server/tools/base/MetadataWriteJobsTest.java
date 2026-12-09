@@ -165,6 +165,21 @@ public class MetadataWriteJobsTest
     }
 
     @Test
+    public void aRefusalNamingAHolderThatEndedButKeepsItsSlotDoesNotPointToJobStatus() throws Exception
+    {
+        com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission admission =
+            new com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission(jobs, "delete_metadata", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+        BackgroundJobs.JobSnapshot job = admission.startProject("P", null, progress -> { //$NON-NLS-1$
+            MetadataWriteJobs.writeRun(0L, true, progress, new AtomicBoolean()).handOffHold().get();
+            return "bounded wait ended first"; //$NON-NLS-1$
+        }).job();
+        BackgroundJobs.JobSnapshot ended = jobs.await(job.getId(), 5_000L);
+        assertEquals(BackgroundJobs.Status.DONE, ended.getStatus());
+        String ending = MetadataWriteJobs.busy("delete_metadata", "project 'P' is held", jobs.get(job.getId())); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(ending, ending.contains("UI work") && !ending.contains("get_job_status")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void theDirectRunNeverWaitsAndAlwaysHandsOff()
     {
         assertEquals(null, AbstractMetadataWriteTool.WriteRun.DIRECT.handOffHold().get());

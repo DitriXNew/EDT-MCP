@@ -155,14 +155,19 @@ final class MetadataWriteJobs
      * id is reported as {@link #KEY_BLOCKING_JOB_ID}, never as this call's {@code jobId}: its result is not this
      * call's answer, so the caller repeats its own call after that job ends.
      */
-    private static String busy(String name, String why, JobSnapshot holder)
+    static String busy(String name, String why, JobSnapshot holder)
     {
         String holderTarget = holder.getProgress().isEmpty() ? holder.getOwningTool()
             : holder.getProgress().get(0).getMessage();
+        // A job that has ended but keeps its slot is still running its UI work: get_job_status already shows it
+        // as ended, so it cannot be the signal to repeat.
+        String repeat = holder.getStatus() == BackgroundJobs.Status.RUNNING
+            ? "Repeat this call after that job ends (get_job_status " + holder.getId() + " shows when)." //$NON-NLS-1$ //$NON-NLS-2$
+            : "That job has ended its wait, but EDT has not finished its UI work and the project stays held " //$NON-NLS-1$
+                + "until it does; repeat this call later."; //$NON-NLS-1$
         return ToolResult.error(name + " was refused: " + why + " (job " + holder.getId() + ", " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + holderTarget + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
-            + "is not the answer to this request. Repeat this call after that job ends (get_job_status " //$NON-NLS-1$
-            + holder.getId() + " shows when).") //$NON-NLS-1$
+            + "is not the answer to this request. " + repeat) //$NON-NLS-1$
             .put("reason", WriteReadinessWait.REASON_BUSY) //$NON-NLS-1$
             .put(KEY_BLOCKING_JOB_ID, holder.getId())
             .toJson();
@@ -232,9 +237,9 @@ final class MetadataWriteJobs
         {
             if (!committed.get())
             {
-                if (e instanceof Error)
+                if (e instanceof VirtualMachineError)
                 {
-                    throw (Error)e;
+                    throw (VirtualMachineError)e; // not a reportable outcome; the VM is failing
                 }
                 throw new BackgroundJobs.MarkedFailure(tool.finishAnswer(params, ToolResult.error(tool.getName()
                     + " failed before the write was handed to EDT: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$

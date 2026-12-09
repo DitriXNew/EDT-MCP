@@ -448,7 +448,7 @@ def _final_delete_answer(r, ctx):
 
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")
-def test_wait_for_ready_confirm_job_deletes_once_and_duplicate_gets_running_job_id():
+def test_wait_for_ready_confirm_job_deletes_once_and_duplicate_is_refused_naming_the_blocking_job():
     # #582: a confirm job started with waitSeconds=0 deletes its target exactly once; a second call while the job
     # runs is refused (nothing ran) and names the running job as blockingJobId - never as its own jobId.
     cmd = "E2EWaitJobCmd"
