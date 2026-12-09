@@ -23,7 +23,12 @@ public class SemanticScreenshotsTest {
 
     @Test public void renderDocumentationScreenshots() throws Exception {
         assumeTrue("Set EDT_MCP_DOC_SCREENSHOTS to render the documentation screenshots", OUT != null && !OUT.isBlank());
+        var locale = java.util.Locale.getDefault();
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
+        try { render(); } finally { java.util.Locale.setDefault(locale); }
+    }
+
+    private static void render() throws Exception {
         Display display = Display.getCurrent();
         if (display == null) { display = new Display(); }
         var coverage = new Coverage(Readiness.ready, List.of(
