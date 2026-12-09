@@ -238,25 +238,35 @@ public class CleanProjectTool implements IMcpTool
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        long cleanTimeoutMs = resolveCleanTimeoutMs(params);
-        long budgetMs = cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS;
         if (onUiThread.getAsBoolean())
         {
             // The SWT thread never waits for a clean: the job is started and the pending answer returned at once.
             waitSeconds = 0;
         }
-        BackgroundJobs registry = jobs == null ? BackgroundJobs.shared() : jobs;
+        return submit(jobs == null ? BackgroundJobs.shared() : jobs, runner, projectName, resolveCleanTimeoutMs(params),
+            waitSeconds * 1000L);
+    }
+
+    /**
+     * Admits one clean (a project, or all projects) into the registry, waits up to {@code waitMs} and answers: the
+     * clean's own JSON when it ended in time, the pending branch, or the refusal of a second clean.
+     */
+    private static String submit(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
+        long waitMs)
+    {
+        long budgetMs = cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS;
         BackgroundJobAdmission admission = CleanProjectJobs.admission(registry, projectName, budgetMs);
         try
         {
             BackgroundJobAdmission.Submission submission = admission.startExclusive(projectName,
-                CleanProjectJobs.isAll(projectName), progress -> runJob(projectName, cleanTimeoutMs, progress));
+                CleanProjectJobs.isAll(projectName),
+                progress -> runJob(runner, projectName, cleanTimeoutMs, progress));
             if (!submission.admitted())
             {
                 return CleanProjectJobs.refusal(submission, projectName);
             }
             String id = submission.job().getId();
-            return CleanProjectJobs.answer(admission.await(id, waitSeconds), id);
+            return CleanProjectJobs.answer(waitMs == 0 ? registry.get(id) : registry.await(id, waitMs), id);
         }
         catch (RejectedExecutionException e)
         {
@@ -269,7 +279,8 @@ public class CleanProjectTool implements IMcpTool
      * The background owner. Whatever escapes {@link CleanRunner#run} is published as a failure whose marker tells what
      * is known: before the commit point nothing was cleaned, after it the outcome is unknown.
      */
-    private Object runJob(String projectName, long cleanTimeoutMs, ProgressReporter progress) throws MarkedFailure
+    private static Object runJob(CleanRunner runner, String projectName, long cleanTimeoutMs,
+        ProgressReporter progress) throws MarkedFailure
     {
         AtomicBoolean committed = new AtomicBoolean();
         long remainingMs = Math.min(progress.remainingMillis(), cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS);
@@ -357,7 +368,10 @@ public class CleanProjectTool implements IMcpTool
      */
     public static String cleanProject(String projectName, long cleanTimeoutMs)
     {
-        return cleanProjectImpl(projectName, cleanTimeoutMs, CleanJobHooks.sync(cleanTimeoutMs));
+        // The internal clean of resync_to_disk takes the same reservation as the tool, so it cannot run on top of a
+        // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning.
+        return submit(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
+            cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS + 5_000L);
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */

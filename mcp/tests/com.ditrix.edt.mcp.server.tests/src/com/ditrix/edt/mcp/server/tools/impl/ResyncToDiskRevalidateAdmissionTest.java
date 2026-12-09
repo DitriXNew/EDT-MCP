@@ -1,0 +1,45 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.tools.impl;
+
+import static org.junit.Assert.*;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
+
+/** resync_to_disk revalidate=true takes the clean_project reservation, so it cannot run on top of a clean job. */
+public class ResyncToDiskRevalidateAdmissionTest
+{
+    @Test
+    public void revalidateWhileACleanJobHoldsTheProjectIsAWarning() throws Exception
+    {
+        BackgroundJobs shared = BackgroundJobs.shared();
+        CountDownLatch release = new CountDownLatch(1);
+        String project = "ResyncRevalidateAdmission"; //$NON-NLS-1$
+        String id = CleanProjectJobs.admission(shared, project, 60_000)
+            .startExclusive(project, false, progress -> {
+                release.await(10, TimeUnit.SECONDS);
+                return "{\"success\":true}"; //$NON-NLS-1$
+            }).job().getId();
+        try
+        {
+            String warning = ResyncToDiskTool.revalidateWarningFrom(CleanProjectTool.cleanProject(project));
+            assertNotNull("a refused revalidation is surfaced, not silently skipped", warning);
+            assertTrue(warning, warning.startsWith("Revalidation after resync did not complete: "));
+            assertTrue(warning, warning.contains(id));
+        }
+        finally
+        {
+            release.countDown();
+            shared.await(id, 5000);
+        }
+    }
+}
