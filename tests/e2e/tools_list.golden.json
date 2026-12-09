@@ -133,6 +133,150 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Run a sequence of create_metadata / modify_metadata / delete_metadata calls on one project in one request. Each step is {action, ...that tool's own arguments without projectName}. The whole batch is checked first. Steps then run in order and the batch STOPS at the first failed step: earlier steps stay applied, each step is atomic on its own, the batch is not. With a delete step, call WITHOUT confirm to preview, then again with confirm=true and expectedHash. A jobId may be returned: poll get_job_status. Before any retry check that job and send only retry.remainingOperations, never completed steps. Parameters and examples: get_tool_guide('apply_metadata_changes').",
+    "inputSchema": {
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedHash": {
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "action": {
+                "enum": [
+                  "create",
+                  "modify",
+                  "delete"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "waitForReadySeconds": {
+          "type": "integer"
+        },
+        "waitSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectName",
+        "operations"
+      ],
+      "type": "object"
+    },
+    "name": "apply_metadata_changes",
+    "outputSchema": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "appliedNotPersistedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "blockingJobId": {
+          "type": "string"
+        },
+        "completedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "contentHash": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "errors": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "failedStep": {
+          "type": "object"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "notExecutedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "outcomeUnknownSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "persistenceState": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "retry": {
+          "type": "object"
+        },
+        "status": {
+          "type": "string"
+        },
+        "stepCount": {
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "writtenProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "openWorldHint": false,
       "readOnlyHint": false
