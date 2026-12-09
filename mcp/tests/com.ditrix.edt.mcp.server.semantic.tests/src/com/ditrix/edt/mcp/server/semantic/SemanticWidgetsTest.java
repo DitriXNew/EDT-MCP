@@ -174,6 +174,21 @@ public class SemanticWidgetsTest {
             assertEquals("74", field(root, "TIMEOUT_SECONDS").getMessage());
             assertEquals(UiMessages.text("revisionHint"), field(root, "REVISION").getMessage());
             assertEquals(UiMessages.text("apiKeyHint"), field(root, "apiKey").getMessage());
+            // Model-dependent hints follow the model as typed (ProviderFactory takes them from its descriptor).
+            field(root, "MODEL").setText("intfloat/multilingual-e5-small");
+            assertEquals("query: ", field(root, "QUERY_TEMPLATE").getMessage());
+            assertEquals("passage: ", field(root, "DOCUMENT_TEMPLATE").getMessage());
+            assertEquals("384", field(root, "OUTPUT_DIM").getMessage());
+            assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
+            field(root, "MODEL").setText("my-endpoint-model");
+            field(root, "OUTPUT_DIM").setText("1024");
+            assertEquals("endpoint", field(root, "CHAIN").getMessage());
+            assertEquals("1024", field(root, "TRUNCATE_DIM").getMessage());
+            assertEquals(UiMessages.text("templateHint"), field(root, "QUERY_TEMPLATE").getMessage());
+            field(root, "OUTPUT_DIM").setText("");
+            field(root, "MODEL").setText("");
+            assertEquals("search_query: ", field(root, "QUERY_TEMPLATE").getMessage());
+            assertEquals("256", field(root, "TRUNCATE_DIM").getMessage());
             assertTrue("Hints are not saved as values", page.performOk());
             assertNotNull(group(root, "indexingStatus"));
         } finally { page.dispose(); shell.dispose(); if (own) { display.dispose(); } }

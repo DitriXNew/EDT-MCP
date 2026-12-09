@@ -112,6 +112,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION")) {
             field(openaiGroup, id, hint(id, settings), values, false);
         }
+        fields.get("MODEL").addModifyListener(e -> refreshModelHints());
+        fields.get("OUTPUT_DIM").addModifyListener(e -> refreshModelHints());
         var indexing = section(tabs, "indexingGroup");
         tab(text("indexingGroup"), indexing);
         new Label(indexing, SWT.NONE).setText(text("scope"));
@@ -183,25 +185,45 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     }
     // The input hint: the value in effect when the field stays empty (a format example where there is none).
     static String hint(String id, SemanticSettings settings) {
-        String model = settings.environment().getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model());
+        return switch (id) {
+            case "TIMEOUT_SECONDS" -> Long.toString(settings.embeddingTimeout().toSeconds());
+            case "GPU_BATCH" -> Integer.toString(settings.gpuBatch());
+            case "BULK_SESSIONS" -> Integer.toString(settings.bulkSessions());
+            case "INTRA_THREADS" -> Integer.toString(settings.intraThreads());
+            default -> hint(id, settings.environment());
+        };
+    }
+    // Mirrors ProviderFactory.create: a known model brings its own templates, chain and dimensions.
+    static String hint(String id, Map<String, String> environment) {
+        String model = environment.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model());
         var known = java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
             .filter(d -> d.model().equals(model)).findFirst();
         return switch (id) {
             case "URL" -> "http://localhost:1234/v1";
             case "MODEL" -> ProviderDescriptor.USER2.model();
-            case "TIMEOUT_SECONDS" -> Long.toString(settings.embeddingTimeout().toSeconds());
             case "QUERY_TEMPLATE" -> known.map(ProviderDescriptor::queryTemplate).orElse(text("templateHint"));
             case "DOCUMENT_TEMPLATE" -> known.map(ProviderDescriptor::documentTemplate).orElse(text("templateHint"));
             case "CHAIN" -> known.map(ProviderDescriptor::chain).orElse("endpoint");
             case "OUTPUT_DIM" -> known.map(d -> Integer.toString(d.outputDim())).orElse("1536");
             case "TRUNCATE_DIM" -> known.map(d -> Integer.toString(d.truncateDim()))
-                .orElse(settings.environment().getOrDefault(SemanticPreferences.PREFIX + "OUTPUT_DIM", "1536"));
+                .orElse(environment.getOrDefault(SemanticPreferences.PREFIX + "OUTPUT_DIM", "1536"));
             case "REVISION" -> text("revisionHint");
-            case "GPU_BATCH" -> Integer.toString(settings.gpuBatch());
-            case "BULK_SESSIONS" -> Integer.toString(settings.bulkSessions());
-            case "INTRA_THREADS" -> Integer.toString(settings.intraThreads());
             default -> "";
         };
+    }
+    private static final List<String> MODEL_HINTS = List.of("QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM");
+    // The model-dependent hints follow the form as typed, over the inherited values.
+    private void refreshModelHints() {
+        var environment = new HashMap<>(inherited.environment());
+        fields.forEach((id, field) -> {
+            if (!field.getText().isBlank()) { environment.put(SemanticPreferences.PREFIX + id, field.getText().strip()); }
+        });
+        for (String id : MODEL_HINTS) {
+            var field = fields.get(id);
+            String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, environment));
+            field.setMessage(hint);
+            field.setToolTipText(hint.isEmpty() ? null : hint);
+        }
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
     private void updateZones() {
