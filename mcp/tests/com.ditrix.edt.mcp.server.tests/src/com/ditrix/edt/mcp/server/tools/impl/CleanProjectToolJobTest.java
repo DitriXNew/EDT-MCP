@@ -226,6 +226,46 @@ public class CleanProjectToolJobTest
     }
 
     @Test
+    public void duplicateOfAFinishedHolderThatKeepsItsSlotIsNotReportedAsRunning()
+    {
+        AtomicReference<Runnable> slot = new AtomicReference<>();
+        CleanProjectTool tool = tool((name, timeoutMs, hooks) -> {
+            slot.set(hooks.retainSlot().get());
+            return DONE_JSON;
+        });
+        assertEquals(DONE_JSON, tool.execute(params("projectName", "X")));
+        JsonObject answer = json(tool.execute(params("projectName", "X", "waitSeconds", "0")));
+        assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+        String error = answer.get("error").getAsString();
+        assertTrue(error, error.contains("ended its wait"));
+        assertFalse(error, error.contains("already running"));
+        assertTrue(answer.toString(), answer.has("jobId"));
+        assertFalse(answer.has("blockingJobId"));
+        slot.get().run();
+        assertEquals(DONE_JSON, tool.execute(params("projectName", "X")));
+    }
+
+    @Test
+    public void synchronousCallerGetsAnErrorEnvelopeWhenTheJobOutlivesItsWait()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        JsonObject answer = json(CleanProjectTool.cleanProject(jobs, blocked(calls), "X", 60_000, 50));
+        assertFalse("a clean still running is not a success: " + answer, answer.get("success").getAsBoolean());
+        assertTrue(answer.toString(), answer.get("error").getAsString().contains("still running"));
+        assertTrue(answer.toString(), answer.get("error").getAsString().contains("get_job_status"));
+        assertTrue(answer.toString(), answer.has("jobId"));
+        release.countDown();
+        assertEquals(Status.DONE, jobs.await(answer.get("jobId").getAsString(), 5000).getStatus());
+    }
+
+    @Test
+    public void synchronousCallerStillGetsTheCleansOwnJsonWhenItEndsInTime()
+    {
+        assertEquals(DONE_JSON, CleanProjectTool.cleanProject(jobs, (name, timeoutMs, hooks) -> DONE_JSON, "X",
+            60_000, 5_000));
+    }
+
+    @Test
     public void cancelWhileQueuedNeverReachesTheRunnerAndFreesTheScope() throws Exception
     {
         try (BackgroundJobs single = new BackgroundJobs(10, 1))

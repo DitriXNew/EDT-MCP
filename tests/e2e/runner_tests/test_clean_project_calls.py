@@ -29,15 +29,25 @@ ALLOWED = {
 }
 
 
+def _is_call_function(func):
+    """call(...) or harness.call(...) (any module alias): both reach the tool without following a job."""
+    return ((isinstance(func, ast.Name) and func.id == "call")
+            or (isinstance(func, ast.Attribute) and func.attr == "call"))
+
+
 def _raw_clean_calls(path):
     """(function, line) of every call("clean_project", ...) in the file; "" for module level."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return _raw_clean_calls_in(path.read_text(encoding="utf-8"), str(path))
+
+
+def _raw_clean_calls_in(source, filename):
+    tree = ast.parse(source, filename=filename)
     found = []
 
     def walk(node, function):
         for child in ast.iter_child_nodes(node):
             inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
-            if (isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "call"
+            if (isinstance(child, ast.Call) and _is_call_function(child.func)
                     and child.args and isinstance(child.args[0], ast.Constant)
                     and child.args[0].value == "clean_project"):
                 found.append((function, child.lineno))
@@ -58,6 +68,10 @@ class CleanProjectCallsTest(unittest.TestCase):
                     offenders.append("%s:%d in %s" % (relative, line, function or "<module>"))
         self.assertEqual([], offenders,
                          'a raw call("clean_project", ...) does not follow a pending clean; use harness.clean_call')
+
+    def test_the_scan_also_catches_the_qualified_harness_call(self):
+        source = 'def f():\n    harness.call("clean_project", {})\n    call("clean_project", {})\n'
+        self.assertEqual([("f", 2), ("f", 3)], _raw_clean_calls_in(source, "t.py"))
 
     def test_the_allowlist_names_only_functions_that_still_call_it(self):
         used = set()

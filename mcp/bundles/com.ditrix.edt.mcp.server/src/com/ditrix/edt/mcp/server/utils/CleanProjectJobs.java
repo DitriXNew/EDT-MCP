@@ -117,7 +117,17 @@ public final class CleanProjectJobs
         List<ProgressEntry> progress = holder.getProgress();
         String first = progress.isEmpty() ? "" : progress.get(0).getMessage(); //$NON-NLS-1$
         String id = holder.getId();
-        if (NAME.equals(holder.getOwningTool()) && accepted(projectName).equals(first))
+        boolean sameScope = NAME.equals(holder.getOwningTool()) && accepted(projectName).equals(first);
+        if (sameScope && holder.getStatus() != Status.RUNNING)
+        {
+            // The job ended its wait, but its platform work (a clean build or recovery start) still holds the slot.
+            return ToolResult.error(NAME + " was refused: the earlier " + NAME + " job " + id + " for this scope " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "ended its wait, but its EDT work (a clean build or recovery start that outlived its bound) is " //$NON-NLS-1$
+                + "still running and keeps the project. " + McpConstants.NOTHING_RAN //$NON-NLS-1$
+                + " This call started no second clean; repeat it later, or restart EDT if it stays stuck.") //$NON-NLS-1$
+                .put(KEY_JOB_ID, id).toJson();
+        }
+        if (sameScope)
         {
             return ToolResult.error("A " + NAME + " job for " + (isAll(projectName) ? "all EDT projects" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 : "project '" + projectName + "'") + " is already running (job " + id + "). " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

@@ -77,6 +77,7 @@ stopped rejecting an unknown project fails assert_error.
 """
 
 import os
+import time
 
 import harness
 from harness import (
@@ -415,20 +416,33 @@ def test_clean_project_cancel_is_cancelled_or_already_committed_never_half():
     assert_ok(cancelled, "cancel_job of the clean job")
     if "# Background job cancellation: alreadyCommitted" in cancelled.text:
         _finish(started, "a committed clean runs to its end")
+    elif "# Background job cancellation: alreadyTerminal" in cancelled.text:
+        # The clean ended between the start and the cancel: a legitimate outcome; its answer is still the clean's own.
+        _finish(started, "a clean that ended before the cancel")
     elif "# Background job cancellation: cancelled" in cancelled.text:
-        while True:
+        for _ in range(_ATTEMPTS * 4):
             status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
             assert_ok(status, "get_job_status of the cancelled clean")
             if _RUNNING not in status.text:
                 break
+        else:
+            raise AssertionError("the cancelled clean job did not leave running: %s" % status.text[:400])
         if "# Background job: cancelled" not in status.text:
             raise AssertionError("a cancelled clean job must end cancelled: %s" % status.text[:400])
         if "## Result" in status.text:
             raise AssertionError("a cancelled clean job carries no Result: %s" % status.text[:400])
-        # The scope is free again: the next clean is admitted and runs to its end.
-        assert_ok(clean_call({"projectName": PROJECT}), "clean after a cancelled clean")
+        # The scope is free again once the cancelled job's slot is released; a refusal naming THIS job is the
+        # release still in flight, so retry a bounded number of times, then fail with the refusal.
+        follow_up = None
+        for _ in range(_ATTEMPTS):
+            follow_up = clean_call({"projectName": PROJECT}, "clean after a cancelled clean")
+            if not (follow_up.is_error and job_id in follow_up.text):
+                break
+            time.sleep(2)
+        assert_ok(follow_up, "clean after a cancelled clean")
     else:
-        raise AssertionError("cancel_job must answer cancelled or alreadyCommitted: %s" % cancelled.text[:400])
+        raise AssertionError("cancel_job must answer cancelled, alreadyCommitted or alreadyTerminal: %s"
+                             % cancelled.text[:400])
     wait_for_named_projects_ready([PROJECT], ctx="after the cancel round trip")
     assert_no_diff("a cancelled or committed clean must leave the tree unchanged")
 

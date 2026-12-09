@@ -42,4 +42,14 @@ public class ResyncToDiskRevalidateAdmissionTest
             shared.await(id, 5000);
         }
     }
+
+    @Test
+    public void aPendingCleanAnswerIsAWarningNotASuccess()
+    {
+        String pending = "{\"success\":true,\"status\":\"running\",\"jobId\":\"job-7\"}"; //$NON-NLS-1$
+        String warning = ResyncToDiskTool.revalidateWarningFrom(pending);
+        assertNotNull("a still-running revalidation must not read as finished", warning);
+        assertTrue(warning, warning.contains("job-7"));
+        assertNull(ResyncToDiskTool.revalidateWarningFrom("{\"success\":true,\"projectsCleaned\":1}")); //$NON-NLS-1$
+    }
 }

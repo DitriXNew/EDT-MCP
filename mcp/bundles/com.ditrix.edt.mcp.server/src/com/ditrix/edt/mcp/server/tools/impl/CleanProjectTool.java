@@ -52,6 +52,9 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BmActivityReader;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BoundedProbe;
@@ -171,8 +174,8 @@ public class CleanProjectTool implements IMcpTool
             .integerProperty(KEY_TIMEOUT, "How long to wait for the clean build itself, per project, " //$NON-NLS-1$
                 + "in seconds (default " //$NON-NLS-1$
                 + DEFAULT_CLEAN_TIMEOUT_SECONDS + ", clamped to " + MIN_CLEAN_TIMEOUT_SECONDS + ".." //$NON-NLS-1$ //$NON-NLS-2$
-                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the call fails with a timeout error instead of " //$NON-NLS-1$
-                + "waiting forever; the clean may still be running in EDT afterwards. Does not cover the " //$NON-NLS-1$
+                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the job reports a timeout error (it is not a wait " //$NON-NLS-1$
+                + "that ends the call early); the clean may still be running in EDT afterwards. Does not cover the " //$NON-NLS-1$
                 + "subsequent revalidation wait. All phases share a call budget of this timeout " //$NON-NLS-1$
                 + "plus 180 seconds, counted from the call.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS, "Per-call wait, default " + DEFAULT_WAIT_SECONDS //$NON-NLS-1$
@@ -370,8 +373,39 @@ public class CleanProjectTool implements IMcpTool
     {
         // The internal clean of resync_to_disk takes the same reservation as the tool, so it cannot run on top of a
         // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning.
-        return submit(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
+        return cleanProject(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
             cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS + 5_000L);
+    }
+
+    /**
+     * The synchronous caller's answer: the clean's own JSON, a refusal, or - when the job outlived the wait - an error
+     * envelope naming the job. The pending answer of the tool is a success shape; a caller that reads only
+     * {@code success} would take a clean that is still running for a finished one.
+     */
+    static String cleanProject(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
+        long waitMs)
+    {
+        String answer = submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
+        try
+        {
+            JsonObject obj = JsonParser.parseString(answer).getAsJsonObject();
+            JsonElement success = obj.get("success"); //$NON-NLS-1$
+            JsonElement status = obj.get(CleanProjectJobs.KEY_STATUS);
+            JsonElement id = obj.get(CleanProjectJobs.KEY_JOB_ID);
+            if (success != null && success.isJsonPrimitive() && success.getAsBoolean() && status != null
+                && status.isJsonPrimitive() && "running".equals(status.getAsString()) && id != null //$NON-NLS-1$
+                && id.isJsonPrimitive())
+            {
+                return ToolResult.error("The revalidation clean is still running as job " + id.getAsString() //$NON-NLS-1$
+                    + "; its result is not known yet. Poll get_job_status with this jobId.") //$NON-NLS-1$
+                    .put(CleanProjectJobs.KEY_JOB_ID, id.getAsString()).toJson();
+            }
+        }
+        catch (RuntimeException e) // NOSONAR not an envelope: hand the answer on unchanged
+        {
+            return answer;
+        }
+        return answer;
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */

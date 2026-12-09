@@ -23,8 +23,9 @@ Save unsaved model edits first: clean discards them. If an earlier clean is stil
   Poll `get_job_status` with the jobId; its Result is the same JSON a finished call returns. Do not call
   clean_project again while it runs: a second call for the same scope names the running job (`jobId`); a call that
   another job blocks gets `blockingJobId` and started nothing.
-- Only one clean_project job runs at a time. A clean of all projects also waits for every other project job
-  (revalidate_objects, export, builds, metadata writes) and they wait for it; a named clean holds only its project.
+- Only one clean_project job runs at a time. A clean of all projects is refused while any other project job holds
+  a project (revalidate_objects, export, builds, metadata writes, or any other tool that reserves a project), and
+  those jobs are refused while it runs; a named clean holds only its project.
 - `cancel_job` works only before the first CLEAN_BUILD (nothing is cleaned then). After it, cancel_job answers
   alreadyCommitted: CLEAN_BUILD discards unsaved model edits and EDT restarts the contexts, so the clean runs to
   its end.

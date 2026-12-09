@@ -81,7 +81,7 @@ public final class BackgroundJobAdmission
 
     /**
      * One job of this tool at a time, over one project or, when {@code allProjects}, over every project. The
-     * all-projects key conflicts with every project key (of any tool), so it waits for them and they wait for it.
+     * all-projects key conflicts with every project key (of any tool), so it is refused while they run and it refuses them while it runs.
      */
     public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
     {

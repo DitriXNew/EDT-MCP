@@ -736,6 +736,15 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
             JsonElement success = obj.get("success"); //$NON-NLS-1$
             boolean isError = success != null && success.isJsonPrimitive()
                 && success.getAsJsonPrimitive().isBoolean() && !success.getAsBoolean();
+            JsonElement status = obj.get("status"); //$NON-NLS-1$
+            boolean stillRunning = status != null && status.isJsonPrimitive() && "running".equals(status.getAsString()); //$NON-NLS-1$
+            if (!isError && stillRunning)
+            {
+                // A pending clean_project job answers success:true; the revalidation has NOT finished.
+                return "Revalidation after resync is still running" //$NON-NLS-1$
+                    + (obj.has("jobId") ? " as job " + obj.get("jobId").getAsString() : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    + "; poll get_job_status."; //$NON-NLS-1$
+            }
             if (!isError)
             {
                 return null;
