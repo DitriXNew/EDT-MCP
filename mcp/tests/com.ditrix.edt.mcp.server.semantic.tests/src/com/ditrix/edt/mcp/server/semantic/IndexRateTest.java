@@ -115,4 +115,52 @@ public class IndexRateTest
         assertEquals(Long.valueOf(1192), rate.snapshot().estimatedRemainingDocuments());
     }
 
+    @Test public void folderFilesExtrapolateChunksPerByteSoAHugeFileIsCountedUpFront() {
+        // Nine small files and one a thousand times larger, at one chunk per 1000 bytes.
+        var sizes = new java.util.HashMap<String, Long>();
+        for (int i = 0; i < 9; i++) { sizes.put("fileDocs:small" + i, 1_000L); }
+        sizes.put("fileDocs:huge", 1_000_000L);
+        var rate = new IndexRate(() -> 0L, 10, null, sizes);
+        assertNull("Nothing observed yet", rate.estimatedTotalDocuments());
+        rate.moduleCompleted("fileDocs:small0", 1);
+        assertEquals("Per byte, not per file: the huge file is in the estimate at once",
+            Long.valueOf(1_008), rate.snapshot().estimatedRemainingDocuments());
+        long previous = Long.MAX_VALUE;
+        for (int i = 1; i < 9; i++) {
+            rate.moduleCompleted("fileDocs:small" + i, 1);
+            long remaining = rate.snapshot().estimatedRemainingDocuments();
+            assertTrue("The estimate does not grow while the work matches it", remaining <= previous);
+            previous = remaining;
+        }
+        assertEquals(Long.valueOf(1_000), rate.snapshot().estimatedRemainingDocuments());
+        assertEquals(Long.valueOf(1_009), rate.estimatedTotalDocuments());
+        rate.moduleCompleted("fileDocs:huge", 1_000);
+        assertEquals(Long.valueOf(0), rate.snapshot().estimatedRemainingDocuments());
+    }
+
+    @Test public void modulesKeepPerModuleDensityBesideSizedFiles() {
+        var sizes = java.util.Map.of("fileDocs:a", 2_000L, "fileDocs:b", 6_000L);
+        // Four modules and two files.
+        var rate = new IndexRate(() -> 0L, 6, null, sizes);
+        rate.moduleCompleted("docs:m1", 10);
+        rate.moduleCompleted("docs:m2", 30);
+        // Modules: 20 per module for two more; files: no file observed yet, so the per-unit density (20) each.
+        assertEquals(Long.valueOf(80), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("fileDocs:a", 4);
+        // Files: 4 chunks per 2000 bytes -> 12 for the 6000-byte file; modules unchanged.
+        assertEquals(Long.valueOf(52), rate.snapshot().estimatedRemainingDocuments());
+        rate.moduleCompleted("docs:m3", 20);
+        rate.moduleCompleted("docs:m4", 20);
+        assertEquals(Long.valueOf(12), rate.snapshot().estimatedRemainingDocuments());
+    }
+
+    @Test public void sizedPriorCountsStayExactAndUnknownFilesUseTheirBytes() {
+        var sizes = java.util.Map.of("fileDocs:known", 1_000L, "fileDocs:new", 5_000L);
+        var rate = new IndexRate(() -> 0L, 2, java.util.Map.of("fileDocs:known", 3L), sizes);
+        // Prior density 3 per 1000 bytes -> 15 for the new 5000-byte file, plus the known 3.
+        assertEquals(Long.valueOf(18), rate.estimatedTotalDocuments());
+        rate.moduleCompleted("fileDocs:known", 3);
+        assertEquals(Long.valueOf(15), rate.snapshot().estimatedRemainingDocuments());
+    }
+
 }

@@ -401,7 +401,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             }
         }
-        job.rate = new IndexRate(clock, total + folderTotal, priorCounts.isEmpty() ? null : priorCounts);
+        Map<String, Long> fileSizes = new HashMap<>();
+        for (var scan : folders.values()) {
+            for (var file : scan.files()) { fileSizes.put("fileDocs:" + file.address(), file.size()); }
+        }
+        job.rate = new IndexRate(clock, total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes);
         boolean existing = previousManifest != null && (Boolean.parseBoolean(previousManifest.data().get("complete"))
             || previousManifest.data().containsKey("detailsProblem"));
         var target = existing ? published.staging() : published;
