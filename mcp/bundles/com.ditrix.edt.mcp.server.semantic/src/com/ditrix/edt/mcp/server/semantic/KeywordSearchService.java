@@ -272,7 +272,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                             job.vectorModules = 0;
                                             rebuild(job);
                                         } catch (ModelStore.ModelUnavailable e) {
-                                            job.vectorError = job.vectorFailure = reason(e);
+                                            job.failVector(reason(e));
                                             job.progress("Sidecar/model preparation failed: " + job.vectorError);
                                         }
                                     }
@@ -412,7 +412,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             } catch (IOException e) {
                 job.vectorError = reason(e);
-                if (!job.vectorUnavailable) { job.vectorFailure = job.vectorError; }
+                if (!job.vectorUnavailable) { job.failVector(job.vectorError); }
             }
         } else { job.vectorError = providerReason; }
         try (var run = cacheRun) {
@@ -980,7 +980,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 for (int i = 0; i < texts.size(); i++) {
                     if (!cached.get(i)) { remote.dirty++; remote.chars += texts.get(i).length(); }
                 }
-            } catch (IOException failure) { job.vectorError = job.vectorFailure = reason(failure); }
+            } catch (IOException failure) { job.failVector(reason(failure)); }
         }
     }
 
@@ -1032,7 +1032,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     if (job.vectorRate != null) { job.vectorRate.modulesCompleted(0, result.embedded()); }
                 } catch (IOException e) {
                     if (job.stopping()) { return false; }
-                    job.vectorError = job.vectorFailure = reason(e);
+                    job.failVector(reason(e));
                     job.progress("Vector indexing stopped: " + job.vectorError);
                 }
             }
@@ -1080,7 +1080,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     {
         if (vectors != null && job.vectorError == null && manifest.containsKey("vectorIdentity")) {
             try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
-            catch (IOException e) { job.vectorError = job.vectorFailure = reason(e); }
+            catch (IOException e) { job.failVector(reason(e)); }
         }
         recordVectorReason(manifest, job);
         job.tokenizerRejected = build.tokenizerRejectedCount();
@@ -1223,7 +1223,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
     private KeywordIndex index(String project) { return new KeywordIndex(root, project); }
 
-    private synchronized Job coverageJob(String base)
+    // The newest run of this base in any state; a clear resets it.
+    private synchronized Job latestJob(String base)
     {
         Job current = active.get(base);
         if (current != null) { return current; }
@@ -1231,7 +1232,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         for (var job : jobs.values()) {
             if (job.base.equals(base)) { latest = job; }
         }
-        return latest != null && !latest.clear && latest.state != State.DONE ? latest : null;
+        return latest != null && !latest.clear ? latest : null;
+    }
+
+    private synchronized Job coverageJob(String base)
+    {
+        Job latest = latestJob(base);
+        return latest != null && (latest == active.get(base) || latest.state != State.DONE) ? latest : null;
     }
 
     @Override public IndexStatus status(String project)
@@ -1535,7 +1542,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             keyword = new PhaseProgress("Automatic refresh: " + keyword.state(), keyword.documentsPerSecond(),
                 keyword.estimatedRemainingDocuments(), keyword.etaSeconds(), null, null, keyword.percent());
         }
-        String vectorFailure = job == null ? null : job.vectorFailure;
+        // A finished (DONE) job is not the coverage job, but its preparation failure still stands.
+        Job last = latestJob(family.get(0));
+        String vectorFailure = last == null ? null : last.vectorFailure;
         String problem = jobState == State.FAILED ? "Latest job failed: " + job.error
             : vectorFailure != null ? vectorFailure
             : !running && data.containsKey("vectorReason") && !persistedVectorUnavailable(data) ? data.get("vectorReason")
@@ -1702,6 +1711,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
 
         boolean stopping() { return stopReason != null; }
+        // A stop surfaces as an IOException ("Embedding stopped") too; that is not a failure.
+        void failVector(String reason) {
+            vectorError = reason;
+            if (!stopping()) { vectorFailure = reason; }
+        }
 
         synchronized boolean stop(String reason)
         {

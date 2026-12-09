@@ -1237,7 +1237,15 @@ public class KeywordSearchServiceTest
         defaultBuiltinUsesLocalMirror(true);
     }
 
+    @Test public void stoppingDuringModelDownloadIsNoProblem() throws Exception {
+        defaultBuiltinUsesLocalMirror(true, true);
+    }
+
     private void defaultBuiltinUsesLocalMirror(boolean explicit) throws Exception {
+        defaultBuiltinUsesLocalMirror(explicit, false);
+    }
+
+    private void defaultBuiltinUsesLocalMirror(boolean explicit, boolean stopDuringDownload) throws Exception {
         testJvmUsesIsolatedHome();
         var host = new Host(false);
         host.family = List.of("base");
@@ -1268,6 +1276,10 @@ public class KeywordSearchServiceTest
                 byte[] zeros = new byte[65536];
                 for (long remaining = asset.size(); remaining > 0; remaining -= zeros.length) {
                     exchange.getResponseBody().write(zeros, 0, (int)Math.min(remaining, zeros.length));
+                    if (stopDuringDownload) {
+                        exchange.getResponseBody().flush();
+                        try { Thread.sleep(200); } catch (InterruptedException e) { return; }
+                    }
                 }
             } finally { exchange.close(); }
         });
@@ -1287,6 +1299,19 @@ public class KeywordSearchServiceTest
                 builtin = new KeywordSearchService(host, root, settings);
             } finally { System.setProperty("user.home", home); }
             try (var service = builtin) {
+                if (stopDuringDownload) {
+                    String id = service.start("base");
+                    long deadline = System.currentTimeMillis() + 30000;
+                    while (service.await(id, 100).progress().stream().noneMatch(p -> p.message().contains("Model preparation: downloading"))) {
+                        assertTrue("download never started", System.currentTimeMillis() < deadline);
+                    }
+                    service.cancel(id);
+                    var stopped = service.await(id, 30000);
+                    assertNotEquals(State.RUNNING, stopped.state());
+                    // The stop surfaces as an IOException inside the download; it is no failure.
+                    assertNull(service.status("base").coverage().problem());
+                    return;
+                }
                 var job = service.await(explicit ? service.start("base") : service.autoRefresh("base"), 30000);
                 assertEquals(job.errorMessage(), State.DONE, job.state());
                 var result = service.search(request());
@@ -1296,6 +1321,8 @@ public class KeywordSearchServiceTest
                 if (explicit) {
                     assertEquals(List.of("/sidecar/" + assetName), requests);
                     assertTrue(message, message.contains("Sidecar SHA-256 mismatch; check mirror"));
+                    String problem = service.status("base").coverage().problem();
+                    assertTrue(String.valueOf(problem), problem != null && problem.contains("SHA-256 mismatch"));
                     // The finished job keeps the download stage, once, in its history.
                     assertEquals(job.progress().toString(), 1, job.progress().stream()
                         .filter(p -> p.message().contains("Model preparation: downloading " + assetName)).count());
