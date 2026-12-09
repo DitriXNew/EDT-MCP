@@ -423,12 +423,16 @@ public class SemanticWidgetsTest {
                     "EDT_MCP_SEMANTIC_TRUNCATE_DIM", "512"));
             assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
             assertEquals("384", field(root, "OUTPUT_DIM").getMessage());
+            assertFalse(field(root, "TRUNCATE_DIM").getToolTipText().contains("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
             field(root, "MODEL").setText(ProviderDescriptor.USER2.model());
             assertEquals("512", field(root, "TRUNCATE_DIM").getMessage());
             assertEquals("768", field(root, "OUTPUT_DIM").getMessage());
+            assertTrue("The value valid again comes from the environment",
+                field(root, "TRUNCATE_DIM").getToolTipText().contains("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
             page.performDefaults();
             assertEquals("Defaults use the same precedence", "384", field(root, "OUTPUT_DIM").getMessage());
             assertEquals("384", field(root, "TRUNCATE_DIM").getMessage());
+            assertFalse(field(root, "TRUNCATE_DIM").getToolTipText().contains("EDT_MCP_SEMANTIC_TRUNCATE_DIM"));
         } finally { page.dispose(); shell.dispose(); }
         shell = new Shell(display);
         page = new SemanticPreferencePage();

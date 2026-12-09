@@ -51,8 +51,10 @@ final class KeywordIndex
     // Lucene commit data is the checkpoint manifest: the locator/hash fields and generation
     // progress are committed atomically with the indexed documents.
     record Manifest(Map<String, String> data, int count) { }
-    record Page(int total, List<Hit> hits, String vectorRoute) {
-        Page(int total, List<Hit> hits) { this(total, hits, null); }
+    // hybridDropped: why a requested hybrid ranking fell back to dense, or null.
+    record Page(int total, List<Hit> hits, String vectorRoute, String hybridDropped) {
+        Page(int total, List<Hit> hits) { this(total, hits, null, null); }
+        Page(int total, List<Hit> hits, String vectorRoute) { this(total, hits, vectorRoute, null); }
     }
 
     private KeywordIndex(Path path) { this.path = path; }
@@ -680,7 +682,13 @@ final class KeywordIndex
             for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
                 appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(ranked.get(i).doc));
             }
-            return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)");
+            String dropped = !request.hybrid() || useHybrid ? null
+                : excluded != null ? "find similar ranks by meaning only"
+                : !hybrid ? "no selected project's code script"
+                    + (request.sources().stream().anyMatch(source -> source != Source.methods) ? " or folder language" : "")
+                    + " matches the query script " + queryScript(request.query()) + "; write the query in the code language for keyword ranking"
+                : "no keyword-eligible documents in the selected filters";
+            return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
         }
         if (excludedDoc >= 0) {
             int other = searcher.count(rest);

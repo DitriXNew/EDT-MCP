@@ -1462,7 +1462,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         route = page.vectorRoute() + "; query script " + queryScript + ", code script " + codeScripts(manifest, request);
                         boolean folders = request.sources().stream().anyMatch(source -> source != Source.methods);
                         if (folders) { route += "; folder query language " + FolderChunker.language(request.query()); }
-                        route += denseNotes(page.vectorRoute(), request.hybrid(), queryScript, folders);
+                        route += denseNotes(page.vectorRoute(), page.hybridDropped());
                     }
                 } else { page = new KeywordIndex.Page(0, List.of()); }
             }
@@ -1523,14 +1523,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     // Dense ranking returns the nearest documents whatever their distance; say so, and why hybrid was not applied.
-    static String denseNotes(String vectorRoute, boolean hybridRequested, String queryScript, boolean folders) {
+    static String denseNotes(String vectorRoute, String hybridDropped) {
         if (!vectorRoute.startsWith("Dense")) { return ""; }
-        String notes = "; Found counts the nearest 100, not relevant matches: hits far below the best KNN score are unrelated";
-        if (hybridRequested) {
-            notes += "; hybrid requested but not applied: no selected project's code script" + (folders ? " or folder language" : "")
-                + " matches the query script " + queryScript + "; write the query in the code language for keyword ranking";
-        }
-        return notes;
+        return "; Found counts exact-name matches plus up to 100 nearest hits, not relevant matches: hits far below the best KNN score are unrelated"
+            + (hybridDropped == null ? "" : "; hybrid requested but not applied: " + hybridDropped);
     }
 
     private static String codeScripts(KeywordIndex.Manifest manifest, SearchRequest request) {

@@ -138,6 +138,8 @@ public class KeywordSearchServiceTest
         public Registration registerPreDrain(Runnable r) { drain = r; return () -> drain = null; }
     }
 
+    private static boolean sleep(long millis) throws InterruptedException { Thread.sleep(millis); return true; }
+
     private static SearchRequest request()
     {
         return new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true);
@@ -1769,6 +1771,9 @@ public class KeywordSearchServiceTest
             var location = new Location("base", "CommonModules/M0/Module.bsl", 1, 1);
             var result = service.similar(request(), location);
             assertTrue(result.coverage().message(), result.coverage().message().startsWith("Dense"));
+            assertTrue("The real reason, not a script mismatch", result.coverage().message()
+                .contains("hybrid requested but not applied: find similar ranks by meaning only"));
+            assertFalse(result.coverage().message(), result.coverage().message().contains("matches the query script"));
             assertEquals(1, result.hits().size());
             assertEquals("CommonModules/M1/Module.bsl", result.hits().get(0).location().path());
             assertTrue("An indexed document does not call the provider", provider.observed.isEmpty());
@@ -2098,11 +2103,11 @@ public class KeywordSearchServiceTest
     }
 
     @Test public void denseNotesExplainTheCapAndADroppedHybridRequest() {
-        assertEquals("", KeywordSearchService.denseNotes("Hybrid (RRF)", true, "ru", false));
-        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", false, "ru", false).contains("nearest 100, not relevant matches"));
-        assertFalse(KeywordSearchService.denseNotes("Dense (KNN)", false, "ru", false).contains("hybrid"));
-        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", true, "ru", true)
-            .contains("no selected project's code script or folder language matches the query script ru"));
+        assertEquals("", KeywordSearchService.denseNotes("Hybrid (RRF)", null));
+        String plain = KeywordSearchService.denseNotes("Dense (KNN)", null);
+        assertTrue(plain, plain.contains("exact-name matches plus up to 100 nearest hits"));
+        assertFalse(plain, plain.contains("hybrid"));
+        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", "why").endsWith("; hybrid requested but not applied: why"));
     }
 
     @Test public void startAppliesAChangedScopeWithoutReindex() throws Exception
@@ -2469,7 +2474,9 @@ public class KeywordSearchServiceTest
                 SidecarProviderTest.awaitStartup(provider);
                 provider.beginQuery(Duration.ofSeconds(10)).run();
                 providerClock.set(Duration.ofMinutes(11).toMillis());
-                provider.unloadIdle();
+                // unloadIdle skips a slot that is busy at that instant (its lock held or its reply still draining).
+                long unloadBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                do { provider.unloadIdle(); } while (!provider.status().contains("query not resident") && System.nanoTime() < unloadBy && sleep(20));
                 assertTrue(provider.status(), provider.status().contains("query not resident"));
                 java.nio.file.Files.createFile(gate);
                 assertEquals(1, assertBudgetFallback(service, request()).total());

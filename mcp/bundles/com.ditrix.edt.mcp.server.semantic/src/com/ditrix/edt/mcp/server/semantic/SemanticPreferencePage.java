@@ -245,14 +245,15 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         });
         // These hints describe the OpenAI-compatible tab, whose values apply only to that provider.
         prefixed.put(SemanticPreferences.PREFIX + "PROVIDER", "openai");
-        Map<String, String> environment;
-        try { environment = SemanticSettings.from(env, SemanticPreferences.explicit(prefixed)).environment(); }
-        catch (RuntimeException e) { environment = inherited.environment(); }
+        SemanticSettings validated;
+        try { validated = SemanticSettings.from(env, SemanticPreferences.explicit(prefixed)); }
+        catch (RuntimeException e) { validated = inherited; }
+        var environment = validated.environment();
         for (String id : MODEL_HINTS) {
             var field = fields.get(id);
             String hint = hint(id, environment);
             field.setMessage(hint);
-            field.setToolTipText(inheritedTip(id, hint, environment));
+            field.setToolTipText(inheritedTip(id, hint, validated));
         }
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
@@ -288,18 +289,21 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         // The value in effect when the field stays empty: inherited, never the stored override.
         String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, fallback);
         field.setMessage(hint);
-        field.setToolTipText(inheritedTip(id, hint, inherited.environment()));
+        field.setToolTipText(inheritedTip(id, hint, inherited));
         fields.put(id, field);
     }
     // What the field is for, then the value an empty field uses and where that value comes from.
-    // The source is the environment only when the validated configuration still uses its value for this hint.
-    String inheritedTip(String id, String hint, Map<String, String> validated) {
+    // The source comes from the freshly validated settings the hint was computed from: an environment
+    // variable or JVM property only while that configuration still uses its value.
+    String inheritedTip(String id, String hint, SemanticSettings validated) {
         String purpose = text(id + "Tip");
         if (hint == null || hint.isEmpty()) { return purpose; }
         String key = SemanticPreferences.PREFIX + id;
+        var values = validated.environment();
         boolean knownDimension = id.equals("OUTPUT_DIM") && java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
-            .anyMatch(d -> d.model().equals(validated.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model())));
-        boolean fromEnv = !knownDimension && hint.equals(validated.get(key)) && hint.equals(inherited.environment().get(key));
+            .anyMatch(d -> d.model().equals(values.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model())));
+        String source = validated.sources().get(key);
+        boolean fromEnv = !knownDimension && hint.equals(values.get(key)) && source != null && !source.startsWith("plugin preference ");
         return purpose + "\n\n" + (fromEnv ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
     }
     private void refresh() {
@@ -353,7 +357,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setText("");
             String hint = inherited.environment().getOrDefault(SemanticPreferences.PREFIX + id, hint(id, inherited));
             field.setMessage(hint);
-            field.setToolTipText(inheritedTip(id, hint, inherited.environment()));
+            field.setToolTipText(inheritedTip(id, hint, inherited));
         });
         refreshModelHints();
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
