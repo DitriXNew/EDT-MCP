@@ -11,8 +11,8 @@ description: Correctness checklist for 1C's bilingual (Russian/English) model in
 
 The synonym is an `EMap<String,String>` whose key is the **language code** (`"ru"`, `"en"`), NOT the `Language` object's name.
 
-- ✅ Write/read through `MetadataLanguageUtils`: `resolveLanguageCode(config, explicit)` and `getSynonymForLanguage(map, code)`.
-- ✅ Reference language-resolution logic: `MetadataLanguageUtils.resolveLanguageCode` — explicit → `getDefaultLanguage().getLanguageCode()` → the first language's code → null.
+- ✅ Write through `MetadataLanguageUtils.resolveSynonymLanguage(...)`: it refuses an undeclared code, canonicalises its case, and throws a message ready for `ToolResult.error`. Read through `getSynonymForLanguage(map, code)`.
+- ✅ The fallback chain it builds on: `MetadataLanguageUtils.resolveLanguageCode` — explicit → `getDefaultLanguage().getLanguageCode()` → the first language's code → null.
 - ❌ NOT `config.getDefaultLanguage().getName()` (returns "Russian"/"Русский" — the name, not the key; on a multi-language config it silently misses the EMap).
 - ❌ Don't hardcode `"ru"` as the fallback — use the first configured language's code.
 
@@ -20,19 +20,20 @@ The synonym is an `EMap<String,String>` whose key is the **language code** (`"ru
 
 - The object name (the segment after the type) is a **programmatic identifier**, resolved by `getName()` (see `MetadataTypeUtils.findObject`). A synonym is NOT accepted as an identifier.
 - The TYPE token (Справочник/Catalog, Документ/Document …) is bilingual, handled by `MetadataTypeUtils` (`toEnglishSingular`, `normalizeFqn`, `getAllFqnVariants`).
+- An existing node/member by FQN → `MetadataNodeResolver.resolveExisting`; a create target → `MetadataNodeResolver.resolveForCreate`.
 - Say it honestly in the schema description: "only the TYPE token may be Russian/English; the object name is a programmatic identifier, not a synonym." Don't mislead with "Russian names supported".
 - Render write refusals and create/modify/delete echoes with `MetadataTypeUtils.toCanonicalEnglishFqn`; preserve every Name, including names resembling kind tokens. Form-structure headings use `Catalog.X.Form.Y`, never an EMF collection token such as `forms`.
 - Collection levels also accept Russian KIND tokens through `MetadataOrdering.resolve`; keep programmatic Names distinct from synonyms. Use `MdNameNormalizer.normalizeYo` for ordinary Name sorting; autosort-governed lists use the native comparator unchanged.
 
 ## 3. Writing a synonym — symmetric, through the shared resolver
 
-- When creating an object/attribute, if a synonym is given, write `getSynonym().put(resolveLanguageCode(...), synonym)`.
+- When creating an object/attribute, if a synonym is given, write `getSynonym().put(resolveSynonymLanguage(...), synonym)`; `resolveLanguageCode` is only the fallback chain inside it.
 - A write tool must **return** the written `synonym`+`language` in its response (symmetry with read tools).
 - DCS LocalString output values accept a bare string, `{kind:"string",value:...}`, or a PresentationSpec language map. Map keys must be declared language codes; `{}` clears the text. Reuse the shared appearance parser for field and conditional appearance.
 
 ## 4. BSL: ru/en dialects
 
-- AST/index tools (find_references, get_symbol_info, go_to_definition, call_hierarchy) are dialect-aware — they resolve by symbol name with `equalsIgnoreCase`, no normalization needed.
+- AST/index tools (find_references, get_symbol_info, go_to_definition, get_method_call_hierarchy) are dialect-aware — they resolve by symbol name with `equalsIgnoreCase`, no normalization needed.
 - `search_in_code` is a **literal** matcher, NOT dialect-aware: searching an English keyword won't find its Russian equivalent. Reflect this honestly in the tool description; for identifier search, direct the user to the AST tools.
 - Cyrillic in regexes — escape via `\uXXXX` (as in `BslSyntaxChecker`), not raw UTF-8 literals (corruption risk under a non-UTF-8 build).
 

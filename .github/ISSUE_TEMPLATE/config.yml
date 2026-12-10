@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Tool reference
+    url: https://github.com/DitriXNew/EDT-MCP/tree/master/docs/tools
+    about: What each tool does, its parameters and its answers. Check here before requesting a feature.
+  - name: Contributing
+    url: https://github.com/DitriXNew/EDT-MCP/blob/master/CONTRIBUTING.md
+    about: How issues and pull requests are handled.

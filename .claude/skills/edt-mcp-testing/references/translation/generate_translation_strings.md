@@ -35,7 +35,7 @@ get_translation_project_info(projectName="TestConfiguration")
 # 1. CAPTURE PRE-STATE (so the revert is verifiable)
 #    Translation keys land under the storage's files (.lstr/.trans/.dict).
 #    Snapshot the working tree before mutating:
-#    git -C D:\GitHub\EDT-MCP status --porcelain -- TestConfiguration
+#    git status --porcelain -- tests/TestConfiguration
 
 # 2. CALL (mutate THROUGH MCP so model + disk stay in sync across -clean)
 generate_translation_strings(
@@ -55,8 +55,9 @@ generate_translation_strings(
 #        c) re-running get_translation_project_info (storage still present / counts sane).
 
 # 4. REVERT (mandatory — this is a mutating tool)
-#    git -C D:\GitHub\EDT-MCP checkout HEAD -- TestConfiguration
-#    git -C D:\GitHub\EDT-MCP clean -fd -- TestConfiguration
+#    git reset -q -- tests/TestConfiguration
+#    git checkout HEAD -- tests/TestConfiguration
+#    git clean -fd -- tests/TestConfiguration
 #    Then, so EDT's in-memory model matches disk again, trigger a re-read:
 #    pwsh D:\Soft\edt-redeploy.ps1   (a -clean relaunch re-reads from disk)
 ```
@@ -93,7 +94,7 @@ On a **genuine failure** the tool returns the structured error contract instead 
 - `"LanguageTool API mismatch: <message>"` — the reflected method signature changed (`NoSuchMethodException`/`IllegalAccessException`).
 
 **Gotchas.**
-- **MUTATES — always revert.** This writes `.lstr`/`.trans`/`.dict` translation data to the storage. Run it **only** on `TestConfiguration`, then revert with `git checkout HEAD -- TestConfiguration && git clean -fd -- TestConfiguration`. Because a `-clean` redeploy makes EDT re-read from disk, do the mutation **through MCP** (not by editing files) so model and disk stay in sync, and re-launch after the git revert so the workbench model matches the reverted disk.
+- **MUTATES — always revert.** This writes `.lstr`/`.trans`/`.dict` translation data to the storage. Run it **only** on `TestConfiguration`, then revert with `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration`. Because a `-clean` redeploy makes EDT re-read from disk, do the mutation **through MCP** (not by editing files) so model and disk stay in sync, and re-launch after the git revert so the workbench model matches the reverted disk.
 - **No preview / confirm.** Unlike rename/delete tools, there is **no** `confirm` parameter and no dry-run — the call applies immediately. There is no built-in undo other than the git revert above.
 - **A writable storage must exist or it does nothing useful.** The default `storageId=edit:default` only works if such a storage is declared on the project and accepts writes: LanguageTool writes nothing to a missing or read-only storage. `get_translation_project_info` lists the storages LanguageTool reads, so it does not answer this; set one up in EDT first (no MCP tool creates it). `TestConfiguration` as shipped has no `translation_storages.yml`.
 - **Must be the configuration project.** Passing a dictionary storage project or an extension is rejected up front (the `V8ConfigurationNature` check). Pass the configuration whose features should be scanned.

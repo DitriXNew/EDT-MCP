@@ -1,0 +1,29 @@
+name: Issue labels
+
+# Applies the area, type and risk labels chosen in an issue form. Labels are only added, never removed, so a
+# maintainer's relabelling survives an edit of the issue.
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { labelsFor } = require('./.github/scripts/issue-labels.js');
+            const issue = context.payload.issue;
+            const present = new Set(issue.labels.map(label => label.name));
+            const missing = labelsFor(issue.body).filter(label => !present.has(label));
+            if (missing.length > 0) {
+              await github.rest.issues.addLabels({ ...context.repo, issue_number: issue.number, labels: missing });
+            }

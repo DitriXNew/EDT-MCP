@@ -17,9 +17,9 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 ## ❌ Hard don'ts (violating these = a bug or corruption)
 
 1. **Touch the model only inside a transaction boundary.** Reads in a read boundary, writes in a write boundary (`BmTransactions.read/write`). A real bug of this class happened: `get_project_errors` read markers outside a read transaction (fixed in `25d7851`).
-2. **The metadata synonym is keyed by the language CODE** (`getLanguageCode()` → `"ru"`/`"en"`), **never** by `getDefaultLanguage().getName()` (that returns the name "Russian" — it misses the EMap and silently breaks on a multi-language config). Reference: `MetadataLanguageUtils.resolveLanguageCode`.
+2. **The metadata synonym is keyed by the language CODE** (`getLanguageCode()` → `"ru"`/`"en"`), **never** by `getDefaultLanguage().getName()` (that returns the name "Russian" — it misses the EMap and silently breaks on a multi-language config). Reference: `MetadataLanguageUtils.resolveLanguageCode`; a synonym write goes through `MetadataLanguageUtils.resolveSynonymLanguage`, which refuses an undeclared code.
 3. **Do not hardcode `"ru"`** as the language fallback. Use the code of the first configured language.
-4. **Do not add hand-rolled resolution.** Project/configuration/module resolution and BM access are copy-pasted dozens of times — don't add another `ResourcesPlugin.getWorkspace()...`. Use `ProjectContext.of(...)` / `AbstractMetadataWriteTool.resolveProjectAndConfig`; metadata type/object resolution goes through `MetadataTypeUtils` / `MetadataNodeResolver` (the shared bilingual resolvers — do NOT rewrite them).
+4. **Do not add hand-rolled resolution.** Project and BM-model resolution go through `ProjectContext.of(...)` / `AbstractMetadataWriteTool.resolveProjectAndConfig` and `BmModelResolver`; `ProjectContextAdoptionRatchetTest` and `BmModelResolverAdoptionRatchetTest` fail a hand-rolled `ResourcesPlugin.getWorkspace()...` or a direct model lookup; metadata type/object resolution goes through `MetadataTypeUtils` / `MetadataNodeResolver` (the shared bilingual resolvers — do NOT rewrite them).
 5. **`tools/impl/` holds `IMcpTool` classes only.** No utilities or abstract bases there (use `utils/`, `tools/base/`).
 6. **Every parameter read in `execute()` must be declared in `getInputSchema()`** (else it is invisible to schema-driven clients), and vice versa. Parameter names are **lowerCamelCase** (`ToolContractConsistencyTest` fails snake_case).
 7. **Cyrillic in regexes goes through `\uXXXX`**, not raw UTF-8 literals (risk of corruption under a non-UTF-8 Tycho build). Reference: `BslSyntaxChecker`. Elsewhere, justified Cyrillic — real 1C type tokens / BSL keywords / 1C terms the code matches or documents — is fine, including in comments and string literals (`MetadataTypeUtils` type tokens, `JUnitMarkdownFormatter` YAXUnit frame tokens). Do NOT transliterate it and do NOT strip it; remove only redundant Russian glosses (where the English already says it) and the `1С`→`1C` homoglyph (Cyrillic Es).
@@ -37,11 +37,11 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 | BM write tools (`create_metadata`/`modify_metadata`/`delete_metadata` — all FQN-addressed — + `rename_metadata_object` + `adopt_metadata_object` + `dcs`) | Model mutation + transactions + cascade + disk export. | Export the TOP object; metadata writes and `dcs` share `WriteExportBarrier`. Await outside SWT/BM transactions; preserve post-commit error markers. |
 | `update_database`, `delete_metadata` (confirm-preview), `delete_project` | Destructive / irreversible. | Only on an explicit user request. |
 | `clean_project` | A rebuild/revalidation — discards UNSAVED model changes (recoverable, NOT destructive). | Save unsaved edits first; otherwise safe. |
-| `McpServer` (~1000 lines) | Transport + SSE + interruption + tool registry tangled together. | Change one responsibility without touching the others. Clear the interrupt slot by call identity; classify history status before truncation. |
+| `McpServer` (~1100 lines) | Transport + SSE + interruption/cancellation tangled together (the tool set lives in `BuiltInToolRegistrar`). | Change one responsibility without touching the others. Clear the interrupt slot by call identity; classify history status before truncation. |
 | `Activator` | Service-locator hub + static logging — almost everything depends on it. | Be careful with init/dispose order and signatures. |
 | `tags/*` ↔ `groups/*` | Mirror stacks with no shared base. | Change both features in sync (until the shared base is extracted). |
 | Form rendering (`get_form_screenshot`, `get_form_layout_snapshot`) | Depends on a JVM flag + native/Java render mode. **A blank result ≠ a code bug.** | Check the memory/skill about the JVM flag before "fixing" it. |
-| Metadata formatter layer (`tools/metadata/*`) | The synonym-table output contract (keyed by language CODE) is verified **only** by e2e. | If you change the format, update/run the e2e tests or you silently break it. |
+| Metadata formatter layer (`tools/metadata/*`) | The synonym-table output contract (keyed by language CODE) is what agents parse. | Unit tests (`AbstractMetadataFormatterTest`, `UniversalMetadataFormatterTest`) and e2e both pin it; a format change updates both. |
 
 ---
 
@@ -56,12 +56,13 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 
 ## ✅ Before you write code
 
-1. **Is there already a shared helper?** `grep` under `utils/` (`MetadataTypeUtils`, `MetadataNodeResolver`, `ProjectContext`, `BmTransactions`, `JsonUtils`, `Pagination`, `MarkdownUtils`). Don't write the 47th copy.
+1. **Is there already a shared helper?** `grep` under `utils/`, `protocol/` and `tools/base/` (`MetadataTypeUtils`, `MetadataNodeResolver`, `ProjectContext`, `BmModelResolver`, `BmTransactions`, `BoundedJob`, `PlatformFailures`, `JsonUtils`, `Pagination`, `MarkdownUtils`). Don't write the 47th copy — a second owner of a concept is a review finding (`edt-mcp-code-review` §1).
 2. **What's the canonical parameter/error/output?** → `edt-mcp-tool-conventions`.
 3. **Writing or cutting a tool's description / parameter prose?** → `edt-mcp-tool-descriptions`. Every sentence in `tools/list` is paid on every request; the capability index can go, the protocol clause cannot, and "move it to the guide" deletes the behaviour rather than relocating it. A/B it through `tests/tool-choice/` before shipping.
 4. **Is this bilingual?** → `edt-mcp-bilingual`.
 5. **God-class / cascade / mirror feature?** → the "think twice" section above.
 6. **A new tool?** → `edt-mcp-new-tool`.
+7. **Reviewing a PR, answering findings, or about to push a fix round?** → `edt-mcp-code-review`.
 
 ---
 
@@ -69,9 +70,9 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 
 Each tier proves a different layer. A green lower tier does NOT prove the higher one. Do not claim "done" by review/grep alone.
 
-- **Tier 1 — compile + unit tests.** `bash source/compile.sh` (the same flow as CI). Proves Java logic and the build ratchets: `BuiltInToolTestCoverageTest` (every tool has an `XxxToolTest`), `ToolContractConsistencyTest` (lowerCamelCase params), the e2e coverage ratchet. Mechanics + the toolchain/cache gotchas: `edt-mcp-build-test`.
+- **Tier 1 — compile + unit tests.** `bash source/compile.sh` (the same flow as CI). Proves Java logic and the build ratchets: `BuiltInToolTestCoverageTest` (every tool has an `XxxToolTest`), `ToolContractConsistencyTest` (lowerCamelCase params), the adoption ratchets under `tools/*RatchetTest`, and the offline e2e runner tests (`tests/e2e/runner_tests/`). Mechanics + the toolchain/cache gotchas: `edt-mcp-build-test`.
 - **Tier 2 — live redeploy.** The ONLY proof of a tool's schema/description/response/behaviour, and of the MCP wire contract. Run against a non-elevated COPY of EDT, never the `Program Files` install. Mechanics: `edt-mcp-testing` + `edt-mcp-build-test`; the anti-stale jar check: `edt-mcp-ready-to-deploy`.
-- **Tier 3 — automated black-box e2e (`tests/e2e/`).** Real MCP client → live server → asserts the real effect. The formatter/synonym and error-shape contracts are **e2e-only** — they stay "verify in EDT". Mechanics: `edt-mcp-e2e-testing`.
+- **Tier 3 — automated black-box e2e (`tests/e2e/`).** Real MCP client → live server → asserts the real effect, including the e2e coverage ratchet (`tests/e2e/tools/test_coverage_ratchet.py`: every tool in `tools/list` has a test) and the `tools/list` golden. The wire shape of answers and errors is proven only here. Mechanics: `edt-mcp-e2e-testing`.
 - **Tier 4 — protocol conformance.** Validates the SERVER against the MCP wire spec; `tests/conformance/baseline.yml` pins the intentional gaps, so a new failure = a protocol regression. Mechanics: `edt-mcp-build-test`.
 
 > **A green suite is NOT the whole verdict — read the EDT log afterwards.** `<workspace>/.metadata/.log` (plus the rotated `.bak_*.log`; the file rotates at ~1 MB, so a run spans several). Aggregate by severity and by exception type rather than skimming, e.g.

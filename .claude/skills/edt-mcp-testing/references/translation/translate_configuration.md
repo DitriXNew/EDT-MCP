@@ -39,7 +39,7 @@ external translation provider). Source:
   building; a registered EDT context that is still starting is judged by its
   derived data, so it is refused only while that reads building).
 - **Mutation safety.** Only ever run against **`TestConfiguration`** (repo path
-  `TestConfiguration/src`), never against `IRP` or a real config. Mutate
+  `tests/TestConfiguration/src`), never against `IRP` or a real config. Mutate
   *through MCP* so the in-memory model and disk stay in sync, then revert (see
   the REVERT step). After a `-clean` redeploy EDT drops unsaved in-memory edits,
   so never leave the workspace mid-mutation.
@@ -48,7 +48,7 @@ external translation provider). Source:
 
 1. Baseline (read tool, confirms current synonyms before mutation):
 ```
-get_metadata_details(projectName="TestConfiguration", fqn="Catalog.Catalog")
+get_metadata_details(projectName="TestConfiguration", objectFqns=["Catalog.Catalog"])
 ```
 Record the English synonym(s) so you can tell whether step 3 actually changed
 anything. Also confirm the harness is sane: `list_projects` shows
@@ -57,7 +57,7 @@ shows the configured languages and bound dictionary storages.
 
 2. (Optional, recommended) Snapshot git so the revert is trivially verifiable:
 ```
-git -C D:\GitHub\EDT-MCP status --porcelain -- TestConfiguration
+git status --porcelain -- tests/TestConfiguration
 ```
 
 3. The mutating call (representative args vs TestConfiguration — translate the
@@ -81,23 +81,24 @@ translate_configuration(projectName="TestConfiguration",
 
 4. VERIFY (read tool) — confirm the translated artifacts changed:
 ```
-get_metadata_details(projectName="TestConfiguration", fqn="Catalog.Catalog")
+get_metadata_details(projectName="TestConfiguration", objectFqns=["Catalog.Catalog"])
 ```
 The `en` synonym should now be populated/regenerated. Cross-check the disk
-diff: `git -C D:\GitHub\EDT-MCP diff -- TestConfiguration` should show the
+diff: `git diff -- tests/TestConfiguration` should show the
 regenerated synonym/string entries. Remember synonyms are keyed by language
 **code** (`en`/`ru`), so the change lands under the `en` key; the object **NAME**
 is programmatic and is never translated — only the synonym text changes.
 
 5. **REVERT (mandatory after any live run):**
 ```
-git -C D:\GitHub\EDT-MCP checkout HEAD -- TestConfiguration
-git -C D:\GitHub\EDT-MCP clean -fd -- TestConfiguration
+git reset -q -- tests/TestConfiguration
+git checkout HEAD -- tests/TestConfiguration
+git clean -fd -- tests/TestConfiguration
 ```
 Then re-sync EDT's in-memory model to the reverted disk state (it diverged when
 you mutated): redeploy `pwsh D:\Soft\edt-redeploy.ps1` (a `-clean` relaunch
 re-reads disk) or re-import the project. Confirm clean tree:
-`git -C D:\GitHub\EDT-MCP status --porcelain -- TestConfiguration` is empty.
+`git status --porcelain -- tests/TestConfiguration` is empty.
 
 **Result.** `ResponseType.MARKDOWN` — a YAML frontmatter block (built by
 `FrontMatter`) followed by a one-line body. Representative shape **from source**

@@ -1,70 +1,63 @@
 # get_profiling_results — how to test
 
-**Purpose.** Retrieve the accumulated 1C performance-measurement (замер производительности) data from the last/active profiling session: a per-module, per-line execution report (call count, timing, percentage) — effectively a coverage report. Reads `IProfilingService.getResults()` via reflection (`com._1c.g5.wiring.ServiceAccess.get(IProfilingService.class)` from bundle `com._1c.g5.wiring`; result interfaces from `com._1c.g5.v8.dt.profiling.core`). **Read-only** — it does not toggle profiling, mutate the model, or touch any infobase/configuration. With no active session it returns a benign informational empty result, so a bare live call is always safe.
+**Purpose.** Read persisted EDT performance measurements (замер производительности) as Markdown: a bounded summary, a measurement list, paged line records, the callers of a method, and a comparison of two measurements. **Read-only** — it does not start or stop profiling, mutate the model, or touch an infobase. Measurements persist across EDT restarts. No `structuredContent` is emitted. Source: `GetProfilingResultsTool` (rendering in `ProfilingReport`, selection in `ProfilingSupport`).
+
+**Parameters** (see `docs/tools/get_profiling_results.md`; all optional):
+- `mode` — `summary` (default) | `list` | `lines` | `callers` | `compare`.
+- `measurementId` — measurement UUID; default is the latest by session date (UUID breaks ties). Take it from `mode=list`.
+- `top` — summary/compare top size, `1..20`, default 10.
+- `moduleFilter`, `methodFilter` — case-insensitive substrings. For `callers`, `methodFilter` is **required** and names the called method.
+- `minFrequency` — minimum line calls, `0..2147483647`, default 1 (`0` includes all records).
+- `limit` (`1..100`, default 50) / `offset` (non-negative, default 0) — paging for `list`, `lines`, `callers` and compare line records.
+- `baseId` — **required** for `compare`; `comparedId` defaults to `measurementId`, then the latest.
+- `responseFormat` — `lines` only: `concise` (default) omits the method and source columns; `detailed` adds them.
+- `applicationId` — selects only the `profilingActive` flag in the answer, never the measurement data.
 
 **Preconditions.**
-- TestConfiguration open in the workspace, EDT up, MCP on `:8765` (verify with `get_edt_version` — confirmed `2026.1.1.1`).
-- No project/module needs to be open or selected — the tool reads a global service, not a project. There is no `projectName` parameter.
-- For a NON-empty result you need a prior live profiling session: an active debug session (`launch` or `debug_yaxunit_tests`) → `start_profiling(applicationId=...)` → run code/tests → THEN `get_profiling_results`. Without that whole chain it returns `count: 0` (which is itself a valid, documented response and the normal state on a fresh workbench).
-- Does NOT mutate. No revert needed. Safe to call repeatedly.
+- Live EDT with the profiling bundle, MCP up. No project parameter — the tool reads EDT's global measurement store.
+- For data, a measurement must exist: either a profiled run (`start_profiling` on a live debug session → execute BSL → `stop_profiling`, see [start_profiling](start_profiling.md)) or an import of the committed fixture `tests/fixtures/profiling` through `manage_profiling_results(mode="import", importPath=...)`. The import adds two measurements to EDT's store (it needs that write tool's own permission and consent); take their UUIDs from the import answer or from `mode=list`.
+- No project-file mutation; no fixture revert needed.
 
-**Call (real).** Bare call (no active profiling session — the safe default case):
+**Calls (real).**
 ```
-get_profiling_results()
-```
-Optional parameters (both optional, no required fields per the schema):
-```
-get_profiling_results(
-  moduleFilter="CommonModule",   # substring, case-insensitive, matched against module name
-  minFrequency=2)                # only lines called >= N times; default 1
+get_profiling_results(mode="list", limit=1)
+get_profiling_results(measurementId="<uuid>", top=2)
+get_profiling_results(mode="lines", measurementId="<uuid>", moduleFilter="tests_SampleTests", limit=1, responseFormat="detailed")
+get_profiling_results(mode="lines", measurementId="<uuid>", moduleFilter="tests_SampleTests", limit=1, offset=1, responseFormat="detailed")
+get_profiling_results(mode="callers", measurementId="<uuid>", methodFilter="ОжидаетЧто", moduleFilter="tests_SampleTests")
+get_profiling_results(mode="compare", baseId="<base uuid>", comparedId="<compared uuid>", moduleFilter="tests_SampleTests", limit=1)
 ```
 
-**Result.** `ResponseType.JSON`. Real output from the bare call above (no profiling session was active):
-```
-{"success":true,"count":0,"message":"No profiling results available. Make sure you called start_profiling before running the test."}
-```
-- This empty shape is emitted whenever `getResults()` is `null` or empty: `success:true`, `count:0`, plus the `message`. It is NOT an error — `isError` is absent/false. This is the expected response on a clean workbench.
+**Result.** Markdown; every answer ends with a `profilingActive: true|false.` line. Shapes from the source:
+- **Empty store** (no `measurementId`, any mode except `list`/`compare`):
+  ```
+  Measurement: none. Time unit: ms.
 
-Representative NON-empty shape (labelled — derived from the source `execute()` in `GetProfilingResultsTool.java`; not observed live in this run because no session was active). Top level: `count` = number of `IProfilingResult` objects; `results` = array, one entry per result:
-```
-{
-  "success": true,
-  "count": 1,
-  "results": [
-    {
-      "name": "<profiling result name>",
-      "totalDurability": 12.345,
-      "moduleCount": 2,
-      "modules": {
-        "CommonModule.MyModule.Module": [
-          {
-            "line": 42,
-            "calls": 5,
-            "pct": 73.10,
-            "dur": 8.200,
-            "pureDur": 1.050,
-            "code": "Result = MyFunction(Param);",
-            "method": "MyFunction"
-          }
-        ],
-        "CommonModule.Other.Module": [ /* ... */ ]
-      }
-    }
-  ]
-}
-```
-Field provenance (each maps to a verified reflective getter on the platform interfaces):
-- Per result (`IProfilingResult`): `name` ← `getName()`; `totalDurability` ← `getTotalDurability()` (rounded to 3 dp); `moduleCount` = number of distinct module keys after filtering; `modules` = a map keyed by module name → array of line entries. If `getProfilingResults()` returns `null` the entry instead carries `"lines": 0` (no `modules` map).
-- Per line (`ILineProfilingResult` + parent `IProfilingTimeHolder`): `line` ← `getLineNo()`; `calls` ← `getFrequency()`; `pct` ← `getPercentage()` (2 dp); `dur` ← `getDurability()` (3 dp); `pureDur` ← `getPureDurability()` (3 dp); `code` ← `getLine()` (truncated to 120 chars + `"..."`); `method` ← `getMethodSignature()`. Module name ← `getModuleName()` (falls back to `"?"` when null).
+  No profiling results available. Use manage_profiling_results mode=import or start_profiling before executing BSL.
+
+  profilingActive: false.
+  ```
+  This is a success, not an error.
+- **list** — `Measurements (newest first). Time unit: ms.`, a page line (`Showing 1-1 of N.` plus the next `offset` while more remain), then a table `Id | Name | Date | Infobase | Total time ms (line sum) | Debug targets | Line records`.
+- **summary** — opens with ``Measurement: `<name>`; date: <date>; id: <uuid>. Time unit: ms.``, then a total/pure time table by scope, the infobase and debug targets, module / method / line-record counts, and the tops `Top lines by pure time`, `Top lines by call count`, `Top lines with server calls`, `Top methods by own (pure) time` (with `Invocations (est.)`), `Top modules by own (pure) time`. Each top states `showing N of M`.
+- **lines** — the measurement identity, `Lines sorted by pure time.`, the page line (`Showing A-B of M.`), then a table. Concise columns: `Module | Line | Target | Calls | Time ms | Pure ms | Avg pure/call ms | Server call`. Detailed adds `Method`, `%`, `Pure %` and `Source (shortened)`.
+- **callers** — a ``Callers of `<method>`: source lines that call it, by inclusive time.`` header, then rows sorted by inclusive time, with an `Inclusive ms` column.
+- **compare** — base → compared totals with the change in ms and percent, the slowed-down and sped-up method rankings by own-time change, the count of unmatched elements, and — with a filter — paged compared line records with `Base calls` / `Compared calls`.
+
+Times are milliseconds with three decimals; percentages have two.
+
+**Errors.** Every failure is structured, with `isError:true`. An out-of-set `mode` / `responseFormat` is refused by schema validation before the tool runs, naming the value and the allowed set. Everything else is `{"success":false,"error":"Cannot get profiling results: <cause> Use mode=list to verify IDs and check the requested mode."}`, where the cause is:
+- unknown `measurementId` / `baseId` / `comparedId` → `Measurement id '<id>' not found. Use mode=list to choose a loaded UUID.`
+- `mode=compare` without `baseId`, or `mode=callers` without `methodFilter`;
+- a non-integer or out-of-range `top` / `minFrequency` / `limit` / `offset` (the message names the value and asks for an integer in the allowed range);
+- the profiling or comparison service unavailable.
 
 **Gotchas.**
-- **`count: 0` is success, not failure.** The "No profiling results available…" message is the normal empty case (no session ran). Don't treat it as an error and don't retry-spam — to get data you must first run the `start_profiling` chain (see Preconditions). On a fresh harness this is the only output you'll see.
-- **Two distinct empty conditions.** (1) Whole `getResults()` empty → top-level `count:0` + message. (2) An individual result with a `null` line list → that result carries `"lines": 0`. Both are `success:true`.
-- **Output caps — silent truncation.** `MAX_LINES_PER_MODULE = 200`: lines beyond 200 per module are dropped with no marker, so a hot module's report can be incomplete. `code` snippets longer than 120 chars are clipped to `...`. Don't infer "only N lines executed" from a capped module.
-- **Filters are applied before grouping.** `minFrequency` (default 1) drops lines below the threshold; `moduleFilter` is a case-insensitive substring on the module name (`modName.toLowerCase().contains(filter.toLowerCase())`). An over-tight `minFrequency` or a mistyped `moduleFilter` yields an empty/under-populated `modules` map even when raw data exists — that still returns `success:true`, just with fewer rows. There is no "not found" for a filter that matches nothing.
-- **Every param read in `execute()` is in the schema** — only `moduleFilter` (string) and `minFrequency` (integer), both optional. There is no `projectName`, no `applicationId`, no pagination (`limit`/`offset`); module count is bounded only by the per-module cap, not a top-level limit.
-- **Genuine-failure error contract.** Real failures go through `ToolResult.error(...)` → `{"success":false,"error":"<msg>"}` with `isError:true`. Sources of these: wiring bundle / profiling-core bundle not found, `IProfilingService not available — profiling bundle may not be active`, or any reflective exception (the message is `e.getMessage()`, logged via `Activator.logError`). So distinguish the benign `{success:true,count:0}` empty case from a true `{success:false,...}` failure — they are different shapes.
-- **Reflection/version coupling.** All platform classes/methods are resolved by reflection against `com._1c.g5.v8.dt.profiling.core` (`IProfilingService`, `IProfilingResult`, `ILineProfilingResult`, `IProfilingTimeHolder`) and `com._1c.g5.wiring.ServiceAccess`. A platform-version change that renames any of these getters surfaces as a `{success:false}` reflective error from this tool — not a logic bug here. Verified against the live workbench at EDT `2026.1.1.1`.
-- **Pair start with explicit stop.** `start_profiling` is idempotent: another start keeps measurement on. Start on a live debug-session applicationId, exercise code, then call `stop_profiling` and read these results. This tool only reads; its results belong to the most recent global measurement, not necessarily the applicationId supplied for the active-state flag.
-- **Bilingual.** Module-name keys and `method` signatures come straight from the platform's profiling model (programmatic identifiers), not from synonyms — there is no language-code synonym resolution and nothing here is translated. `moduleFilter` is a literal, case-insensitive substring match, not dialect-aware (it won't map a Russian module display name to an English one). The `getDescription()` mentions "замер производительности" only as the Russian term for the feature; it does not affect inputs/outputs.
-- **Flaky output channel.** If the echoed payload looks dropped/garbled, re-verify against the EDT log `D:\WS\EDT\.metadata\.log` (full request/response) rather than hammering the tool; avoid firing concurrent tool calls. After a `-clean` redeploy (`pwsh D:\Soft\edt-redeploy.ps1`, prints "MCP server UP on 8765" = success even if it exits 1) any prior in-memory profiling session is gone, so expect `count:0` until you re-run the profiling chain.
+- **Empty is success.** The "No profiling results available" answer is the normal state on a store with no measurements. Seed one; do not retry.
+- **`list` does not take the empty branch.** On an empty store it renders an empty table with `Showing 0 of 0.`; an explicit `measurementId` that is not loaded is an error in every mode.
+- **Latest is a guess.** Without `measurementId` the newest session wins, which can be a measurement from another run. Read the UUID that `stop_profiling` or the import reported, and pass it.
+- **Filters narrow rows, not totals.** `moduleFilter` / `methodFilter` / `minFrequency` narrow tops and pages; header totals stay those of the whole measurement. A filter that matches nothing returns an empty page, not an error.
+- **No line cap.** Every line record is reachable through `lines` paging; only the detailed source cell is shortened at 100 characters (with an explicit notice). Use `manage_profiling_results` export for full text.
+- **Callers are text matches.** EDT stores no call graph; `callers` matches `<name>(` on the source line, so a same-named method in another module matches too.
+- **`applicationId` is a flag selector.** It changes only the `profilingActive` line; it never picks the measurement.
+- **Bilingual.** Module names, method names and source come from the measurement as recorded; filters are literal case-insensitive substrings, not dialect-aware.

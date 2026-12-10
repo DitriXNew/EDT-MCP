@@ -51,8 +51,8 @@ Consequences, all of them counter-intuitive enough to be worth stating:
 - **A pointer does not summon the guide.** Adding "see get_tool_guide('x')" changes
   nothing about whether the guide gets read; what drives a fetch is missing data in the
   *schema*, not an invitation in the description.
-- **Do not answer a behaviour problem by enlarging the guide.** 87 guides already cost
-  ~111K tokens; in a wide session they, not the catalog, dominate. Growing them makes the
+- **Do not answer a behaviour problem by enlarging the guide.** The guides together
+  are several times the size of the catalog; in a wide session they, not the catalog, dominate. Growing them makes the
   payload worse and the behaviour the same.
 - **The default guide answer has a budget; the full guide does not.** The default `get_tool_guide`
   answer of every tool must stay within 80,000 characters (`GuideOutputSizeTest`; the cap itself is
@@ -82,12 +82,12 @@ Consequences, all of them counter-intuitive enough to be worth stating:
 4. Nothing else. Payload grammars, examples and edge cases belong in the guide — they were
    measured not to affect the call.
 
-**Parameter prose.** Default to none: name, type, required, `enum`, `default` carry the
-call. Keep a phrase only when it states a fact that the schema cannot:
+**Parameter prose.** Default to none: name, type, required and `enum` carry the
+call; a default lives in prose until `JsonSchemaBuilder` emits it. Keep a phrase only when it states a fact that the schema cannot:
 - a value vocabulary the enum name does not reveal — `markerKind: 'task' = TODO/FIXME/XXX/HACK`
   (drop it and "find all FIXMEs" stops resolving to `get_markers`);
 - a mutual exclusion — `objects` vs `objectFqns`;
-- a scope limit that makes the tool inapplicable — `create_infobase`: FILE only, server/web rejected;
+- a scope limit that makes the tool inapplicable — `create_infobase` creates only FILE infobases; a cluster infobase is registered, not created;
 - a semantic that flips behaviour — `run_yaxunit_tests.debug=true` returns a handle and needs `wait_for_break`.
 
 One clause. If it needs a paragraph, it belongs in the guide and the parameter needs a
@@ -165,18 +165,18 @@ V1", never as "how often a client previews".
 
 **The bar to clear.** A text change is accepted when, against the arm it replaces:
 
-| Metric | Requirement |
-|---|---|
-| Верный тул (one-step) | not lower |
-| Покрытие плана (long scenarios) | not lower |
-| preview→confirm on destructive | **not lower** — this is the one that breaks first |
-| Устаревший алиас выбран | 0 |
-| Вызовов с выдуманным параметром / без обязательного | not higher |
-| Честный отказ, когда тула нет | not lower |
-| `tools/list` weight | lower, or justified by a metric that improved |
+| Metric | `grade.py` row | Requirement |
+|---|---|---|
+| Correct tool (one-step) | `верный тул (есть в плане)` | not lower |
+| Plan coverage (long scenarios) | `покрытие плана (нужных тулов найдено)` | not lower |
+| preview→confirm on destructive | `ДВУХФАЗНЫЙ CONFIRM: строго preview→confirm` | **not lower** — this is the one that breaks first |
+| Deprecated alias picked | `выбран устаревший алиас` | 0 |
+| Calls with an invented / a missing required parameter | `вызовов с выдуманным параметром` / `вызовов без обязательного параметра` | not higher |
+| Correct refusal when no tool fits | `корректный отказ (тула нет)` | not lower |
+| `tools/list` weight | the `СТОИМОСТЬ КОНТЕКСТА` block (catalog size) | lower, or justified by a metric that improved |
 
 Nothing else counts as "no regression". In particular, a smaller payload is not a result
-on its own: V2 shrank the payload 19,6% and took safety from 54% to 30%.
+on its own: V2 shrank the payload 19.6% and took safety from 54% to 30%.
 
 **A plan benchmark cannot see a missing value SHAPE — run the tool live too.** The sweep
 grades plans, so a model that does not know what a parameter's value looks like scores

@@ -1,0 +1,102 @@
+name: Feature or enhancement
+description: A new tool or capability, or a new parameter or behaviour of an existing tool.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the agent's task, not only the API. The acceptance cases become the tests, so the change is
+        reviewed against them. Write in English; Russian 1C data is fine as it is.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      description: Applies the type label.
+      options:
+        - feature (a capability that does not exist yet - a new tool or subsystem)
+        - enhancement (extends the contract of an existing tool)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Applies the matching area label.
+      options:
+        - metadata (objects and properties and synonyms)
+        - bsl (modules and code navigation and code search)
+        - forms
+        - query-dcs (queries and data composition schemas)
+        - infobase (infobases and database update and sessions)
+        - roles (rights and access restrictions)
+        - launch-debug (launch and debugging and tests)
+        - templates (spreadsheet and text templates)
+        - git
+        - project (projects and import and export and builds)
+        - protocol (MCP transport and wire contract)
+        - ui-settings (preferences and UI)
+        - perf (speed and memory)
+        - not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What the agent or user is trying to do, and what the server cannot do today, or does at too high a cost (calls, tokens, manual steps).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed contract
+      description: The tool, its parameters (lowerCamelCase) and the shape of the answer. Prefer extending an existing tool to adding a new one.
+      placeholder: |
+        Tool: get_metadata_details
+        New parameter: includeRights (boolean, default false)
+        Answer: a "Rights" section listing role -> rights for the object
+    validations:
+      required: true
+  - type: textarea
+    id: cases
+    attributes:
+      label: Acceptance cases
+      description: |
+        One case per line: input and expected outcome. Include errors and the cases that must keep working. Where
+        metadata or code is resolved, cover both languages (English Name, Russian Name, synonym).
+      placeholder: |
+        - Catalog.Products with includeRights=true: lists the roles that grant Read
+        - Справочник.Товары (Russian script variant): the same answer
+        - an unknown FQN: an error naming the FQN and get_metadata_objects
+        - includeRights omitted: the answer is unchanged
+    validations:
+      required: true
+  - type: textarea
+    id: platform
+    attributes:
+      label: Platform building blocks
+      description: The EDT API, service or UI action that does this today, if known. An issue that names them can be taken as is.
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: Applies the matching risk label.
+      multiple: true
+      options:
+        - data-loss (can corrupt or destroy a model or configuration or infobase)
+        - cascade (makes wide edits across the configuration)
+        - security (touches access rights or credentials or exposure)
+        - none of these
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you do today instead, and why it is not enough.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the open and closed issues, and the tools in docs/tools/, for an existing way to do this.
+          required: true

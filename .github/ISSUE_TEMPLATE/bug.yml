@@ -1,0 +1,117 @@
+name: Bug
+description: A tool gives a wrong answer, refuses valid input, hangs, crashes or misleads the agent.
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One defect per issue. Write the exact MCP call, so the issue can be reproduced and turned into a test.
+        Write in English; Russian 1C data (names, synonyms, BSL) is fine as it is.
+  - type: input
+    id: tools
+    attributes:
+      label: Tools
+      description: The MCP tool or tools involved.
+      placeholder: modify_metadata, get_metadata_details
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Applies the matching area label.
+      options:
+        - metadata (objects and properties and synonyms)
+        - bsl (modules and code navigation and code search)
+        - forms
+        - query-dcs (queries and data composition schemas)
+        - infobase (infobases and database update and sessions)
+        - roles (rights and access restrictions)
+        - launch-debug (launch and debugging and tests)
+        - templates (spreadsheet and text templates)
+        - git
+        - project (projects and import and export and builds)
+        - protocol (MCP transport and wire contract)
+        - ui-settings (preferences and UI)
+        - perf (speed and memory)
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: EDT version, plugin version and 1C platform version.
+      placeholder: EDT 2026.2.1, EDT-MCP 2.27.2, platform 8.3.27
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The calls in order, with their exact arguments. Name the fixture or configuration (e.g. tests/TestConfiguration).
+      render: json
+      placeholder: |
+        {"tool": "modify_metadata", "arguments": {"projectName": "TestConfiguration", "fqn": "Catalog.Products", "properties": [{"name": "synonym", "value": "Goods", "language": "en"}]}}
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: The full answer or error text. For a hang, say how long you waited.
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Configuration language
+      description: Most defects here depend on the ru/en script variant or on synonym languages.
+      options:
+        - Russian script variant
+        - English script variant
+        - both
+        - not checked
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: Applies the matching risk label.
+      multiple: true
+      options:
+        - data-loss (can corrupt or destroy a model or configuration or infobase)
+        - cascade (makes wide edits across the configuration)
+        - security (touches access rights or credentials or exposure)
+        - none of these
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: EDT log
+      description: Matching entries from <workspace>/.metadata/.log, if any. Remove credentials and private data first.
+      render: text
+  - type: textarea
+    id: cases
+    attributes:
+      label: Cases a fix must cover
+      description: Inputs the fix must handle, one per line, including the ones that must keep working.
+      placeholder: |
+        - English Name, English script variant: ...
+        - Russian Name, Russian script variant: ...
+        - unknown object: a clear error that names the FQN
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the open and closed issues for this defect.
+          required: true

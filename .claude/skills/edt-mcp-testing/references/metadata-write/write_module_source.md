@@ -34,8 +34,9 @@ read_module_source(projectName="TestConfiguration",
 #    -> body fence now shows:  // probe  then  Error  (totalLines: 2)
 
 # 4. REVERT — restore the tracked file to its committed state:
-#      git checkout HEAD -- TestConfiguration
-#      git clean -fd  -- TestConfiguration
+#      git reset -q -- tests/TestConfiguration
+#      git checkout HEAD -- tests/TestConfiguration
+#      git clean -fd -- tests/TestConfiguration
 #    Re-run read_module_source to confirm it is back to the single line "Error".
 ```
 
@@ -62,7 +63,7 @@ Mutation-safety notes (critical):
 - Mutating tools run **only** on `TestConfiguration` (the small, disposable test project). Never write into the live config or any tracked source you cannot reset.
 - Mutate **through MCP** so the EDT model and disk stay in sync. A later `-clean` redeploy (`pwsh D:\Soft\edt-redeploy.ps1`) drops unsaved in-memory editor edits; an MCP-driven write is persisted to disk (and the workspace refreshed via `setContents`/`create`), so it survives the relaunch.
 - This tool has **no preview/confirm** parameter (unlike `rename_metadata_object` / `delete_metadata`, which return a preview *without* `confirm` and only apply with `confirm=true`). Every successful `write_module_source` call mutates immediately — there is no dry-run. The closest safety rail is the default syntax check, which only *blocks* a malformed write; it does not preview a good one.
-- Revert is always `git checkout HEAD -- TestConfiguration && git clean -fd -- TestConfiguration` (the `git clean` also removes a file that `replace` mode may have newly created).
+- Revert is always `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration` (the `git clean` also removes a file that `replace` mode may have newly created).
 
 **Result.** MARKDOWN response (`ResponseType.MARKDOWN`), delivered as an embedded resource (filename from `getResultFileName`: `write-<modulepath-dashed-lowercased>.md`, or `write-module-source.md` when only `objectName` was given). Success is a YAML frontmatter block built by `FrontMatter` then the literal body `File written successfully`. **Representative success shape from source** (`execute()` steps 10–11; field order is insertion order) — for an existing-file `searchReplace` with the syntax check on:
 
