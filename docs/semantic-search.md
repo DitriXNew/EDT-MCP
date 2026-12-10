@@ -421,7 +421,7 @@ The two tools are [semantic_index](tools/semantic_index.md) and
      "moduleKinds": ["common", "manager"],
      "visibility": "exported",
      "includeDeprecated": false,
-     "limit": 10
+     "top": 20
    }
    ```
 
@@ -434,7 +434,16 @@ Omit `projects` (or supply an empty array) to search the entire workspace, inclu
 (`moduleKinds`, `visibility`, `includeDeprecated`) do not filter folder
 hits. Use `visibility: "all"` to include non-exported methods if they were
 indexed, or `publicApi` / `internalApi` to select API regions.
-Use `limit` (10 by default, maximum 50) and `offset` to page through hits.
+`top` (20 by default, maximum 100) is how many best-ranked candidates the search keeps besides
+exact-name matches; `Found` counts only those. Use `limit` (`top` by default, maximum 50) and
+`offset` to page through them.
+
+Every hit is a candidate. A KNN score only orders the hits of one query, so compare it within
+that result and never against a fixed number. A hybrid hit names its rank in the keyword and
+the meaning ranking; agreement of both is the strongest evidence the search gives. Read a
+method before reusing it. Before concluding that nothing exists, rephrase in the code language,
+retry with `hybrid` and a larger `top`, and check likely names with `search_in_code`. The
+business-project skill `agent/skills/edt-mcp-project-semantic-search` walks an agent through this.
 
 The [write_module_source](tools/write_module_source.md) tool reminds agents:
 “If semantic_search is available, search for an existing implementation

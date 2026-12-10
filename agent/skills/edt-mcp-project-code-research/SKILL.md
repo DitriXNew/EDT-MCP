@@ -27,6 +27,8 @@ authorization.
    `search_in_code`. Search is literal and not dialect-aware: for identifiers,
    use AST-backed definition/reference/hierarchy tools and do not infer absence
    from one Russian or English spelling.
+   To find code by what it does rather than by name, use
+   `edt-mcp-project-semantic-search`.
 2. Narrow with `get_module_structure`, then prefer `read_method_source` over
    `read_module_source` unless module-level context is required.
 3. Follow only the relationships needed using `go_to_definition`,

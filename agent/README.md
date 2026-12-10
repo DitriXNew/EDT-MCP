@@ -55,7 +55,7 @@ clients that flatten all installed skills into one list.
 
 ## Operating assumptions
 
-- The shipped 13 skills are a deliberate initial set of task categories, not
+- The shipped 14 skills are a deliberate initial set of task categories, not
   an exhaustive list of every EDT-MCP tool. Use the session/discovery route for
   an uncovered task, keep it bounded, and do not invent a tool or workflow.
 
