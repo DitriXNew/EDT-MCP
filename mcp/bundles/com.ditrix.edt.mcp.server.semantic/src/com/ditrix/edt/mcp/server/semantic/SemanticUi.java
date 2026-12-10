@@ -107,9 +107,13 @@ final class SemanticUi {
             return;
         }
         service.fireChanged();
-        if (new MessageDialog(shell, text("downloadTitle"), null, text("foldersSaved"), MessageDialog.QUESTION, 0,
+        offerRestart(shell, text("downloadTitle"), text("foldersSaved"));
+    }
+    static void offerRestart(Shell shell, String title, String message) {
+        if (new MessageDialog(shell, title, null, message, MessageDialog.QUESTION, 0,
             text("restartNow"), text("restartLater")).open() == 0) {
-            PlatformUI.getWorkbench().restart();
+            // Restart after the calling dialog (Preferences) has returned.
+            shell.getDisplay().asyncExec(() -> PlatformUI.getWorkbench().restart());
         }
     }
     private static String chooseFolder(Shell shell, String message, Function<Path, String> problem) {

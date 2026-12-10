@@ -18,6 +18,23 @@ public class SemanticUiModelsTest {
         assertEquals("A missing feature file falls back to the indexed text", UiMessages.text("previewUnavailable") + "\nGiven stock", SemanticUi.preview(test));
         assertTrue(SemanticUi.hitLabel(test).contains("Feature > Scenario"));
     }
+    @Test public void onlyAStartupBoundChangeAsksForARestart() {
+        var base = SemanticSettings.from(Map.of(), Map.of("device", "gpu"));
+        assertTrue("the device is bound at startup",
+            UiState.restartNeeded(base, SemanticSettings.from(Map.of(), Map.of("device", "cpu")), null, false));
+        assertTrue("so is the GPU batch",
+            UiState.restartNeeded(base, SemanticSettings.from(Map.of(), Map.of("device", "gpu", "gpuBatch", "8")), null, false));
+        for (var live : List.of(Map.of("scopes", "all"), Map.of("docDirs", "docs"), Map.of("testDirs", "tests"),
+            Map.of("minRelativeScore", "50"))) {
+            var next = new HashMap<String, String>(live);
+            next.put("device", "gpu");
+            assertFalse(live + " is read live", UiState.restartNeeded(base, SemanticSettings.from(Map.of(), next), null, false));
+        }
+        assertFalse("an unchanged save", UiState.restartNeeded(base, base, null, false));
+        assertFalse("a secure key is not used by the built-in engine", UiState.restartNeeded(base, base, null, true));
+        var openai = SemanticSettings.from(Map.of(), Map.of("provider", "openai"));
+        assertTrue("an endpoint key is read at startup", UiState.restartNeeded(openai, openai, null, true));
+    }
     @Test public void statesAndRateAndConfirmation() {
         var progress = new PhaseProgress("Indexing", 12.5, 200L, 65L, null, null, 25);
         for (var state : Readiness.values()) {

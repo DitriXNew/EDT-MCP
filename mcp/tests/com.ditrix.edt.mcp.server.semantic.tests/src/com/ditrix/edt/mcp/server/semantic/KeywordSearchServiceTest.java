@@ -158,6 +158,18 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void aRunningServiceAlreadyOnTheSavedValuesNeedsNoRestart() throws Exception {
+        var running = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none", "EDT_MCP_SEMANTIC_DEVICE", "cpu",
+            "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var gpu = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none", "EDT_MCP_SEMANTIC_DEVICE", "gpu",
+            "EDT_MCP_SEMANTIC_CACHE_DIR", running.environment().get("EDT_MCP_SEMANTIC_CACHE_DIR")));
+        try (var service = new KeywordSearchService(new Host(false), temp.newFolder().toPath(), running)) {
+            assertTrue(service.needsRestart(gpu));
+            assertTrue(UiState.restartNeeded(running, gpu, service, false));
+            assertFalse("switching back to what the service runs on", UiState.restartNeeded(gpu, running, service, false));
+        }
+    }
+
     @Test public void swappedFolderSettingsAreNamedInCoverage() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");

@@ -494,9 +494,12 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             setErrorMessage(String.join("; ", settings.preferenceProblems())); return false;
         }
         try {
-            if (originalKey != null && !key.getText().equals(originalKey)) { keyWriter.write(key.getText()); }
+            boolean keyChanged = originalKey != null && !key.getText().equals(originalKey);
+            var saved = SemanticSettings.from(env, SemanticPreferences.explicit(stored));
+            if (keyChanged) { keyWriter.write(key.getText()); }
             SemanticPreferences.save(preferences, values);
             var semantic = SemanticUi.service();
+            boolean restart = UiState.restartNeeded(saved, settings, semantic, keyChanged);
             if (semantic != null) { semantic.fireChanged(); }
             if (originalKey != null) { originalKey = key.getText(); }
             // Saved but not indexed yet: the next step is Start indexing.
@@ -507,6 +510,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             inherited = SemanticSettings.from(env);
             refreshWarnings(settings);
             setErrorMessage(originalKey == null ? text("secureError") : null);
+            if (restart) { SemanticUi.offerRestart(getShell(), text("title"), text("providerRestart")); }
             return super.performOk();
         } catch (Exception e) { setErrorMessage(text("secureError")); return false; }
     }

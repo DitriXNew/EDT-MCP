@@ -19,10 +19,21 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         "BATCH_SIZE", "QUERY_TIMEOUT_SECONDS", "TIMEOUT_SECONDS", "MODEL", "CACHE_DIR", "URL",
         "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "API_KEY", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "DOC_DIRS", "TEST_DIRS", "MIN_RELATIVE_SCORE");
 
+    // Read live by the running service; every other setting is bound when EDT starts.
+    private static final Set<String> LIVE = Set.of("SCOPES", "DOC_DIRS", "TEST_DIRS", "MIN_RELATIVE_SCORE");
     private static final Set<String> OPENAI_PREFERENCES = Set.of("URL", "MODEL", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE",
         "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION", "TIMEOUT_SECONDS");
 
     record Problem(String message, boolean preference) {}
+    /** The values the service binds at startup: a change to any of them applies only after an EDT restart. */
+    Map<String, String> startupBound() {
+        var bound = new HashMap<String, String>();
+        for (String name : NAMES) {
+            String value = environment.get(PREFIX + name);
+            if (value != null && !LIVE.contains(name)) { bound.put(name, value); }
+        }
+        return bound;
+    }
     List<String> problems() { return issues.stream().map(Problem::message).toList(); }
     List<String> preferenceProblems() { return issues.stream().filter(Problem::preference).map(Problem::message).toList(); }
     List<String> inheritedProblems() { return issues.stream().filter(p -> !p.preference()).map(Problem::message).toList(); }
