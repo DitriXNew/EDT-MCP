@@ -302,7 +302,7 @@ public final class TechLogAnalysis
                     + " (infobase names for server processes)"
                 : "; infobases: " + MarkdownUtils.escapeMarkdown(index.infobases.toString())) + ".\n";
         if (index.limited) text += "\nINCOMPLETE: " + index.limitReason + ".\n";
-        if (index.rejected > 0) text += "\nCorrupt samples (showing " + index.errors.size() + " of " + index.rejected
+        if (index.rejected > 0) text += "\nRejected lines (showing " + index.errors.size() + " of " + index.rejected
             + "): " + MarkdownUtils.escapeMarkdown(String.join("; ", index.errors)) + "\n";
         return text;
     }
@@ -310,21 +310,13 @@ public final class TechLogAnalysis
     public static String coverage(Index index)
     {
         Set<String> enabled = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        String profile = "unknown";
-        boolean known = false;
-        try
-        {
-            if (index.manifest != null)
-            {
-                profile = index.manifest.get("profile").getAsString();
-                index.manifest.getAsJsonArray("events").forEach(e -> enabled.add(e.getAsString()));
-                known = true;
-            }
-        }
-        catch (RuntimeException e) { /* Foreign/old manifest: do not invent enablement. */ }
-        StringBuilder out = new StringBuilder("## Coverage\n\n" + index.manifestNote
+        TechLogReader.Capture capture = index.capture;
+        boolean known = capture.manifest() != null;
+        String profile = known ? TechLogKnowledge.key("profiles", capture.manifest().options().profile()) : "unknown";
+        if (known) enabled.addAll(capture.manifest().options().events());
+        StringBuilder out = new StringBuilder("## Coverage\n\n" + capture.note()
             + "\n\nAbsent ≠ no problem. Duration/infobase filters, unfinished operations, generating elements, version and missing nodes can hide evidence.\n\n");
-        if (index.manifest != null) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(index.manifest))).append("\n\n");
+        if (known) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(capture.manifest(), false))).append("\n\n");
         Set<String> names = new TreeSet<>(TechLogKnowledge.entries("events").keySet()); names.addAll(index.kinds.keySet());
         List<String> present = new ArrayList<>(), silent = new ArrayList<>(), off = new ArrayList<>();
         for (String kind : names)
@@ -348,25 +340,32 @@ public final class TechLogAnalysis
         return out.toString();
     }
 
-    public static String captureSettings(com.google.gson.JsonObject m)
+    /**
+     * The capture settings of a manifest {@link TechLogCapture.Manifest#parse} accepted.
+     *
+     * @param m the manifest, or {@code null} when it was not recognised
+     * @param infobaseName whether to show the infobase filter by name (the plugin's own capture state) or only as set
+     * @return the settings line
+     */
+    public static String captureSettings(TechLogCapture.Manifest m, boolean infobaseName)
     {
-        StringBuilder out = new StringBuilder();
-        for (String key : List.of("profile", "startTime", "stopTime", "status"))
-            if (m.has(key)) out.append(key).append('=').append(key.endsWith("Time")
-                ? localCaptureTime(m.get(key).getAsString()) : m.get(key).getAsString()).append("; ");
-        if (m.has("overrides")) m.getAsJsonObject("overrides").entrySet()
-            .forEach(e -> out.append(e.getKey()).append('=').append(e.getValue().isJsonPrimitive() ? e.getValue().getAsString() : e.getValue().toString()).append("; "));
-        return out.toString().trim();
+        if (m == null) return "unrecognised capture state";
+        var o = m.options();
+        StringBuilder out = new StringBuilder("profile=" + TechLogKnowledge.key("profiles", o.profile()) + "; startTime="
+            + localCaptureTime(m.startTime()) + "; ");
+        if (m.stopTime() != null) out.append("stopTime=").append(localCaptureTime(m.stopTime())).append("; ");
+        out.append("status=").append(m.status()).append("; thresholdMs=").append(o.thresholdMs()).append("; ");
+        if (!o.infobase().isEmpty()) out.append("infobase=").append(infobaseName ? o.infobase() : "(set)").append("; ");
+        out.append("plans=").append(o.plans()).append("; dbmsLocks=").append(o.dbmsLocks()).append("; historyHours=")
+            .append(o.historyHours()).append("; rotationMb=").append(o.rotationMb()).append("; extraEvents=")
+            .append(o.extraEvents().stream().map(n -> TechLogKnowledge.key("events", n)).toList());
+        return out.toString();
     }
 
-    private static String localCaptureTime(String instant)
+    private static String localCaptureTime(java.time.Instant instant)
     {
-        try
-        {
-            return java.time.Instant.parse(instant).atZone(java.time.ZoneId.systemDefault())
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT));
-        }
-        catch (java.time.format.DateTimeParseException e) { return instant + " (unrecognized capture time)"; }
+        return instant.atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx", Locale.ROOT));
     }
 
     public static List<Event> details(Index index, String groupId)

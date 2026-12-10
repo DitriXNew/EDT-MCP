@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.SecureXml;
 
@@ -31,6 +32,8 @@ import com.ditrix.edt.mcp.server.utils.SecureXml;
 public final class TechLogCapture
 {
     public static final String MARKER = "EDT-MCP-TECH-LOG";
+    /** A capture id as {@code start} writes it. */
+    private static final String ID = "[a-f0-9-]{36}";
     private static final String NS = "http://v8.1c.ru/v8/tech-log";
     private final Path target;
     private final List<Path> installations;
@@ -306,7 +309,7 @@ public final class TechLogCapture
         String last = index.events.stream().map(TechLogReader.Event::end).max(java.util.Comparator.naturalOrder())
             .map(Object::toString).orElse("unknown");
         return "Capture " + m.get("id").getAsString() + "; profile " + m.get("profile").getAsString()
-            + ".\n\nCapture settings (local machine time with offset): " + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m))
+            + ".\n\nCapture settings (local machine time with offset): " + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(Manifest.parse(m, location), true))
             + ".\n\nConfig written (observed exact contents): " + config + "; target " + target
             + ".\n\nLog files appeared: " + (index.files > 0) + "; files=" + index.files
             + "; last event time observed in bounded scan=" + last + ".\n\n"
@@ -353,7 +356,7 @@ public final class TechLogCapture
             else if (m.has("createdDirectory") && m.get("createdDirectory").getAsBoolean()) deleteIfEmpty(target.getParent());
             return "Stopped; original config restored byte-exactly (original absence restored when applicable). Log files kept. "
                 + "Platform pickup may take ≤60 s.\n\nCapture settings (local machine time with offset): "
-                + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(m))
+                + MarkdownUtils.escapeMarkdown(TechLogAnalysis.captureSettings(Manifest.parse(m, location), true))
                 + "\n\nNext: get_tech_log {\"mode\":\"summary\",\"path\":\""
                 + location.toString().replace("\\", "\\\\") + "\"}";
         }
@@ -363,7 +366,7 @@ public final class TechLogCapture
     private JsonObject recoverOrphan() throws Exception
     {
         String current = decode(Files.readAllBytes(target));
-        var begin = Pattern.compile("<!-- " + MARKER + " BEGIN ([a-f0-9-]{36}) -->").matcher(current);
+        var begin = Pattern.compile("<!-- " + MARKER + " BEGIN (" + ID + ") -->").matcher(current);
         if (!begin.find()) throw new IOException("Unrecognized orphan marker in " + target + "; inspect its capture id and byte-exact backup before manual recovery.");
         String id = begin.group(1);
         int end = current.indexOf("<!-- " + MARKER + " END " + id + " -->", begin.end());
@@ -392,10 +395,96 @@ public final class TechLogCapture
         validateState(m);
         return m;
     }
+    /** A capture manifest as {@link #start} and {@link #stop} write it, parsed once: its options, status and times. */
+    public record Manifest(Options options, String status, Instant startTime, Instant stopTime)
+    {
+        private static final Set<String> STATUSES = Set.of("prepared", "config-written", "stopped");
+
+        /**
+         * The manifest {@code m} when it is one this writer wrote, field by field and as a whole: the same
+         * {@link Options} check, and {@code events} exactly what those options enable. {@code null} otherwise, so
+         * nothing of it is shown: a manifest sits next to any path a caller names.
+         *
+         * @param m the parsed manifest
+         * @param location the folder it belongs to, standing in for its own {@code location}
+         * @return the manifest, or {@code null}
+         */
+        public static Manifest parse(JsonObject m, Path location)
+        {
+            try
+            {
+                for (String key : List.of("id", "profile", "startTime", "targetConfigPath", "backupPath", "location",
+                    "originalHash", "writtenHash", "status"))
+                    if (string(m, key) == null) return null;
+                String status = string(m, "status");
+                if (!string(m, "id").matches(ID) || !STATUSES.contains(status)
+                    || bool(m, "originalExisted") == null || bool(m, "createdDirectory") == null)
+                    return null;
+                Instant start = Instant.parse(string(m, "startTime")), stop = null;
+                if (m.has("stopTime")) { if (string(m, "stopTime") == null) return null; stop = Instant.parse(string(m, "stopTime")); }
+                if ("stopped".equals(status) != (stop != null)) return null;
+                if (!(m.get("overrides") instanceof JsonObject o)) return null;
+                List<String> extra = catalogNames(o.get("extraEvents")), events = strings(m.get("events"));
+                Integer threshold = integer(o, "thresholdMs"), history = integer(o, "historyHours"), rotation = integer(o, "rotationMb");
+                if (TechLogKnowledge.key("profiles", string(m, "profile")) == null || extra == null || events == null
+                    || threshold == null || history == null || rotation == null || string(o, "infobase") == null
+                    || bool(o, "plans") == null || bool(o, "dbmsLocks") == null)
+                    return null;
+                Options options = new Options(string(m, "profile"), location.toAbsolutePath(), threshold, extra,
+                    string(o, "infobase"), bool(o, "plans"), bool(o, "dbmsLocks"), history, rotation);
+                return events.equals(options.events()) ? new Manifest(options, status, start, stop) : null;
+            }
+            catch (RuntimeException e)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static String string(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString() ? v.getAsString() : null;
+    }
+
+    private static Boolean bool(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isBoolean() ? v.getAsBoolean() : null;
+    }
+
+    /** An integral JSON number within {@code int}; {@code null} for anything else. */
+    private static Integer integer(JsonObject m, String key)
+    {
+        var v = m.get(key);
+        return v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber()
+            ? JsonUtils.parseIntegralInt(v.getAsString()) : null;
+    }
+
+    /** The strings of a JSON array; {@code null} for anything else. */
+    private static List<String> strings(com.google.gson.JsonElement names)
+    {
+        if (names == null || !names.isJsonArray()) return null;
+        List<String> out = new ArrayList<>();
+        for (var name : names.getAsJsonArray())
+        {
+            if (!name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()) return null;
+            out.add(name.getAsString());
+        }
+        return out;
+    }
+
+    /** Event names of the catalog, as written; {@code null} for anything else. */
+    private static List<String> catalogNames(com.google.gson.JsonElement names)
+    {
+        List<String> out = strings(names);
+        return out != null && out.stream().allMatch(n -> TechLogKnowledge.key("events", n) != null) ? out : null;
+    }
+
     private void validateState(JsonObject m) throws IOException
     {
         String id = m.get("id").getAsString();
-        if (!id.matches("[a-f0-9-]{36}") || !target.toString().equals(m.get("targetConfigPath").getAsString())
+        if (!id.matches(ID) || !target.toString().equals(m.get("targetConfigPath").getAsString())
             || !Path.of(m.get("location").getAsString()).isAbsolute())
             throw new IOException("Capture recovery target/identity mismatch; inspect " + state());
         String expectedBackup = m.get("originalExisted").getAsBoolean()

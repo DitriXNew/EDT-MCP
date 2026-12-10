@@ -33,10 +33,19 @@ public final class TechLogKnowledge
 
     public static JsonObject entries(String category) { return DATA.getAsJsonObject(category).deepCopy(); }
 
+    /** The catalog key of {@code id}, matched case-insensitively; {@code null} when unknown. Quotes nothing. */
+    public static String key(String category, String id)
+    {
+        if (id == null || id.isEmpty() || id.length() > 64) return null;
+        for (String name : DATA.getAsJsonObject(category).keySet())
+            if (name.equalsIgnoreCase(id)) return name;
+        return null;
+    }
+
     public static JsonObject entry(String category, String id)
     {
-        for (var item : DATA.getAsJsonObject(category).entrySet())
-            if (item.getKey().equalsIgnoreCase(id)) return item.getValue().getAsJsonObject().deepCopy();
+        String key = key(category, id);
+        if (key != null) return DATA.getAsJsonObject(category).getAsJsonObject(key).deepCopy();
         List<String> names = new ArrayList<>(DATA.getAsJsonObject(category).keySet());
         names.sort(Comparator.comparingInt(n -> distance(n.toLowerCase(Locale.ROOT), id.toLowerCase(Locale.ROOT))));
         throw new IllegalArgumentException("Unknown " + category + " '" + id + "'. Use describe; close matches: "

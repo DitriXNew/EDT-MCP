@@ -69,9 +69,11 @@ public class TechLogTest
     @Test public void coverageRendersManifestInstantsLocallyWithOffsetWithoutChangingManifest() throws Exception
     {
         var index = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
-        index.manifest = com.google.gson.JsonParser.parseString("{\"profile\":\"errors\",\"events\":[\"EXCP\"],"
-            + "\"startTime\":\"2026-11-16T00:51:03Z\",\"stopTime\":\"2026-11-16T01:51:03Z\"}").getAsJsonObject();
-        String original = index.manifest.toString();
+        JsonObject stopped = ownManifest();
+        stopped.addProperty("stopTime", "2026-11-16T01:51:03Z"); stopped.addProperty("status", "stopped");
+        index = index.with(new TechLogReader.Capture(TechLogCapture.Manifest.parse(stopped, temporary.getRoot().toPath()),
+            "Capture manifest: test"));
+        String original = index.capture.manifest().toString();
         java.util.TimeZone previous = java.util.TimeZone.getDefault();
         try
         {
@@ -80,7 +82,7 @@ public class TechLogTest
             assertTrue(coverage, coverage.contains("startTime=2026-11-16 02:51:03 +02:00"));
             assertTrue(coverage, coverage.contains("stopTime=2026-11-16 03:51:03 +02:00"));
             assertTrue(TechLogAnalysis.header(index).contains("Event times are local to the machine that wrote them"));
-            assertEquals(original, index.manifest.toString());
+            assertEquals(original, index.capture.manifest().toString());
         }
         finally { java.util.TimeZone.setDefault(previous); }
     }
@@ -106,8 +108,301 @@ public class TechLogTest
     {
         var i = TechLogReader.read(file(event("CALL", "782006") + "\nnot-json\n{\"ts\":"), 1, 10, null, null);
         assertEquals(1, i.events.size()); assertEquals(1, i.rejected); assertEquals(1, i.incompleteTail);
-        assertTrue(i.errors.get(0).contains("sample=not-json"));
+        assertTrue(i.errors.get(0), i.errors.get(0).endsWith(":" + (event("CALL", "782006").length() + 1)
+            + " not a JSON technological-log record (IllegalArgumentException)"));
         assertEquals("782.006", TechLogAnalysis.ms(i.events.get(0).durationUs()));
+    }
+
+    /** #1182: the path may name any file, so a rejected line is reported without anything read from it. */
+    @Test public void aFileThatIsNotALogLeaksNoContentThroughItsRejections() throws Exception
+    {
+        String[] lines = { "{\"user\":\"u-1182\"}", "API_KEY=s3cret-1182", "{\"password\":1182}",
+            "{\"ts\":\"tok-1182\",\"name\":\"X\"}", "{\"ts\":\"2026-11-15T23:43:10.000000\",\"name\":\"X\",\"duration\":\"d-1182\"}" };
+        for (int shift = 0; shift < 3; shift++)
+        {
+            // Only the first three rejections are listed: rotate so every line is listed in some round.
+            List<String> round = new ArrayList<>();
+            for (int k = 0; k < lines.length; k++) round.add(lines[(k + shift * 2) % lines.length]);
+            var index = TechLogReader.read(file(String.join("\n", round) + "\n"), 1, 10, null, null);
+            assertEquals(5, index.rejected);
+            String summary = TechLogAnalysis.summary(index, 100, 0);
+            for (String leak : List.of("u-1182", "API_KEY", "s3cret", "password", "tok-1182", "d-1182", "1182}"))
+            {
+                assertFalse(leak + " in " + index.errors, String.join(" ", index.errors).contains(leak));
+                assertFalse(leak + " in the summary", summary.contains(leak));
+            }
+            assertTrue(summary, summary.contains("Rejected lines (showing 3 of 5)"));
+            if (round.get(0).startsWith("{\"user\""))
+                assertTrue(index.errors.get(0), index.errors.get(0).endsWith(" Expected JSON ts and name properties"));
+        }
+    }
+
+    /** #1182: a path that names the capture manifest itself is read as the manifest too; its failure quotes nothing. */
+    @Test public void anUnreadableManifestLeaksNoContentThroughCoverage() throws Exception
+    {
+        for (String text : List.of("\"secret1182\"\n", "{\"secret1182\":"))
+        {
+            Path folder = temporary.newFolder().toPath();
+            Path manifest = folder.resolve("edt-mcp-capture.json");
+            Files.writeString(manifest, text, StandardCharsets.UTF_8);
+            var index = TechLogReader.read(manifest, 1, 10, null, null);
+            String coverage = TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
+            assertFalse(coverage, coverage.contains("secret1182"));
+            assertTrue(coverage, coverage.contains("Unreadable capture manifest"));
+        }
+    }
+
+    /** The first line of {@code text} that starts with {@code prefix}. */
+    private static String line(String text, String prefix)
+    {
+        return text.lines().filter(l -> l.startsWith(prefix)).findFirst()
+            .orElseThrow(() -> new AssertionError(prefix + " in " + text));
+    }
+
+    /** A manifest as TechLogCapture.start writes it (no original config, nothing created). */
+    private static JsonObject ownManifest()
+    {
+        JsonObject m = new JsonObject();
+        m.addProperty("id", "0f8fad5b-d9cb-469f-a165-70867728950e"); m.addProperty("profile", "errors");
+        m.addProperty("startTime", "2026-11-16T00:51:03Z"); m.addProperty("targetConfigPath", "C:/1cv8/conf/logcfg.xml");
+        m.addProperty("backupPath", ""); m.addProperty("location", "/var/tmp/capture"); m.addProperty("originalExisted", false);
+        m.addProperty("createdDirectory", false); m.addProperty("originalHash", ""); m.addProperty("writtenHash", "ab12");
+        m.addProperty("status", "config-written");
+        JsonObject o = new JsonObject();
+        o.addProperty("thresholdMs", 0); o.addProperty("infobase", ""); o.addProperty("plans", false);
+        o.addProperty("dbmsLocks", false); o.addProperty("historyHours", 1); o.addProperty("rotationMb", 100);
+        o.add("extraEvents", new com.google.gson.JsonArray()); m.add("overrides", o);
+        var events = new com.google.gson.JsonArray(); TechLogKnowledge.events("errors").forEach(events::add); m.add("events", events);
+        return m;
+    }
+
+    private String coverageBeside(JsonObject manifest) throws IOException
+    {
+        Path folder = temporary.newFolder().toPath();
+        Files.writeString(folder.resolve("edt-mcp-capture.json"), manifest.toString(), StandardCharsets.UTF_8);
+        Path rejected = folder.resolve("notes.log");
+        Files.writeString(rejected, "not-json\n", StandardCharsets.UTF_8);
+        var index = TechLogReader.read(rejected, 1, 10, null, null);
+        return TechLogAnalysis.coverage(index) + TechLogAnalysis.summary(index, 100, 0);
+    }
+
+    /**
+     * #1182: a manifest next to a caller's path is shown only when it is, as a whole, one manage_tech_log wrote; one
+     * field of another shape hides all of it. A location in another OS's form does not count against it.
+     */
+    @Test public void aManifestIsShownOnlyWhenItIsOneTheWriterWrote() throws Exception
+    {
+        String own = coverageBeside(ownManifest());
+        assertTrue(own, own.contains("Capture manifest: ") && own.contains("profile=errors") && own.contains("rotationMb=100"));
+        List<java.util.function.Consumer<JsonObject>> mutations = List.of(
+            m -> m.getAsJsonObject("overrides").add("extraEvents", com.google.gson.JsonParser.parseString("[\"SECRETQ7X\"]")),
+            m -> m.add("events", com.google.gson.JsonParser.parseString("[\"EVQ7X\"]")),
+            m -> m.add("events", com.google.gson.JsonParser.parseString("[\"CALL\",\"EXCP\"]")),
+            m -> m.getAsJsonObject("overrides").add("extraEvents", com.google.gson.JsonParser.parseString("[\"MEM\"]")),
+            m -> m.getAsJsonObject("overrides").addProperty("historyHours", 25),
+            m -> m.getAsJsonObject("overrides").addProperty("thresholdMs", "5"),
+            m -> m.getAsJsonObject("overrides").addProperty("rotationMb", 1.5),
+            m -> m.getAsJsonObject("overrides").addProperty("infobase", 5),
+            m -> m.addProperty("status", "statusQ7X"),
+            m -> m.addProperty("profile", "profQ7X"),
+            m -> m.addProperty("startTime", "timeQ7X"),
+            m -> m.addProperty("stopTime", "stopQ7X"),
+            m -> m.addProperty("status", "stopped"),
+            m -> m.addProperty("stopTime", "2026-11-16T01:51:03Z"),
+            m -> m.addProperty("id", "1-2-3-4-5"),
+            m -> m.remove("overrides"));
+        for (int k = 0; k < mutations.size(); k++)
+        {
+            JsonObject m = ownManifest();
+            m.getAsJsonObject("overrides").addProperty("rotationMb", 64);
+            mutations.get(k).accept(m);
+            String coverage = coverageBeside(m);
+            assertFalse("mutation " + k + ": " + coverage, coverage.contains("Q7X") || coverage.contains("Capture settings:"));
+            assertTrue("mutation " + k + ": " + coverage, coverage.contains("is not one manage_tech_log wrote"));
+        }
+    }
+
+    /** #1182: a capture's own manifest keeps its settings in any case it was started with; its infobase is not named. */
+    @Test public void aRealCaptureManifestIsShownWithCatalogNamesAndAnInfobaseOnlyAsSet() throws Exception
+    {
+        Path config = temporary.getRoot().toPath().resolve("conf-1182").resolve("logcfg.xml");
+        Files.createDirectories(config.getParent());
+        Path location = temporary.getRoot().toPath().resolve("capture-1182");
+        var c = new TechLogCapture(config, List.of());
+        c.start(new TechLogCapture.Options("ERRORS", location, 0, List.of("mem"), "IbNameQ7X", true, false, 1, 100), () -> null);
+        Files.writeString(location.resolve("a.log"), event("EXCP", "1") + "\n", StandardCharsets.UTF_8);
+        for (int round = 0; round < 2; round++)
+        {
+            String coverage = TechLogAnalysis.coverage(TechLogReader.read(location, 1, 10, null, null));
+            assertTrue(coverage, coverage.contains("Capture manifest: ") && coverage.contains("profile=errors")
+                && coverage.contains("extraEvents=\\[MEM\\]") && coverage.contains("infobase=(set)"));
+            String enabled = line(coverage, "- Enabled"), off = line(coverage, "- Not enabled by profile errors");
+            assertTrue(enabled, java.util.Arrays.asList(enabled.split("[:,] ")).contains("MEM"));
+            assertFalse(off, java.util.Arrays.asList(off.split("[:,] ")).contains("MEM"));
+            assertFalse(coverage, coverage.contains("IbNameQ7X"));
+            if (round == 0)
+            {
+                assertTrue(c.status().contains("infobase=IbNameQ7X"));
+                assertTrue(c.stop(() -> null).contains("byte-exactly"));
+            }
+            else assertTrue(coverage, coverage.contains("status=stopped"));
+        }
+    }
+
+    /** #1182: without the line, a rejection in a ZIP is located by its member, since offsets restart per member. */
+    @Test public void aRejectionInAZipNamesItsMember() throws Exception
+    {
+        Path zip = temporary.newFile("two.log.zip").toPath();
+        try (var out = new ZipOutputStream(Files.newOutputStream(zip)))
+        {
+            for (String member : List.of("a.log", "b.log"))
+            {
+                out.putNextEntry(new ZipEntry(member));
+                out.write("not-json\n".getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        var index = TechLogReader.read(zip, 1, 10, null, null);
+        assertEquals(2, index.rejected);
+        String errors = String.join(" ", index.errors);
+        assertTrue(errors, errors.contains("two.log.zip!a.log:0 ") && errors.contains("two.log.zip!b.log:0 "));
+    }
+
+    /** #1182: a record rewritten under the same size and modification time is re-read without quoting it. */
+    @Test public void aChangedRecordIsReReadWithoutItsContent() throws Exception
+    {
+        Path log = file(event("CALL", "782006") + "\n");
+        var index = TechLogReader.read(log, 1, 10, null, null);
+        var modified = Files.getLastModifiedTime(log);
+        Files.writeString(log, event("CALL", "Q7X006") + "\n", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(log, modified);
+        try (var reads = new TechLogReader.ReadSession(1, 10))
+        {
+            reads.read(index.events.get(0).pointer());
+            fail("a changed record must not be read");
+        }
+        catch (IOException e)
+        {
+            assertFalse(e.getMessage(), e.getMessage().contains("Q7X"));
+            assertTrue(e.getMessage(), e.getMessage().contains(log.getFileName() + ":0 (not a JSON technological-log record (NumberFormatException)). Repeat summary"));
+        }
+        var again = TechLogReader.read(log, 1, 10, null, null);
+        assertEquals("the repeated summary reads the file again", 0, again.events.size());
+        assertEquals(1, again.rejected);
+    }
+
+    /** A cached index is shared by the summaries of one path; each keeps the capture manifest it was answered with. */
+    @Test public void aCachedSummaryKeepsTheManifestItWasAnsweredWith() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        Path manifest = log.resolveSibling("edt-mcp-capture.json");
+        Files.writeString(manifest, ownManifest().toString(), StandardCharsets.UTF_8);
+        var first = TechLogReader.read(log, 1, 10, null, null);
+        Files.delete(manifest);
+        var second = TechLogReader.read(log, 1, 10, null, null);
+        String before = TechLogAnalysis.coverage(first), after = TechLogAnalysis.coverage(second);
+        assertTrue(before, before.contains("Capture settings: ") && before.contains("Not enabled by profile errors"));
+        assertTrue(after, after.contains("No capture manifest") && !after.contains("Capture settings: "));
+    }
+
+    /** A link followed by {@code ..} is read where the OS resolves it, not where its text points. */
+    @Test public void aLinkFollowedByParentIsReadWhereTheSystemResolvesIt() throws Exception
+    {
+        // Windows removes .. from the text before it follows links, so there both spellings name one file.
+        org.junit.Assume.assumeFalse(System.getProperty("os.name", "").startsWith("Windows"));
+        Path root = temporary.newFolder().toPath();
+        Path target = Files.createDirectories(root.resolve("other").resolve("child"));
+        Path base = Files.createDirectories(root.resolve("base"));
+        Path link = base.resolve("link");
+        try
+        {
+            Files.createSymbolicLink(link, target);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        Files.writeString(root.resolve("other").resolve("x.log"), event("EXCP", "1") + "\n" + event("CALL", "1") + "\n",
+            StandardCharsets.UTF_8);
+        Files.writeString(base.resolve("x.log"), event("CALL", "1") + "\n", StandardCharsets.UTF_8);
+        var index = TechLogReader.read(link.resolve("..").resolve("x.log"), 1, 10, null, null);
+        assertEquals(2, index.events.size());
+        assertEquals(root.resolve("other").resolve("x.log").toRealPath(), index.sources.get(0).file());
+    }
+
+    /** A link named like an archive is read as one, wherever its target lives and whatever the target is named. */
+    @Test public void anArchiveGivenThroughALinkIsReadAsAnArchive() throws Exception
+    {
+        Path root = temporary.newFolder().toPath();
+        Path blob = Files.createDirectories(root.resolve("objects")).resolve("blob");
+        try (var out = new ZipOutputStream(Files.newOutputStream(blob)))
+        {
+            out.putNextEntry(new ZipEntry("a.log"));
+            out.write((event("EXCP", "1") + "\n").getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        Path link = root.resolve("capture.log.zip");
+        try
+        {
+            Files.createSymbolicLink(link, blob);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        var index = TechLogReader.read(link, 1, 10, null, null);
+        assertEquals(index.errors.toString(), 1, index.events.size());
+        assertEquals("a.log", index.sources.get(0).member());
+    }
+
+    /** The capture manifest is the one beside the file the caller named, not beside a link's target. */
+    @Test public void aLogGivenThroughALinkUsesTheManifestBesideTheLink() throws Exception
+    {
+        Path root = temporary.newFolder().toPath();
+        Path blob = Files.createDirectories(root.resolve("objects")).resolve("blob");
+        Files.writeString(blob, event("EXCP", "1") + "\n", StandardCharsets.UTF_8);
+        Path run = Files.createDirectories(root.resolve("run"));
+        Path link = run.resolve("capture.log");
+        try
+        {
+            Files.createSymbolicLink(link, blob);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        Files.writeString(run.resolve("edt-mcp-capture.json"), ownManifest().toString(), StandardCharsets.UTF_8);
+        for (int read = 0; read < 2; read++) // a miss, then a cache hit
+        {
+            String coverage = TechLogAnalysis.coverage(TechLogReader.read(link, 1, 10, null, null));
+            assertTrue(coverage, coverage.contains("Capture settings: "));
+        }
+    }
+
+    @Test public void aRelativePathIsRefused() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        org.junit.Assume.assumeTrue(log.getRoot().equals(Path.of("").toAbsolutePath().getRoot()));
+        Path relative = Path.of("").toAbsolutePath().relativize(log);
+        try
+        {
+            TechLogReader.read(relative, 1, 10, null, null);
+            fail(relative.toString());
+        }
+        catch (IOException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("must be an existing absolute file or directory"));
+        }
+    }
+
+    /** Two spellings of one file share its cached scan, so forgetting the file reaches both. */
+    @Test public void aFileReadUnderAnotherSpellingSharesItsCachedScan() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        Path detour = log.getParent().resolve("..").resolve(log.getParent().getFileName()).resolve(log.getFileName());
+        var direct = TechLogReader.read(log, 1, 10, null, null);
+        assertSame(direct.sources, TechLogReader.read(detour, 1, 10, null, null).sources);
+        assertEquals(log.toRealPath(), direct.sources.get(0).file());
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
@@ -195,8 +490,7 @@ public class TechLogTest
 
     @Test public void coverageDoesNotClaimAbsenceWithUnfinishedTailOrRejectedRecords() throws Exception
     {
-        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"),
-            "{\"profile\":\"errors\",\"events\":[\"CALL\",\"EXCP\"]}");
+        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"), ownManifest().toString());
         for (String tail : List.of("{\"name\":\"EXCP\",\"ts\":", "not-json\n"))
         {
             var index = TechLogReader.read(file(event("CALL", "1") + "\n" + tail), 1, 10, null, null);
@@ -481,9 +775,9 @@ public class TechLogTest
     @Test public void cacheInvalidatesOnSizeAndMtimeAndPointersRefuseStaleFile() throws Exception
     {
         Path p = file(event("CALL", "1") + "\n"); var before = TechLogReader.read(p, 1, 10, null, null);
-        assertSame(before, TechLogReader.read(p, 1, 10, null, null));
+        assertSame(before.sources, TechLogReader.read(p, 1, 10, null, null).sources);
         Files.writeString(p, event("EXCP", "1") + "\n" + event("CALL", "1") + "\n");
-        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before, after); assertEquals(2, after.events.size());
+        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before.sources, after.sources); assertEquals(2, after.events.size());
         try { TechLogReader.reread(before.events.get(0).pointer()); fail(); }
         catch (IOException e) { assertTrue(e.getMessage().contains("Repeat summary")); }
     }
@@ -525,8 +819,8 @@ public class TechLogTest
     {
         var i = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
         assertTrue(TechLogAnalysis.coverage(i).contains("capture enablement unknown"));
-        JsonObject m = new JsonObject(); m.addProperty("profile", "errors");
-        var events = new com.google.gson.JsonArray(); TechLogKnowledge.events("errors").forEach(events::add); m.add("events", events); i.manifest = m;
+        i = i.with(new TechLogReader.Capture(TechLogCapture.Manifest.parse(ownManifest(), temporary.getRoot().toPath()),
+            "Capture manifest: test"));
         String result = TechLogAnalysis.coverage(i);
         assertTrue(result.contains("Not enabled by profile errors")); assertTrue(result.contains("Enabled, none occurred"));
         assertTrue(result, result.contains("- Present: EXCP 1")); assertTrue(result.contains("Absent ≠ no problem"));

@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipFile;
 
-import com.google.gson.JsonObject;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import java.io.StringReader;
@@ -35,6 +34,8 @@ public final class TechLogReader
     private static final long CACHE_WEIGHT = 256L * 1024 * 1024;
     private static final java.util.Set<String> IDENTITY_KEYS = java.util.Set.of("ts", "duration", "name", "depth", "level", "process");
     private static final Map<String, Index> CACHE = new LinkedHashMap<>(8, .75f, true);
+    /** Bumped by {@link #forget} under the cache lock; a scan caches its index only if it did not move. */
+    private static long forgotten;
 
     private TechLogReader() { }
 
@@ -54,22 +55,56 @@ public final class TechLogReader
         public String scope() { return node + ":" + process + ":" + pid + ":" + infobase; }
     }
 
+    /** What the capture manifest beside the input says, read for one answer. */
+    public record Capture(TechLogCapture.Manifest manifest, String note)
+    {
+        static final Capture NONE = new Capture(null, "No capture manifest: enabled events, thresholds and other nodes are unknown.");
+    }
+
     public static final class Index
     {
-        public final List<Event> events = new ArrayList<>();
-        public final Map<String, TechLogAnalysis.Group> groups = new LinkedHashMap<>();
-        public final Map<String, Integer> kinds = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        public final java.util.Set<String> infobases = new java.util.TreeSet<>();
-        public final java.util.Set<String> processNames = new java.util.TreeSet<>();
-        public final List<String> errors = new ArrayList<>();
+        public final List<Event> events;
+        public final Map<String, TechLogAnalysis.Group> groups;
+        public final Map<String, Integer> kinds;
+        public final java.util.Set<String> infobases;
+        public final java.util.Set<String> processNames;
+        public final List<String> errors;
         public long bytesRead, totalBytes, weight;
         public int files, readEvents, rejected, incompleteTail;
         public boolean limited;
         public int budgetSeconds, skippedFiles;
         public String limitReason = "";
-        public JsonObject manifest;
-        public String manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
         public List<Source> sources;
+        /** Not part of the cached scan: every answer reads the manifest again. */
+        public final Capture capture;
+
+        public Index()
+        {
+            events = new ArrayList<>(); groups = new LinkedHashMap<>(); kinds = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            infobases = new java.util.TreeSet<>(); processNames = new java.util.TreeSet<>(); errors = new ArrayList<>();
+            capture = Capture.NONE;
+        }
+
+        private Index(Index scan, Capture capture)
+        {
+            events = java.util.Collections.unmodifiableList(scan.events);
+            groups = java.util.Collections.unmodifiableMap(scan.groups);
+            kinds = java.util.Collections.unmodifiableMap(scan.kinds);
+            infobases = java.util.Collections.unmodifiableSet(scan.infobases);
+            processNames = java.util.Collections.unmodifiableSet(scan.processNames);
+            errors = java.util.Collections.unmodifiableList(scan.errors);
+            bytesRead = scan.bytesRead; totalBytes = scan.totalBytes; weight = scan.weight; files = scan.files;
+            readEvents = scan.readEvents; rejected = scan.rejected; incompleteTail = scan.incompleteTail;
+            limited = scan.limited; budgetSeconds = scan.budgetSeconds; skippedFiles = scan.skippedFiles;
+            limitReason = scan.limitReason; sources = scan.sources;
+            this.capture = capture;
+        }
+
+        /** This scan with {@code capture}: read-only views of the scan's collections, not copies. */
+        public Index with(Capture capture)
+        {
+            return new Index(this, capture);
+        }
     }
 
     public static LocalDateTime time(String value)
@@ -105,15 +140,15 @@ public final class TechLogReader
                 else if (!previous.equals(value)) values.put(key, previous + ", " + value);
             }
             reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IllegalArgumentException("Trailing JSON data");
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new RejectedLine("Trailing JSON data");
         }
         catch (IOException e) { throw new IllegalArgumentException("Invalid JSON: " + e.getMessage(), e); }
         if (!values.containsKey("ts") || get(values, "name").isBlank())
-            throw new IllegalArgumentException("Expected JSON ts and name properties");
+            throw new RejectedLine("Expected JSON ts and name properties");
         time(get(values, "ts"));
         long duration = number(values, "duration");
         if (duration < 0 || duration > Long.MAX_VALUE / 1000)
-            throw new IllegalArgumentException("Invalid duration in microseconds");
+            throw new RejectedLine("Invalid duration in microseconds");
         // Validate aggregation fields before publishing the event or any group mutations.
         if (get(values, "name").equalsIgnoreCase("CALL")) number(values, "MemoryPeak");
         number(values, "depth");
@@ -127,7 +162,14 @@ public final class TechLogReader
         return value.isBlank() ? 0 : Long.parseLong(value);
     }
 
-    public static final class TextFormatException extends IllegalArgumentException
+    /** A rejection by this reader whose message quotes nothing from the line. */
+    public static class RejectedLine extends IllegalArgumentException
+    {
+        private static final long serialVersionUID = 1L;
+        RejectedLine(String message) { super(message); }
+    }
+
+    public static final class TextFormatException extends RejectedLine
     {
         private static final long serialVersionUID = 1L;
         TextFormatException()
@@ -138,9 +180,10 @@ public final class TechLogReader
     }
 
     public static List<Source> sources(Path path) throws IOException
-    { return sources(path, Long.MAX_VALUE); }
+    { return sources(path, path, Long.MAX_VALUE); }
 
-    private static List<Source> sources(Path path, long deadline) throws IOException
+    /** {@code named}: the file as the caller gave it, whose name says its format when {@code path} is its real path. */
+    private static List<Source> sources(Path path, Path named, long deadline) throws IOException
     {
         if (!path.isAbsolute() || !Files.exists(path))
             throw new IOException("Path '" + path + "' must be an existing absolute file or directory; pass path again.");
@@ -166,7 +209,7 @@ public final class TechLogReader
         {
             if (Files.isDirectory(path)) checkDiscovery(path, deadline, result.size());
             long size = Files.size(file), mtime = Files.getLastModifiedTime(file).toMillis();
-            if (file.toString().endsWith(".zip"))
+            if ((Files.isDirectory(path) ? file : named).toString().endsWith(".zip"))
             {
                 try (ZipFile zip = new ZipFile(file.toFile()))
                 {
@@ -211,19 +254,48 @@ public final class TechLogReader
         return name.matches(".*\\.log(?:\\.\\d+)?(?:\\.zip)?");
     }
 
-    public static Index read(Path path, int budgetMb, int budgetSeconds, String from, String to) throws IOException
+    /**
+     * Drops the cached indexes that read {@code file} (as {@link Source#file()} records it) and keeps a scan
+     * already running from caching its index: the file's size and time no longer tell that it changed.
+     */
+    static void forget(Path file)
     {
+        synchronized (CACHE)
+        {
+            forgotten++;
+            CACHE.values().removeIf(index -> index.sources.stream().anyMatch(s -> s.file().equals(file)));
+        }
+    }
+
+    public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
+    {
+        // The real path is read and keys the cache; the caller's name says the format and where the manifest lies.
+        Path path = named;
+        if (named.isAbsolute() && Files.exists(named))
+        {
+            try
+            {
+                path = named.toRealPath();
+            }
+            catch (java.nio.file.NoSuchFileException e) // NOSONAR gone meanwhile: sources() refuses it as on master
+            {
+                path = named;
+            }
+        }
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
-        List<Source> sources = sources(path, deadline);
+        List<Source> sources = sources(path, named, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);
         LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : time(to);
         if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
         String signature = path + sources.toString() + budgetMb + ":" + budgetSeconds + ":" + from + ":" + to;
+        Index cached;
+        long generation;
         synchronized (CACHE)
         {
-            Index cached = CACHE.get(signature);
-            if (cached != null) { loadManifest(cached, path); return cached; }
+            cached = CACHE.get(signature);
+            generation = forgotten;
         }
+        if (cached != null) return cached.with(capture(named));
         Index index = new Index(); index.sources = List.copyOf(sources); index.budgetSeconds = budgetSeconds;
         index.weight = sources.size() * 1024L;
         index.totalBytes = sources.stream().mapToLong(Source::expanded).sum();
@@ -240,16 +312,15 @@ public final class TechLogReader
                 scan(input, source, index, budget, deadline, lower, upper);
             }
         }
-        if (!index.limited && !sources.equals(sources(path, deadline)))
+        if (!index.limited && !sources.equals(sources(path, named, deadline)))
         {
             index.limited = true;
             index.limitReason = "Log files changed during the scan; repeat summary after stopping capture";
         }
-        loadManifest(index, path);
         synchronized (CACHE)
         {
             // Partial scans are not cached: a subsequent call can use its full time budget.
-            if (!index.limited) CACHE.put(signature, index);
+            if (!index.limited && generation == forgotten) CACHE.put(signature, index);
             long weight = CACHE.values().stream().mapToLong(i -> i.weight).sum();
             while (CACHE.size() > 4 || weight > CACHE_WEIGHT)
             {
@@ -257,7 +328,7 @@ public final class TechLogReader
                 weight -= first.next().getValue().weight; first.remove();
             }
         }
-        return index;
+        return index.with(capture(named));
     }
 
     private static final java.util.regex.Pattern TS = java.util.regex.Pattern.compile("\"ts\"\\s*:\\s*\"([^\"]+)\"");
@@ -315,20 +386,23 @@ public final class TechLogReader
         catch (java.time.DateTimeException e) { return null; }
     }
 
-    private static void loadManifest(Index index, Path path)
+    private static Capture capture(Path path)
     {
         Path manifest = (Files.isDirectory(path) ? path : path.getParent()).resolve("edt-mcp-capture.json");
-        index.manifest = null;
-        index.manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
-        if (Files.exists(manifest))
+        if (!Files.exists(manifest)) return Capture.NONE;
+        String unreadable = "Unreadable capture manifest " + manifest;
+        try
         {
-            try
-            {
-                if (Files.size(manifest) > 1024 * 1024) throw new IOException("Manifest exceeds 1 MB");
-                index.manifest = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
-                index.manifestNote = "Capture manifest: " + manifest;
-            }
-            catch (Exception e) { index.manifestNote = "Unreadable capture manifest: " + e.getMessage() + "; coverage unknown."; }
+            if (Files.size(manifest) > 1024 * 1024) return new Capture(null, unreadable + " (exceeds 1 MB); coverage unknown.");
+            var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+            var own = TechLogCapture.Manifest.parse(parsed, manifest.getParent());
+            return new Capture(own, own != null ? "Capture manifest: " + manifest : "Capture manifest " + manifest
+                + " is not one manage_tech_log wrote, or its events disagree with its settings; coverage unknown.");
+        }
+        catch (Exception e)
+        {
+            // The parser quotes the file (a key path, a token).
+            return new Capture(null, unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.");
         }
     }
 
@@ -396,7 +470,7 @@ public final class TechLogReader
             if (text.replace("\ufeff", "").isBlank()) continue;
             try
             {
-                if (oversized) throw new IllegalArgumentException("Line exceeds 4 MB; narrow capture properties");
+                if (oversized) throw new RejectedLine("Line exceeds 4 MB; narrow capture properties");
                 Map<String, String> props = parse(text);
                 index.readEvents++;
                 LocalDateTime end = time(get(props, "ts"));
@@ -424,11 +498,21 @@ public final class TechLogReader
                 else
                 {
                     index.rejected++;
-                    if (index.errors.size() < 3) index.errors.add(source.file() + ":" + offset + " "
-                        + e.getMessage() + "; sample=" + text.substring(0, Math.min(160, text.length())));
+                    if (index.errors.size() < 3) index.errors.add(source.file()
+                        + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + offset + " " + reason(e));
                 }
             }
         }
+    }
+
+    /**
+     * Why a line was rejected, without anything read from it: the path may name any file, and parser messages quote
+     * its keys and values (a JSON path, {@code For input string}, {@code Text '...' could not be parsed}).
+     */
+    static String reason(RuntimeException e)
+    {
+        return e instanceof RejectedLine ? e.getMessage()
+            : "not a JSON technological-log record (" + e.getClass().getSimpleName() + ")";
     }
 
     private static boolean isIncomplete(Throwable failure)
@@ -522,7 +606,14 @@ public final class TechLogReader
                     at += read; position += read; bytes += read;
                 }
             }
-            return parse(new String(buffer, StandardCharsets.UTF_8));
+            try { return parse(new String(buffer, StandardCharsets.UTF_8)); }
+            catch (RuntimeException e)
+            {
+                forget(source.file());
+                throw new IOException("Log record changed at " + source.file()
+                    + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + pointer.offset() + " ("
+                    + reason(e) + "). Repeat summary and use its current occurrence ids.");
+            }
         }
 
         private void check(int next) throws IOException

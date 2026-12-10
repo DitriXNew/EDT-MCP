@@ -143,7 +143,7 @@ public class ManageTechLogTool implements IMcpTool
             throw new IllegalArgumentException("Export input incomplete/rejected: " + TechLogAnalysis.header(index)
                 + (index.limited ? "Export the log in from/to windows"
                     : index.incompleteTail > 0 ? "A file ends mid-record; stop the capture and let the writer finish before exporting"
-                    : "Rejected records cannot be exported; point path at files without the corrupt samples above"));
+                    : "Rejected records cannot be exported; point path at files without the rejected lines named above"));
         String denied = consent("Export technological log CSV", outputPath); if (denied != null) return denied;
         boolean created = false;
         try
