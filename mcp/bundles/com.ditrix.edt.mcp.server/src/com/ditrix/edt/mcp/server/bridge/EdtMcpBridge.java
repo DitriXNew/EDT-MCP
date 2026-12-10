@@ -74,7 +74,7 @@ public class EdtMcpBridge implements IEdtMcpBridge, BiFunction<String, String, S
     private String renderToolList()
     {
         JsonArray result = new JsonArray();
-        registry.getAllTools().stream()
+        registry.getEnabledTools().stream()
             .sorted(Comparator.comparing(IMcpTool::getName))
             .forEach(tool -> {
                 JsonObject item = new JsonObject();

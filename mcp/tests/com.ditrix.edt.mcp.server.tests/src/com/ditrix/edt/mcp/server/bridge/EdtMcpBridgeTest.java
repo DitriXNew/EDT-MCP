@@ -7,10 +7,14 @@
 package com.ditrix.edt.mcp.server.bridge;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNotNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Map;
@@ -18,6 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
+import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -26,6 +31,9 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
@@ -44,6 +52,7 @@ public class EdtMcpBridgeTest
     private static final String IMPLEMENTATION_NAME =
         "com.ditrix.edt.mcp.server.bridge.EdtMcpBridge"; //$NON-NLS-1$
     private static final String PROBE_TOOL_NAME = "bridge_echo_probe"; //$NON-NLS-1$
+    private static final String DISABLED_PROBE_NAME = "bridge_disabled_probe"; //$NON-NLS-1$
 
     private final AtomicReference<String> receivedValue = new AtomicReference<>();
 
@@ -73,6 +82,36 @@ public class EdtMcpBridgeTest
         assertEquals(PROBE_TOOL_NAME, tool.get("name").getAsString()); //$NON-NLS-1$
         assertEquals("Bridge reflection probe", tool.get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(2, tool.size());
+    }
+
+    /** A tool the operator disabled is not offered: the list matches what the bridge will run. */
+    @Test
+    public void testListToolsOmitsAToolTheOperatorDisabled() throws Exception
+    {
+        PreferenceStore store = new PreferenceStore();
+        store.setValue(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION, PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
+        Activator activator = mock(Activator.class);
+        when(activator.getPreferenceStore()).thenReturn(store);
+        Field plugin = Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        plugin.setAccessible(true);
+        Object previousPlugin = plugin.get(null);
+        plugin.set(null, activator);
+        try
+        {
+            McpToolRegistry.getInstance().register(new EchoProbeTool(receivedValue, DISABLED_PROBE_NAME));
+            ToolSettingsService.getInstance().setToolEnabled(DISABLED_PROBE_NAME, false);
+            assertFalse(McpToolRegistry.getInstance().isToolEnabled(DISABLED_PROBE_NAME));
+
+            Object service = newReflectiveService();
+            String json = (String)service.getClass().getMethod("listTools").invoke(service); //$NON-NLS-1$
+            JsonArray tools = JsonParser.parseString(json).getAsJsonArray();
+            assertEquals(tools.toString(), 1, tools.size());
+            assertEquals(PROBE_TOOL_NAME, tools.get(0).getAsJsonObject().get("name").getAsString()); //$NON-NLS-1$
+        }
+        finally
+        {
+            plugin.set(null, previousPlugin);
+        }
     }
 
     @Test
@@ -186,16 +225,23 @@ public class EdtMcpBridgeTest
     private static final class EchoProbeTool implements IMcpTool
     {
         private final AtomicReference<String> received;
+        private final String name;
 
         private EchoProbeTool(AtomicReference<String> received)
         {
+            this(received, PROBE_TOOL_NAME);
+        }
+
+        private EchoProbeTool(AtomicReference<String> received, String name)
+        {
             this.received = received;
+            this.name = name;
         }
 
         @Override
         public String getName()
         {
-            return PROBE_TOOL_NAME;
+            return name;
         }
 
         @Override

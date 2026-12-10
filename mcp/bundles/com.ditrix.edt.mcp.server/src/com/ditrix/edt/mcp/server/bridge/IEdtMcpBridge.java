@@ -46,7 +46,8 @@ public interface IEdtMcpBridge
     String SERVICE_PROPERTY_VALUE = "v1"; //$NON-NLS-1$
 
     /**
-     * Lists registered tools as a compact JSON array of name/description objects.
+     * Lists the enabled tools - those {@link #callTool} will run - as a compact JSON array of name/description
+     * objects.
      *
      * @return JSON array {@code [{"name":...,"description":...}]}
      */
