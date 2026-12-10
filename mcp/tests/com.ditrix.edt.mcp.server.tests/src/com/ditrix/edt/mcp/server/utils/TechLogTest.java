@@ -71,8 +71,9 @@ public class TechLogTest
         var index = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
         JsonObject stopped = ownManifest();
         stopped.addProperty("stopTime", "2026-11-16T01:51:03Z"); stopped.addProperty("status", "stopped");
-        index.manifest = TechLogCapture.Manifest.parse(stopped, temporary.getRoot().toPath());
-        String original = index.manifest.toString();
+        index = index.with(new TechLogReader.Capture(TechLogCapture.Manifest.parse(stopped, temporary.getRoot().toPath()),
+            "Capture manifest: test"));
+        String original = index.capture.manifest().toString();
         java.util.TimeZone previous = java.util.TimeZone.getDefault();
         try
         {
@@ -81,7 +82,7 @@ public class TechLogTest
             assertTrue(coverage, coverage.contains("startTime=2026-11-16 02:51:03 +02:00"));
             assertTrue(coverage, coverage.contains("stopTime=2026-11-16 03:51:03 +02:00"));
             assertTrue(TechLogAnalysis.header(index).contains("Event times are local to the machine that wrote them"));
-            assertEquals(original, index.manifest.toString());
+            assertEquals(original, index.capture.manifest().toString());
         }
         finally { java.util.TimeZone.setDefault(previous); }
     }
@@ -125,7 +126,7 @@ public class TechLogTest
             var index = TechLogReader.read(file(String.join("\n", round) + "\n"), 1, 10, null, null);
             assertEquals(5, index.rejected);
             String summary = TechLogAnalysis.summary(index, 100, 0);
-            for (String leak : List.of("u-1182", "s3cret", "password", "tok-1182", "d-1182", "1182}"))
+            for (String leak : List.of("u-1182", "API_KEY", "s3cret", "password", "tok-1182", "d-1182", "1182}"))
             {
                 assertFalse(leak + " in " + index.errors, String.join(" ", index.errors).contains(leak));
                 assertFalse(leak + " in the summary", summary.contains(leak));
@@ -152,6 +153,12 @@ public class TechLogTest
     }
 
     /** A manifest as TechLogCapture.start writes it (no original config, nothing created). */
+    private static String line(String text, String prefix)
+    {
+        return text.lines().filter(l -> l.startsWith(prefix)).findFirst()
+            .orElseThrow(() -> new AssertionError(prefix + " in " + text));
+    }
+
     private static JsonObject ownManifest()
     {
         JsonObject m = new JsonObject();
@@ -199,6 +206,8 @@ public class TechLogTest
             m -> m.addProperty("profile", "profQ7X"),
             m -> m.addProperty("startTime", "timeQ7X"),
             m -> m.addProperty("stopTime", "stopQ7X"),
+            m -> m.addProperty("status", "stopped"),
+            m -> m.addProperty("stopTime", "2026-11-16T01:51:03Z"),
             m -> m.addProperty("id", "1-2-3-4-5"),
             m -> m.remove("overrides"));
         for (int k = 0; k < mutations.size(); k++)
@@ -226,7 +235,9 @@ public class TechLogTest
             String coverage = TechLogAnalysis.coverage(TechLogReader.read(location, 1, 10, null, null));
             assertTrue(coverage, coverage.contains("Capture manifest: ") && coverage.contains("profile=errors")
                 && coverage.contains("extraEvents=\\[MEM\\]") && coverage.contains("infobase=(set)"));
-            assertTrue(coverage, coverage.contains("Not enabled by profile errors"));
+            String enabled = line(coverage, "- Enabled"), off = line(coverage, "- Not enabled by profile errors");
+            assertTrue(enabled, java.util.Arrays.asList(enabled.split("[:,] ")).contains("MEM"));
+            assertFalse(off, java.util.Arrays.asList(off.split("[:,] ")).contains("MEM"));
             assertFalse(coverage, coverage.contains("IbNameQ7X"));
             if (round == 0)
             {
@@ -277,6 +288,20 @@ public class TechLogTest
         var again = TechLogReader.read(log, 1, 10, null, null);
         assertEquals("the repeated summary reads the file again", 0, again.events.size());
         assertEquals(1, again.rejected);
+    }
+
+    /** A cached index is shared by the summaries of one path; each keeps the capture manifest it was answered with. */
+    @Test public void aCachedSummaryKeepsTheManifestItWasAnsweredWith() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        Path manifest = log.resolveSibling("edt-mcp-capture.json");
+        Files.writeString(manifest, ownManifest().toString(), StandardCharsets.UTF_8);
+        var first = TechLogReader.read(log, 1, 10, null, null);
+        Files.delete(manifest);
+        var second = TechLogReader.read(log, 1, 10, null, null);
+        String before = TechLogAnalysis.coverage(first), after = TechLogAnalysis.coverage(second);
+        assertTrue(before, before.contains("Capture settings: ") && before.contains("Not enabled by profile errors"));
+        assertTrue(after, after.contains("No capture manifest") && !after.contains("Capture settings: "));
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
@@ -649,9 +674,9 @@ public class TechLogTest
     @Test public void cacheInvalidatesOnSizeAndMtimeAndPointersRefuseStaleFile() throws Exception
     {
         Path p = file(event("CALL", "1") + "\n"); var before = TechLogReader.read(p, 1, 10, null, null);
-        assertSame(before, TechLogReader.read(p, 1, 10, null, null));
+        assertSame(before.events, TechLogReader.read(p, 1, 10, null, null).events);
         Files.writeString(p, event("EXCP", "1") + "\n" + event("CALL", "1") + "\n");
-        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before, after); assertEquals(2, after.events.size());
+        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before.events, after.events); assertEquals(2, after.events.size());
         try { TechLogReader.reread(before.events.get(0).pointer()); fail(); }
         catch (IOException e) { assertTrue(e.getMessage().contains("Repeat summary")); }
     }
@@ -693,7 +718,8 @@ public class TechLogTest
     {
         var i = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
         assertTrue(TechLogAnalysis.coverage(i).contains("capture enablement unknown"));
-        i.manifest = TechLogCapture.Manifest.parse(ownManifest(), temporary.getRoot().toPath());
+        i = i.with(new TechLogReader.Capture(TechLogCapture.Manifest.parse(ownManifest(), temporary.getRoot().toPath()),
+            "Capture manifest: test"));
         String result = TechLogAnalysis.coverage(i);
         assertTrue(result.contains("Not enabled by profile errors")); assertTrue(result.contains("Enabled, none occurred"));
         assertTrue(result, result.contains("- Present: EXCP 1")); assertTrue(result.contains("Absent ≠ no problem"));

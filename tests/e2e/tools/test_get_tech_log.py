@@ -75,7 +75,7 @@ def test_a_file_that_is_not_a_log_returns_none_of_its_content():
         result = call("get_tech_log", {"path": str(path)})
     assert_ok(result, "a file that is not a log is analysed, not refused")
     seen = (result.text or "") + json.dumps(result.structured or {}) + json.dumps(result.raw)
-    assert marker not in seen and "password" not in seen, \
+    assert marker not in seen and "password" not in seen and "API_KEY" not in seen, \
         "the answer quotes the file it was pointed at: %s" % seen[:600]
     for expected in ("events indexed: 0; rejected: 2;", "Rejected lines (showing 2 of 2)",
                      "not-a-log.env:0 not a JSON technological-log record (IllegalArgumentException)",

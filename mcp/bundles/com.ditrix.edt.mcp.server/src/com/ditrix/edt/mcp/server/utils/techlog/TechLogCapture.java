@@ -366,7 +366,7 @@ public final class TechLogCapture
     private JsonObject recoverOrphan() throws Exception
     {
         String current = decode(Files.readAllBytes(target));
-        var begin = Pattern.compile("<!-- " + MARKER + " BEGIN ([a-f0-9-]{36}) -->").matcher(current);
+        var begin = Pattern.compile("<!-- " + MARKER + " BEGIN (" + ID + ") -->").matcher(current);
         if (!begin.find()) throw new IOException("Unrecognized orphan marker in " + target + "; inspect its capture id and byte-exact backup before manual recovery.");
         String id = begin.group(1);
         int end = current.indexOf("<!-- " + MARKER + " END " + id + " -->", begin.end());
@@ -422,6 +422,7 @@ public final class TechLogCapture
                     return null;
                 Instant start = Instant.parse(string(m, "startTime")), stop = null;
                 if (m.has("stopTime")) { if (string(m, "stopTime") == null) return null; stop = Instant.parse(string(m, "stopTime")); }
+                if ("stopped".equals(status) != (stop != null)) return null;
                 if (!(m.get("overrides") instanceof JsonObject o)) return null;
                 List<String> extra = catalogNames(o.get("extraEvents")), events = strings(m.get("events"));
                 Integer threshold = integer(o, "thresholdMs"), history = integer(o, "historyHours"), rotation = integer(o, "rotationMb");

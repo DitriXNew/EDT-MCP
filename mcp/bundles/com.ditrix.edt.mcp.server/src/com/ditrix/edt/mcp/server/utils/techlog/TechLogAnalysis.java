@@ -310,12 +310,13 @@ public final class TechLogAnalysis
     public static String coverage(Index index)
     {
         Set<String> enabled = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        boolean known = index.manifest != null;
-        String profile = known ? TechLogKnowledge.key("profiles", index.manifest.options().profile()) : "unknown";
-        if (known) enabled.addAll(index.manifest.options().events());
-        StringBuilder out = new StringBuilder("## Coverage\n\n" + index.manifestNote
+        TechLogReader.Capture capture = index.capture;
+        boolean known = capture.manifest() != null;
+        String profile = known ? TechLogKnowledge.key("profiles", capture.manifest().options().profile()) : "unknown";
+        if (known) enabled.addAll(capture.manifest().options().events());
+        StringBuilder out = new StringBuilder("## Coverage\n\n" + capture.note()
             + "\n\nAbsent ≠ no problem. Duration/infobase filters, unfinished operations, generating elements, version and missing nodes can hide evidence.\n\n");
-        if (index.manifest != null) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(index.manifest, false))).append("\n\n");
+        if (known) out.append("Capture settings: ").append(MarkdownUtils.escapeMarkdown(captureSettings(capture.manifest(), false))).append("\n\n");
         Set<String> names = new TreeSet<>(TechLogKnowledge.entries("events").keySet()); names.addAll(index.kinds.keySet());
         List<String> present = new ArrayList<>(), silent = new ArrayList<>(), off = new ArrayList<>();
         for (String kind : names)

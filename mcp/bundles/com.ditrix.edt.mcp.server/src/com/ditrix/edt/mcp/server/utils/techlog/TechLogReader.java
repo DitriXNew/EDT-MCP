@@ -34,6 +34,8 @@ public final class TechLogReader
     private static final long CACHE_WEIGHT = 256L * 1024 * 1024;
     private static final java.util.Set<String> IDENTITY_KEYS = java.util.Set.of("ts", "duration", "name", "depth", "level", "process");
     private static final Map<String, Index> CACHE = new LinkedHashMap<>(8, .75f, true);
+    /** Bumped by {@link #forget} under the cache lock; a scan caches its index only if it did not move. */
+    private static long forgotten;
 
     private TechLogReader() { }
 
@@ -53,22 +55,52 @@ public final class TechLogReader
         public String scope() { return node + ":" + process + ":" + pid + ":" + infobase; }
     }
 
+    /** What the capture manifest beside the input says, read for one answer. */
+    public record Capture(TechLogCapture.Manifest manifest, String note)
+    {
+        static final Capture NONE = new Capture(null, "No capture manifest: enabled events, thresholds and other nodes are unknown.");
+    }
+
     public static final class Index
     {
-        public final List<Event> events = new ArrayList<>();
-        public final Map<String, TechLogAnalysis.Group> groups = new LinkedHashMap<>();
-        public final Map<String, Integer> kinds = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        public final java.util.Set<String> infobases = new java.util.TreeSet<>();
-        public final java.util.Set<String> processNames = new java.util.TreeSet<>();
-        public final List<String> errors = new ArrayList<>();
+        public final List<Event> events;
+        public final Map<String, TechLogAnalysis.Group> groups;
+        public final Map<String, Integer> kinds;
+        public final java.util.Set<String> infobases;
+        public final java.util.Set<String> processNames;
+        public final List<String> errors;
         public long bytesRead, totalBytes, weight;
         public int files, readEvents, rejected, incompleteTail;
         public boolean limited;
         public int budgetSeconds, skippedFiles;
         public String limitReason = "";
-        public TechLogCapture.Manifest manifest;
-        public String manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
         public List<Source> sources;
+        /** Not part of the cached scan: every answer reads the manifest again. */
+        public final Capture capture;
+
+        public Index()
+        {
+            events = new ArrayList<>(); groups = new LinkedHashMap<>(); kinds = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            infobases = new java.util.TreeSet<>(); processNames = new java.util.TreeSet<>(); errors = new ArrayList<>();
+            capture = Capture.NONE;
+        }
+
+        private Index(Index scan, Capture capture)
+        {
+            events = scan.events; groups = scan.groups; kinds = scan.kinds; infobases = scan.infobases;
+            processNames = scan.processNames; errors = scan.errors;
+            bytesRead = scan.bytesRead; totalBytes = scan.totalBytes; weight = scan.weight; files = scan.files;
+            readEvents = scan.readEvents; rejected = scan.rejected; incompleteTail = scan.incompleteTail;
+            limited = scan.limited; budgetSeconds = scan.budgetSeconds; skippedFiles = scan.skippedFiles;
+            limitReason = scan.limitReason; sources = scan.sources;
+            this.capture = capture;
+        }
+
+        /** This scan with {@code capture}; the scan's collections are shared, not copied. */
+        public Index with(Capture capture)
+        {
+            return new Index(this, capture);
+        }
     }
 
     public static LocalDateTime time(String value)
@@ -217,28 +249,36 @@ public final class TechLogReader
         return name.matches(".*\\.log(?:\\.\\d+)?(?:\\.zip)?");
     }
 
-    /** Drops the cached indexes that read {@code file}: its size and time no longer tell that it changed. */
+    /**
+     * Drops the cached indexes that read {@code file} (as {@link #read} spells it, normalised) and keeps a scan
+     * already running from caching its index: the file's size and time no longer tell that it changed.
+     */
     static void forget(Path file)
     {
         synchronized (CACHE)
         {
+            forgotten++;
             CACHE.values().removeIf(index -> index.sources.stream().anyMatch(s -> s.file().equals(file)));
         }
     }
 
-    public static Index read(Path path, int budgetMb, int budgetSeconds, String from, String to) throws IOException
+    public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
+        Path path = named.toAbsolutePath().normalize();
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
         List<Source> sources = sources(path, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);
         LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : time(to);
         if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
         String signature = path + sources.toString() + budgetMb + ":" + budgetSeconds + ":" + from + ":" + to;
+        Index cached;
+        long generation;
         synchronized (CACHE)
         {
-            Index cached = CACHE.get(signature);
-            if (cached != null) { loadManifest(cached, path); return cached; }
+            cached = CACHE.get(signature);
+            generation = forgotten;
         }
+        if (cached != null) return cached.with(capture(path));
         Index index = new Index(); index.sources = List.copyOf(sources); index.budgetSeconds = budgetSeconds;
         index.weight = sources.size() * 1024L;
         index.totalBytes = sources.stream().mapToLong(Source::expanded).sum();
@@ -260,11 +300,10 @@ public final class TechLogReader
             index.limited = true;
             index.limitReason = "Log files changed during the scan; repeat summary after stopping capture";
         }
-        loadManifest(index, path);
         synchronized (CACHE)
         {
             // Partial scans are not cached: a subsequent call can use its full time budget.
-            if (!index.limited) CACHE.put(signature, index);
+            if (!index.limited && generation == forgotten) CACHE.put(signature, index);
             long weight = CACHE.values().stream().mapToLong(i -> i.weight).sum();
             while (CACHE.size() > 4 || weight > CACHE_WEIGHT)
             {
@@ -272,7 +311,7 @@ public final class TechLogReader
                 weight -= first.next().getValue().weight; first.remove();
             }
         }
-        return index;
+        return index.with(capture(path));
     }
 
     private static final java.util.regex.Pattern TS = java.util.regex.Pattern.compile("\"ts\"\\s*:\\s*\"([^\"]+)\"");
@@ -330,31 +369,23 @@ public final class TechLogReader
         catch (java.time.DateTimeException e) { return null; }
     }
 
-    private static void loadManifest(Index index, Path path)
+    private static Capture capture(Path path)
     {
         Path manifest = (Files.isDirectory(path) ? path : path.getParent()).resolve("edt-mcp-capture.json");
-        index.manifest = null;
-        index.manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
-        if (Files.exists(manifest))
+        if (!Files.exists(manifest)) return Capture.NONE;
+        String unreadable = "Unreadable capture manifest " + manifest;
+        try
         {
-            String unreadable = "Unreadable capture manifest " + manifest;
-            try
-            {
-                if (Files.size(manifest) > 1024 * 1024)
-                {
-                    index.manifestNote = unreadable + " (exceeds 1 MB); coverage unknown.";
-                    return;
-                }
-                var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
-                index.manifest = TechLogCapture.Manifest.parse(parsed, manifest.getParent());
-                index.manifestNote = index.manifest != null ? "Capture manifest: " + manifest : "Capture manifest "
-                    + manifest + " is not one manage_tech_log wrote, or its events disagree with its settings; coverage unknown.";
-            }
-            catch (Exception e)
-            {
-                // The parser quotes the file (a key path, a token).
-                index.manifestNote = unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.";
-            }
+            if (Files.size(manifest) > 1024 * 1024) return new Capture(null, unreadable + " (exceeds 1 MB); coverage unknown.");
+            var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+            var own = TechLogCapture.Manifest.parse(parsed, manifest.getParent());
+            return new Capture(own, own != null ? "Capture manifest: " + manifest : "Capture manifest " + manifest
+                + " is not one manage_tech_log wrote, or its events disagree with its settings; coverage unknown.");
+        }
+        catch (Exception e)
+        {
+            // The parser quotes the file (a key path, a token).
+            return new Capture(null, unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.");
         }
     }
 
