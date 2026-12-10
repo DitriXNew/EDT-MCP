@@ -50,7 +50,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
-import com.ditrix.edt.mcp.server.utils.Runnables;
 import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
@@ -1421,10 +1420,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        Runnables.Once ended = workEnded == null ? null : Runnables.onceAwaitable(workEnded);
-        // The budget ConsentOperationBudget.run would make for a preview, kept here so the release wait uses its rest.
-        ConsentOperationBudget effective = budget != null ? budget
-            : new ConsentOperationBudget(timeoutMs, HostKind.HEADLESS);
+        BoundedJob.DeferredCleanup ended = workEnded == null ? null
+            : BoundedJob.DeferredCleanup.untilJobFinished(workEnded);
         BoundedJob.Result result = null;
         try
         {
@@ -1434,8 +1431,8 @@ public class RenameMetadataObjectTool implements IMcpTool
             // outcome; no timer stands in for it.
             // The job's own monitor goes to the action: BoundedJob cancels it at the deadline and
             // on an interruption (a cancel_job of the preview job), which is what stops a preview.
-            result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, effective, //$NON-NLS-1$
-                monitor -> resultRef.set(action.rename(progress, monitor)), ended);
+            result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, budget, //$NON-NLS-1$
+                monitor -> resultRef.set(action.rename(progress, monitor)), ended == null ? null : ended::jobFinished);
         }
         finally
         {
@@ -1447,10 +1444,9 @@ public class RenameMetadataObjectTool implements IMcpTool
             boolean conclusive = result == null
                 || result.getOutcome() == BoundedJob.Outcome.COMPLETED
                 || result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START;
-            if (ended != null && conclusive)
+            if (ended != null)
             {
-                // The Job's done() may be running the same callback: wait for it, within what is left of the budget.
-                ended.runAndAwait(effective.deadline().untilEndMs());
+                ended.afterBoundedWait(conclusive);
             }
         }
 

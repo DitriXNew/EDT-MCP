@@ -9,6 +9,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
@@ -584,6 +587,71 @@ public class RenameMetadataObjectToolTest
             });
 
         assertEquals("a completed rename must return the service's own report", payload, result); //$NON-NLS-1$
+    }
+
+    /** A release that records how often it ran and on which thread. */
+    private static final class Hold implements Runnable
+    {
+        final AtomicInteger runs = new AtomicInteger();
+        final CountDownLatch released = new CountDownLatch(1);
+        volatile Thread on;
+
+        @Override
+        public void run()
+        {
+            on = Thread.currentThread();
+            runs.incrementAndGet();
+            released.countDown();
+        }
+    }
+
+    @Test
+    public void aFinishedOrFailedRenameIsReleasedByTheCallerBeforeItReturns()
+    {
+        Hold finished = new Hold();
+        assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> "done", finished)); //$NON-NLS-1$
+        assertEquals(1, finished.runs.get());
+        assertSame(Thread.currentThread(), finished.on);
+
+        Hold failed = new Hold();
+        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> {
+                throw new IllegalStateException("rename failed"); //$NON-NLS-1$
+            }, failed);
+        assertTrue(error, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(error));
+        assertEquals(1, failed.runs.get());
+        assertSame(Thread.currentThread(), failed.on);
+    }
+
+    @Test
+    public void aRenameStillRunningAtItsDeadlineKeepsItsHoldUntilTheJobEnds() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        Hold hold = new Hold();
+        try
+        {
+            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+                true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
+                    progress.enter(RenameProgress.Phase.PREPARING);
+                    started.countDown();
+                    awaitQuietly(release);
+                    return WEDGED_PAYLOAD;
+                }, hold);
+            assertTrue("the action must have started", //$NON-NLS-1$
+                started.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
+            assertTrue(error, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(error));
+            assertEquals("the rename still runs, so its hold is kept", 0, hold.runs.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        assertTrue("the Job's terminal notification releases the hold", //$NON-NLS-1$
+            hold.released.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
+        assertEquals(1, hold.runs.get());
+        assertNotSame(Thread.currentThread(), hold.on);
     }
 
     @Test

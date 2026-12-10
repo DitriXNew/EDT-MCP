@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
@@ -183,63 +185,28 @@ public class ToolWaitBudgetTest
     }
 
     /**
-     * #1173: the Job's done() wakes the caller and then runs the same release. When that thread gets the release
-     * first and is slow in it, the caller still returns only after the release has ended.
+     * The Job's terminal notification may come before or after the caller wakes; whichever comes first, a finished or
+     * failed work is released by the caller, so the release has ended when the answer is returned.
      */
     @Test
-    public void successWaitsForAReleaseTheJobThreadStarted()
+    public void conclusiveOutcomesAreReleasedByTheCallerBeforeItReturns()
     {
-        for (int i = 0; i < 10; i++)
-        {
-            Thread caller = Thread.currentThread();
-            AtomicInteger ended = new AtomicInteger();
-            Runnable workEnded = () -> {
-                if (Thread.currentThread() != caller)
-                {
-                    try
-                    {
-                        Thread.sleep(200);
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                ended.incrementAndGet();
-            };
-            assertEquals("ok", ToolWaitBudget.call("phase", 10_000L, () -> "ok", false, workEnded)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertEquals("run " + i, 1, ended.get()); //$NON-NLS-1$
-        }
+        assertReleasedByTheCaller(() -> "ok"); //$NON-NLS-1$
+        assertReleasedByTheCaller(() -> {
+            throw new IllegalStateException("work failed"); //$NON-NLS-1$
+        });
     }
 
-    /** #1173: a work that fails closes admission, not the time its release may still take. */
-    @Test
-    public void aFailedWorkStillWaitsForAReleaseTheJobThreadStarted()
+    private static void assertReleasedByTheCaller(Supplier<String> work)
     {
-        for (int i = 0; i < 10; i++)
-        {
-            Thread caller = Thread.currentThread();
-            AtomicInteger ended = new AtomicInteger();
-            Runnable workEnded = () -> {
-                if (Thread.currentThread() != caller)
-                {
-                    try
-                    {
-                        Thread.sleep(200);
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                ended.incrementAndGet();
-            };
-            String answer = ToolWaitBudget.call("phase", 10_000L, () -> { //$NON-NLS-1$
-                throw new IllegalStateException("work failed"); //$NON-NLS-1$
-            }, false, workEnded);
-            assertTrue(answer, ToolResult.isErrorPayload(answer));
-            assertEquals("run " + i, 1, ended.get()); //$NON-NLS-1$
-        }
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicInteger ended = new AtomicInteger();
+        ToolWaitBudget.call("phase", 10_000L, work, false, () -> { //$NON-NLS-1$
+            releasedOn.compareAndSet(null, Thread.currentThread());
+            ended.incrementAndGet();
+        });
+        assertEquals(1, ended.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
     }
 
     @Test

@@ -124,13 +124,6 @@ public final class BoundedJob
             return TimeUnit.NANOSECONDS.toMillis(remaining - 1L) + 1L;
         }
 
-        /** Time left before the end, even after {@link #close()}: closing stops admission, not the clock. */
-        public synchronized long untilEndMs()
-        {
-            long remaining = endNanos - nanoTime.getAsLong();
-            return remaining <= 0L ? 0L : TimeUnit.NANOSECONDS.toMillis(remaining - 1L) + 1L;
-        }
-
         /**
          * Admits an action only while the phase is live. Synchronize on this deadline around the call and
          * the caller's own entry flag: {@link #close()} then separates "entered before" from "never will".
