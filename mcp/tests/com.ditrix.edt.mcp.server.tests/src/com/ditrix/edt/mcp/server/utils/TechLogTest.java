@@ -272,8 +272,11 @@ public class TechLogTest
         catch (IOException e)
         {
             assertFalse(e.getMessage(), e.getMessage().contains("Q7X"));
-            assertTrue(e.getMessage(), e.getMessage().contains("Repeat summary"));
+            assertTrue(e.getMessage(), e.getMessage().contains(log.getFileName() + ":0 (not a JSON technological-log record (NumberFormatException)). Repeat summary"));
         }
+        var again = TechLogReader.read(log, 1, 10, null, null);
+        assertEquals("the repeated summary reads the file again", 0, again.events.size());
+        assertEquals(1, again.rejected);
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception

@@ -217,6 +217,15 @@ public final class TechLogReader
         return name.matches(".*\\.log(?:\\.\\d+)?(?:\\.zip)?");
     }
 
+    /** Drops the cached indexes that read {@code file}: its size and time no longer tell that it changed. */
+    static void forget(Path file)
+    {
+        synchronized (CACHE)
+        {
+            CACHE.values().removeIf(index -> index.sources.stream().anyMatch(s -> s.file().equals(file)));
+        }
+    }
+
     public static Index read(Path path, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
@@ -343,7 +352,7 @@ public final class TechLogReader
             }
             catch (Exception e)
             {
-                // The parser quotes the file (a key path, a token); the manifest sits next to any path a caller names.
+                // The parser quotes the file (a key path, a token).
                 index.manifestNote = unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.";
             }
         }
@@ -552,6 +561,7 @@ public final class TechLogReader
             try { return parse(new String(buffer, StandardCharsets.UTF_8)); }
             catch (RuntimeException e)
             {
+                forget(source.file());
                 throw new IOException("Log record changed at " + source.file()
                     + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + pointer.offset() + " ("
                     + reason(e) + "). Repeat summary and use its current occurrence ids.");

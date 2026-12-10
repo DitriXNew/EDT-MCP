@@ -32,6 +32,8 @@ import com.ditrix.edt.mcp.server.utils.SecureXml;
 public final class TechLogCapture
 {
     public static final String MARKER = "EDT-MCP-TECH-LOG";
+    /** A capture id as {@code start} writes it. */
+    private static final String ID = "[a-f0-9-]{36}";
     private static final String NS = "http://v8.1c.ru/v8/tech-log";
     private final Path target;
     private final List<Path> installations;
@@ -415,7 +417,7 @@ public final class TechLogCapture
                     "originalHash", "writtenHash", "status"))
                     if (string(m, key) == null) return null;
                 String status = string(m, "status");
-                if (!string(m, "id").matches("[a-f0-9-]{36}") || !STATUSES.contains(status)
+                if (!string(m, "id").matches(ID) || !STATUSES.contains(status)
                     || bool(m, "originalExisted") == null || bool(m, "createdDirectory") == null)
                     return null;
                 Instant start = Instant.parse(string(m, "startTime")), stop = null;
@@ -481,7 +483,7 @@ public final class TechLogCapture
     private void validateState(JsonObject m) throws IOException
     {
         String id = m.get("id").getAsString();
-        if (!id.matches("[a-f0-9-]{36}") || !target.toString().equals(m.get("targetConfigPath").getAsString())
+        if (!id.matches(ID) || !target.toString().equals(m.get("targetConfigPath").getAsString())
             || !Path.of(m.get("location").getAsString()).isAbsolute())
             throw new IOException("Capture recovery target/identity mismatch; inspect " + state());
         String expectedBackup = m.get("originalExisted").getAsBoolean()
