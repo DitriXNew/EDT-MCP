@@ -11,9 +11,12 @@ import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.SemanticJobs;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
@@ -82,6 +85,7 @@ public class CancelJobTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "Project owning the job (for Multi-EDT routing).")
             .stringProperty(KEY_JOB_ID,
                 "Background job id returned by the tool that started the job.", true) //$NON-NLS-1$
             .booleanProperty(KEY_CONFIRM,
@@ -99,6 +103,7 @@ public class CancelJobTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
         String required = JsonUtils.requireArgument(params, KEY_JOB_ID,
             ". Pass the id returned by the tool that started the job."); //$NON-NLS-1$
         if (required != null)
@@ -129,6 +134,12 @@ public class CancelJobTool implements IMcpTool
             }
             if (snapshot == null)
             {
+                try { snapshot = SemanticJobs.await(jobId, 0); }
+                catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                    + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
+            }
+            if (snapshot == null)
+            {
                 return unknownJobError(jobId);
             }
             String capabilityWarning = snapshot.getCancellationPreview();
@@ -153,14 +164,21 @@ public class CancelJobTool implements IMcpTool
         {
             cancellation = searches.cancel(jobId);
         }
+        boolean semantic = cancellation == null;
+        if (semantic)
+        {
+            try { cancellation = SemanticJobs.cancel(jobId); }
+            catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
+        }
         if (cancellation == null)
         {
             return unknownJobError(jobId);
         }
-        return renderOutcome(cancellation);
+        return renderOutcome(cancellation, semantic);
     }
 
-    private static String renderOutcome(CancellationResult cancellation)
+    private static String renderOutcome(CancellationResult cancellation, boolean semantic)
     {
         JobSnapshot snapshot = cancellation.getSnapshot();
         CancellationOutcome outcome = cancellation.getOutcome();
@@ -170,6 +188,7 @@ public class CancelJobTool implements IMcpTool
             message = snapshot.getStatus() == BackgroundJobs.Status.RUNNING
                 ? "Cancellation was requested, but the worker has not exited. Keep polling " //$NON-NLS-1$
                     + "get_job_status; interruption alone does not prove the work has stopped." //$NON-NLS-1$
+                : semantic ? "The semantic job stopped. Read the cancellation section below." //$NON-NLS-1$
                 : "The job was cancelled before `" + snapshot.getOwningTool() //$NON-NLS-1$
                     + "` handed its work over. No external request from this job remains to be " //$NON-NLS-1$
                     + "recalled."; //$NON-NLS-1$

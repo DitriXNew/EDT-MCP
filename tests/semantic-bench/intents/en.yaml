@@ -1,0 +1,544 @@
+# English-code evaluation set: 1C:Jet (English SSL + Jet applied code) and IRP. split: locked.
+# Written by Claude with the code open; the goldens are cross-checked by a blind Haiku run
+# (a model that sees only the queries and searches the code itself).
+# difficulty: 1 = wording close to the method name/description, 2 = paraphrase, 3 = a task description.
+# Grades: 3 = the method to call; 2 = an equally valid variant (client/server twin, wrapper, sibling);
+# 1 = acceptable (deprecated twin, a lower-level or related method).
+# Ordered from simple to complex.
+
+# ---------------------------------------------------------------- difficulty 1
+
+- id: jet-zero-vat-rate
+  split: locked
+  difficulty: 1
+  ru: получить нулевую ставку НДС
+  en: get the zero VAT rate
+  targets:
+    jet:
+      - {key: Catalogs/VATRates/ManagerModule.bsl::GetExemptFromVATRate, grade: 3}
+
+- id: irp-pdf-from-html
+  split: locked
+  difficulty: 1
+  ru: сделать PDF из HTML
+  en: create a PDF file from HTML
+  targets:
+    irp:
+      - {key: CommonModules/PDFFunctionsClientServer/Module.bsl::CreatePDFFromHTML, grade: 3}
+
+- id: jet-temp-directory
+  split: locked
+  difficulty: 1
+  ru: создать временный каталог и потом удалить его
+  en: create a temporary directory and delete it afterwards
+  targets:
+    jet:
+      - {key: CommonModules/FileSystem/Module.bsl::CreateTemporaryDirectory, grade: 3}
+      - {key: CommonModules/FileSystemClient/Module.bsl::CreateTemporaryDirectory, grade: 2}
+      - {key: CommonModules/FileSystem/Module.bsl::DeleteTemporaryDirectory, grade: 2}
+      - {key: CommonModules/Common/Module.bsl::CreateTemporaryDirectory, grade: 1}
+      - {key: CommonModules/CommonClient/Module.bsl::CreateTemporaryDirectory, grade: 1}
+      - {key: CommonModules/Common/Module.bsl::DeleteTemporaryDirectory, grade: 1}
+
+- id: irp-qr-picture
+  split: locked
+  difficulty: 1
+  ru: нарисовать картинку QR-кода
+  en: draw a QR code picture
+  targets:
+    irp:
+      - {key: CommonModules/BarcodeServer/Module.bsl::GetQRPicture, grade: 3}
+      - {key: CommonModules/BarcodeServer/Module.bsl::GetBarcodePicture, grade: 1}
+
+- id: jet-download-file
+  split: locked
+  difficulty: 1
+  ru: скачать файл из интернета по URL
+  en: download a file from the internet by URL
+  targets:
+    jet:
+      - {key: CommonModules/GetFilesFromInternet/Module.bsl::DownloadFileAtServer, grade: 3}
+      - {key: CommonModules/GetFilesFromInternet/Module.bsl::DownloadFileToTempStorage, grade: 3}
+      - {key: CommonModules/GetFilesFromInternetClient/Module.bsl::DownloadFileAtClient, grade: 2}
+
+- id: irp-generate-password
+  split: locked
+  difficulty: 1
+  ru: сгенерировать случайный пароль
+  en: generate a random password
+  targets:
+    irp:
+      - {key: CommonModules/UserSettingsServer/Module.bsl::GeneratePassword, grade: 3}
+
+- id: jet-roman-numerals
+  split: locked
+  difficulty: 1
+  ru: перевести число в римскую запись
+  en: convert a number into Roman numerals
+  targets:
+    jet:
+      - {key: CommonModules/StringFunctionsClientServer/Module.bsl::ConvertNumberIntoRomanNotation, grade: 3}
+
+- id: irp-scheduled-job-create
+  split: locked
+  difficulty: 1
+  ru: создать регламентное задание программно
+  en: create a scheduled job from code
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::CreateScheduledJob, grade: 3}
+      - {key: CommonModules/ServiceSystemServer/Module.bsl::UpdateScheduledJob, grade: 1}
+
+- id: jet-transliterate
+  split: locked
+  difficulty: 1
+  ru: транслитерировать русскую строку латиницей
+  en: transliterate a Cyrillic string into Latin letters
+  targets:
+    jet:
+      - {key: CommonModules/StringFunctions/Module.bsl::LatinString, grade: 3}
+      - {key: CommonModules/StringFunctionsClient/Module.bsl::LatinString, grade: 3}
+      - {key: CommonModules/StringFunctionsClientServer/Module.bsl::LatinString, grade: 1}
+
+- id: irp-md5-binary
+  split: locked
+  difficulty: 1
+  ru: посчитать MD5 двоичных данных файла
+  en: compute the MD5 hash of a file's binary data
+  targets:
+    irp:
+      - {key: CommonModules/FilesServer/Module.bsl::MD5ByBinaryData, grade: 3}
+      - {key: CommonModules/PictureViewerServer/Module.bsl::MD5ByBinaryData, grade: 2}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::GetMD5, grade: 1}
+
+- id: jet-set-reminder
+  split: locked
+  difficulty: 1
+  ru: напомнить пользователю о чем-то в заданное время
+  en: notify the user with a popup at a specific time later
+  targets:
+    jet:
+      - {key: CommonModules/UserReminders/Module.bsl::SetReminder, grade: 3}
+      - {key: CommonModules/UserRemindersClient/Module.bsl::RemindInSpecifiedTime, grade: 3}
+      - {key: CommonModules/UserRemindersClient/Module.bsl::Remind, grade: 2}
+
+- id: irp-related-documents
+  split: locked
+  difficulty: 1
+  ru: получить список связанных документов
+  en: list the documents related to a document
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::GetRelatedDocuments, grade: 3}
+
+- id: jet-delete-marked
+  split: locked
+  difficulty: 1
+  ru: удалить помеченные на удаление объекты
+  en: delete the objects marked for deletion
+  targets:
+    jet:
+      - {key: CommonModules/MarkedObjectsDeletion/Module.bsl::ToDeleteMarkedObjects, grade: 3}
+      - {key: CommonModules/MarkedObjectsDeletionClient/Module.bsl::StartMarkedObjectsDeletion, grade: 2}
+      - {key: CommonModules/MarkedObjectsDeletion/Module.bsl::MarkedForDeletion, grade: 1}  # blind run: finds them, the first step
+
+- id: irp-barcode-search
+  split: locked
+  difficulty: 1
+  ru: найти товары по списку штрихкодов
+  en: find items by a list of barcodes
+  targets:
+    irp:
+      - {key: CommonModules/BarcodeServer/Module.bsl::SearchByBarcodes, grade: 3}
+      - {key: CommonModules/BarcodeServer/Module.bsl::SearchByBarcodes_WithKey, grade: 2}
+      - {key: CommonModules/BarcodeClient/Module.bsl::SearchByBarcode, grade: 2}
+
+- id: irp-open-shift
+  split: locked
+  difficulty: 1
+  ru: открыть смену на фискальном регистраторе
+  en: open a shift on the fiscal printer
+  targets:
+    irp:
+      - {key: CommonModules/EquipmentFiscalPrinterClient/Module.bsl::OpenShift, grade: 3}
+      - {key: CommonModules/EquipmentFiscalPrinterServer/Module.bsl::OpenShift, grade: 3}
+      - {key: CommonModules/EquipmentFiscalPrinterAPIClient/Module.bsl::OpenShift, grade: 2}
+      - {key: CommonModules/EquipmentFiscalPrinterAPIServer/Module.bsl::OpenShift, grade: 2}
+      - {key: CommonModules/EquipmentFiscalPrinter_CommonAPI/Module.bsl::OpenShift, grade: 2}
+      - {key: CommonModules/HardwareServer/Module.bsl::OpenShift, grade: 1}
+
+# ---------------------------------------------------------------- difficulty 2
+
+- id: jet-contact-info-text
+  split: locked
+  difficulty: 2
+  ru: телефон или адрес контрагента в виде строки
+  en: get a counterparty's phone number or address as plain text
+  targets:
+    jet:
+      - {key: CommonModules/ContactsManager/Module.bsl::ObjectContactInformation, grade: 3}
+      - {key: CommonModules/ContactsManager/Module.bsl::ObjectContactInformationPresentation, grade: 3}
+      - {key: CommonModules/ContactsManager/Module.bsl::ContactInformationPhoneNumber, grade: 1}  # blind run: phone as a string, from a CI value
+      - {key: CommonModules/ContactsManager/Module.bsl::ContactInformationPresentation, grade: 2}
+
+- id: irp-geo-distance
+  split: locked
+  difficulty: 2
+  ru: сколько километров между двумя точками по широте и долготе
+  en: how many kilometres lie between two points given their latitude and longitude
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsClientServer/Module.bsl::CalculateDistance, grade: 3}
+
+- id: jet-where-used
+  split: locked
+  difficulty: 2
+  ru: найти все места в базе, где используется этот элемент
+  en: find every place in the database where this item is referenced
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::UsageInstances, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::RefsToObjectFound, grade: 2}
+      - {key: CommonModules/CommonServerCall/Module.bsl::RefsToObjectFound, grade: 1}
+
+- id: irp-item-variants
+  split: locked
+  difficulty: 2
+  ru: все варианты товара (размеры, цвета) для номенклатуры
+  en: all variants of a product, such as its sizes and colours
+  targets:
+    irp:
+      - {key: CommonModules/CatItemsServer/Module.bsl::GetArrayOfItemKeysByItem, grade: 3}
+      - {key: Catalogs/Items/ManagerModule.bsl::GetArrayOfItemKeysByItem, grade: 3}
+      - {key: CommonModules/CatItemsServer/Module.bsl::GetItemKeyByItem, grade: 1}
+      - {key: Catalogs/ItemKeys/ManagerModule.bsl::GetUniqueItemKeyByItem, grade: 1}
+
+- id: jet-rates-fresh
+  split: locked
+  difficulty: 2
+  ru: проверить, загружены ли свежие курсы валют
+  en: check whether the currency exchange rates are current
+  targets:
+    jet:
+      - {key: CommonModules/CurrencyRateOperations/Module.bsl::RatesUpToDate, grade: 3}
+      - {key: CommonModules/CurrenciesExchangeRatesServerCall/Module.bsl::RatesUpToDate, grade: 3}
+      - {key: CommonModules/CurrencyRateOperationsClient/Module.bsl::NotifyRatesUpToDate, grade: 1}
+
+- id: irp-unit-convert
+  split: locked
+  difficulty: 2
+  ru: пересчитать количество из коробок в штуки
+  en: how many pieces a given number of boxes makes
+  targets:
+    irp:
+      - {key: Catalogs/Units/ManagerModule.bsl::Convert, grade: 3}
+      - {key: Catalogs/Units/ManagerModule.bsl::ConvertQuantityToQuantityInBaseUnit, grade: 3}
+      - {key: Catalogs/Units/ManagerModule.bsl::GetUnitFactor, grade: 2}
+      - {key: CommonModules/GetItemInfo/Module.bsl::GetUnitFactor, grade: 2}
+      - {key: CommonModules/DocumentsServer/Module.bsl::RecalculateQuantityInRow, grade: 1}
+      - {key: CommonModules/PostingServer/Module.bsl::CalculateQuantityByUnit, grade: 1}
+
+- id: jet-vat-percent
+  split: locked
+  difficulty: 2
+  ru: сколько процентов в ставке НДС
+  en: the numeric percentage behind a VAT rate item
+  targets:
+    jet:
+      - {key: CommonModules/JetCached/Module.bsl::GetVATRateValue, grade: 3}
+      - {key: CommonModules/JetServerCall/Module.bsl::GetVATRateValue, grade: 3}
+
+- id: irp-document-status
+  split: locked
+  difficulty: 2
+  ru: какой сейчас статус у заказа, например согласован или закрыт
+  en: what status an order is in right now, for example approved or closed
+  targets:
+    irp:
+      - {key: CommonModules/ObjectStatusesServer/Module.bsl::GetLastStatusInfo, grade: 3}
+      - {key: CommonModules/ObjectStatusesServer/Module.bsl::GetAllStatusInfo, grade: 1}
+
+- id: jet-books-currency
+  split: locked
+  difficulty: 2
+  ru: в какой валюте компания ведет учет и отчетность
+  en: the currency the company keeps its books and reports in
+  targets:
+    jet:
+      - {key: CommonModules/JetServer/Module.bsl::GetPresentationCurrency, grade: 3}
+
+- id: irp-compress-text
+  split: locked
+  difficulty: 2
+  ru: упаковать длинный текст в сжатую строку base64 и распаковать обратно
+  en: pack a long text into a compressed base64 string and unpack it again
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::StringToBase64ZIP, grade: 3}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::StringFromBase64ZIP, grade: 3}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::Base64FromString, grade: 1}
+
+- id: jet-similar-items
+  split: locked
+  difficulty: 2
+  ru: найти похожие элементы справочника, которые могут быть дублями
+  en: find catalog items that look like duplicates of a given one
+  targets:
+    jet:
+      - {key: CommonModules/DuplicateObjectsDetection/Module.bsl::FindItemDuplicates, grade: 3}
+      - {key: CommonModules/DuplicateObjectDetection/Module.bsl::FindItemDuplicates, grade: 2}
+      - {key: CommonModules/DuplicateObjectsDetection/Module.bsl::FindSimilarStrings, grade: 1}
+
+- id: irp-cash-payment-types
+  split: locked
+  difficulty: 2
+  ru: какие способы оплаты на кассе принимают наличные
+  en: which payment methods at the checkout take cash
+  targets:
+    irp:
+      - {key: CommonModules/POSServer/Module.bsl::GetCashPaymentTypesValue, grade: 3}
+
+- id: jet-toggle-scheduled-job
+  split: locked
+  difficulty: 2
+  ru: включить или выключить регламентное задание из кода
+  en: switch a scheduled job on or off from code
+  targets:
+    jet:
+      - {key: CommonModules/ScheduledJobsServer/Module.bsl::SetScheduledJobUsage, grade: 3}
+      - {key: CommonModules/ScheduledJobsServer/Module.bsl::ChangeJob, grade: 2}
+
+- id: irp-serial-for-barcode
+  split: locked
+  difficulty: 2
+  ru: завести новый серийный номер для отсканированного штрихкода
+  en: register a new serial number for a scanned barcode
+  targets:
+    irp:
+      - {key: CommonModules/SerialLotNumbersServer/Module.bsl::GetNewSerialLotNumber, grade: 3}
+      - {key: CommonModules/SerialLotNumbersServer/Module.bsl::CreateNewSerialLotNumber, grade: 3}
+
+- id: jet-fulltext-index
+  split: locked
+  difficulty: 2
+  ru: обновить индекс полнотекстового поиска
+  en: rebuild the index used for searching all data by words
+  targets:
+    jet:
+      - {key: CommonModules/FullTextSearchServer/Module.bsl::FullTextSearchIndexUpdate, grade: 3}
+      - {key: CommonModules/FullTextSearchServer/Module.bsl::FullTextSearchUpdateIndexOnSchedule, grade: 1}
+      - {key: CommonModules/FullTextSearchServer/Module.bsl::FullTextSearchMergeIndex, grade: 1}
+
+- id: irp-document-records
+  split: locked
+  difficulty: 2
+  ru: прочитать все записи, которые документ сделал в заданный регистр
+  en: read all records a document wrote to a given register
+  targets:
+    irp:
+      - {key: CommonModules/PostingServer/Module.bsl::GetDocumentMovementsByRegisterName, grade: 3}
+
+- id: jet-metadata-id
+  split: locked
+  difficulty: 2
+  ru: ссылка на элемент справочника, который обозначает объект метаданных в базе
+  en: the catalog reference that stands for a metadata object in the database
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::MetadataObjectID, grade: 3}
+      - {key: Catalogs/MetadataObjectIDs/ManagerModule.bsl::MetadataObjectID, grade: 2}
+      - {key: CommonModules/Common/Module.bsl::MetadataObjectIDs, grade: 1}
+
+- id: irp-post-batch
+  split: locked
+  difficulty: 2
+  ru: провести пачку документов и собрать ошибки
+  en: post a batch of documents and collect the errors
+  targets:
+    irp:
+      - {key: CommonModules/PostingServer/Module.bsl::PostingDocumentArray, grade: 3}
+      - {key: CommonModules/PostingServer/Module.bsl::CheckDocumentArray, grade: 1}
+
+- id: jet-attach-file
+  split: locked
+  difficulty: 2
+  ru: сохранить файл во вложения документа
+  en: save a file into the attachments of a document
+  targets:
+    jet:
+      - {key: CommonModules/FilesOperations/Module.bsl::AppendFile, grade: 3}
+      - {key: CommonModules/FilesOperations/Module.bsl::AddFileFromHardDrive, grade: 2}
+      - {key: CommonModules/FilesOperationsClient/Module.bsl::AppendFile, grade: 2}
+      - {key: CommonModules/FilesOperations/Module.bsl::FileAddingOptions, grade: 1}
+
+- id: irp-secret-storage
+  split: locked
+  difficulty: 2
+  ru: хранить токен API в защищенном хранилище, а не в обычном реквизите
+  en: keep an API token in protected storage instead of a plain attribute
+  targets:
+    irp:
+      - {key: CommonModules/SecureDataStorage/Module.bsl::Set, grade: 3}
+      - {key: CommonModules/SecureDataStorage/Module.bsl::Get, grade: 3}
+      - {key: CommonModules/SecureDataStorage/Module.bsl::Add, grade: 2}
+
+# ---------------------------------------------------------------- difficulty 3
+
+- id: jet-no-negative-stock
+  split: locked
+  difficulty: 3
+  ru: при проведении отгрузки нужно запретить уводить склад в минус, если товара не хватает
+  en: posting a shipment must fail when the warehouse does not have enough quantity
+  targets:
+    jet:
+      - {key: AccumulationRegisters/InventoryInWarehouses/ManagerModule.bsl::NegativeBalanceControl, grade: 3}
+
+- id: irp-credit-limit
+  split: locked
+  difficulty: 3
+  ru: не давать отгружать клиенту, если его долг превышает разрешенную сумму
+  en: block shipping to a customer whose debt is above the amount they are allowed
+  targets:
+    irp:
+      - {key: CommonModules/CreditLimitsServer/Module.bsl::CheckCreditLimitByPartner, grade: 3}
+      - {key: CommonModules/CreditLimitsServer/Module.bsl::CheckCreditLimit, grade: 3}
+
+- id: jet-reprice-lines
+  split: locked
+  difficulty: 3
+  ru: пользователь поменял тип цен в накладной, надо обновить цены во всех строках
+  en: the user switched the price type on an invoice, so every line needs its price updated
+  targets:
+    jet:
+      - {key: CommonModules/PriceManagementClient/Module.bsl::RefillTabularSectionPricesByPriceType, grade: 3}
+      - {key: CommonModules/PriceManagementServerCall/Module.bsl::GetTabularSectionPricesByPriceType, grade: 2}
+
+- id: irp-unique-names
+  split: locked
+  difficulty: 3
+  ru: пользователь не должен сохранить два элемента справочника с одинаковым наименованием
+  en: users must not be able to save two catalog items with the same name
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::CheckUniqueDescription, grade: 3}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::CheckUniqueDescriptions_PrivilegedCall, grade: 2}
+      - {key: CommonModules/CheckDataPrivileged/Module.bsl::CheckUniqueDescriptions, grade: 2}
+
+- id: jet-cost-recalc-start
+  split: locked
+  difficulty: 3
+  ru: после ввода документа задним числом понять, с какого момента пересчитывать себестоимость
+  en: after a backdated document, find the moment from which inventory costs must be recalculated
+  targets:
+    jet:
+      - {key: DataProcessors/InventoryCostRecalculation/ManagerModule.bsl::GetSeqBoundCurrent, grade: 3}
+      - {key: DataProcessors/InventoryCostRecalculation/ManagerModule.bsl::SequenceEnd, grade: 1}
+
+- id: irp-locked-period
+  split: locked
+  difficulty: 3
+  ru: документ из закрытого периода должен открываться только для просмотра и не записываться
+  en: a document that falls under a locking rule must open read-only and refuse to be saved
+  targets:
+    irp:
+      - {key: CommonModules/LockDataModificationPrivileged/Module.bsl::CheckLockData, grade: 3}
+      - {key: CommonModules/LockDataModificationPrivileged/Module.bsl::LockFormIfObjectIsLocked, grade: 3}
+      - {key: CommonModules/LockDataModificationPrivileged/Module.bsl::BeforeWrite_DocumentsLockDataModification, grade: 2}
+
+- id: jet-kick-users
+  split: locked
+  difficulty: 3
+  ru: перед обновлением конфигурации выгнать всех пользователей из базы
+  en: before updating the configuration, throw every user out of the infobase
+  targets:
+    jet:
+      - {key: CommonModules/ClusterAdministration/Module.bsl::DeleteInfobaseSessions, grade: 3}
+      - {key: CommonModules/ClusterAdministration/Module.bsl::TerminateInfobaseConnections, grade: 3}
+      - {key: CommonModules/ClusterAdministration/Module.bsl::SetInfobaseSessionAndJobLock, grade: 2}
+      - {key: CommonModules/ClusterAdministrationClientServer/Module.bsl::DeleteInfobaseSessions, grade: 1}
+      - {key: CommonModules/ClusterAdministrationClientServer/Module.bsl::TerminateInfobaseConnections, grade: 1}
+      - {key: CommonModules/ClusterAdministrationClientServer/Module.bsl::SetInfobaseSessionAndJobLock, grade: 1}
+
+- id: irp-duplicate-serial
+  split: locked
+  difficulty: 3
+  ru: предупредить, если такой же серийник уже заведен для этого товара
+  en: warn when the same serial number has already been entered for this product
+  targets:
+    irp:
+      - {key: CommonModules/SerialLotNumbersServer/Module.bsl::CheckSerialLotNumberUnique, grade: 3}
+      - {key: CommonModules/SerialLotNumbersServer/Module.bsl::isEachSerialLotNumberIsUniqueByOwner, grade: 1}
+
+- id: jet-lock-key-fields
+  split: locked
+  difficulty: 3
+  ru: после того как элемент попал в документы, пользователь не должен менять его ключевые поля на форме
+  en: once an item is used in documents, users must not change its key fields on the form
+  targets:
+    jet:
+      - {key: CommonModules/ObjectAttributesLock/Module.bsl::LockAttributes, grade: 3}
+      - {key: CommonModules/ObjectAttributesLock/Module.bsl::ObjectAttributesToLock, grade: 1}
+
+- id: irp-month-end-revaluation
+  split: locked
+  difficulty: 3
+  ru: в конце месяца пересчитать остатки в иностранной валюте по новому курсу
+  en: at month end, restate foreign-currency balances at the new exchange rate
+  targets:
+    irp:
+      - {key: CommonModules/PeriodClosingServer/Module.bsl::ForeignCurrencyRevaluation, grade: 3}
+      - {key: CommonModules/CurrenciesServer/Module.bsl::RevaluateCurrency, grade: 2}
+      - {key: CommonModules/CurrenciesServer/Module.bsl::CurrencyRevaluationInvoice, grade: 1}
+
+- id: jet-overdue-tasks-mail
+  split: locked
+  difficulty: 3
+  ru: разослать исполнителям и авторам письма о задачах, у которых прошел срок
+  en: email the assignees and authors about tasks that are past their due date
+  targets:
+    jet:
+      - {key: CommonModules/BusinessProcessesAndTasksServer/Module.bsl::CheckTasks, grade: 3}
+      - {key: CommonModules/BusinessProcessesAndTasksServer/Module.bsl::NotifyPerformersOnNewTasks, grade: 1}
+
+- id: irp-chunked-upload
+  split: locked
+  difficulty: 3
+  ru: загрузить большой файл из браузера кусками и собрать его на сервере
+  en: upload a large file from the browser piece by piece and assemble it on the server
+  targets:
+    irp:
+      - {key: CommonModules/FilesServer/Module.bsl::SaveUploadedFilePart, grade: 3}
+      - {key: CommonModules/FilesServer/Module.bsl::JoinFileParts, grade: 3}
+      - {key: CommonModules/FilesServer/Module.bsl::GetNextFilePartNumber, grade: 2}
+      - {key: CommonModules/FilesServer/Module.bsl::DeleteOldFileParts, grade: 1}
+
+- id: jet-derived-rate
+  split: locked
+  difficulty: 3
+  ru: курс валюты не загружается, а вычисляется из курсов других валют выражением вроде USD*1.05
+  en: a currency whose rate is not downloaded but computed from other exchange rates by an expression like USD*1.05
+  targets:
+    jet:
+      - {key: Catalogs/Currencies/ManagerModule.bsl::CurrencyRateByFormula, grade: 3}
+
+- id: irp-skip-unchanged
+  split: locked
+  difficulty: 3
+  ru: не отправлять объект повторно, если с прошлого раза в нем ничего не поменялось, храня отпечаток в реквизите
+  en: do not resend an object if nothing in it changed since last time, keeping a fingerprint in an attribute
+  targets:
+    irp:
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::CheckHASHisChanged, grade: 3}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::GetMD5, grade: 1}
+      - {key: CommonModules/CommonFunctionsServer/Module.bsl::IsSameData, grade: 1}
+
+- id: jet-deferred-update
+  split: locked
+  difficulty: 3
+  ru: в обработчике обновления отметить документы, которые нужно дообработать в фоне после перехода на новую версию
+  en: in an update handler, flag the documents that must be reprocessed in the background after the version upgrade
+  targets:
+    jet:
+      - {key: CommonModules/InfobaseUpdate/Module.bsl::MarkForProcessing, grade: 3}
+      - {key: CommonModules/InfobaseUpdate/Module.bsl::MarkRecordersForProcessing, grade: 2}
+      - {key: CommonModules/InfobaseUpdate/Module.bsl::MarkProcessingCompletion, grade: 1}

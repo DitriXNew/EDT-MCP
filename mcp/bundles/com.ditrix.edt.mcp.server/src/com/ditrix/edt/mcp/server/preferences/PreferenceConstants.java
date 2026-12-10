@@ -140,8 +140,9 @@ public final class PreferenceConstants
      * {@code set_extension_object_mapping}.
      * 29 = recorded read-only profiles gain {@code clone_metadata_set}.
      * 30 = recorded read-only profiles gain {@code apply_metadata_changes}.
+     * 31 = recorded read-only profiles exclude semantic indexing; Analysis Only also excludes semantic search.
      */
-    public static final int TOOL_PREFS_MIGRATION_VERSION = 30;
+    public static final int TOOL_PREFS_MIGRATION_VERSION = 31;
 
     /** Explicit opt-ins: raw git commands, the external Workmate agent and buffered form screenshots. */
     public static final String DEFAULT_DISABLED_TOOLS = "git,ask_workmate,get_form_screenshot"; //$NON-NLS-1$

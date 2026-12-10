@@ -87,3 +87,5 @@ destructive result from a cancellation handler that was already in flight.
 The registry may evict old completed jobs. For an unknown or expired id, start a
 new job with the tool that originally created it and use the new id. There is no
 safe cancellation target to infer from the old call arguments.
+
+For Multi-EDT proxy calls, supply the optional `projectName` of the job owner; it is ignored locally.

@@ -417,4 +417,66 @@ public class CancelJobToolTest
             assertTrue("Expected '" + part + "' in: " + value, value.contains(part)); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
+    @Test
+    public void semanticCancellationIsTwoPhase()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-1", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.RUNNING,
+            1, 0, 3, java.util.List.of(), null, null, null);
+        org.mockito.Mockito.when(source.await("semantic-1", 0)).thenReturn(snapshot);
+        org.mockito.Mockito.when(source.cancel("semantic-1")).thenReturn(
+            new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(
+                com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATION_REQUESTED,
+                snapshot, "Checkpoint requested"));
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+             var pool = new BackgroundJobs(20, 2)) {
+            var adapter = new CancelJobTool(pool);
+            String preview = adapter.execute(Map.of("jobId", "semantic-1", "projectName", "P"));
+            assertTrue(preview, preview.contains("No change was made"));
+            org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).cancel("semantic-1");
+            String confirmed = adapter.execute(Map.of("jobId", "semantic-1", "projectName", "P", "confirm", "true"));
+            assertTrue(confirmed, confirmed.contains("Checkpoint requested"));
+            org.mockito.Mockito.verify(source).cancel("semantic-1");
+        }
+    }
+    @Test public void terminatedSemanticJobReportsCheckpoint()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-stopped", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.CANCELLED,
+            1, 4, 3, java.util.List.of(), null, null, null);
+        for (var outcome : java.util.List.of(
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.TERMINATED,
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.CANCELLED)) {
+            org.mockito.Mockito.when(source.cancel("semantic-stopped")).thenReturn(
+                new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Cancellation(outcome, snapshot, null));
+            try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+                 var pool = new BackgroundJobs(20, 2)) {
+                var adapter = new CancelJobTool(pool);
+                String result = adapter.execute(Map.of("jobId", "semantic-stopped", "confirm", "true"));
+                assertContains(result, "The semantic job stopped after cancellation was requested; the index keeps its last checkpoint.");
+                org.junit.Assert.assertFalse(result, result.contains("handed its work over"));
+                org.junit.Assert.assertFalse(result, result.contains("before its owning tool"));
+                if (outcome == com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Outcome.CANCELLED) {
+                    assertContains(result, "The semantic job stopped. Read the cancellation section below.");
+                }
+            }
+        }
+    }
+    @Test public void semanticPreviewAndCancelDescribeTextlessProviderFailures()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        org.mockito.Mockito.when(source.await("semantic-error", 0)).thenThrow(new IllegalStateException());
+        org.mockito.Mockito.when(source.cancel("semantic-error")).thenThrow(new IllegalStateException());
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source);
+             var pool = new BackgroundJobs(20, 2)) {
+            var adapter = new CancelJobTool(pool);
+            for (String confirm : java.util.List.of("true", "false")) {
+                String result = adapter.execute(Map.of("jobId", "semantic-error", "confirm", confirm));
+                assertTrue(com.ditrix.edt.mcp.server.protocol.JsonUtils.isErrorResponse(result));
+                assertContains(result, "IllegalStateException");
+            }
+        }
+    }
 }

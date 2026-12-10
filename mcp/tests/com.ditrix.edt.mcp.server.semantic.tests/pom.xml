@@ -1,0 +1,27 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.ditrix.edt.mcp</groupId><artifactId>tests</artifactId><version>1.0.0-SNAPSHOT</version><relativePath>../pom.xml</relativePath></parent>
+  <artifactId>com.ditrix.edt.mcp.server.semantic.tests</artifactId>
+  <packaging>eclipse-test-plugin</packaging>
+  <name>EDT MCP Semantic Search Tests</name>
+  <properties><edt.mcp.semantic.benchmark>false</edt.mcp.semantic.benchmark></properties>
+  <build><plugins><plugin>
+    <groupId>org.eclipse.tycho</groupId><artifactId>tycho-surefire-plugin</artifactId><version>${tycho.version}</version>
+    <configuration>
+      <useUIHarness>false</useUIHarness><useUIThread>false</useUIThread>
+      <includes><include>**/*Test.java</include></includes>
+      <argLine>${tycho.testArgLine} -Duser.language=en -Duser.country=US "-Duser.home=${project.build.directory}/test-home" -Dedt.mcp.semantic.benchmark=${edt.mcp.semantic.benchmark}</argLine>
+    </configuration>
+    </plugin>
+  <plugin>
+    <groupId>org.jacoco</groupId>
+    <artifactId>jacoco-maven-plugin</artifactId>
+    <executions><execution>
+      <goals><goal>prepare-agent</goal></goals>
+      <configuration>
+        <propertyName>tycho.testArgLine</propertyName>
+        <includes><include>com.ditrix.edt.mcp.*</include></includes>
+      </configuration>
+    </execution></executions>
+  </plugin></plugins></build>
+</project>

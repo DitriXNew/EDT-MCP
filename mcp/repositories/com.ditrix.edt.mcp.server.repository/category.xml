@@ -4,9 +4,14 @@
         <category name="edt-mcp"/>
     </feature>
     
+    <feature id="com.ditrix.edt.mcp.server.semantic.feature" version="0.0.0">
+        <category name="edt-mcp-semantic"/>
+    </feature>
+
     <category-def name="edt-mcp" label="EDT MCP Server">
         <description>
             MCP Server plugin for 1C:EDT. Provides HTTP endpoint for AI agents.
         </description>
     </category-def>
+    <category-def name="edt-mcp-semantic" label="EDT MCP Semantic Search (EDT 2026.2+)"/>
 </site>

@@ -7,6 +7,7 @@ on:
 
 jobs:
   deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -22,33 +23,40 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Checkout deployment scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Extract version
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            TAG="$GITHUB_REF_NAME"
           else
-            # workflow_dispatch: use the latest published release tag
-            VERSION=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName | ltrimstr("v")')
+            TAG=$(bash .github/scripts/select-product-release.sh)
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Download release artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
+          set -euo pipefail
           mkdir -p _site
-          gh release download "v${{ steps.version.outputs.version }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "MCP-EDT.v*.zip" \
-            --output release.zip
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "MCP-EDT.v*.zip" --output release.zip
           unzip -q release.zip -d _site/
 
       - name: Create index.html
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           cat > _site/index.html <<EOF
           <!DOCTYPE html>
           <html>

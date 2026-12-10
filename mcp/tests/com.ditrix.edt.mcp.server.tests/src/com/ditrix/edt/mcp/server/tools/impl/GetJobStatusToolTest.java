@@ -63,6 +63,24 @@ public class GetJobStatusToolTest
     }
 
     @Test
+    public void semanticJobSourceIsPolledWithProjectRoutingParameter()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-1", "semantic_index",
+            com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.RUNNING,
+            1, 0, 3, java.util.List.of(new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Progress(
+                2, "Keyword: Indexing; 12.5 documents/s; estimated remaining documents: 250; ETA: 20 s")),
+            null, null, null);
+        org.mockito.Mockito.when(source.await("semantic-1", 0)).thenReturn(snapshot);
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
+            assertContains(tool.execute(Map.of("jobId", "semantic-1", "projectName", "P", "waitSeconds", "0")),
+                "semantic-1", "semantic_index", "running", "12.5 documents/s", "ETA: 20 s");
+        }
+        assertContains(tool.execute(Map.of("jobId", "semantic-1", "waitSeconds", "0")), "Unknown or expired");
+    }
+
+    @Test
     public void testMissingAndBlankJobIdAreActionable()
     {
         assertContains(tool.execute(Map.of()), "jobId is required", "tool that started"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -111,6 +129,29 @@ public class GetJobStatusToolTest
         for (String part : expected)
         {
             assertTrue("Expected '" + part + "' in: " + value, value.contains(part)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+    @Test public void stoppedSemanticJobReportsCheckpoint()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        var snapshot = new com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.Snapshot(
+            "semantic-stopped", "semantic_index", com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State.CANCELLED,
+            1, 4, 3, java.util.List.of(), null, null, null);
+        org.mockito.Mockito.when(source.await("semantic-stopped", 0)).thenReturn(snapshot);
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
+            String result = tool.execute(Map.of("jobId", "semantic-stopped", "waitSeconds", "0"));
+            assertContains(result, "stopped after cancellation was requested", "last checkpoint");
+            org.junit.Assert.assertFalse(result, result.contains("before its owning tool"));
+        }
+    }
+    @Test public void semanticPollingDescribesTextlessProviderFailure()
+    {
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        org.mockito.Mockito.when(source.await("semantic-error", 0)).thenThrow(new IllegalStateException());
+        try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
+            String result = tool.execute(Map.of("jobId", "semantic-error", "waitSeconds", "0"));
+            assertTrue(com.ditrix.edt.mcp.server.protocol.JsonUtils.isErrorResponse(result));
+            assertContains(result, "IllegalStateException");
         }
     }
 }

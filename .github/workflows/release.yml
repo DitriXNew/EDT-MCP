@@ -15,6 +15,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Release workflow contract tests
+        run: python3 .github/scripts/test_release_workflows.py -v
+
       # The MCP plugin is BUILT on 25: Tycho 5 needs Maven on JDK 21+, and tycho-surefire runs
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
@@ -78,6 +81,12 @@ jobs:
         run: |
           mvn -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
           cp proxy/target/edt-mcp-proxy-*.jar "edt-mcp-proxy-v${{ steps.version.outputs.version }}.jar"
+
+      - name: Verify ordinary p2 metadata
+        run: |
+          set -euo pipefail
+          ORDINARY=mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
+          java source/VerifySemanticRepository.java "$ORDINARY" full
 
       - name: Package archive
         run: |

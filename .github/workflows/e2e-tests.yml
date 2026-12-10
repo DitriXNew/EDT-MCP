@@ -61,7 +61,7 @@ on:
       shards:
         description: >-
           JSON array of shard numbers, one runner each (e.g. "[1,2,3,4]"). The DIVISOR is not
-          written anywhere: run_all gets it from strategy.job-total, so changing this list is the
+          written anywhere: run_all gets it from the length of this array, so changing this list is the
           only edit needed to re-balance. Four is the knee of the curve - the ~3 min EDT setup is
           paid per shard and does not divide, so 4 gives ~17 min against ~60 serial (3.8x on
           measured durations) while 8 would give ~10 min for twice the runner minutes.
@@ -185,6 +185,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
+        include:
+          - shard: semantic
     permissions:
       contents: read
       checks: write
@@ -194,6 +196,8 @@ jobs:
     # a glance which steps are cached/skipped vs which run. These env values mirror the
     # composite's inputs; the EDT version comes from the caller (inputs.edt).
     env:
+      SHARD: ${{ matrix.shard }}
+      CORE_SHARDS: ${{ inputs.shards }}
       EDT_P2: "https://edt.1c.ru/downloads/releases/ruby/${{ inputs.edt }}/"
       ECLIPSE_ARCHIVE: ${{ inputs.eclipse-archive }}
       ECLIPSE_P2: ${{ inputs.eclipse-p2 }}
@@ -477,6 +481,10 @@ jobs:
             REPO_ARGS=(-metadataRepository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_META"
                        -artifactRepository "$LOCAL_REPO,$EDT_P2,$ECLIPSE_P2,$ORBIT_P2,$ORBIT_SIMREL_P2,$EXTRA_P2")
           fi
+          IU="com.ditrix.edt.mcp.server.feature.feature.group"
+          if [ "$SHARD" = semantic ]; then
+            IU="$IU,com.ditrix.edt.mcp.server.semantic.feature.feature.group"
+          fi
           ok=0
           for attempt in 1 2; do
             echo "[edt] plugin overlay attempt $attempt/2 ..."
@@ -488,7 +496,7 @@ jobs:
             if "$ECLIPSE/eclipse" -nosplash -consoleLog \
                 -application org.eclipse.equinox.p2.director \
                 "${REPO_ARGS[@]}" \
-                -installIU "com.ditrix.edt.mcp.server.feature.feature.group" \
+                -installIU "$IU" \
                 -destination "$ECLIPSE" \
                 -profileProperties org.eclipse.update.install.features=true \
                 -p2.os linux -p2.ws gtk -p2.arch x86_64 -tag mcp-plugin \
@@ -520,6 +528,11 @@ jobs:
           echo "edt_log=$LOG" >> "$GITHUB_ENV"
           export EDT_MCP_GUIDED_WORKFLOWS=true
           export EDT_MCP_AUTO_START=true
+          if [ "$SHARD" = semantic ]; then
+            export EDT_MCP_SEMANTIC_PROVIDER=none
+            export EDT_MCP_SEMANTIC_DOC_DIRS="$GITHUB_WORKSPACE/tests/fixtures/semantic-search/documentation"
+            export EDT_MCP_SEMANTIC_TEST_DIRS="$GITHUB_WORKSPACE/tests/fixtures/semantic-search/tests"
+          fi
           export EDT_MCP_PORT="$MCP_PORT"
           # This WINDOWED workbench under Xvfb retains its explicit consent override for CI.
           # The separate HostKind.HEADLESS acceptance below removes the variable.
@@ -570,6 +583,7 @@ jobs:
       # ── end EDT setup ────────────────────────────────────────────────────────────
 
       - name: Verify stdio attach transport
+        if: matrix.shard != 'semantic'
         env:
           E2E_PROJECT_READY_TIMEOUT: "1200"
         run: |
@@ -607,15 +621,19 @@ jobs:
           # not load, so the translation tests fail on it instead of taking their no-LanguageTool branch.
           EDT_MCP_LANGUAGETOOL_E2E: ${{ inputs.variant == 'languagetool' && '1' || '' }}
         run: |
-          # The divisor comes from strategy.job-total, so the matrix list above is the single
-          # place a shard count is written. Report and artifact names carry the shard number
-          # because they are collected from every runner into one place.
+          # Keep the existing core-only stripe divisor independent of the dedicated
+          # semantic runner. Its index must never coexist with unrelated model writes.
           WS="$RUNNER_TEMP/edt-ws"
           export EDT_MCP_EDT_WORKSPACE="$WS"
-          python -u tests/e2e/run_all.py \
-            --project TestConfiguration \
-            --shard "${{ matrix.shard }}/${{ strategy.job-total }}" \
-            --junit-xml "tests/e2e/e2e-results-${{ matrix.shard }}.xml"
+          if [ "$SHARD" = semantic ]; then
+            export EDT_MCP_SEMANTIC_FIXTURE_E2E=1
+            python -u tests/e2e/run_all.py --project TestConfiguration \
+              --tool semantic_search --tool semantic_index --junit-xml "tests/e2e/e2e-results-$SHARD.xml"
+          else
+            CORE_TOTAL=$(python -c 'import json, os; print(len(json.loads(os.environ["CORE_SHARDS"])))')
+            python -u tests/e2e/run_all.py --project TestConfiguration \
+              --shard "$SHARD/$CORE_TOTAL" --junit-xml "tests/e2e/e2e-results-$SHARD.xml"
+          fi
 
       # Coverage: dump the in-memory JaCoCo data out of the still-running EDT JVM (the
       # agent is in tcpserver mode), then upload it for the Coverage workflow to merge
@@ -695,7 +713,7 @@ jobs:
         if: always()
         run: kill "${edt_pid:-0}" 2>/dev/null || true
 
-  # ONE check for the whole gate, assembled after every shard has reported. The shards are four
+  # ONE check for the whole gate, assembled after every shard has reported. The core shards and the dedicated semantic shard are separate
   # jobs, but the question a reader has is one question - "did the e2e suite pass?" - and the
   # check name is unchanged from the pre-sharding gate so any branch protection keeps working.
   #
@@ -745,6 +763,7 @@ jobs:
           reports=(shard-reports/*.xml)
           COUNT=${#reports[@]}
           EXPECTED=$(echo '${{ inputs.shards }}' | tr -d '[] ' | tr ',' '\n' | grep -c .)
+          EXPECTED=$((EXPECTED + 1)) # dedicated semantic runner
           echo "shard reports: $COUNT of $EXPECTED expected"
           if [ "$COUNT" -lt "$EXPECTED" ]; then
             echo "::warning::only $COUNT of $EXPECTED shard reports arrived; the combined result covers less than the whole suite"

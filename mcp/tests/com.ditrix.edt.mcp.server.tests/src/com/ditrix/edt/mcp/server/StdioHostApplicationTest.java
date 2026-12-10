@@ -219,4 +219,22 @@ public class StdioHostApplicationTest
             try { StdioHostApplication.idleDuration(bad); fail(bad); } catch (IllegalArgumentException | ArithmeticException expected) { }
         }
     }
+    @Test public void frameworkStopQuiescesWorkersBeforeStoppingProjectContexts()
+    {
+        Runtime runtime = new Runtime() {
+            @Override public void startCore(HeadlessLifetime lifetime) {
+                var lease = lifetime.boundedLease(Duration.ofHours(6), () -> fail("Unexpected expiry"));
+                lifetime.registerPreDrain(() -> { calls.add("checkpoint"); lease.close(); });
+                super.startCore(lifetime);
+            }
+
+            @Override public void stopContexts() {
+                assertTrue("Worker must stop before context teardown", calls.contains("checkpoint"));
+                super.stopContexts();
+            }
+        };
+        runtime.app = new StdioHostApplication(runtime);
+        assertEquals(0, runtime.app.start(new Context()));
+        assertTrue(runtime.calls.indexOf("checkpoint") < runtime.calls.indexOf("stop"));
+    }
 }

@@ -15,7 +15,7 @@ checkout.
 
 Usage:
     python tests/e2e/run_all.py [--host H] [--port P] [--project NAME]
-                                [--junit-xml PATH] [--filter SUBSTR]
+                                [--junit-xml PATH] [--filter SUBSTR] [--tool NAME ...]
                                 [--shard I/N]
 
 Python stdlib only.
@@ -38,6 +38,8 @@ def parse_args():
     ap.add_argument("--project", default=os.environ.get("MCP_PROJECT", "TestConfiguration"))
     ap.add_argument("--junit-xml", dest="junit", default=None)
     ap.add_argument("--filter", default=None, help="substring filter on test name or tool")
+    ap.add_argument("--tool", action="append", default=[], metavar="NAME",
+                    help="exact tool filter; repeat to select multiple tools")
     ap.add_argument("--shard", default=None, metavar="I/N",
                     help="run only shard I of N (1-based), e.g. --shard 2/4. Each shard is a "
                          "self-contained run: its own baseline, its own cleanup, its own exit "
@@ -76,6 +78,17 @@ def parse_shard(spec):
         print("!! --shard %r is out of range: need 1 <= I <= N and N >= 1" % spec)
         sys.exit(2)
     return (index, total)
+
+
+def select_tests(registry, substring, tools):
+    """Select exact tool names before the optional substring filter and shard."""
+    if tools:
+        unknown = set(tools) - {test["tool"] for test in registry}
+        if unknown:
+            raise ValueError("Unknown e2e tool filter: " + ", ".join(sorted(unknown)))
+    return [test for test in registry
+            if (not tools or test["tool"] in tools)
+            and (not substring or substring in test["name"] or substring in test["tool"])]
 
 
 def select_shard(tests, index, total):
@@ -413,10 +426,12 @@ def main():
             if fn.startswith("test_") and fn.endswith(".py"):
                 importlib.import_module("tools.%s" % fn[:-3])
 
-    tests = harness.REGISTRY
-    if args.filter:
-        tests = [t for t in tests if args.filter in t["name"] or args.filter in t["tool"]]
-    # Sharded AFTER filtering, so --filter and --shard compose the way a reader expects: the
+    try:
+        tests = select_tests(harness.REGISTRY, args.filter, args.tool)
+    except ValueError as exc:
+        print("!! " + str(exc))
+        sys.exit(2)
+    # Sharded AFTER filtering, so --tool, --filter and --shard compose the way a reader expects: the
     # filter says WHICH tests exist for this run, the shard says which of those this runner takes.
     # harness.REGISTRY itself is left whole - the coverage ratchet reads it to check that every
     # advertised tool has a test, and that question has one answer for the suite, not one per shard.
