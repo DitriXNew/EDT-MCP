@@ -62,111 +62,11 @@ For a one-shot Windows install, close EDT and run this with your actual executab
 
 **Optional semantic search:** on EDT 2026.2 or later, also install **EDT MCP Semantic Search (optional)**
 (`com.ditrix.edt.mcp.server.semantic.feature.feature.group`). The main feature works without it.
-Start with `semantic_index action=start` and poll the returned job. `semantic_search` searches BSL method
-headers and doc comments (not method bodies), plus user-configured Markdown documentation and Gherkin tests.
-Select `sources` to restrict the search to methods, documentation or tests; by default it searches all three.
-Omit `projects` (or use an empty array) to search the whole workspace; supply indexed project names to limit hits.
-Exact-name matches come first. With embeddings available, search ranks by meaning by default. On request, hybrid search combines BM25 and vectors if the query script matches any indexed project in the searched set. Without embeddings it uses BM25 and reports why.
-Write the query in an indexed project's code language (named in every result).
-On Windows and Linux x86_64, the optional built-in embeddings engine uses a separately downloaded
-sidecar and a local model (DirectML GPU acceleration on Windows, CPU on Linux). See
-[how semantic search works](docs/semantic-search.md) and [built-in embeddings setup](docs/semantic-embeddings.md).
-Indexing covers all open EDT projects in the workspace (configurations, extensions and external objects), and serves committed partial results during
-the first run. A rebuild preserves the complete searchable index until its replacement is committed.
-Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
-Unavailable modules are counted as skipped; a finished scan can report ready with skipped modules, but the workspace indicator shows incomplete coverage. Changing scope or configured folders marks the published index incomplete until a matching pass is published.
-EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser
-when a new-format comment is malformed; this is an EDT diagnostic, not a failed indexing job.
-The built-in provider reports a keyword-only fallback if the sidecar or model is unavailable.
-
-Semantic settings can be set in the environment or in `1cedt.ini` after
-`-vmargs` (one JVM option per line). The precedence is an explicitly set IDE
-preference (when available), then the JVM property, then the environment, then
-the default. Invalid winning values use defaults and are reported with their
-source by `semantic_index action=status`.
-
-| Environment variable | JVM option (append `=value`) | Default / meaning |
-| --- | --- | --- |
-| `EDT_MCP_SEMANTIC_ENABLED` | `-Dedt.mcp.semantic.enabled` | `true` |
-| `EDT_MCP_SEMANTIC_SCOPES` | `-Dedt.mcp.semantic.scopes` | `default` (exported methods except forms); `exported` includes forms; `all` includes private methods |
-| `EDT_MCP_SEMANTIC_MAX_RUN_MINUTES` | `-Dedt.mcp.semantic.maxRunMinutes` | 360 for headless leases (GUI leases do not expire) |
-| `EDT_MCP_SEMANTIC_PROVIDER` | `-Dedt.mcp.semantic.provider` | `builtin`; `openai` or `none` |
-| `EDT_MCP_SEMANTIC_BULK_SESSIONS` | `-Dedt.mcp.semantic.bulkSessions` | max(1, min(4, logical cores / 2)), integer 1–4 |
-| `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
-| `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
-| `EDT_MCP_SEMANTIC_SIDECAR_DIR` | `-Dedt.mcp.semantic.sidecarDir` | Self-provided sidecar directory, otherwise pinned download |
-| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | `-Dedt.mcp.semantic.sidecarMirror` | Pinned sidecar release URL (semantic-sidecar-rcore-0.1.0) |
-| `EDT_MCP_SEMANTIC_DEVICE` | `-Dedt.mcp.semantic.device` | `auto`; `cpu` or `gpu` (Windows only) |
-| `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
-| `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | `-Dedt.mcp.semantic.minRelativeScore` | 80 (0–100); the Semantic search view hides dense matches below this % of the best |
-| `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
-| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0) |
-| `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
-| `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
-| `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds); one built-in query budget, separate validation and embedding budgets for OpenAI-compatible endpoints |
-| `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.timeoutSeconds` | 10 + texts per request (OpenAI-compatible provider) |
-| `EDT_MCP_SEMANTIC_MODEL` | `-Dedt.mcp.semantic.model` | `PruhaNLP/USER2-1C-code` |
-| `EDT_MCP_SEMANTIC_CACHE_DIR` | `-Dedt.mcp.semantic.cacheDir` | `~/.edt-mcp/semantic-cache` |
-| `EDT_MCP_SEMANTIC_URL` | `-Dedt.mcp.semantic.url` | `http://localhost:1234/v1` |
-| `EDT_MCP_SEMANTIC_OUTPUT_DIM` | `-Dedt.mcp.semantic.outputDim` | Model descriptor; 1536 for other endpoint models |
-| `EDT_MCP_SEMANTIC_TRUNCATE_DIM` | `-Dedt.mcp.semantic.truncateDim` | 256 for USER2; model-specific for other models |
-| `EDT_MCP_SEMANTIC_REVISION` | `-Dedt.mcp.semantic.revision` | Descriptor revision for OpenAI-compatible endpoint |
-| `EDT_MCP_SEMANTIC_QUERY_TEMPLATE` | `-Dedt.mcp.semantic.queryTemplate` | OpenAI-compatible query prefix from the descriptor |
-| `EDT_MCP_SEMANTIC_DOCUMENT_TEMPLATE` | `-Dedt.mcp.semantic.documentTemplate` | OpenAI-compatible document prefix from the descriptor |
-| `EDT_MCP_SEMANTIC_CHAIN` | `-Dedt.mcp.semantic.chain` | OpenAI-compatible module chain from the descriptor |
-| `EDT_MCP_SEMANTIC_DOC_DIRS` | `-Dedt.mcp.semantic.docDirs` | Documentation folders (OS path separator) |
-| `EDT_MCP_SEMANTIC_TEST_DIRS` | `-Dedt.mcp.semantic.testDirs` | Test folders (OS path separator) |
-| `EDT_MCP_SEMANTIC_API_KEY` | **Not supported** | Environment for headless and IDE fallback when secure storage is blank; JVM property refused (never use plaintext `1cedt.ini`) |
-
-The built-in bulk defaults favor throughput: indexing may slow EDT down. Each
-bulk session loads its own model instance, so memory use grows with the session
-count. Reduce sessions and/or intra threads to leave resources for EDT; their
-product must not exceed twice the available processors. For example, put
-`-Dedt.mcp.semantic.bulkSessions=2` and `-Dedt.mcp.semantic.intraThreads=2`
-after `-vmargs`. Status reports the effective sessions × threads and setting sources.
-Status and job progress report separate keyword and vector throughput (60-second rolling window,
-30-second warm-up), estimated remaining work, ETA, embeddings and cache hits.
-
-To enable an OpenAI-compatible embeddings endpoint, set `EDT_MCP_SEMANTIC_PROVIDER=openai`,
-`EDT_MCP_SEMANTIC_URL` (base URL, default `http://localhost:1234/v1`),
-`EDT_MCP_SEMANTIC_MODEL` (default `PruhaNLP/USER2-1C-code`) and, if required,
-`EDT_MCP_SEMANTIC_API_KEY` in the environment (used in the IDE only when no secure key is saved). The USER2 descriptor defaults to
-256 dimensions; `EDT_MCP_SEMANTIC_TRUNCATE_DIM` overrides this. For other model IDs,
-set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated vectors
-above 1024 dimensions are refused; truncate only if the model supports it.
-`EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
-(1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
-failures have bounded retries. Built-in searches use one query budget for slot acquisition, canaries and embedding. A cold start continues in the background; searches
-poll startup for at most 200 ms and return keyword-only results. The next query
-uses a fresh budget. OpenAI-compatible searches use separate validation and
-embedding budgets (validation is once per generation).
-The budget is configured by `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` (1–30 seconds,
-default 3). Waiting for startup or a busy slot, cancellation and a short-budget
-expiry do not trigger the 60-second keyword-only cooldown. An expired query leaves
-its request in flight; the reply is checked by request ID and discarded before a new
-request is sent. Only a real stall (from send time, at least 30 seconds or three times
-the configured query budget, whichever is greater) terminates the hung query sidecar
-and counts toward the breaker. Status reports slow query embeddings until a query
-embedding succeeds; raise the query timeout if needed. A failed vector refresh still publishes keywords and
-keeps matching vectors from the preceding compatible generation. The coverage reports the reason
-for an incomplete vector refresh. Queries cannot confirm model drift; two worker observations
-at least five seconds apart are required to change the model epoch.
-SOCKS proxies are refused rather than bypassed; for an HTTPS proxy using Basic
-authentication, configure `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
-The remote auto-embedding dirty document cap defaults to 500 (`EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP`); explicit start confirms a
-paused refresh. The cache is shared across workspaces under the user home unless
-`EDT_MCP_SEMANTIC_CACHE_DIR` is set. Source headers and queries are sent to the configured
-endpoint; its retention policy governs remote data. Use `EDT_MCP_SEMANTIC_PROVIDER=none` for
-keyword-only operation. Vectors are stored as binary16 and ranked by exhaustive
-filtered dot product. The shared cache uses a checksummed append-only pack per identity
-epoch with a random pack generation header. Pruning scans registered indexes and compacts
-packs outside the cache lock, then rechecks the cache generation before swapping files.
-It defers while any indexing run is active, skips unreadable registered workspaces
-with a reported count, and runs automatically at most daily when packs total at least 64 MiB
-(seven-day grace). A synthetic 100,000-entry, 256-dimensional pack on JDK 25/Windows
-retained approximately 19.7 MB of heap for its offset index (197 bytes per entry) and
-59.0 MB on disk. The 100k × 256 latency benchmark is opt-in via
-`-Dedt.mcp.semantic.benchmark=true`; CI runs a small deterministic ranking oracle instead.
+Start indexing with `semantic_index action=start`; `semantic_search` then finds BSL methods by meaning,
+plus Markdown documentation and Gherkin tests from the folders you configure. The built-in embeddings
+engine runs locally (DirectML GPU on Windows, CPU on Linux x86_64); without it the search falls back to
+keywords and says so. See [how semantic search works](docs/semantic-search.md),
+[built-in embeddings setup](docs/semantic-embeddings.md) and [all settings](docs/semantic-embeddings.md#all-settings).
 
 **Form screenshots:** before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
 
