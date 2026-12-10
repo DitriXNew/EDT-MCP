@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
@@ -271,7 +272,10 @@ public class CliReflectionErrorsTest
         assertLoggedAsError(restart, "Export"); //$NON-NLS-1$
     }
 
-    /** The outcome mark {@link CliReflectionErrors#withLanguageToolOutcome} gives the error of {@code e}. */
+    /**
+     * The outcome mark {@link CliReflectionErrors#withLanguageToolOutcome} gives the error of {@code e}: a failed
+     * answer with at most one mark, set to {@code true}; "none" when both are absent.
+     */
     private static String outcomeOf(Exception e, boolean entered, boolean returned)
     {
         Refusals.setSink(status -> { });
@@ -280,8 +284,17 @@ public class CliReflectionErrorsTest
             JsonObject obj = JsonParser.parseString(CliReflectionErrors.withLanguageToolOutcome(
                 CliReflectionErrors.toErrorJson(e, "Translate configuration", "LanguageTool"), //$NON-NLS-1$ //$NON-NLS-2$
                 e, entered, returned)).getAsJsonObject();
-            return obj.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN) ? "unknown" //$NON-NLS-1$
-                : obj.has(ToolResult.KEY_MUTATION_COMMITTED) ? "committed" : "none"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(obj.toString(), obj.get(ToolResult.KEY_SUCCESS).getAsBoolean());
+            boolean unknown = obj.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
+            boolean committed = obj.has(ToolResult.KEY_MUTATION_COMMITTED);
+            assertFalse("both marks: " + obj, unknown && committed); //$NON-NLS-1$
+            if (!unknown && !committed)
+            {
+                return "none"; //$NON-NLS-1$
+            }
+            String mark = unknown ? ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN : ToolResult.KEY_MUTATION_COMMITTED;
+            assertTrue(obj.toString(), obj.get(mark).getAsBoolean());
+            return unknown ? "unknown" : "committed"; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

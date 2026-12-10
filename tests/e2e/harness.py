@@ -3755,11 +3755,14 @@ def assert_languagetool_error(r, action, api, project):
         if err != want:
             raise E2EAssertion("this run installs LanguageTool 1.11, so the answer must be %r, got: %r"
                                % (want, err[:300]))
-        marks = [k for k in ("mutationOutcomeUnknown", "mutationCommitted")
-                 if isinstance(r.structured, dict) and k in r.structured]
+        s = r.structured
+        if not isinstance(s, dict) or s.get("success") is not False or s.get("error") != want:
+            raise E2EAssertion("the refusal must come as structuredContent {success: false, error: %r}, got: %r"
+                               % (want, s))
+        marks = [k for k in ("mutationOutcomeUnknown", "mutationCommitted") if k in s]
         if marks:
             raise E2EAssertion("LanguageTool refuses the fixture before it writes anything, so the refusal must "
-                               "carry no mutation mark, got %s in: %r" % (", ".join(marks), r.structured))
+                               "carry no mutation mark, got %s in: %r" % (", ".join(marks), s))
         return
     if not err.startswith(prefix) or project not in err[len(prefix):]:
         raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"
