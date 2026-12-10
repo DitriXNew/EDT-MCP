@@ -10,6 +10,8 @@ import static org.junit.Assert.*;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -88,6 +90,39 @@ public class WriteModuleSourceToolTest
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
         assertNotNull(tool.getDescription());
         assertFalse(tool.getDescription().isEmpty());
+    }
+
+    @Test
+    public void testDescriptionContainsConditionalSearchFirstNudge()
+    {
+        String sentence = "If semantic_search is available, search for an existing implementation before writing a new method."; //$NON-NLS-1$
+        String description = new WriteModuleSourceTool().getDescription();
+        assertTrue(description.contains(sentence));
+        assertEquals(description.indexOf(sentence), description.lastIndexOf(sentence));
+    }
+
+    @Test
+    public void testDescriptionMatchesToolsListGolden() throws Exception
+    {
+        Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath(); //$NON-NLS-1$
+        Path relative = Path.of("tests/e2e/tools_list.golden.json"); //$NON-NLS-1$
+        while (root != null && !Files.isRegularFile(root.resolve(relative)))
+        {
+            root = root.getParent();
+        }
+        assertNotNull("Repository root with tools/list golden", root); //$NON-NLS-1$
+        WriteModuleSourceTool tool = new WriteModuleSourceTool();
+        var golden = JsonParser.parseString(Files.readString(root.resolve(relative))).getAsJsonArray();
+        for (var entry : golden)
+        {
+            JsonObject item = entry.getAsJsonObject();
+            if (tool.getName().equals(item.get("name").getAsString())) //$NON-NLS-1$
+            {
+                assertEquals(item.get("description").getAsString(), tool.getDescription()); //$NON-NLS-1$
+                return;
+            }
+        }
+        fail("Missing write_module_source in tools/list golden"); //$NON-NLS-1$
     }
 
     /**

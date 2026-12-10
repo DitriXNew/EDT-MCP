@@ -92,6 +92,7 @@ public class ToolAnnotationClassifierTest
             "list_projects",
             "read_module_source",
             "search_in_code",
+            "semantic_search",
             "find_references",
             "validate_query" })
         {

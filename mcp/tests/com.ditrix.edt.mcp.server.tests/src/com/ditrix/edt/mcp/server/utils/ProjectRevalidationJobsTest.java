@@ -176,6 +176,13 @@ public class ProjectRevalidationJobsTest
         }
     }
 
+    private static boolean onLeaseReleasePath()
+    {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+            frame.getClassName().startsWith(HeadlessLifetime.class.getName() + "$")
+                && frame.getMethodName().equals("close")));
+    }
+
     @Test
     public void failingDrainDoesNotStrandDoneOrFailedOwners() throws Exception
     {
@@ -183,6 +190,8 @@ public class ProjectRevalidationJobsTest
         {
             CountDownLatch finish = new CountDownLatch(1);
             AtomicInteger drains = new AtomicInteger();
+            CountDownLatch drainCalled = new CountDownLatch(1);
+            AtomicBoolean leaseReleasePath = new AtomicBoolean();
             try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
                 HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
             {
@@ -203,8 +212,12 @@ public class ProjectRevalidationJobsTest
                     Future<?> worker = worker(jobs, first.job().getId());
                     lifetime.requestShutdown(() -> {
                         drains.incrementAndGet();
+                        leaseReleasePath.set(onLeaseReleasePath());
+                        drainCalled.countDown();
                         throw new IllegalStateException("drain failed"); //$NON-NLS-1$
                     });
+                    assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
+                    assertEquals(1, drainCalled.getCount());
                     finish.countDown();
                     worker.get(5, TimeUnit.SECONDS);
                     JobSnapshot terminal = jobs.get(first.job().getId());
@@ -218,6 +231,8 @@ public class ProjectRevalidationJobsTest
                     var release = record.getClass().getDeclaredMethod("releaseSlot"); //$NON-NLS-1$
                     release.setAccessible(true);
                     release.invoke(record);
+                    assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
+                    assertTrue("drained ran during lease release", leaseReleasePath.get());
                     assertEquals(1, drains.get());
                     assertEquals(0, inFlight(jobs));
 
@@ -244,6 +259,8 @@ public class ProjectRevalidationJobsTest
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         AtomicInteger drains = new AtomicInteger();
+        CountDownLatch drainCalled = new CountDownLatch(1);
+        AtomicBoolean leaseReleasePath = new AtomicBoolean();
         AtomicBoolean ran = new AtomicBoolean();
         try (BackgroundJobs jobs = new BackgroundJobs(2, 1);
             HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
@@ -266,8 +283,12 @@ public class ProjectRevalidationJobsTest
                 Submission first = admission.start("Test", progress -> { ran.set(true); return null; }); //$NON-NLS-1$
                 lifetime.requestShutdown(() -> {
                     drains.incrementAndGet();
+                    leaseReleasePath.set(onLeaseReleasePath());
+                    drainCalled.countDown();
                     throw new IllegalStateException("queued drain failed"); //$NON-NLS-1$
                 });
+                assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
+                assertEquals(1, drainCalled.getCount());
                 assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
                     jobs.cancel(first.job().getId()).getOutcome());
                 JobSnapshot cancelled = jobs.await(first.job().getId(), 1000);
@@ -275,6 +296,8 @@ public class ProjectRevalidationJobsTest
                 assertFalse(cancelled.isClaimed());
                 assertFalse(cancelled.isSlotHeld());
                 assertEquals(1, inFlight(jobs));
+                assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
+                assertTrue("drained ran during lease release", leaseReleasePath.get());
                 assertEquals(1, drains.get());
                 assertFalse(ran.get());
                 plugin.set(null, previous);
@@ -303,6 +326,8 @@ public class ProjectRevalidationJobsTest
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         AtomicInteger drains = new AtomicInteger();
+        CountDownLatch drainCalled = new CountDownLatch(1);
+        AtomicBoolean leaseReleasePath = new AtomicBoolean();
         try (BackgroundJobs jobs = new BackgroundJobs(1, 1);
             HeadlessLifetime lifetime = new HeadlessLifetime(Duration.ZERO, () -> { }))
         {
@@ -335,8 +360,12 @@ public class ProjectRevalidationJobsTest
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
                 lifetime.requestShutdown(() -> {
                     drains.incrementAndGet();
+                    leaseReleasePath.set(onLeaseReleasePath());
+                    drainCalled.countDown();
                     throw new IllegalStateException("running drain failed"); //$NON-NLS-1$
                 });
+                assertTrue(lifetime.awaitPreDrain(Duration.ofSeconds(5)));
+                assertEquals(1, drainCalled.getCount());
                 assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED,
                     jobs.cancel(first.job().getId()).getOutcome());
                 assertTrue(jobs.get(first.job().getId()).isClaimed());
@@ -349,6 +378,8 @@ public class ProjectRevalidationJobsTest
                 com.ditrix.edt.mcp.server.Poller.waitUntil("the cancelled owner's slot is returned", //$NON-NLS-1$
                     () -> !jobs.get(first.job().getId()).isSlotHeld());
                 assertFalse(jobs.get(first.job().getId()).isSlotHeld());
+                assertTrue(drainCalled.await(5, TimeUnit.SECONDS));
+                assertTrue("drained ran during lease release", leaseReleasePath.get());
                 assertEquals(1, drains.get());
                 assertEquals(0, inFlight(jobs));
                 plugin.set(null, previous);

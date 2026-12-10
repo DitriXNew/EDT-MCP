@@ -1,0 +1,7 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.ditrix.edt.mcp</groupId><artifactId>features</artifactId><version>1.0.0-SNAPSHOT</version><relativePath>../pom.xml</relativePath></parent>
+  <artifactId>com.ditrix.edt.mcp.server.semantic.feature</artifactId>
+  <packaging>eclipse-feature</packaging>
+  <name>Optional EDT MCP Semantic Search Feature</name>
+</project>

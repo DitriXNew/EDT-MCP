@@ -2000,4 +2000,15 @@ public class McpProtocolHandlerTest
             }
         };
     }
+    @Test public void requestedWaitIsNotSlowness()
+    {
+        assertFalse(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "45")));
+        assertFalse(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "45.0")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(50000, false, java.util.Map.of("waitSeconds", "45")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "45.5")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "5")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(45001, true, java.util.Map.of("waitSeconds", "45")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "-45")));
+        assertTrue(McpProtocolHandler.isWarnWorthy(45001, false, java.util.Map.of("waitSeconds", "NaN")));
+    }
 }

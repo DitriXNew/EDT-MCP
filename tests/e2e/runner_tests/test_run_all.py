@@ -30,6 +30,28 @@ with mock.patch.dict("sys.modules", {"harness": HARNESS}):
     RATCHET_SPEC.loader.exec_module(RATCHET)
 
 
+class ExactToolSelectionTest(unittest.TestCase):
+    def test_semantic_fixture_selects_only_the_two_tools_and_core_keeps_all_tests(self):
+        registry = [
+            {"tool": "write_module_source", "name": "test_syntax_errors_parser_does_not_report_semantic_errors"},
+            {"tool": "semantic_search", "name": "test_optional_feature_not_installed"},
+            {"tool": "get_method_call_hierarchy", "name": "test_unknown_receiver_reports_semantic_incompleteness"},
+            {"tool": "semantic_index", "name": "test_optional_feature_not_installed"},
+            {"tool": "semantic_search", "name": "test_configured_folders_and_method_only_filters"},
+        ]
+        with mock.patch.object(RUN_ALL.sys, "argv", ["run_all.py", "--tool", "semantic_search",
+                                                     "--tool", "semantic_index"]):
+            args = RUN_ALL.parse_args()
+        self.assertEqual([registry[i] for i in (1, 3, 4)],
+                         RUN_ALL.select_tests(registry, args.filter, args.tool))
+        self.assertEqual(registry, RUN_ALL.select_tests(registry, "semantic_", []))
+        core = RUN_ALL.select_tests(registry, None, [])
+        core_shards = [RUN_ALL.select_shard(core, index, 4) for index in range(1, 5)]
+        for entry in registry:
+            self.assertEqual(1, sum(entry in shard for shard in core_shards))
+        self.assertEqual(2, sum(entry["name"] == "test_optional_feature_not_installed"
+                                for shard in core_shards for entry in shard))
+
 class RunAllRatchetTest(unittest.TestCase):
     def _probe_token_from(self, captured_calls):
         """The probe's token, read out of the call it actually made - after checking that call

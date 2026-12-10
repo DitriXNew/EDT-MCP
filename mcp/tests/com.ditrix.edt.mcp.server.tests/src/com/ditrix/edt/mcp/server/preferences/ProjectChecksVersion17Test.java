@@ -20,7 +20,7 @@ public class ProjectChecksVersion17Test
     @Test
     public void version17IsRegisteredWithoutTakingTheVersion16Step()
     {
-        assertEquals(30, PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
+        assertEquals(31, PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
         for (var additions : List.of(ToolSettingsService.ANALYSIS_ONLY_MIGRATION_ADDITIONS_BY_VERSION,
             ToolSettingsService.CODE_REVIEW_MIGRATION_ADDITIONS_BY_VERSION))
         {
@@ -52,7 +52,7 @@ public class ProjectChecksVersion17Test
             Set<String> expected = id.equals("analysis-only")
                 ? Set.of("owner_disabled", "get_form_screenshot", "business_process_route_map", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "open_editor", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes")
                 : Set.of("owner_disabled", "get_form_screenshot");
-            assertEquals(expected, disabled(store));
+            assertEquals(ToolMigrationTestSupport.withSemanticV31(id, expected), disabled(store));
             assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
                 store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
         }
@@ -71,7 +71,7 @@ public class ProjectChecksVersion17Test
             {
                 expected.add("open_editor");
             }
-            assertEquals(expected, disabled(store));
+            assertEquals(ToolMigrationTestSupport.withSemanticV31(id, expected), disabled(store));
             assertEquals(id, store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
             assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
                 store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));

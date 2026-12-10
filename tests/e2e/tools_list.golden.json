@@ -593,6 +593,10 @@
         },
         "jobId": {
           "type": "string"
+        },
+        "projectName": {
+          "description": "Project owning the job (for Multi-EDT routing).",
+          "type": "string"
         }
       },
       "required": [
@@ -3392,6 +3396,10 @@
     "inputSchema": {
       "properties": {
         "jobId": {
+          "type": "string"
+        },
+        "projectName": {
+          "description": "Project owning the job (for Multi-EDT routing).",
           "type": "string"
         },
         "waitSeconds": {
@@ -6412,6 +6420,113 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
+    "description": "Start, inspect, rebuild or clear the workspace semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index').",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "description": "clearIndex removes the workspace index and manifest, not the shared cache.",
+          "enum": [
+            "start",
+            "status",
+            "reindex",
+            "clearIndex"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "semantic_index",
+    "outputSchema": null
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in an indexed project's code language (named in every result).",
+    "inputSchema": {
+      "properties": {
+        "hybrid": {
+          "description": "Also rank by the query's words when it is in the code language (default false: by meaning only).",
+          "type": "boolean"
+        },
+        "includeDeprecated": {
+          "description": "Include deprecated methods (default true).",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Page size (default 10, maximum 50).",
+          "type": "integer"
+        },
+        "moduleKinds": {
+          "description": "Methods only; defaults to indexed scope.",
+          "items": {
+            "enum": [
+              "common",
+              "manager",
+              "object",
+              "other",
+              "form"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "projects": {
+          "description": "Limit hits to these projects; omit to search the whole workspace.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "type": "string"
+        },
+        "sources": {
+          "description": "Defaults to all three sources.",
+          "items": {
+            "enum": [
+              "methods",
+              "documentation",
+              "tests"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "visibility": {
+          "description": "Methods only; defaults to exported.",
+          "enum": [
+            "publicApi",
+            "internalApi",
+            "exported",
+            "all"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "semantic_search",
+    "outputSchema": null
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
     "description": "Associate an existing infobase with a Git branch of an EDT project. Parameters and examples: get_tool_guide('set_branch_infobase').",
     "inputSchema": {
       "properties": {
@@ -8068,7 +8183,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Parameters and examples: get_tool_guide('write_module_source').",
+    "description": "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. If semantic_search is available, search for an existing implementation before writing a new method. Parameters and examples: get_tool_guide('write_module_source').",
     "inputSchema": {
       "properties": {
         "awaitMarkers": {
