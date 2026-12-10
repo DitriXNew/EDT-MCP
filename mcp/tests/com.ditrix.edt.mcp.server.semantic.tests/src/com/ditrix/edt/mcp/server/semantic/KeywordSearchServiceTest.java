@@ -441,6 +441,48 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void folderFileChangedDuringReadKeepsTheIndexMarkedForIndexing() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        java.nio.file.Files.writeString(docs.resolve("moving.md"), "movingneedle");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var opens = new AtomicInteger();
+        FolderCorpus.Opener opener = (file, options) -> {
+            if (opens.incrementAndGet() == 2) { java.nio.file.Files.writeString(file, "changed while being read"); }
+            return java.nio.file.Files.newInputStream(file, options);
+        };
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree, opener)) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(1, service.search(folderRequest("movingneedle")).total());
+            var freshness = service.status().coverage().freshness();
+            assertEquals(freshness.reasons().toString(), FreshnessState.needsIndexing, freshness.state());
+            assertTrue(freshness.reasons().toString(),
+                freshness.reasons().contains("1 documentation file changed or could not be read during the last pass; their previous chunks are kept"));
+        }
+    }
+
+    @Test public void oversizedFolderFileIsAnExclusionNotAReasonToIndex() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var docs = temp.newFolder().toPath();
+        java.nio.file.Files.writeString(docs.resolve("small.md"), "smallneedle");
+        java.nio.file.Files.write(docs.resolve("huge.md"), new byte[(int) FolderCorpus.maxBytes(Source.documentation) + 1]);
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", docs.toString(),
+            "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings)) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            var freshness = service.status().coverage().freshness();
+            assertEquals(freshness.reasons().toString(), FreshnessState.upToDate, freshness.state());
+        }
+    }
+
     @Test public void retryFindingFileDeletedAfterEnumerationDropsIt() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
@@ -1934,6 +1976,31 @@ public class KeywordSearchServiceTest
             assertEquals(40, newResult.total());
             assertTrue(newResult.coverage().message().contains("Hybrid"));
             assertFalse(newResult.coverage().message().contains(oldMessage.substring(oldMessage.indexOf("Generation "), oldMessage.indexOf("; 100%"))));
+        }
+    }
+
+    @Test public void vectorsOfAnotherProviderIdentityNeedIndexing() throws Exception
+    {
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        var host = new Host(false);
+        try (var service = new KeywordSearchService(host, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
+        }
+        var provider = new VectorLayerTest.Provider() {
+            @Override public ProviderDescriptor descriptor() {
+                return new ProviderDescriptor("other-model", "q:", "d:", "mean", 3, 2, "r2", "");
+            }
+        };
+        try (var service = new KeywordSearchService(host, root, settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            var coverage = service.status().coverage();
+            assertTrue(coverage.message(), coverage.message().contains("Keyword-only"));
+            assertEquals(coverage.freshness().reasons().toString(), FreshnessState.needsIndexing, coverage.freshness().state());
+            assertTrue(coverage.freshness().reasons().toString(), coverage.freshness().reasons()
+                .contains("vectors belong to another model, revision or provider; searches use keywords until indexing rebuilds them"));
         }
     }
 

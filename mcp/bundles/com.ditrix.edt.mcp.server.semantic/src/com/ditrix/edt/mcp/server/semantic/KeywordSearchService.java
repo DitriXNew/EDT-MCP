@@ -1817,10 +1817,21 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (Long.parseLong(data.getOrDefault("skipped", "0")) > Long.parseLong(data.getOrDefault("partialExtraction", "0"))) {
             reasons.add("some modules were unavailable or changed; retry indexing");
         }
+        for (Source source : List.of(Source.documentation, Source.tests)) {
+            long retry = sourceCount(data, source, "retry");
+            if (retry > 0) {
+                reasons.add(retry + (source == Source.documentation ? " documentation" : " test") + (retry == 1 ? " file" : " files")
+                    + " changed or could not be read during the last pass; their previous chunks are kept");
+            }
+        }
         if (vectors != null && vectors.provider.unavailableReason() == null) {
             long withVectors = Long.parseLong(data.getOrDefault("vectorCount", "0"));
             long rejected = Long.parseLong(data.getOrDefault("tokenizerRejected", "0"));
             if (!data.containsKey("vectorIdentity")) { reasons.add("vectors are not built yet"); }
+            else if (!data.get("vectorIdentity").startsWith(vectors.identity + ":")) {
+                reasons.add("vectors belong to another model, revision or provider; searches use keywords until indexing rebuilds them");
+            }
+            else if (!"half16".equals(data.get("vectorStorage"))) { reasons.add("the vector storage format changed; indexing rebuilds the vectors"); }
             else if (withVectors + rejected < manifest.count()) {
                 reasons.add("vectors are incomplete: " + withVectors + " of " + manifest.count() + " documents have one");
             }
