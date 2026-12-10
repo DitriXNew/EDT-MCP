@@ -233,6 +233,9 @@ public class CleanProjectToolJobTest
             assertEquals(running, answer.get("blockingJobId").getAsString());
             assertFalse(answer.has("jobId"));
         }
+        // The runner counts on the worker thread: let the one admitted clean finish before counting.
+        release.countDown();
+        assertEquals(Status.DONE, jobs.await(running, 5000).getStatus());
         assertEquals("no second clean was started", 1, calls.get());
     }
 

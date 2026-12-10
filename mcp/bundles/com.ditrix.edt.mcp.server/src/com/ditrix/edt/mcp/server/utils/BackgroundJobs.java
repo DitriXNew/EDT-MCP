@@ -1267,19 +1267,19 @@ public final class BackgroundJobs implements AutoCloseable
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            record.fail("Background job was interrupted."); //$NON-NLS-1$
+            record.failFromWork("Background job was interrupted.", null); //$NON-NLS-1$
         }
         catch (MarkedFailure e)
         {
-            record.fail(failureMessage(e), null, e.getMarker());
+            record.failFromWork(failureMessage(e), e.getMarker());
         }
         catch (Exception e) // NOSONAR job failures are retained for polling
         {
-            record.fail(failureMessage(e));
+            record.failFromWork(failureMessage(e), null);
         }
         catch (Error e) // NOSONAR fail the record before logging and rethrowing the Error
         {
-            record.fail(failureMessage(e));
+            record.failFromWork(failureMessage(e), null);
             Activator.logError("Background job " + record.id + " failed with an Error", e); //$NON-NLS-1$ //$NON-NLS-2$
             throw e;
         }
@@ -1386,6 +1386,11 @@ public final class BackgroundJobs implements AutoCloseable
         private boolean slotReleased;
         private boolean ownerSlotReturned;
         private int slotHolds = 1;
+        /** Opens once the owner's part of {@link #releaseSlot()} has returned, its release callback included. */
+        private final CountDownLatch ownerExited = new CountDownLatch(1);
+        /** The published DONE or FAILED came from the owning callable, so {@link #await} waits for the owner too. */
+        private boolean ownerOutcome;
+        private boolean pendingOwnerOutcome;
         /**
          * Which side owns the work, decided ONCE: the callable that starts it, or the canceller
          * that gets there first. Whoever wins the transition out of {@link WorkState#NOT_STARTED}
@@ -1490,19 +1495,26 @@ public final class BackgroundJobs implements AutoCloseable
         /** Publishes owner cancellation at callable exit; child slots and release callbacks can outlive it. */
         void releaseSlot()
         {
-            synchronized (this)
+            try
             {
-                if (ownerSlotReturned)
+                synchronized (this)
                 {
-                    return;
+                    if (ownerSlotReturned)
+                    {
+                        return;
+                    }
+                    ownerSlotReturned = true;
+                    if (status == Status.RUNNING && cancellationRequested)
+                    {
+                        markCancelled(cancellationResult);
+                    }
                 }
-                ownerSlotReturned = true;
-                if (status == Status.RUNNING && cancellationRequested)
-                {
-                    markCancelled(cancellationResult);
-                }
+                releaseSlotHold();
             }
-            releaseSlotHold();
+            finally
+            {
+                ownerExited.countDown();
+            }
         }
 
         private void releaseSlotHold()
@@ -1588,6 +1600,7 @@ public final class BackgroundJobs implements AutoCloseable
                 {
                     pendingTerminalOutcome = PendingTerminalOutcome.DONE;
                     pendingResult = completedResult;
+                    pendingOwnerOutcome = true;
                     return true;
                 }
                 if (cancellationRequested)
@@ -1598,6 +1611,7 @@ public final class BackgroundJobs implements AutoCloseable
                 }
                 status = Status.DONE;
                 result = completedResult;
+                ownerOutcome = true;
                 completedAtMs = System.currentTimeMillis();
                 completedAtNanos = System.nanoTime();
                 deadline = deadlineFuture;
@@ -1613,6 +1627,12 @@ public final class BackgroundJobs implements AutoCloseable
         boolean fail(String message)
         {
             return fail(message, null, null);
+        }
+
+        /** A failure the owning callable raised; see {@link #await}. */
+        boolean failFromWork(String message, String marker)
+        {
+            return fail(message, null, marker, true);
         }
 
         /**
@@ -1822,6 +1842,7 @@ public final class BackgroundJobs implements AutoCloseable
         {
             clearPendingTerminalOutcome();
             status = Status.CANCELLED;
+            ownerOutcome = false;
             result = cancellationResult;
             errorMessage = null;
             completedAtMs = System.currentTimeMillis();
@@ -1834,6 +1855,11 @@ public final class BackgroundJobs implements AutoCloseable
         }
 
         private boolean fail(String message, String committedNote, String marker)
+        {
+            return fail(message, committedNote, marker, false);
+        }
+
+        private boolean fail(String message, String committedNote, String marker, boolean byOwner)
         {
             ScheduledFuture<?> deadline;
             synchronized (this)
@@ -1854,6 +1880,7 @@ public final class BackgroundJobs implements AutoCloseable
                     pendingTerminalOutcome = PendingTerminalOutcome.FAILED;
                     pendingErrorMessage = message;
                     pendingErrorMarker = marker;
+                    pendingOwnerOutcome = byOwner;
                     return true;
                 }
                 if (cancellationRequested)
@@ -1867,6 +1894,7 @@ public final class BackgroundJobs implements AutoCloseable
                 status = Status.FAILED;
                 errorMessage = message;
                 errorMarker = marker;
+                ownerOutcome = byOwner;
                 completedAtMs = System.currentTimeMillis();
                 completedAtNanos = System.nanoTime();
                 deadline = deadlineFuture;
@@ -1905,6 +1933,7 @@ public final class BackgroundJobs implements AutoCloseable
                 errorMessage = pendingErrorMessage;
                 errorMarker = pendingErrorMarker;
             }
+            ownerOutcome = pendingOwnerOutcome;
             completedAtMs = System.currentTimeMillis();
             completedAtNanos = System.nanoTime();
             if (deadlineFuture != null)
@@ -1921,6 +1950,7 @@ public final class BackgroundJobs implements AutoCloseable
             pendingResult = null;
             pendingErrorMessage = null;
             pendingErrorMarker = null;
+            pendingOwnerOutcome = false;
         }
 
         /**
@@ -1966,17 +1996,29 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 return;
             }
+            BoundedJob.Deadline budget = new BoundedJob.Deadline(waitMs);
             try
             {
-                if (!completed.await(waitMs, TimeUnit.MILLISECONDS))
+                if (!completed.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
                 {
                     return; // A timeout still leaves the latest snapshot available to the caller.
+                }
+                // The owner publishes its answer before it returns its slot; within the same budget, the
+                // caller sees that slot returned, so a slot still held after an answer is a retained child's.
+                if (awaitsOwnerExit())
+                {
+                    ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
                 }
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
             }
+        }
+
+        private synchronized boolean awaitsOwnerExit()
+        {
+            return ownerOutcome && (status == Status.DONE || status == Status.FAILED);
         }
 
         synchronized long completedAtMs()
