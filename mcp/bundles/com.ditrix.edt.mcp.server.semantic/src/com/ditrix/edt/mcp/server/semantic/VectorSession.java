@@ -51,7 +51,8 @@ final class VectorSession {
         }
         var next = cache.observe(identity, previous, actual);
         synchronized (this) {
-            if (next.pending() || next.epoch() != previous.epoch() || next.canaries().isEmpty()) {
+            if (next.pending() || next.epoch() != previous.epoch() || next.canaries().isEmpty()
+                || !EmbeddingProvider.matches(next.canaries(), actual)) {
                 header = null;
                 throw new IOException(next.pending() ? "Embedding model mismatch; awaiting next canary check"
                     : "Embedding model drift or epoch changed; restart indexing");

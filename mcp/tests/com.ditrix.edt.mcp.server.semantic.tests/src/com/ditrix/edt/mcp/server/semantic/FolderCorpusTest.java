@@ -76,6 +76,10 @@ public class FolderCorpusTest {
         var scan = FolderCorpus.scan(host(), List.of("P"), Source.documentation,
             List.of(file.getParent().toString()), () -> false, (root, visitor) -> visitor.visitFile(file, attrs));
         assertEquals(1, scan.files().size());
+        var checked = FolderCorpus.checkedFile(Source.documentation, file,
+            path -> path.equals(file) ? attrs : Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
+        assertNotNull("UI file check accepts nonredirecting reparse files", checked);
+        assertTrue(checked.other());
         var options = new java.util.ArrayList<OpenOption>();
         assertEquals("content", FolderCorpus.read(scan.files().get(0), new FolderCorpus.Checks(), new FolderCorpus.Checks(),
             (path, opts) -> { options.addAll(List.of(opts)); return Files.newInputStream(path, opts); }).text());

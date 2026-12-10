@@ -130,13 +130,17 @@ final class SemanticUi {
     static String scenarioPreview(Hit hit) throws java.io.IOException {
         Path path = Path.of(hit.location().path());
         // A link anywhere on the way may now point elsewhere (the corpus never follows one): show the indexed text.
-        if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || FolderCorpus.linkOnTheWay(path) != null) {
-            return text("previewUnavailable") + "\n" + hit.text();
-        }
-        String content = java.nio.file.Files.readString(path, java.nio.charset.StandardCharsets.UTF_8);
-        if (content.startsWith("\uFEFF")) { content = content.substring(1); }
-        String shown = FolderChunker.scenarioPreview(content, hit.location().startLine(), hit.location().endLine());
-        return shown == null ? text("previewUnavailable") + "\n" + hit.text() : shown;
+        try {
+            var entry = FolderCorpus.checkedFile(Source.tests, path);
+            if (entry != null) {
+                var content = FolderCorpus.read(entry);
+                if (content.problem().isEmpty()) {
+                    String shown = FolderChunker.scenarioPreview(content.text(), hit.location().startLine(), hit.location().endLine());
+                    if (shown != null) { return shown; }
+                }
+            }
+        } catch (java.io.IOException | SecurityException unavailable) { /* Show the indexed text. */ }
+        return text("previewUnavailable") + "\n" + hit.text();
     }
     // The method's comment and annotations directly above its declaration.
     static int withHeader(List<String> lines, int from) {
@@ -392,11 +396,11 @@ final class SemanticUi {
             } else {
                 // This is an explicit GUI action, not a tool-supplied filesystem path.
                 Path path = Path.of(hit.location().path());
-                if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    || !path.equals(path.toRealPath())) {
+                var entry = FolderCorpus.checkedFile(hit.source(), path);
+                if (entry == null) {
                     throw new java.io.IOException(text("previewUnavailable"));
                 }
-                editor = IDE.openEditor(window.getActivePage(), path.toUri(), "org.eclipse.ui.DefaultTextEditor", true);
+                editor = IDE.openEditor(window.getActivePage(), entry.file().toUri(), "org.eclipse.ui.DefaultTextEditor", true);
             }
             if (editor instanceof ITextEditor textEditor) {
                 var document = textEditor.getDocumentProvider().getDocument(editor.getEditorInput());

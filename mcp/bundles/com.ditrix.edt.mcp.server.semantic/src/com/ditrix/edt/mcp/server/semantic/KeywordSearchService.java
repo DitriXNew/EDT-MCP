@@ -106,13 +106,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final SemanticHost.Registration preDrain;
     private volatile boolean draining;
     private final Set<String> changedProjects = new java.util.HashSet<>();
+    private final Set<Path> changedFolderFiles = new java.util.HashSet<>();
     private final Set<String> paused = new java.util.HashSet<>();
     private java.util.concurrent.ScheduledFuture<?> refresh;
     private java.util.concurrent.ScheduledFuture<?> folderRefresh;
 
-    synchronized void changed(Set<String> projects) {
+    void changed(Set<String> projects) { changed(projects, Set.of()); }
+
+    synchronized void changed(Set<String> projects, Set<Path> files) {
         if (draining || !settings.enabled()) { return; }
         changedProjects.addAll(projects);
+        files.forEach(file -> changedFolderFiles.add(file.toAbsolutePath().normalize()));
         if (refresh != null) { refresh.cancel(false); }
         refresh = executor.schedule(this::refreshChanged, 2, TimeUnit.SECONDS);
     }
@@ -270,6 +274,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean cleared = false;
         try {
             settingsSnapshot.set(effectiveSettings());
+            synchronized (this) {
+                if (!job.clear) {
+                    job.changedFolderFiles = Set.copyOf(changedFolderFiles);
+                    changedFolderFiles.clear();
+                }
+            }
             if (job.stopping()) { result = State.CANCELLED; message = job.stopReason; return; }
             try (var lease = host.acquireLease(settings.maximumRun(),
                 () -> job.stop("Maximum run time reached; resume with semantic_index action=start"))) {
@@ -288,6 +298,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                     // Publish the keyword generation before any potentially long download.
                                     job.vectorError = "Sidecar/model preparation pending";
                                     rebuild(job);
+                                    job.allowCancellation();
                                     if (!job.stopping()) {
                                         try {
                                             long preparationStart = System.nanoTime();
@@ -331,6 +342,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         } finally {
             synchronized (this) {
                 job.closePrior();
+                if (result != State.DONE) { changedFolderFiles.addAll(job.changedFolderFiles); }
+                job.changedFolderFiles = Set.of();
                 job.finish(result, message);
                 if (result == State.DONE && !job.clear && !job.automatic && !job.stopping() && !draining
                     && vectors != null && job.vectorError == null && job.vectorCount > 0) {
@@ -683,6 +696,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         if (prior != null) { filePriors.put(address, prior); }
                         String oldProblem = prior == null ? "" : prior.data().getOrDefault(problemKey, "");
                         boolean matchingStamp = prior != null && prior.sameChunker()
+                            && !job.changedFolderFiles.contains(file.file())
                             && file.stamp().equals(prior.data().get(stampKey));
                         List<TextDocument> chunks = null;
                         if (job.automatic && matchingStamp && oldProblem.isEmpty()) {
@@ -815,13 +829,20 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         job.vectorCount = build.vectorCount();
                         manifest.put("vectorCount", Long.toString(job.vectorCount));
                     }
-                    checkpoint(build, manifest, job, processed, skipped, !job.stopping(), !existing);
+                    boolean complete = !job.stopping();
+                    if (complete && !existing) { complete = job.beginPublication(); }
+                    checkpoint(build, manifest, job, processed, skipped, complete, !existing);
                 }
             }
             job.closePrior();
             if (existing && !job.stopping()) {
                 // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
-                published.publish(target, manifest);
+                boolean committed = published.publish(target, manifest, () -> {
+                    job.progress("Publishing generation");
+                    fireChanged();
+                    return job.beginPublication();
+                });
+                if (!committed) { return; }
                 synchronized (ioLock) {
                     job.modified = true;
                     queryProblems.remove(job.base);
@@ -1770,6 +1791,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + (job.stopReason != null ? ": " + job.stopReason : job.error != null ? ": " + job.error : ""));
         }
         if (data.containsKey("detailsProblem")) { reasons.add(data.get("detailsProblem")); }
+        if (Long.parseLong(data.getOrDefault("skipped", "0")) > 0) {
+            reasons.add("some modules were unavailable or partially extracted; retry indexing");
+        }
         if (vectors != null && vectors.provider.unavailableReason() == null) {
             long withVectors = Long.parseLong(data.getOrDefault("vectorCount", "0"));
             long rejected = Long.parseLong(data.getOrDefault("tokenizerRejected", "0"));
@@ -1796,11 +1820,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Job job;
         synchronized (this) { job = jobs.get(jobId); }
         if (job == null) { return null; }
-        boolean changed = job.stop("Cancelled by user");
+        boolean changed, publishing;
+        synchronized (job) {
+            changed = job.stop("Cancelled by user");
+            publishing = !changed && job.state == State.RUNNING && job.publicationIrrevocable;
+        }
         fireChanged();
-        return new Cancellation(changed ? Outcome.TERMINATION_REQUESTED : Outcome.ALREADY_TERMINAL,
+        return new Cancellation(changed ? Outcome.TERMINATION_REQUESTED : publishing ? Outcome.ALREADY_COMMITTED : Outcome.ALREADY_TERMINAL,
             job.snapshot(), changed ? (job.clear ? "Clear cancellation requested; a completed clear is not undone."
-                : "Stopping after the current module and checkpointing.") : "Job already finished.");
+                : "Stopping after the current module and checkpointing.")
+                : publishing ? "Generation publication can no longer be cancelled." : "Job already finished.");
     }
 
     private synchronized void drain()
@@ -1847,6 +1876,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final List<String> projectNames;
         final boolean clear;
         final boolean automatic;
+        Set<Path> changedFolderFiles = Set.of();
         volatile boolean force;
         volatile Job followUp;
         final long started = System.currentTimeMillis();
@@ -1854,6 +1884,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
+        volatile boolean publicationIrrevocable;
         // The scope and folder settings this pass indexes, captured when it enumerates.
         volatile String appliedSettings;
         volatile boolean recheckMembership;
@@ -1945,9 +1976,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (stopped(e)) { vectorStopped = true; } else { vectorFailure = reason; }
         }
 
+        synchronized boolean beginPublication() {
+            if (stopping()) { return false; }
+            publicationIrrevocable = true;
+            return true;
+        }
+
+        // The preliminary keyword checkpoint is followed by cancellable model preparation.
+        synchronized void allowCancellation() { publicationIrrevocable = false; }
+
         synchronized boolean stop(String reason)
         {
-            if (state != State.RUNNING) { return false; }
+            if (state != State.RUNNING || publicationIrrevocable) { return false; }
             if (stopReason == null) { stopReason = reason; progress(reason); }
             return true;
         }

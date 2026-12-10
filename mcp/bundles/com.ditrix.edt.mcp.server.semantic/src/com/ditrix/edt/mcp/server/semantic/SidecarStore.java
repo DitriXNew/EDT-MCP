@@ -346,9 +346,24 @@ final class SidecarStore {
 
     private static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) { return; }
-        try (var paths = Files.walk(path)) {
-            for (var child : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(child); }
-        }
+        Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult preVisitDirectory(Path dir, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
+                Path link = FolderCorpus.linkOnTheWay(dir.toAbsolutePath().normalize());
+                if (link == null) { return FileVisitResult.CONTINUE; }
+                if (!link.equals(dir.toAbsolutePath().normalize())) { throw new IOException("Linked cleanup ancestor: " + link); }
+                Files.delete(dir);
+                return FileVisitResult.SKIP_SUBTREE;
+            }
+            @Override public FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                if (error != null) { throw error; }
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private static Path entry(Path root, String name) throws IOException {

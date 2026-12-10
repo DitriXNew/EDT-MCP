@@ -73,10 +73,12 @@ final class KeywordIndex
         }
     }
 
-    void publish(KeywordIndex staging, Map<String, String> manifest) throws IOException {
+    boolean publish(KeywordIndex staging, Map<String, String> manifest, java.util.function.BooleanSupplier commit) throws IOException {
         try (var source = new NIOFSDirectory(staging.path); var build = new Build()) {
             build.writer.addIndexes(source);
+            if (!commit.getAsBoolean()) { return false; }
             build.checkpoint(manifest);
+            return true;
         }
     }
 
@@ -98,20 +100,28 @@ final class KeywordIndex
                     if (!directChild(root, index.path) || !directChild(root, staged.path)) { continue; }
                     // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
                     if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { continue; }
-                    try (var lock = index.new ProjectLock();
-                         var published = new NIOFSDirectory(index.path);
-                         var pending = new NIOFSDirectory(staged.path);
-                         var publishedWriter = published.obtainLock(IndexWriter.WRITE_LOCK_NAME);
-                         var pendingGeneration = pending.obtainLock("generation.lock");
-                         var pendingWriter = pending.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
-                        clearLocked(published);
-                        clearLocked(pending);
+                    boolean publishedAbsent = !Files.exists(index.path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                    boolean clearedPublished, clearedPending;
+                    try (var lock = index.new ProjectLock()) {
+                        clearedPublished = clearLegacy(index.path, false);
+                        clearedPending = clearLegacy(staged.path, true);
                     }
+                    if (clearedPending) { removeEmptyIndexDirectory(staged.path); }
+                    if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
                 } catch (IOException | RuntimeException locked) { continue; }
-                removeEmptyIndexDirectory(staged.path);
-                removeEmptyIndexDirectory(index.path);
             }
         } catch (IOException ignored) { /* Best effort. */ }
+    }
+
+    private static boolean clearLegacy(Path path, boolean staging) throws IOException {
+        if (!legacyIndex(path)) { return false; }
+        try (var directory = new NIOFSDirectory(path);
+             var generation = staging ? directory.obtainLock("generation.lock") : null;
+             var writer = directory.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
+            if (!legacyIndex(path)) { return false; }
+            clearLocked(directory);
+            return true;
+        }
     }
 
     private static boolean legacyIndex(Path path) {

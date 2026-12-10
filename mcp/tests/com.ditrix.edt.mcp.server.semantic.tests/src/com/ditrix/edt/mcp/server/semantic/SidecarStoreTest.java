@@ -17,6 +17,38 @@ import org.junit.rules.TemporaryFolder;
 public class SidecarStoreTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void retiredDirectoryDoesNotTraverseJunction() throws Exception {
+        Assume.assumeTrue(java.io.File.separatorChar == '\\');
+        checkRetiredLink(true);
+    }
+
+    @Test public void retiredDirectoryDoesNotTraverseSymlink() throws Exception {
+        checkRetiredLink(false);
+    }
+
+    private void checkRetiredLink(boolean junction) throws Exception {
+        Path retired = temp.newFolder().toPath();
+        Path target = temp.newFolder().toPath();
+        Path keep = Files.writeString(target.resolve("keep.txt"), "keep");
+        Path link = retired.resolve("link");
+        try {
+            if (junction) {
+                var process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), target.toString())
+                    .redirectErrorStream(true).start();
+                assertEquals(new String(process.getInputStream().readAllBytes()), 0, process.waitFor());
+            } else {
+                try { Files.createSymbolicLink(link, target); }
+                catch (IOException | UnsupportedOperationException e) { Assume.assumeNoException(e); }
+            }
+            var delete = SidecarStore.class.getDeclaredMethod("deleteTree", Path.class);
+            delete.setAccessible(true);
+            delete.invoke(null, retired);
+            assertTrue("Retired link must not delete target contents", Files.exists(keep));
+            assertEquals("keep", Files.readString(keep));
+            assertFalse(Files.exists(retired));
+        } finally { Files.deleteIfExists(link); }
+    }
+
     private byte[] zip(String name) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes)) {

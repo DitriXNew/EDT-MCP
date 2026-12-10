@@ -15,6 +15,7 @@ final class VectorCache {
     private static final Object JVM_LOCK = new Object();
     private static final String MARKER = "EDT-MCP-vector-cache-v2";
     private static final String HEADER_VERSION = "EDT-MCP-vector-header-v3";
+    private static final String TRANSFER_VERSION = "EDT-MCP-vector-transfer-v1";
     static final long CONFIRMATION_INTERVAL_MS = 5_000;
     private final Path root;
     private final java.util.function.LongSupplier clock;
@@ -759,15 +760,21 @@ final class VectorCache {
                 if (header.canaries().isEmpty() || header.pending()) { throw new IOException("No validated embedding identity header"); }
                 Path p = pack(id, header.epoch());
                 atomic(file.toAbsolutePath(), out -> {
-                    out.writeUTF(id); writeHeader(out, header);
-                    if (!Files.exists(p)) { out.writeInt(0); return; }
-                    try (var input = new RandomAccessFile(p.toFile(), "r")) {
-                        var state = index(p, input);
-                        out.writeInt(state.entries.size());
-                        for (var e : state.entries.entrySet()) {
-                            out.writeUTF(e.getKey()); writeVector(out, readEntry(input, e.getKey(), e.getValue()));
+                    out.writeUTF(TRANSFER_VERSION);
+                    var crc = new CRC32();
+                    var payload = new DataOutputStream(new java.util.zip.CheckedOutputStream(out, crc));
+                    payload.writeUTF(id); writeHeader(payload, header);
+                    if (!Files.exists(p)) { payload.writeInt(0); }
+                    else {
+                        try (var input = new RandomAccessFile(p.toFile(), "r")) {
+                            var state = index(p, input);
+                            payload.writeInt(state.entries.size());
+                            for (var e : state.entries.entrySet()) {
+                                payload.writeUTF(e.getKey()); writeVector(payload, readEntry(input, e.getKey(), e.getValue()));
+                            }
                         }
                     }
+                    out.writeInt((int)crc.getValue());
                 });
                 return null;
             }
@@ -775,8 +782,41 @@ final class VectorCache {
     }
     record ImportResult(int imported, int skipped) { }
     ImportResult importFrom(String id, Path file, int dim) throws IOException {
+        // Verify a private streaming snapshot before publishing even the first batch.
+        Files.createDirectories(root);
+        Path verified = Files.createTempFile(root, "import-", ".tmp");
+        try {
+            verifyTransfer(file, verified);
+            return importVerified(id, verified, dim);
+        } finally { Files.deleteIfExists(verified); }
+    }
+
+    private static void verifyTransfer(Path file, Path verified) throws IOException {
+        try (var in = new RandomAccessFile(file.toFile(), "r");
+             var out = new BufferedOutputStream(Files.newOutputStream(verified))) {
+            if (!TRANSFER_VERSION.equals(in.readUTF())) {
+                throw new IOException("Unsupported cache transfer format; export again with the current EDT-MCP version");
+            }
+            long remaining = in.length() - in.getFilePointer() - Integer.BYTES;
+            if (remaining < 0) { throw new IOException("Incomplete cache transfer"); }
+            var crc = new CRC32();
+            byte[] buffer = new byte[64 * 1024];
+            while (remaining > 0) {
+                int count = (int)Math.min(remaining, buffer.length);
+                in.readFully(buffer, 0, count);
+                crc.update(buffer, 0, count);
+                out.write(buffer, 0, count);
+                remaining -= count;
+            }
+            if ((int)crc.getValue() != in.readInt() || in.read() != -1) {
+                throw new IOException("Corrupt cache transfer; export the cache again");
+            }
+        }
+    }
+
+    private ImportResult importVerified(String id, Path file, int dim) throws IOException {
         Header expected = header(id);
-        try (var in = new DataInputStream(Files.newInputStream(file))) {
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
             String incoming = in.readUTF(); Header header = readHeader(in);
             int count = in.readInt();
             if (count < 0) { throw new IOException("Invalid cache entry count"); }

@@ -79,6 +79,17 @@ public class SemanticUiModelsTest {
         var gone = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
         assertTrue(SemanticUi.preview(gone).endsWith("\nexcerpt"));
     }
+    @Test public void oversizedFeaturePreviewShowsIndexedText() throws Exception {
+        var file = java.nio.file.Files.createTempFile("preview", ".feature");
+        try {
+            java.nio.file.Files.writeString(file, "Feature: F\nScenario: S\n  Given a step\n");
+            try (var out = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+                out.setLength(FolderCorpus.MAX_FEATURE_BYTES + 1L);
+            }
+            var hit = new TestHit(new Location("P", file.toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            assertEquals(UiMessages.text("previewUnavailable") + "\nexcerpt", SemanticUi.preview(hit));
+        } finally { java.nio.file.Files.delete(file); }
+    }
     @Test public void aTestHitUnderALinkedFolderShowsTheIndexedText() throws Exception {
         var root = java.nio.file.Files.createTempDirectory("preview").toRealPath();
         var real = java.nio.file.Files.createDirectories(root.resolve("real"));

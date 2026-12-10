@@ -37,6 +37,7 @@ public final class SemanticComponent
             listener = event -> {
                 if (event.getDelta() == null) { return; }
                 var projects = new java.util.HashSet<String>();
+                var files = new java.util.HashSet<java.nio.file.Path>();
                 try {
                     event.getDelta().accept(delta -> {
                         var resource = delta.getResource();
@@ -44,17 +45,22 @@ public final class SemanticComponent
                             || (delta.getFlags() & IResourceDelta.OPEN) != 0)) {
                             projects.add(resource.getName());
                         }
-                        if (resource.getType() == IResource.FILE && resource.getProject() != null &&
-                            ("bsl".equalsIgnoreCase(resource.getFileExtension()) || "mdo".equalsIgnoreCase(resource.getFileExtension())
-                                || service.configuredFolderFile(resource.getFileExtension(), resource.getLocation() == null
-                                    ? null : resource.getLocation().toFile().toPath(), resource.getProject().getName()))
+                        if (resource.getType() == IResource.FILE && resource.getProject() != null
                             && (delta.getKind() != IResourceDelta.CHANGED || (delta.getFlags() & IResourceDelta.CONTENT) != 0)) {
-                            projects.add(resource.getProject().getName());
+                            var project = resource.getProject().getName();
+                            var location = resource.getLocation();
+                            var path = location == null ? null : location.toFile().toPath();
+                            boolean folderFile = service.configuredFolderFile(resource.getFileExtension(), path, project);
+                            if (folderFile) { files.add(path); }
+                            if (folderFile || "bsl".equalsIgnoreCase(resource.getFileExtension())
+                                || "mdo".equalsIgnoreCase(resource.getFileExtension())) {
+                                projects.add(project);
+                            }
                         }
                         return true;
                     });
                 } catch (org.eclipse.core.runtime.CoreException e) { return; }
-                if (!projects.isEmpty()) { service.changed(projects); service.fireChanged(); }
+                if (!projects.isEmpty()) { service.changed(projects, files); service.fireChanged(); }
             };
             ResourcesPlugin.getWorkspace().addResourceChangeListener(listener, IResourceChangeEvent.POST_CHANGE);
             registration = context.registerService(SemanticSearchService.class, search, null);

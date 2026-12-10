@@ -251,13 +251,25 @@ final class FolderCorpus {
     }
     /** The first symlink or redirected reparse point from the root down to {@code path}, or null. */
     static Path linkOnTheWay(Path path) throws IOException {
+        return linkOnTheWay(path, FolderCorpus::attributes);
+    }
+    private static Path linkOnTheWay(Path path, AttributeReader reader) throws IOException {
         var ancestors = new ArrayList<Path>();
         for (Path p = path; p != null; p = p.getParent()) { ancestors.add(p); }
         Collections.reverse(ancestors);
         for (Path p : ancestors) {
-            if (linked(p, Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS))) { return p; }
+            if (linked(p, reader.read(p))) { return p; }
         }
         return null;
+    }
+    static FileEntry checkedFile(Source source, Path path) throws IOException {
+        return checkedFile(source, path, FolderCorpus::attributes);
+    }
+    static FileEntry checkedFile(Source source, Path path, AttributeReader reader) throws IOException {
+        Path file = path.toAbsolutePath().normalize();
+        var attrs = reader.read(file);
+        if (!readable(attrs) || linkOnTheWay(file, reader) != null) { return null; }
+        return new FileEntry(source, "", file.getParent(), file, attrs.size(), attrs.lastModifiedTime(), attrs.isOther());
     }
     static String cause(Throwable e) {
         String prefix = "";

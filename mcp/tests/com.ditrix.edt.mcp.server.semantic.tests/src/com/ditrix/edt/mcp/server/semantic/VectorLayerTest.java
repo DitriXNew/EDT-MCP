@@ -420,18 +420,76 @@ public class VectorLayerTest {
         }
     }
 
+    @Test public void competingCanaryRecoveryCannotAdmitAnotherModel() throws Exception {
+        var root = temp.newFolder().toPath();
+        var a = new VectorSession(new Provider(), new VectorCache(root));
+        a.check();
+        var cache = new VectorCache(root);
+        var provider = new Provider() {
+            boolean recover;
+            @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+                var sample = super.rawEmbed(texts);
+                if (recover) {
+                    recover = false;
+                    a.check();
+                }
+                return sample;
+            }
+        };
+        provider.vector = new float[]{-3,-4,-12};
+        var b = new VectorSession(provider, cache);
+        assertThrows(IOException.class, b::check);
+        assertTrue(cache.header(b.identity).pending());
+        provider.recover = true;
+        assertThrows("Caller sample must match adopted header", IOException.class, b::check);
+        assertFalse(cache.header(b.identity).pending());
+        assertThrows(IOException.class, () -> b.documents(List.of("wrong model")));
+        assertEquals(0, cache.size());
+    }
+
+    @Test public void corruptedTransferDoesNotImportAnyVectors() throws Exception {
+        var a = new VectorCache(temp.newFolder().toPath());
+        var session = new VectorSession(new Provider(), a);
+        session.check();
+        session.documents(java.util.stream.IntStream.range(0, 257).mapToObj(i -> "doc " + i).toList());
+        var file = temp.getRoot().toPath().resolve("damaged");
+        a.exportTo(session.identity, file);
+        byte[] bytes = Files.readAllBytes(file);
+        bytes[bytes.length - 8] ^= (byte) 0x80;
+        Files.write(file, bytes);
+        var b = new VectorCache(temp.newFolder().toPath());
+        new VectorSession(new Provider(), b).check();
+        assertThrows("Sign flip must be rejected", IOException.class, () -> b.importFrom(session.identity, file, 2));
+        assertEquals(0, b.size());
+    }
+
+    @Test public void legacyUnversionedTransferRequiresReexport() throws Exception {
+        var file = temp.newFile().toPath();
+        try (var out = new java.io.DataOutputStream(Files.newOutputStream(file))) {
+            out.writeUTF(DESCRIPTOR.identity());
+        }
+        var cache = new VectorCache(temp.newFolder().toPath());
+        var failure = assertThrows(IOException.class, () -> cache.importFrom(DESCRIPTOR.identity(), file, 2));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("export again"));
+        assertEquals(0, cache.size());
+    }
+
     @Test public void exportImportAndPrune() throws Exception {
         var a = new VectorCache(temp.newFolder().toPath());
         var session = new VectorSession(new Provider(), a);
         session.check();
         session.documents(List.of("doc"));
+        var original = session.documents(List.of("doc"));
+        assertEquals(1, original.hits());
         var file = temp.getRoot().toPath().resolve("export");
         a.exportTo(session.identity, file);
         var b = new VectorCache(temp.newFolder().toPath());
         assertEquals(1, b.importFrom(session.identity, file, 2).skipped());
         var second = new VectorSession(new Provider(), b); second.check();
         assertEquals(1, b.importFrom(session.identity, file, 2).imported());
-        assertEquals(1, second.documents(List.of("doc")).hits());
+        var restored = second.documents(List.of("doc"));
+        assertEquals(1, restored.hits());
+        assertArrayEquals(original.vectors().get(0), restored.vectors().get(0), 1e-6f);
         assertEquals(0, b.prune(Duration.ofDays(1)));
         assertEquals(1, b.prune(Duration.ZERO));
     }

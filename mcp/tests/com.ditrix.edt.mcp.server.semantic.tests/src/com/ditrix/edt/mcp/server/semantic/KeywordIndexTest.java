@@ -200,7 +200,7 @@ public class KeywordIndexTest
         try (var dir = new org.apache.lucene.store.NIOFSDirectory(path);
             var reader = org.apache.lucene.index.DirectoryReader.open(dir)) {
             var previous = path.resolve(reader.getIndexCommit().getUserData().get("details"));
-            index.publish(staging, manifest);
+            assertTrue(index.publish(staging, manifest, () -> true));
             assertTrue("A reader on the old published commit can still read its details", Files.isRegularFile(previous));
             assertEquals("two", index.manifest().data().get("generation"));
         }

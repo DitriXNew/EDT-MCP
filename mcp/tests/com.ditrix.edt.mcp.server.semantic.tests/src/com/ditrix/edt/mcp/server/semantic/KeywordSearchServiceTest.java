@@ -325,6 +325,52 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void observedFolderChangeRehashesPreservedStamp() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        host.projectRoot = temp.newFolder().toPath();
+        var docs = java.nio.file.Files.createDirectories(host.projectRoot.resolve("base/docs"));
+        var doc = java.nio.file.Files.writeString(docs.resolve("a.md"), "originalneedle");
+        var unchanged = java.nio.file.Files.writeString(docs.resolve("b.md"), "otherneedle");
+        var feature = java.nio.file.Files.writeString(docs.resolve("a.feature"), "Feature: oldtestneedle\nScenario: S\n  Given a step\n");
+        var root = temp.newFolder().toPath();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", "docs",
+            "EDT_MCP_SEMANTIC_TEST_DIRS", "docs", "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var index = new KeywordIndex(root, KeywordSearchService.WORKSPACE);
+        var opened = java.util.Collections.synchronizedList(new java.util.ArrayList<java.nio.file.Path>());
+        try (var service = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(null, "none"), java.nio.file.Files::walkFileTree,
+            (file, options) -> { opened.add(file); return java.nio.file.Files.newInputStream(file, options); })) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertTrue(service.configuredFolderFile("md", doc, "base"));
+            assertTrue(service.configuredFolderFile("feature", feature, "base"));
+            var oldTest = new SearchRequest(Set.of(), "oldtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0);
+            var newTest = new SearchRequest(Set.of(), "newtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0);
+            assertTrue(service.search(oldTest).total() > 0);
+            String before = index.summary().data().get("generation");
+            var stamp = java.nio.file.Files.getLastModifiedTime(doc);
+            java.nio.file.Files.writeString(doc, "replacedneedle");
+            java.nio.file.Files.setLastModifiedTime(doc, stamp);
+            var featureStamp = java.nio.file.Files.getLastModifiedTime(feature);
+            java.nio.file.Files.writeString(feature, "Feature: newtestneedle\nScenario: S\n  Given a step\n");
+            java.nio.file.Files.setLastModifiedTime(feature, featureStamp);
+            opened.clear();
+            service.changed(Set.of("base"), Set.of(doc, feature));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (before.equals(index.summary().data().get("generation")) && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertNotEquals(before, index.summary().data().get("generation"));
+            assertEquals("Observed content change must not retain old chunks", 0, service.search(folderRequest("originalneedle")).total());
+            assertEquals(1, service.search(folderRequest("replacedneedle")).total());
+            assertEquals(0, service.search(oldTest).total());
+            assertTrue(service.search(newTest).total() > 0);
+            assertTrue(opened.toString(), opened.contains(doc) && opened.contains(feature));
+            assertFalse(opened.toString(), opened.contains(unchanged));
+        }
+    }
+
     @Test public void changedDuringReadGetsOneMoreJobAfterSettling() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
@@ -1461,6 +1507,79 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertTrue(provider.observed.toString(), provider.observed.stream().noneMatch(t -> t.contains("FindProduct")));
             assertTrue(service.status().coverage().message().contains("3/3 methods have vectors"));
+        }
+    }
+
+    @Test public void cancellationAtPublicationGateKeepsOldGeneration() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, KeywordSearchService.WORKSPACE);
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            String before = index.summary().data().get("generation");
+            host.customSource = "Procedure QuartzTarget() Export\nEndProcedure\n";
+            host.blockEnumeration = true;
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var jobId = new java.util.concurrent.atomic.AtomicReference<String>();
+            try (var listener = service.listen(() -> {
+                var id = jobId.get();
+                if (id == null || entered.getCount() == 0) { return; }
+                var snapshot = service.await(id, 0);
+                if (snapshot.progress().stream().noneMatch(progress -> progress.message().equals("Publishing generation"))) { return; }
+                entered.countDown();
+                try { release.await(30, TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            })) {
+                String job = service.start();
+                jobId.set(job);
+                try {
+                    assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                    host.resume.countDown();
+                    assertTrue("Copy completed before commit decision", entered.await(30, TimeUnit.SECONDS));
+                    assertEquals(before, index.summary().data().get("generation"));
+                    assertEquals(SemanticJobSource.Outcome.TERMINATION_REQUESTED, service.cancel(job).outcome());
+                } finally { host.resume.countDown(); release.countDown(); }
+                assertEquals(State.CANCELLED, service.await(job, 30000).state());
+            }
+            assertEquals(before, index.summary().data().get("generation"));
+            var old = service.search(request());
+            assertEquals(2, old.total());
+            assertTrue(old.hits().stream().allMatch(hit -> ((MethodHit)hit).methodName().equals("FindProduct")));
+            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            assertEquals(0, service.search(changed).total());
+        }
+    }
+
+    @Test public void cancellationAfterCommitCannotReportCancelled() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        var root = temp.newFolder().toPath();
+        var index = new KeywordIndex(root, KeywordSearchService.WORKSPACE);
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            String before = index.summary().data().get("generation");
+            host.customSource = "Procedure QuartzTarget() Export\nEndProcedure\n";
+            var field = KeywordSearchService.class.getDeclaredField("ioLock");
+            field.setAccessible(true);
+            String job;
+            synchronized (field.get(service)) {
+                job = service.start();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                while (before.equals(index.summary().data().get("generation")) && System.nanoTime() < deadline) {
+                    Thread.sleep(50);
+                }
+                assertNotEquals(before, index.summary().data().get("generation"));
+                assertEquals(SemanticJobSource.Outcome.ALREADY_COMMITTED, service.cancel(job).outcome());
+            }
+            assertEquals(State.DONE, service.await(job, 30000).state());
+            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var found = service.search(changed);
+            assertEquals(2, found.total());
+            assertTrue(found.hits().stream().allMatch(hit -> ((MethodHit)hit).methodName().equals("QuartzTarget")));
         }
     }
 
@@ -3033,6 +3152,9 @@ public class KeywordSearchServiceTest
             assertEquals(1, status.sources().get(0).skipped());
             assertNotEquals(before, status.message());
             assertTrue(status.sources().get(0).detail().contains("Saved module unavailable"));
+            assertEquals(FreshnessState.needsIndexing, status.freshness().state());
+            assertTrue(status.freshness().reasons().toString(), status.freshness().reasons().stream()
+                .anyMatch(reason -> reason.contains("modules were unavailable")));
         }
     }
 
@@ -3662,11 +3784,21 @@ public class KeywordSearchServiceTest
         // A hash-named directory that is not one of our indexes is never touched.
         var foreign = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("foreign")));
         var foreignFile = java.nio.file.Files.writeString(foreign.resolve("data.bin"), "keep");
+        var sibling = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("legacy") + ".pending"));
+        var siblingFile = java.nio.file.Files.writeString(sibling.resolve("data.bin"), "keep");
+        var reverse = new KeywordIndex(root, "reverse");
+        try (var build = reverse.staging().new Build()) { build.checkpoint(Map.of("base", "reverse")); }
+        var reversePath = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("reverse")));
+        var reverseFile = java.nio.file.Files.writeString(reversePath.resolve("data.bin"), "keep");
         try (var lock = locked.new ProjectLock();
              var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertFalse(java.nio.file.Files.exists(root.resolve(MethodExtractor.hash("legacy"))));
             assertNotNull("A held writer lock keeps the directory", locked.summary());
             assertEquals("keep", java.nio.file.Files.readString(foreignFile));
+            assertTrue("Foreign same-hash pending file removed", java.nio.file.Files.exists(siblingFile));
+            assertEquals("keep", java.nio.file.Files.readString(siblingFile));
+            assertEquals("keep", java.nio.file.Files.readString(reverseFile));
+            assertNull(reverse.staging().summary());
             assertNotNull(keep.summary());
         }
     }
