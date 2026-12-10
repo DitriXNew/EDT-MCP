@@ -254,7 +254,7 @@ public final class TechLogReader
     }
 
     /**
-     * Drops the cached indexes that read {@code file} (as {@link #read} spells it, its real path) and keeps a scan
+     * Drops the cached indexes that read {@code file} (as {@link Source#file()} records it) and keeps a scan
      * already running from caching its index: the file's size and time no longer tell that it changed.
      */
     static void forget(Path file)
@@ -268,8 +268,19 @@ public final class TechLogReader
 
     public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
-        // The real path: one spelling per file for the cache, with links resolved as the OS resolves them.
-        Path path = named.isAbsolute() && Files.exists(named) ? named.toRealPath() : named;
+        // Links resolved as the OS resolves them; the spellings of one path share one cache key.
+        Path path = named;
+        if (named.isAbsolute() && Files.exists(named))
+        {
+            try
+            {
+                path = named.toRealPath();
+            }
+            catch (java.nio.file.NoSuchFileException e) // NOSONAR gone meanwhile: sources() refuses it as on master
+            {
+                path = named;
+            }
+        }
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
         List<Source> sources = sources(path, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);

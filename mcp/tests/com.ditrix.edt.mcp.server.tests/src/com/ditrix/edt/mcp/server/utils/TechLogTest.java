@@ -305,7 +305,6 @@ public class TechLogTest
         assertTrue(after, after.contains("No capture manifest") && !after.contains("Capture settings: "));
     }
 
-    /** Two spellings of one file share its cached scan, so forgetting the file reaches both. */
     /** A link followed by {@code ..} is read where the OS resolves it, not where its text points. */
     @Test public void aLinkFollowedByParentIsReadWhereTheSystemResolvesIt() throws Exception
     {
@@ -334,6 +333,7 @@ public class TechLogTest
     @Test public void aRelativePathIsRefused() throws Exception
     {
         Path log = file(event("EXCP", "1") + "\n");
+        org.junit.Assume.assumeTrue(log.getRoot().equals(Path.of("").toAbsolutePath().getRoot()));
         Path relative = Path.of("").toAbsolutePath().relativize(log);
         try
         {
@@ -346,6 +346,7 @@ public class TechLogTest
         }
     }
 
+    /** Two spellings of one file share its cached scan, so forgetting the file reaches both. */
     @Test public void aFileReadUnderAnotherSpellingSharesItsCachedScan() throws Exception
     {
         Path log = file(event("EXCP", "1") + "\n");
