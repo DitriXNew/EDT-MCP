@@ -207,6 +207,7 @@ public class ToolWaitBudgetTest
         private final String jobName;
         private final java.util.function.IntSupplier releases;
         public final AtomicBoolean held = new AtomicBoolean();
+        public final CountDownLatch asleep = new CountDownLatch(1);
         public final AtomicInteger releasesAtNotification = new AtomicInteger(-1);
         public volatile Thread notifiedOn;
         private final org.eclipse.core.runtime.jobs.JobChangeAdapter last = new org.eclipse.core.runtime.jobs.JobChangeAdapter()
@@ -240,8 +241,32 @@ public class ToolWaitBudgetTest
             if (jobName.equals(event.getJob().getName()))
             {
                 held.set(event.getJob().sleep());
+                if (held.get())
+                {
+                    asleep.countDown();
+                }
             }
         }
+    }
+
+    /** Once the probed Job is asleep, moves {@code nanos} past {@code timeoutMs} and lets {@code expire} observe it. */
+    public static Thread expireWhenAsleep(NotificationProbe probe, AtomicLong nanos, long timeoutMs, Runnable expire)
+    {
+        Thread clock = new Thread(() -> {
+            try
+            {
+                probe.asleep.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(timeoutMs) + 1L);
+            expire.run();
+        }, "expireWhenAsleep"); //$NON-NLS-1$
+        clock.setDaemon(true);
+        clock.start();
+        return clock;
     }
 
     /**
@@ -256,13 +281,17 @@ public class ToolWaitBudgetTest
         AtomicReference<Thread> releasedOn = new AtomicReference<>();
         AtomicBoolean ran = new AtomicBoolean();
         NotificationProbe probe = new NotificationProbe(name, releases::get);
+        // The clock stands still until the Job is asleep, so the deadline cannot pass before it.
+        AtomicLong nanos = new AtomicLong();
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(1_000L, nanos::get);
         org.eclipse.core.runtime.jobs.Job.getJobManager().addJobChangeListener(probe);
         try
         {
+            expireWhenAsleep(probe, nanos, 1_000L, deadline::remainingMs);
             ToolWaitBudget.call(name, 1_000L, () -> {
                 ran.set(true);
                 return "done"; //$NON-NLS-1$
-            }, false, () -> {
+            }, false, deadline, () -> {
                 releasedOn.set(Thread.currentThread());
                 releases.incrementAndGet();
             });

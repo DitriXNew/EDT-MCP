@@ -618,15 +618,20 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe probe =
             new com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe(
                 RenameMetadataObjectTool.NAME + ": " + objectFqn, hold.runs::get); //$NON-NLS-1$
+        // The clock stands still until the Job is asleep, so the deadline cannot pass before it.
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        var budget = new ConsentOperationBudget(SHORT_TIMEOUT_MS, HostKind.HEADLESS, nanos::get);
         Job.getJobManager().addJobChangeListener(probe);
         String error;
         try
         {
+            com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.expireWhenAsleep(probe, nanos, SHORT_TIMEOUT_MS,
+                () -> budget.deadline().remainingMs());
             error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", true, SHORT_TIMEOUT_MS, //$NON-NLS-1$
                 (progress, monitor) -> {
                     ran.set(true);
                     return WEDGED_PAYLOAD;
-                }, hold);
+                }, hold, budget);
         }
         finally
         {
