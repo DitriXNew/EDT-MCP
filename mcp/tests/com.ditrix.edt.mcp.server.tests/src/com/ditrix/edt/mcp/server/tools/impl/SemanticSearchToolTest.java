@@ -65,7 +65,7 @@ public class SemanticSearchToolTest
         verify(service).search(captor.capture());
         assertEquals(new SearchRequest(Set.of("P"), "Find", Set.of(ModuleKind.common, ModuleKind.form), Visibility.all,
             false, Set.of(Source.methods, Source.documentation), 2, 3, true), captor.getValue());
-        assertTrue(result, result.contains("Code language: Russian (ERP); English (MyExt). Write queries in it."));
+        assertTrue(result, result.contains("Code language: Russian (ERP); English (MyExt). Keyword and hybrid ranking need queries in it; dense ranking also matches other languages."));
         assertTrue(result, result.contains("next page: offset=5"));
         assertTrue(result, result.contains("X\\|Y"));
         assertTrue(result, result.contains("one\\|two"));
@@ -105,7 +105,7 @@ public class SemanticSearchToolTest
         languages.clear();
         when(service.search(any())).thenReturn(new SearchResult(coverage, 0, List.of()));
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projects", "[\"P\"]", "query", "q"));
-        assertTrue(result, result.contains("Code language: English\\* (P\\_\\[ext\\]\\|A B). Write queries in it."));
+        assertTrue(result, result.contains("Code language: English\\* (P\\_\\[ext\\]\\|A B). Keyword and hybrid ranking need queries in it; dense ranking also matches other languages."));
     }
 
     @Test public void rendersTestSourceAndPreservesCyrillicQuery()
@@ -208,6 +208,43 @@ public class SemanticSearchToolTest
             assertTrue(result, JsonUtils.isErrorResponse(result));
             assertFalse(result, result.contains("semantic_index action=status"));
         }
+    }
+
+    @Test public void droppedHybridAndOutOfScopeRequestsAreStatedBeforeTheCoverage()
+    {
+        var service = mock(SemanticSearchService.class);
+        var source = new SourceCoverage(Source.methods, "DEFAULT", 5, 0, 0,
+            "Snapshot. Requested scope includes methods outside the indexed scope; ask the user to widen it.");
+        var coverage = new Coverage(Readiness.ready, List.of(source),
+            "Dense (KNN); hybrid requested but not applied: no selected project's code script matches the query script Cyrillic; write the query in the code language for keyword ranking. Generation g",
+            Map.of("P", "English"));
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 0, List.of()));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("query", "q", "hybrid", "true", "moduleKinds", "[\"form\"]"));
+        int heading = result.indexOf("# Semantic search");
+        int hybrid = result.indexOf("Ranking: dense only for this call; hybrid not applied: no selected project's code script matches the query script Cyrillic; write the query in the code language for keyword ranking\n");
+        int scope = result.indexOf("Scope: the requested moduleKinds/visibility include methods the index does not hold (indexed scope DEFAULT)");
+        assertTrue(result, hybrid >= 0 && scope > hybrid && heading > scope);
+        assertTrue(result, result.contains("Indexing > Scope, or find them with search_in_code\n"));
+    }
+
+    @Test public void plainSearchHasNoTopNotes()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), "Dense (KNN). Generation g", Map.of()), 0, List.of()));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("query", "q"));
+        assertTrue(result, result.startsWith("# Semantic search"));
+    }
+
+    @Test public void numericErrorsShowTheIntegerTheClientSentAndNameBadProjects()
+    {
+        var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });
+        String limit = tool.execute(Map.of("query", "q", "limit", "0.0"));
+        assertTrue(limit, limit.contains("limit='0' must be a positive integer"));
+        String offset = tool.execute(Map.of("query", "q", "offset", "-1.0"));
+        assertTrue(offset, offset.contains("offset='-1' must be an integer in 0..") && offset.contains("retry with a valid value."));
+        assertFalse(offset, offset.contains("-1.0"));
+        String projects = tool.execute(Map.of("query", "q", "projects", "IRP,"));
+        assertTrue(projects, projects.contains("projects='IRP,'") && projects.contains("no empty elements"));
     }
 
     @Test public void providerFailureWithNoMessageIsDescribed()

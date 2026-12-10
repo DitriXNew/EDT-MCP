@@ -50,7 +50,7 @@ public class SemanticIndexToolTest
             assertTrue(result, result.contains("get_job_status"));
         }
         String status = tool.execute(Map.of("action", "status"));
-        assertTrue(status, status.contains("Code language: Russian (ERP); English\\* (My\\_Ext\\|A B). Write queries in it."));
+        assertTrue(status, status.contains("Code language: Russian (ERP); English\\* (My\\_Ext\\|A B). Keyword and hybrid ranking need queries in it; dense ranking also matches other languages."));
         assertTrue(status, status.contains("docs\\|team"));
         assertTrue(status, status.contains("job-start"));
         assertTrue(status, status.contains("Keyword progress: Indexing; 12.5 documents/s; estimated remaining documents: 250; ETA: 20 s"));

@@ -22,6 +22,8 @@ public class SemanticSearchTool implements IMcpTool
     public static final String NAME = "semantic_search";
     private static final int DEFAULT_LIMIT = 10;
     private static final int MAX_LIMIT = 50;
+    private static final String HYBRID_DROPPED = "hybrid requested but not applied: ";
+    private static final String OUT_OF_SCOPE = "outside the indexed scope";
     private final Supplier<SemanticSearchService> service;
 
     public SemanticSearchTool() { this(SemanticToolSupport::service); }
@@ -73,13 +75,13 @@ public class SemanticSearchTool implements IMcpTool
             Integer requestedLimit = params.containsKey(McpKeys.LIMIT)
                 ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(DEFAULT_LIMIT);
             if (requestedLimit == null) {
-                String problem = JsonUtils.parseIntegralLong(rawLimit) == null
-                    ? "is invalid or out of range" : "is out of range";
-                throw new IllegalArgumentException("limit='" + rawLimit + "' " + problem
+                Long integral = JsonUtils.parseIntegralLong(rawLimit);
+                String problem = integral == null ? "is invalid or out of range" : "is out of range";
+                throw new IllegalArgumentException("limit='" + (integral == null ? rawLimit : integral) + "' " + problem
                     + "; use a positive integer; maximum page size is " + MAX_LIMIT + ".");
             }
             if (requestedLimit < 1) {
-                throw new IllegalArgumentException("limit='" + rawLimit + "' must be a positive integer; maximum page size is " + MAX_LIMIT + ".");
+                throw new IllegalArgumentException("limit='" + requestedLimit + "' must be a positive integer; maximum page size is " + MAX_LIMIT + ".");
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
             int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
@@ -116,7 +118,7 @@ public class SemanticSearchTool implements IMcpTool
             }
             return Set.copyOf(names);
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("projects must be nonblank indexed project names (array or comma-separated); omit projects for the whole workspace.");
+            throw new IllegalArgumentException("projects='" + raw + "' must be nonblank indexed project names (array or comma-separated, no empty elements); omit projects for the whole workspace.");
         }
     }
 
@@ -126,6 +128,18 @@ public class SemanticSearchTool implements IMcpTool
         if (result.coverage().message() != null && result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting")) {
             out.append("Ranking: keyword-only for this call (the query model is starting); repeat the call in a few seconds\n\n");
         }
+        String message = result.coverage().message();
+        int dropped = message == null ? -1 : message.indexOf(HYBRID_DROPPED);
+        if (dropped >= 0) {
+            int end = message.indexOf(". ", dropped);
+            out.append("Ranking: dense only for this call; hybrid not applied: ")
+                .append(SemanticToolSupport.prose(message.substring(dropped + HYBRID_DROPPED.length(), end < 0 ? message.length() : end)))
+                .append("\n\n");
+        }
+        result.coverage().sources().stream()
+            .filter(source -> source.detail() != null && source.detail().contains(OUT_OF_SCOPE))
+            .findFirst().ifPresent(source -> out.append("Scope: the requested moduleKinds/visibility include methods the index does not hold (indexed scope ")
+                .append(source.scope()).append("); ask the user to widen Preferences > MCP Server > Semantic search > General > Indexing > Scope, or find them with search_in_code\n\n"));
         out.append("# Semantic search\n\n");
         out.append(SemanticToolSupport.coverage(result.coverage()));
         out.append("\n**Found:** ").append(result.total());

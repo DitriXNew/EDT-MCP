@@ -97,7 +97,7 @@ public final class SemanticToolSupport
             result.append("Code language: ").append(coverage.codeLanguages().entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .map(entry -> escapeValue(entry.getValue()) + " (" + escapeValue(entry.getKey()) + ")")
-                .collect(Collectors.joining("; "))).append(". Write queries in it.\n\n");
+                .collect(Collectors.joining("; "))).append(". Keyword and hybrid ranking need queries in it; dense ranking also matches other languages.\n\n");
         }
         if (coverage.sources().stream().anyMatch(source -> source.source() != SemanticSearchService.Source.methods)) {
             result.append("For documentation and tests, write queries in the document's own language.\n\n");
@@ -178,7 +178,7 @@ public final class SemanticToolSupport
 
     // Coverage prose embeds paths, setting values and error text. Neutralize what would render as Markdown,
     // but keep tool names (intraword underscores never emphasize) and Windows backslashes readable.
-    static String prose(String text)
+    public static String prose(String text)
     {
         if (text == null) { return null; }
         return text.replace("*", "\\*").replace("`", "\\`").replace("[", "\\[").replace("]", "\\]") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$

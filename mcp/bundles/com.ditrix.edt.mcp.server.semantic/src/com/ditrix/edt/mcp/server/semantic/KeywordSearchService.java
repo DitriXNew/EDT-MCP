@@ -1661,7 +1661,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (request != null && !request.sources().contains(Source.methods)) { detail += " Not selected by sources."; }
         if (request != null && request.sources().contains(Source.methods) && ("DEFAULT".equals(scope) && request.moduleKinds().contains(ModuleKind.form)
             || !"ALL".equals(scope) && request.visibility() == Visibility.all)) {
-            detail += " Requested scope includes methods outside the indexed scope.";
+            detail += " Requested scope includes methods outside the indexed scope; ask the user to widen Preferences > MCP Server > Semantic search > General > Indexing > Scope, or find them with search_in_code.";
         }
         if (manifest != null && membershipChanged) {
             detail += " Workspace project set changed; start indexing to apply it. Not indexed: " + missing + "; no longer included: " + removed + ".";

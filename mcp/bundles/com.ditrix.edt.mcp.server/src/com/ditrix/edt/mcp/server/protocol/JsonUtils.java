@@ -659,8 +659,8 @@ public final class JsonUtils
         Integer value = parseIntegralInt(raw);
         if (value == null || value < min || value > max)
         {
-            throw new IllegalArgumentException(name + "='" + raw + "' must be an integer in "
-                + min + ".." + max + "; retry with a valid value");
+            throw new IllegalArgumentException(name + "='" + (value == null ? raw : value) + "' must be an integer in "
+                + min + ".." + max + "; retry with a valid value.");
         }
         return value;
     }
