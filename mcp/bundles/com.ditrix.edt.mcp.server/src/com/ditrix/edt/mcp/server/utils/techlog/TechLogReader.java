@@ -269,7 +269,7 @@ public final class TechLogReader
 
     public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
-        // Links resolved as the OS resolves them; the spellings of one path share one cache key.
+        // The real path is read and keys the cache; the caller's name says the format and where the manifest lies.
         Path path = named;
         if (named.isAbsolute() && Files.exists(named))
         {
@@ -295,7 +295,7 @@ public final class TechLogReader
             cached = CACHE.get(signature);
             generation = forgotten;
         }
-        if (cached != null) return cached.with(capture(path));
+        if (cached != null) return cached.with(capture(named));
         Index index = new Index(); index.sources = List.copyOf(sources); index.budgetSeconds = budgetSeconds;
         index.weight = sources.size() * 1024L;
         index.totalBytes = sources.stream().mapToLong(Source::expanded).sum();
@@ -328,7 +328,7 @@ public final class TechLogReader
                 weight -= first.next().getValue().weight; first.remove();
             }
         }
-        return index.with(capture(path));
+        return index.with(capture(named));
     }
 
     private static final java.util.regex.Pattern TS = java.util.regex.Pattern.compile("\"ts\"\\s*:\\s*\"([^\"]+)\"");

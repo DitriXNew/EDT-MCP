@@ -355,6 +355,30 @@ public class TechLogTest
         assertEquals("a.log", index.sources.get(0).member());
     }
 
+    /** The capture manifest is the one beside the file the caller named, not beside a link's target. */
+    @Test public void aLogGivenThroughALinkUsesTheManifestBesideTheLink() throws Exception
+    {
+        Path root = temporary.newFolder().toPath();
+        Path blob = Files.createDirectories(root.resolve("objects")).resolve("blob");
+        Files.writeString(blob, event("EXCP", "1") + "\n", StandardCharsets.UTF_8);
+        Path run = Files.createDirectories(root.resolve("run"));
+        Path link = run.resolve("capture.log");
+        try
+        {
+            Files.createSymbolicLink(link, blob);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        Files.writeString(run.resolve("edt-mcp-capture.json"), ownManifest().toString(), StandardCharsets.UTF_8);
+        for (int read = 0; read < 2; read++) // a miss, then a cache hit
+        {
+            String coverage = TechLogAnalysis.coverage(TechLogReader.read(link, 1, 10, null, null));
+            assertTrue(coverage, coverage.contains("Capture settings: "));
+        }
+    }
+
     @Test public void aRelativePathIsRefused() throws Exception
     {
         Path log = file(event("EXCP", "1") + "\n");
