@@ -197,6 +197,88 @@ public class ToolWaitBudgetTest
         });
     }
 
+    /**
+     * Holds the Job named {@code jobName} asleep before it starts and records, from a listener added after the
+     * completion listener, how many releases had happened when the Job's done notification arrived, and on which
+     * thread it arrived.
+     */
+    public static final class NotificationProbe extends org.eclipse.core.runtime.jobs.JobChangeAdapter
+    {
+        private final String jobName;
+        private final java.util.function.IntSupplier releases;
+        public final AtomicBoolean held = new AtomicBoolean();
+        public final AtomicInteger releasesAtNotification = new AtomicInteger(-1);
+        public volatile Thread notifiedOn;
+        private final org.eclipse.core.runtime.jobs.JobChangeAdapter last = new org.eclipse.core.runtime.jobs.JobChangeAdapter()
+        {
+            @Override
+            public void done(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+            {
+                releasesAtNotification.set(releases.getAsInt());
+                notifiedOn = Thread.currentThread();
+            }
+        };
+
+        public NotificationProbe(String jobName, java.util.function.IntSupplier releases)
+        {
+            this.jobName = jobName;
+            this.releases = releases;
+        }
+
+        @Override
+        public void scheduled(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+        {
+            if (jobName.equals(event.getJob().getName()))
+            {
+                event.getJob().addJobChangeListener(last);
+            }
+        }
+
+        @Override
+        public void aboutToRun(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+        {
+            if (jobName.equals(event.getJob().getName()))
+            {
+                held.set(event.getJob().sleep());
+            }
+        }
+    }
+
+    /**
+     * Notification first: work that never started is cancelled at its deadline, its Job's done notification comes
+     * before the caller's release and does not release; the caller does, once.
+     */
+    @Test
+    public void workCancelledBeforeItStartsIsReleasedByTheCallerAfterItsNotification()
+    {
+        String name = "ToolWaitBudgetTest.neverStarted" + System.nanoTime(); //$NON-NLS-1$
+        AtomicInteger releases = new AtomicInteger();
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicBoolean ran = new AtomicBoolean();
+        NotificationProbe probe = new NotificationProbe(name, releases::get);
+        org.eclipse.core.runtime.jobs.Job.getJobManager().addJobChangeListener(probe);
+        try
+        {
+            ToolWaitBudget.call(name, 1_000L, () -> {
+                ran.set(true);
+                return "done"; //$NON-NLS-1$
+            }, false, () -> {
+                releasedOn.set(Thread.currentThread());
+                releases.incrementAndGet();
+            });
+        }
+        finally
+        {
+            org.eclipse.core.runtime.jobs.Job.getJobManager().removeJobChangeListener(probe);
+        }
+        assertTrue("this test must be the reason the work was held", probe.held.get()); //$NON-NLS-1$
+        assertFalse(ran.get());
+        assertSame("the notification came first, inside the caller's cancel", Thread.currentThread(), probe.notifiedOn); //$NON-NLS-1$
+        assertEquals("the notification alone does not release", 0, probe.releasesAtNotification.get()); //$NON-NLS-1$
+        assertEquals(1, releases.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
+    }
+
     /** An Error of the work reaches the caller after its Job ended, and the caller releases on the way out. */
     @Test
     public void aWorkErrorIsReleasedByTheCallerOnItsWayOut()

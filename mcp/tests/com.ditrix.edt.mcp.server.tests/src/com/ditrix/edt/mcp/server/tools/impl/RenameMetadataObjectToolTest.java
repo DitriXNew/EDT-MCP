@@ -605,6 +605,42 @@ public class RenameMetadataObjectToolTest
         }
     }
 
+    /**
+     * Notification first: a rename held before it starts is cancelled at its deadline, its Job's done notification
+     * comes before the caller's release and does not release; the caller does, once.
+     */
+    @Test
+    public void aRenameCancelledBeforeItStartsIsReleasedByTheCallerAfterItsNotification()
+    {
+        String objectFqn = "Catalog.NeverStartedHold" + System.nanoTime(); //$NON-NLS-1$
+        Hold hold = new Hold();
+        AtomicBoolean ran = new AtomicBoolean();
+        com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe probe =
+            new com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe(
+                RenameMetadataObjectTool.NAME + ": " + objectFqn, hold.runs::get); //$NON-NLS-1$
+        Job.getJobManager().addJobChangeListener(probe);
+        String error;
+        try
+        {
+            error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", true, SHORT_TIMEOUT_MS, //$NON-NLS-1$
+                (progress, monitor) -> {
+                    ran.set(true);
+                    return WEDGED_PAYLOAD;
+                }, hold);
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(probe);
+        }
+        assertTrue("this test must be the reason the rename was held", probe.held.get()); //$NON-NLS-1$
+        assertFalse(ran.get());
+        assertTrue(error, error.contains("did not START")); //$NON-NLS-1$
+        assertSame("the notification came first, inside the caller's cancel", Thread.currentThread(), probe.notifiedOn); //$NON-NLS-1$
+        assertEquals("the notification alone does not release", 0, probe.releasesAtNotification.get()); //$NON-NLS-1$
+        assertEquals(1, hold.runs.get());
+        assertSame(Thread.currentThread(), hold.on);
+    }
+
     @Test
     public void aFinishedOrFailedRenameIsReleasedByTheCallerBeforeItReturns()
     {
