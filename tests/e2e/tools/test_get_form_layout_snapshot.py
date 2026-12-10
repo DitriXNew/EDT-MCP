@@ -278,6 +278,11 @@ def test_full_mode_is_honoured_and_echoed():
         assert "mode: compact" not in body, \
             "full mode must NOT be silently downgraded to compact:\n%s" % body[:400]
         _assert_zero_bounds_warning_is_a_real_diagnosis(body)
+        # #1155: the full walk reaches items of a rolled-back BM transaction; they are
+        # unreadable, not EDT members the tool failed to read.
+        unread = re.search(r"EDT members could not be read: ([^']*)", " ".join(body.split()))
+        assert not (unread and re.search(r"\.get(Name|Id)\b", unread.group(1))), \
+            "a rolled-back item must not be reported as an unreadable member: %s" % unread.group(1)
     else:
         msg = _assert_is_failure(r, "full-mode render-unavailable")
         assert any(s in msg for s in _RENDER_UNAVAILABLE_SENTINELS), \

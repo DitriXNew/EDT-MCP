@@ -36,6 +36,50 @@ public class FormLayoutSnapshotServiceTest
         finally { org.eclipse.core.runtime.Platform.removeLogListener(listener); }
     }
 
+    /** As BM fails any read of an object whose transaction was rolled back, or the same failure from elsewhere. */
+    public static class RolledBackItem
+    {
+        private final String frame;
+        public RolledBackItem(String frame) { this.frame = frame; }
+        public String getName() { throw failure(); }
+        public String getModel(Object value) { throw failure(); }
+        private IllegalStateException failure()
+        {
+            IllegalStateException e = new IllegalStateException(
+                "The object may not be accessed as it was connected to a rolled back transaction");
+            e.setStackTrace(new StackTraceElement[] { new StackTraceElement(frame, "createGarbageObjectAccessException",
+                null, 173) });
+            return e;
+        }
+    }
+    @Test public void aRolledBackBmObjectIsUnreadableWithoutAWarning() throws Exception
+    {
+        var service = new FormLayoutSnapshotService();
+        var optionalNoArg = FormLayoutSnapshotService.class.getDeclaredMethod("invokeNoArg", Object.class, String.class,
+            boolean.class);
+        var oneArg = FormLayoutSnapshotService.class.getDeclaredMethod("invokeOneArg", Object.class, String.class, Object.class);
+        optionalNoArg.setAccessible(true); oneArg.setAccessible(true);
+        var failures = FormLayoutSnapshotService.class.getDeclaredField("reflectiveFailures");
+        failures.setAccessible(true);
+        java.util.List<org.eclipse.core.runtime.IStatus> logs = new java.util.ArrayList<>();
+        org.eclipse.core.runtime.ILogListener listener = (status, plugin) -> {
+            if (status.getMessage().startsWith("Cannot read form layout member")) logs.add(status);
+        };
+        org.eclipse.core.runtime.Platform.addLogListener(listener);
+        try
+        {
+            var rolledBack = new RolledBackItem("com._1c.g5.v8.bm.core.internal.transaction.GarbageObjectDelegate");
+            assertNull(optionalNoArg.invoke(service, rolledBack, "getName", true));
+            assertNull(oneArg.invoke(service, rolledBack, "getModel", new Object()));
+            assertTrue(((java.util.Set<?>)failures.get(service)).isEmpty());
+            assertEquals(0, logs.size());
+            assertNull(optionalNoArg.invoke(service, new RolledBackItem("com.example.Other"), "getName", true));
+            assertEquals(1, ((java.util.Set<?>)failures.get(service)).size());
+            assertEquals(1, logs.size());
+        }
+        finally { org.eclipse.core.runtime.Platform.removeLogListener(listener); }
+    }
+
     public static class TypedMember
     {
         public String getOriginalFormEntity(Integer element) { return "entity " + element; }

@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
 
 /**
@@ -940,7 +941,10 @@ public class FormLayoutSnapshotService
         }
         catch (Exception e)
         {
-            if (optional && e instanceof NoSuchMethodException) return null;
+            if ((optional && e instanceof NoSuchMethodException) || PlatformFailures.isRolledBackObjectAccess(e))
+            {
+                return null;
+            }
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {
@@ -977,6 +981,10 @@ public class FormLayoutSnapshotService
         }
         catch (Exception e)
         {
+            if (PlatformFailures.isRolledBackObjectAccess(e))
+            {
+                return null;
+            }
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {

@@ -94,6 +94,10 @@ public final class PlatformFailures
     /** The method of that frame. */
     private static final String XTEXT_RESTART_FRAME_METHOD = "getExportedObjects"; //$NON-NLS-1$
 
+    /** BM's delegate of an object whose transaction was rolled back; in EDT 2026.2.2 it throws on every access. */
+    private static final String BM_GARBAGE_DELEGATE =
+        "com._1c.g5.v8.bm.core.internal.transaction.GarbageObjectDelegate"; //$NON-NLS-1$
+
     /** Cap on how deep a {@link IStatus} child tree is walked. */
     private static final int MAX_STATUS_DEPTH = 4;
 
@@ -205,15 +209,36 @@ public final class PlatformFailures
         return isStacklessNpe(failure) ? evidence.apply(scopeProject) : null;
     }
 
+    /**
+     * Whether the failure is, or transparently wraps, an access to a BM object whose transaction was rolled back:
+     * the object has no state left to read. Recognised by the top frame of the {@code IllegalStateException}, through
+     * the wrappers of {@link #isContextRestartArtifact(Throwable)}.
+     *
+     * @param failure the failure to inspect, possibly null
+     * @return whether the first transparently reached {@code IllegalStateException} comes from BM's garbage delegate
+     */
+    public static boolean isRolledBackObjectAccess(Throwable failure)
+    {
+        IllegalStateException access = transparent(failure, IllegalStateException.class);
+        StackTraceElement[] trace = access == null ? null : access.getStackTrace();
+        return trace != null && trace.length > 0 && BM_GARBAGE_DELEGATE.equals(trace[0].getClassName());
+    }
+
     /** The first NPE reached through the shared bounded transparent-wrapper walk. */
     private static NullPointerException transparentNpe(Throwable failure)
+    {
+        return transparent(failure, NullPointerException.class);
+    }
+
+    /** The first {@code type} reached through the shared bounded transparent-wrapper walk. */
+    private static <T extends Throwable> T transparent(Throwable failure, Class<T> type)
     {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
         {
-            if (current instanceof NullPointerException)
+            if (type.isInstance(current))
             {
-                return (NullPointerException)current;
+                return type.cast(current);
             }
             Throwable cause = current.getCause();
             if (cause == null || cause == current || !isTransparentWrapper(current, cause))
