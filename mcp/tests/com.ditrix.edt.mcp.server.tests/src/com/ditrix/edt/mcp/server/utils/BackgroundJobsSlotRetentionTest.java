@@ -186,15 +186,24 @@ public class BackgroundJobsSlotRetentionTest
     @Test(timeout = 15_000)
     public void deadlineFailureIsAnsweredWithoutWaitingForTheOwner() throws Exception
     {
+        CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch releaseOwner = new CountDownLatch(1);
         try (BackgroundJobs jobs = new BackgroundJobs(1, 1))
         {
-            String id = jobs.start("owner", 50, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            String id = jobs.start("owner", Long.MAX_VALUE, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                entered.countDown();
                 awaitIgnoringInterrupts(releaseOwner);
                 return "late"; //$NON-NLS-1$
             }).getId();
             try
             {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                // The registry's own deadline path, fired once the owner is running.
+                Object record = record(jobs, id);
+                java.lang.reflect.Method timeOut = BackgroundJobs.class.getDeclaredMethod("timeOut", //$NON-NLS-1$
+                    record.getClass(), long.class, BackgroundJobs.TimeoutMessages.class);
+                timeOut.setAccessible(true);
+                timeOut.invoke(null, record, 50L, null);
                 long started = System.nanoTime();
                 BackgroundJobs.JobSnapshot terminal = jobs.await(id, 10_000);
                 assertEquals(BackgroundJobs.Status.FAILED, terminal.getStatus());

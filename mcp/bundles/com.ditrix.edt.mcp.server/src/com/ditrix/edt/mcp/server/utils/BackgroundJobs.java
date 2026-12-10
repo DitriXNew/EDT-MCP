@@ -1996,10 +1996,10 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 return;
             }
-            long started = System.nanoTime();
+            BoundedJob.Deadline budget = new BoundedJob.Deadline(waitMs);
             try
             {
-                if (!completed.await(waitMs, TimeUnit.MILLISECONDS))
+                if (!completed.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
                 {
                     return; // A timeout still leaves the latest snapshot available to the caller.
                 }
@@ -2007,8 +2007,7 @@ public final class BackgroundJobs implements AutoCloseable
                 // caller sees that slot returned, so a slot still held after an answer is a retained child's.
                 if (awaitsOwnerExit())
                 {
-                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                    ownerExited.await(Math.max(0L, waitMs - elapsedMs), TimeUnit.MILLISECONDS);
+                    ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
                 }
             }
             catch (InterruptedException e)
