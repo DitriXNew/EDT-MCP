@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
@@ -180,6 +182,172 @@ public class ToolWaitBudgetTest
         Runnable workEnded = () -> { ended.incrementAndGet(); };
         assertEquals("ok", ToolWaitBudget.call("phase", 10_000L, () -> "ok", false, workEnded)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(1, ended.get());
+    }
+
+    /**
+     * The Job's terminal notification may come before or after the caller wakes; whichever comes first, a finished or
+     * failed work is released by the caller, so the release has ended when the answer is returned.
+     */
+    @Test
+    public void conclusiveOutcomesAreReleasedByTheCallerBeforeItReturns()
+    {
+        assertReleasedByTheCaller(() -> "ok"); //$NON-NLS-1$
+        assertReleasedByTheCaller(() -> {
+            throw new IllegalStateException("work failed"); //$NON-NLS-1$
+        });
+    }
+
+    /**
+     * Holds the Job named {@code jobName} asleep before it starts and records, from a listener added after the
+     * completion listener, how many releases had happened when the Job's done notification arrived, and on which
+     * thread it arrived.
+     */
+    public static final class NotificationProbe extends org.eclipse.core.runtime.jobs.JobChangeAdapter
+    {
+        private final String jobName;
+        private final java.util.function.IntSupplier releases;
+        public final AtomicBoolean held = new AtomicBoolean();
+        public final CountDownLatch asleep = new CountDownLatch(1);
+        public final AtomicInteger releasesAtNotification = new AtomicInteger(-1);
+        public volatile Thread notifiedOn;
+        private final org.eclipse.core.runtime.jobs.JobChangeAdapter last = new org.eclipse.core.runtime.jobs.JobChangeAdapter()
+        {
+            @Override
+            public void done(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+            {
+                releasesAtNotification.set(releases.getAsInt());
+                notifiedOn = Thread.currentThread();
+            }
+        };
+
+        public NotificationProbe(String jobName, java.util.function.IntSupplier releases)
+        {
+            this.jobName = jobName;
+            this.releases = releases;
+        }
+
+        @Override
+        public void scheduled(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+        {
+            if (jobName.equals(event.getJob().getName()))
+            {
+                event.getJob().addJobChangeListener(last);
+            }
+        }
+
+        @Override
+        public void aboutToRun(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
+        {
+            if (jobName.equals(event.getJob().getName()))
+            {
+                held.set(event.getJob().sleep());
+                if (held.get())
+                {
+                    asleep.countDown();
+                }
+            }
+        }
+    }
+
+    /** Once the probed Job is asleep, moves {@code nanos} past {@code timeoutMs} and lets {@code expire} observe it. */
+    public static Thread expireWhenAsleep(NotificationProbe probe, AtomicLong nanos, long timeoutMs, Runnable expire)
+    {
+        Thread clock = new Thread(() -> {
+            try
+            {
+                probe.asleep.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(timeoutMs) + 1L);
+            expire.run();
+        }, "expireWhenAsleep"); //$NON-NLS-1$
+        clock.setDaemon(true);
+        clock.start();
+        return clock;
+    }
+
+    /**
+     * Notification first: work that never started is cancelled at its deadline, its Job's done notification comes
+     * before the caller's release and does not release; the caller does, once.
+     */
+    @Test
+    public void workCancelledBeforeItStartsIsReleasedByTheCallerAfterItsNotification()
+    {
+        String name = "ToolWaitBudgetTest.neverStarted" + System.nanoTime(); //$NON-NLS-1$
+        AtomicInteger releases = new AtomicInteger();
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicBoolean ran = new AtomicBoolean();
+        NotificationProbe probe = new NotificationProbe(name, releases::get);
+        // The clock stands still until the Job is asleep, so the deadline cannot pass before it.
+        AtomicLong nanos = new AtomicLong();
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(1_000L, nanos::get);
+        org.eclipse.core.runtime.jobs.Job.getJobManager().addJobChangeListener(probe);
+        try
+        {
+            expireWhenAsleep(probe, nanos, 1_000L, deadline::remainingMs);
+            ToolWaitBudget.call(name, 1_000L, () -> {
+                ran.set(true);
+                return "done"; //$NON-NLS-1$
+            }, false, deadline, () -> {
+                releasedOn.set(Thread.currentThread());
+                releases.incrementAndGet();
+            });
+        }
+        finally
+        {
+            org.eclipse.core.runtime.jobs.Job.getJobManager().removeJobChangeListener(probe);
+        }
+        assertTrue("this test must be the reason the work was held", probe.held.get()); //$NON-NLS-1$
+        assertFalse(ran.get());
+        assertSame("the notification came first, inside the caller's cancel", Thread.currentThread(), probe.notifiedOn); //$NON-NLS-1$
+        assertEquals("the notification alone does not release", 0, probe.releasesAtNotification.get()); //$NON-NLS-1$
+        assertEquals(1, releases.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
+    }
+
+    /** An Error of the work reaches the caller after its Job ended, and the caller releases on the way out. */
+    @Test
+    public void aWorkErrorIsReleasedByTheCallerOnItsWayOut()
+    {
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicInteger ended = new AtomicInteger();
+        WorkError thrown = new WorkError();
+        try
+        {
+            ToolWaitBudget.call("phase", 10_000L, () -> { //$NON-NLS-1$
+                throw thrown;
+            }, false, () -> {
+                releasedOn.compareAndSet(null, Thread.currentThread());
+                ended.incrementAndGet();
+            });
+            fail("the work's Error must reach the caller"); //$NON-NLS-1$
+        }
+        catch (WorkError e)
+        {
+            assertSame(thrown, e);
+        }
+        assertEquals(1, ended.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
+    }
+
+    private static final class WorkError extends Error
+    {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static void assertReleasedByTheCaller(Supplier<String> work)
+    {
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicInteger ended = new AtomicInteger();
+        ToolWaitBudget.call("phase", 10_000L, work, false, () -> { //$NON-NLS-1$
+            releasedOn.compareAndSet(null, Thread.currentThread());
+            ended.incrementAndGet();
+        });
+        assertEquals(1, ended.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
     }
 
     @Test

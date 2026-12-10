@@ -79,8 +79,9 @@ public final class ToolWaitBudget
     }
 
     /**
-     * @param workEnded run once when the work can no longer touch what it was given: at once on a conclusive
-     *     outcome (finished, or never entered), else on the Job's terminal notification; {@code null} for none
+     * @param workEnded run once when the work can no longer touch what it was given: before this method returns on a
+     *     conclusive outcome (finished, or never entered), else on the Job's terminal notification; {@code null} for
+     *     none
      */
     public static String call(String name, long timeoutMs, Supplier<String> work, boolean priorMutation,
         Runnable workEnded)
@@ -99,9 +100,14 @@ public final class ToolWaitBudget
         BoundedJob.Deadline deadline, Runnable workEnded)
     {
         Phase phase = new Phase(deadline);
-        Runnable ended = workEnded == null ? () -> { } : Runnables.once(workEnded);
+        BoundedJob.DeferredCleanup ended = BoundedJob.DeferredCleanup.untilJobFinished(
+            workEnded == null ? () -> { } : workEnded);
         AtomicReference<String> answer = new AtomicReference<>();
         BoundedJob.Result result;
+        boolean entered;
+        boolean mutating;
+        // BoundedJob raises only before scheduling, or after the work ended: either way nothing runs any more.
+        boolean conclusive = true;
         try
         {
             result = BoundedJob.runWithDeadline(name, deadline, monitor -> {
@@ -121,25 +127,18 @@ public final class ToolWaitBudget
                     if (previous == null) CURRENT.remove();
                     else CURRENT.set(previous);
                 }
-            }, ended);
+            }, ended::jobFinished);
+            synchronized (deadline)
+            {
+                if (!result.isSuccess()) deadline.close();
+                entered = phase.entered;
+                mutating = phase.mutating;
+            }
+            conclusive = result.getOutcome() == BoundedJob.Outcome.COMPLETED || !entered;
         }
-        catch (RuntimeException e)
+        finally
         {
-            // BoundedJob raises only before scheduling, or after running the terminal callback itself.
-            ended.run();
-            throw e;
-        }
-        boolean entered;
-        boolean mutating;
-        synchronized (deadline)
-        {
-            if (!result.isSuccess()) deadline.close();
-            entered = phase.entered;
-            mutating = phase.mutating;
-        }
-        if (result.getOutcome() == BoundedJob.Outcome.COMPLETED || !entered)
-        {
-            ended.run();
+            ended.afterBoundedWait(conclusive);
         }
         return classify(name, timeoutMs, result, answer.get(), entered, mutating, priorMutation);
     }

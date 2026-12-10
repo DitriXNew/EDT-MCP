@@ -50,7 +50,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
-import com.ditrix.edt.mcp.server.utils.Runnables;
 import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
@@ -1421,7 +1420,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         RenameProgress progress = new RenameProgress();
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        Runnable ended = workEnded == null ? null : Runnables.once(workEnded);
+        BoundedJob.DeferredCleanup ended = workEnded == null ? null
+            : BoundedJob.DeferredCleanup.untilJobFinished(workEnded);
         BoundedJob.Result result = null;
         try
         {
@@ -1432,21 +1432,22 @@ public class RenameMetadataObjectTool implements IMcpTool
             // The job's own monitor goes to the action: BoundedJob cancels it at the deadline and
             // on an interruption (a cancel_job of the preview job), which is what stops a preview.
             result = ConsentOperationBudget.run(NAME + ": " + objectFqn, timeoutMs, budget, //$NON-NLS-1$
-                monitor -> resultRef.set(action.rename(progress, monitor)), ended);
+                monitor -> resultRef.set(action.rename(progress, monitor)), ended == null ? null : ended::jobFinished);
         }
         finally
         {
             // Released at once only when the work provably ended or never started: COMPLETED,
             // TIMED_OUT_BEFORE_START (our cancel kept it from starting), or run() raising - it
-            // raises only before the job is scheduled, or from the scheduler after running the
-            // callback itself. TIMED_OUT, INTERRUPTED and NOT_RUN (a suspended Job manager may
+            // raises only before the job is scheduled, from the scheduler after running the
+            // callback itself, or with the work's Error after its Job ended. TIMED_OUT,
+            // INTERRUPTED and NOT_RUN (a suspended Job manager may
             // still run the job) wait for the done notification.
             boolean conclusive = result == null
                 || result.getOutcome() == BoundedJob.Outcome.COMPLETED
                 || result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START;
-            if (ended != null && conclusive)
+            if (ended != null)
             {
-                ended.run();
+                ended.afterBoundedWait(conclusive);
             }
         }
 

@@ -9,6 +9,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.IJobChangeListener;
@@ -584,6 +587,122 @@ public class RenameMetadataObjectToolTest
             });
 
         assertEquals("a completed rename must return the service's own report", payload, result); //$NON-NLS-1$
+    }
+
+    /** A release that records how often it ran and on which thread. */
+    private static final class Hold implements Runnable
+    {
+        final AtomicInteger runs = new AtomicInteger();
+        final CountDownLatch released = new CountDownLatch(1);
+        volatile Thread on;
+
+        @Override
+        public void run()
+        {
+            on = Thread.currentThread();
+            runs.incrementAndGet();
+            released.countDown();
+        }
+    }
+
+    /**
+     * Notification first: a rename held before it starts is cancelled at its deadline, its Job's done notification
+     * comes before the caller's release and does not release; the caller does, once.
+     */
+    @Test
+    public void aRenameCancelledBeforeItStartsIsReleasedByTheCallerAfterItsNotification()
+    {
+        String objectFqn = "Catalog.NeverStartedHold" + System.nanoTime(); //$NON-NLS-1$
+        Hold hold = new Hold();
+        AtomicBoolean ran = new AtomicBoolean();
+        com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe probe =
+            new com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.NotificationProbe(
+                RenameMetadataObjectTool.NAME + ": " + objectFqn, hold.runs::get); //$NON-NLS-1$
+        // The clock stands still until the Job is asleep, so the deadline cannot pass before it.
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        var budget = new ConsentOperationBudget(SHORT_TIMEOUT_MS, HostKind.HEADLESS, nanos::get);
+        Job.getJobManager().addJobChangeListener(probe);
+        String error;
+        try
+        {
+            com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.expireWhenAsleep(probe, nanos, SHORT_TIMEOUT_MS,
+                () -> budget.deadline().remainingMs());
+            error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", true, SHORT_TIMEOUT_MS, //$NON-NLS-1$
+                (progress, monitor) -> {
+                    ran.set(true);
+                    return WEDGED_PAYLOAD;
+                }, hold, budget);
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(probe);
+        }
+        assertTrue("this test must be the reason the rename was held", probe.held.get()); //$NON-NLS-1$
+        assertFalse(ran.get());
+        assertTrue(error, error.contains("did not START")); //$NON-NLS-1$
+        assertSame("the notification came first, inside the caller's cancel", Thread.currentThread(), probe.notifiedOn); //$NON-NLS-1$
+        assertEquals("the notification alone does not release", 0, probe.releasesAtNotification.get()); //$NON-NLS-1$
+        assertEquals(1, hold.runs.get());
+        assertSame(Thread.currentThread(), hold.on);
+    }
+
+    @Test
+    public void aFinishedOrFailedRenameIsReleasedByTheCallerBeforeItReturns()
+    {
+        Hold finished = new Hold();
+        assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> "done", finished)); //$NON-NLS-1$
+        assertEquals(1, finished.runs.get());
+        assertSame(Thread.currentThread(), finished.on);
+
+        Hold failed = new Hold();
+        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            true, WEDGE_CEILING_MS, (progress, monitor) -> {
+                throw new IllegalStateException("rename failed"); //$NON-NLS-1$
+            }, failed);
+        assertTrue(error, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(error));
+        assertEquals(1, failed.runs.get());
+        assertSame(Thread.currentThread(), failed.on);
+    }
+
+    @Test
+    public void aRenameStillRunningAtItsDeadlineKeepsItsHoldUntilTheJobEnds() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        // The budget's clock stands still until the action has started, so the deadline cannot pass first.
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        var budget = new ConsentOperationBudget(SHORT_TIMEOUT_MS, HostKind.HEADLESS, nanos::get);
+        java.util.concurrent.atomic.AtomicReference<Thread> caller = new java.util.concurrent.atomic.AtomicReference<>();
+        Hold hold = new Hold();
+        try
+        {
+            var answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                caller.set(Thread.currentThread());
+                return RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+                    true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
+                        progress.enter(RenameProgress.Phase.PREPARING);
+                        started.countDown();
+                        awaitQuietly(release);
+                        return WEDGED_PAYLOAD;
+                    }, hold, budget);
+            });
+            assertTrue("the action must have started", //$NON-NLS-1$
+                started.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(SHORT_TIMEOUT_MS) + 1L);
+            assertEquals(0L, budget.deadline().remainingMs()); // observing expiry wakes the waiting caller
+            String error = answer.get(SANE_RETURN_MS, TimeUnit.MILLISECONDS);
+            assertTrue(error, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(error));
+            assertEquals("the rename still runs, so its hold is kept", 0, hold.runs.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        assertTrue("the Job's terminal notification releases the hold", //$NON-NLS-1$
+            hold.released.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
+        assertEquals(1, hold.runs.get());
+        assertNotSame(caller.get(), hold.on);
     }
 
     @Test
