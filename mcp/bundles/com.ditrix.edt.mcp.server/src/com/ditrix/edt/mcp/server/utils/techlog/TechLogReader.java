@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipFile;
 
-import com.google.gson.JsonObject;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import java.io.StringReader;
@@ -67,7 +66,7 @@ public final class TechLogReader
         public boolean limited;
         public int budgetSeconds, skippedFiles;
         public String limitReason = "";
-        public JsonObject manifest;
+        public TechLogCapture.Manifest manifest;
         public String manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
         public List<Source> sources;
     }
@@ -105,15 +104,15 @@ public final class TechLogReader
                 else if (!previous.equals(value)) values.put(key, previous + ", " + value);
             }
             reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IllegalArgumentException("Trailing JSON data");
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new RejectedLine("Trailing JSON data");
         }
         catch (IOException e) { throw new IllegalArgumentException("Invalid JSON: " + e.getMessage(), e); }
         if (!values.containsKey("ts") || get(values, "name").isBlank())
-            throw new IllegalArgumentException("Expected JSON ts and name properties");
+            throw new RejectedLine("Expected JSON ts and name properties");
         time(get(values, "ts"));
         long duration = number(values, "duration");
         if (duration < 0 || duration > Long.MAX_VALUE / 1000)
-            throw new IllegalArgumentException("Invalid duration in microseconds");
+            throw new RejectedLine("Invalid duration in microseconds");
         // Validate aggregation fields before publishing the event or any group mutations.
         if (get(values, "name").equalsIgnoreCase("CALL")) number(values, "MemoryPeak");
         number(values, "depth");
@@ -127,7 +126,14 @@ public final class TechLogReader
         return value.isBlank() ? 0 : Long.parseLong(value);
     }
 
-    public static final class TextFormatException extends IllegalArgumentException
+    /** A rejection by this reader whose message quotes nothing from the line. */
+    public static class RejectedLine extends IllegalArgumentException
+    {
+        private static final long serialVersionUID = 1L;
+        RejectedLine(String message) { super(message); }
+    }
+
+    public static final class TextFormatException extends RejectedLine
     {
         private static final long serialVersionUID = 1L;
         TextFormatException()
@@ -322,23 +328,23 @@ public final class TechLogReader
         index.manifestNote = "No capture manifest: enabled events, thresholds and other nodes are unknown.";
         if (Files.exists(manifest))
         {
+            String unreadable = "Unreadable capture manifest " + manifest;
             try
             {
-                if (Files.size(manifest) > 1024 * 1024) throw new IOException("Manifest exceeds 1 MB");
-                var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
-                if (!TechLogCapture.isOwnManifest(parsed, manifest.getParent()))
+                if (Files.size(manifest) > 1024 * 1024)
                 {
-                    index.manifestNote = "Capture manifest " + manifest + " is not one manage_tech_log wrote; coverage unknown.";
+                    index.manifestNote = unreadable + " (exceeds 1 MB); coverage unknown.";
                     return;
                 }
-                index.manifest = parsed;
-                index.manifestNote = "Capture manifest: " + manifest;
+                var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
+                index.manifest = TechLogCapture.Manifest.parse(parsed, manifest.getParent());
+                index.manifestNote = index.manifest != null ? "Capture manifest: " + manifest : "Capture manifest "
+                    + manifest + " is not one manage_tech_log wrote, or its events disagree with its settings; coverage unknown.";
             }
             catch (Exception e)
             {
                 // The parser quotes the file (a key path, a token); the manifest sits next to any path a caller names.
-                String why = "Manifest exceeds 1 MB".equals(e.getMessage()) ? e.getMessage() : e.getClass().getSimpleName();
-                index.manifestNote = "Unreadable capture manifest " + manifest + " (" + why + "); coverage unknown.";
+                index.manifestNote = unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.";
             }
         }
     }
@@ -407,7 +413,7 @@ public final class TechLogReader
             if (text.replace("\ufeff", "").isBlank()) continue;
             try
             {
-                if (oversized) throw new IllegalArgumentException("Line exceeds 4 MB; narrow capture properties");
+                if (oversized) throw new RejectedLine("Line exceeds 4 MB; narrow capture properties");
                 Map<String, String> props = parse(text);
                 index.readEvents++;
                 LocalDateTime end = time(get(props, "ts"));
@@ -442,18 +448,13 @@ public final class TechLogReader
         }
     }
 
-    /** Messages of this reader that quote nothing from the line. */
-    private static final java.util.Set<String> CONTENT_FREE_REASONS = java.util.Set.of(
-        "Line exceeds 4 MB; narrow capture properties", "Trailing JSON data", "Expected JSON ts and name properties",
-        "Invalid duration in microseconds");
-
     /**
      * Why a line was rejected, without anything read from it: the path may name any file, and parser messages quote
      * its keys and values (a JSON path, {@code For input string}, {@code Text '...' could not be parsed}).
      */
     static String reason(RuntimeException e)
     {
-        return CONTENT_FREE_REASONS.contains(e.getMessage()) ? e.getMessage()
+        return e instanceof RejectedLine ? e.getMessage()
             : "not a JSON technological-log record (" + e.getClass().getSimpleName() + ")";
     }
 
@@ -548,7 +549,13 @@ public final class TechLogReader
                     at += read; position += read; bytes += read;
                 }
             }
-            return parse(new String(buffer, StandardCharsets.UTF_8));
+            try { return parse(new String(buffer, StandardCharsets.UTF_8)); }
+            catch (RuntimeException e)
+            {
+                throw new IOException("Log record changed at " + source.file()
+                    + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + pointer.offset() + " ("
+                    + reason(e) + "). Repeat summary and use its current occurrence ids.");
+            }
         }
 
         private void check(int next) throws IOException

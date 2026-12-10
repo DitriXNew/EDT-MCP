@@ -68,11 +68,17 @@ def test_a_file_that_is_not_a_log_returns_none_of_its_content():
     import json
     import tempfile
     marker = "e2e1182marker"
+    first = "API_KEY=%s\n" % marker
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "not-a-log.env"
-        path.write_text("API_KEY=%s\n{\"password\":\"%s\"}\n" % (marker, marker), encoding="utf-8")
+        path.write_bytes((first + "{\"password\":\"%s\"}\n" % marker).encode("utf-8"))
         result = call("get_tech_log", {"path": str(path)})
+    assert_ok(result, "a file that is not a log is analysed, not refused")
     seen = (result.text or "") + json.dumps(result.structured or {}) + json.dumps(result.raw)
     assert marker not in seen and "password" not in seen, \
         "the answer quotes the file it was pointed at: %s" % seen[:600]
+    for expected in ("events indexed: 0; rejected: 2;", "Rejected lines (showing 2 of 2)",
+                     "not-a-log.env:0 not a JSON technological-log record (IllegalArgumentException)",
+                     "not-a-log.env:%d Expected JSON ts and name properties" % len(first.encode("utf-8"))):
+        assert_contains(result.text, expected)
     assert_no_diff()

@@ -69,8 +69,9 @@ public class TechLogTest
     @Test public void coverageRendersManifestInstantsLocallyWithOffsetWithoutChangingManifest() throws Exception
     {
         var index = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
-        index.manifest = com.google.gson.JsonParser.parseString("{\"profile\":\"errors\",\"events\":[\"EXCP\"],"
-            + "\"startTime\":\"2026-11-16T00:51:03Z\",\"stopTime\":\"2026-11-16T01:51:03Z\"}").getAsJsonObject();
+        JsonObject stopped = ownManifest();
+        stopped.addProperty("stopTime", "2026-11-16T01:51:03Z"); stopped.addProperty("status", "stopped");
+        index.manifest = TechLogCapture.Manifest.parse(stopped, temporary.getRoot().toPath());
         String original = index.manifest.toString();
         java.util.TimeZone previous = java.util.TimeZone.getDefault();
         try
@@ -188,6 +189,8 @@ public class TechLogTest
         List<java.util.function.Consumer<JsonObject>> mutations = List.of(
             m -> m.getAsJsonObject("overrides").add("extraEvents", com.google.gson.JsonParser.parseString("[\"SECRETQ7X\"]")),
             m -> m.add("events", com.google.gson.JsonParser.parseString("[\"EVQ7X\"]")),
+            m -> m.add("events", com.google.gson.JsonParser.parseString("[\"CALL\",\"EXCP\"]")),
+            m -> m.getAsJsonObject("overrides").add("extraEvents", com.google.gson.JsonParser.parseString("[\"MEM\"]")),
             m -> m.getAsJsonObject("overrides").addProperty("historyHours", 25),
             m -> m.getAsJsonObject("overrides").addProperty("thresholdMs", "5"),
             m -> m.getAsJsonObject("overrides").addProperty("rotationMb", 1.5),
@@ -251,6 +254,26 @@ public class TechLogTest
         assertEquals(2, index.rejected);
         String errors = String.join(" ", index.errors);
         assertTrue(errors, errors.contains("two.log.zip!a.log:0 ") && errors.contains("two.log.zip!b.log:0 "));
+    }
+
+    /** #1182: a record rewritten under the same size and modification time is re-read without quoting it. */
+    @Test public void aChangedRecordIsReReadWithoutItsContent() throws Exception
+    {
+        Path log = file(event("CALL", "782006") + "\n");
+        var index = TechLogReader.read(log, 1, 10, null, null);
+        var modified = Files.getLastModifiedTime(log);
+        Files.writeString(log, event("CALL", "Q7X006") + "\n", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(log, modified);
+        try (var reads = new TechLogReader.ReadSession(1, 10))
+        {
+            reads.read(index.events.get(0).pointer());
+            fail("a changed record must not be read");
+        }
+        catch (IOException e)
+        {
+            assertFalse(e.getMessage(), e.getMessage().contains("Q7X"));
+            assertTrue(e.getMessage(), e.getMessage().contains("Repeat summary"));
+        }
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
@@ -338,9 +361,7 @@ public class TechLogTest
 
     @Test public void coverageDoesNotClaimAbsenceWithUnfinishedTailOrRejectedRecords() throws Exception
     {
-        JsonObject manifest = ownManifest();
-        manifest.add("events", com.google.gson.JsonParser.parseString("[\"CALL\",\"EXCP\"]"));
-        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"), manifest.toString());
+        Files.writeString(temporary.getRoot().toPath().resolve("edt-mcp-capture.json"), ownManifest().toString());
         for (String tail : List.of("{\"name\":\"EXCP\",\"ts\":", "not-json\n"))
         {
             var index = TechLogReader.read(file(event("CALL", "1") + "\n" + tail), 1, 10, null, null);
@@ -669,8 +690,7 @@ public class TechLogTest
     {
         var i = TechLogReader.read(file(event("EXCP", "1") + "\n"), 1, 10, null, null);
         assertTrue(TechLogAnalysis.coverage(i).contains("capture enablement unknown"));
-        JsonObject m = new JsonObject(); m.addProperty("profile", "errors");
-        var events = new com.google.gson.JsonArray(); TechLogKnowledge.events("errors").forEach(events::add); m.add("events", events); i.manifest = m;
+        i.manifest = TechLogCapture.Manifest.parse(ownManifest(), temporary.getRoot().toPath());
         String result = TechLogAnalysis.coverage(i);
         assertTrue(result.contains("Not enabled by profile errors")); assertTrue(result.contains("Enabled, none occurred"));
         assertTrue(result, result.contains("- Present: EXCP 1")); assertTrue(result.contains("Absent ≠ no problem"));
