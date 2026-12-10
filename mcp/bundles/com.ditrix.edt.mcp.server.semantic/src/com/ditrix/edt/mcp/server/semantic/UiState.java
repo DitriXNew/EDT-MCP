@@ -9,6 +9,11 @@ final class UiState {
     private static final java.util.regex.Pattern MATCHING_FILES = java.util.regex.Pattern.compile("; matching files: (\\d+);");
     private static final java.util.regex.Pattern IGNORED = java.util.regex.Pattern.compile("; ignored by -: lines: (\\d+);");
     private static final java.util.regex.Pattern OTHER_KIND = java.util.regex.Pattern.compile("they hold (\\d+) (\\.feature|Markdown) files?:");
+    // Ask only when this save changed a startup-bound value and the running service differs from the result.
+    static boolean restartNeeded(SemanticSettings saved, SemanticSettings next, KeywordSearchService running, boolean keyChanged) {
+        if (keyChanged && "openai".equals(next.providerKind())) { return true; }
+        return !saved.startupBound().equals(next.startupBound()) && (running == null || running.needsRestart(next));
+    }
     static java.util.Set<String> projectFilter(org.eclipse.ui.IMemento memento) {
         var projects = new java.util.TreeSet<String>();
         if (memento != null) {

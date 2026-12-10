@@ -35,6 +35,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private volatile java.util.function.Supplier<SemanticSettings> currentSettings;
     private final ThreadLocal<SemanticSettings> settingsSnapshot = new ThreadLocal<>();
     void currentSettings(java.util.function.Supplier<SemanticSettings> supplier) { currentSettings = supplier; }
+    /** True when {@code next} binds other startup values than this running service did. */
+    boolean needsRestart(SemanticSettings next) { return !settings.startupBound().equals(next.startupBound()); }
     private SemanticSettings effectiveSettings() {
         var run = settingsSnapshot.get();
         return run != null ? run : readCurrentSettings();

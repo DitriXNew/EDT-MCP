@@ -34,6 +34,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private org.osgi.service.prefs.Preferences preferences;
     @FunctionalInterface interface KeyWriter { void write(String key) throws Exception; }
     private KeyWriter keyWriter;
+    // Asked when a save needs an EDT restart; null (widget tests) asks nothing.
+    java.util.function.Consumer<String> restartPrompt;
 
     public SemanticPreferencePage() {}
 
@@ -45,6 +47,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var control = build(parent, SemanticPreferences.node(), savedKey, ProviderFactory::storeApiKey,
             SemanticPreferences.nativeProblem());
         showGpu(GpuProbe.detect());
+        restartPrompt = message -> SemanticUi.offerRestart(getShell(), text("title"), message);
         return control;
     }
     Control build(Composite parent, org.osgi.service.prefs.Preferences prefs, String savedKey,
@@ -494,9 +497,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             setErrorMessage(String.join("; ", settings.preferenceProblems())); return false;
         }
         try {
-            if (originalKey != null && !key.getText().equals(originalKey)) { keyWriter.write(key.getText()); }
+            boolean keyChanged = originalKey != null && !key.getText().equals(originalKey);
+            // What is persisted now: Restore Defaults clears the page's copy, not the store.
+            var saved = SemanticSettings.from(env, SemanticPreferences.explicit(SemanticPreferences.load(preferences)));
+            if (keyChanged) { keyWriter.write(key.getText()); }
             SemanticPreferences.save(preferences, values);
             var semantic = SemanticUi.service();
+            boolean restart = UiState.restartNeeded(saved, settings, semantic, keyChanged);
             if (semantic != null) { semantic.fireChanged(); }
             if (originalKey != null) { originalKey = key.getText(); }
             // Saved but not indexed yet: the next step is Start indexing.
@@ -507,6 +514,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             inherited = SemanticSettings.from(env);
             refreshWarnings(settings);
             setErrorMessage(originalKey == null ? text("secureError") : null);
+            if (restart && restartPrompt != null) { restartPrompt.accept(text("providerRestart")); }
             return super.performOk();
         } catch (Exception e) { setErrorMessage(text("secureError")); return false; }
     }

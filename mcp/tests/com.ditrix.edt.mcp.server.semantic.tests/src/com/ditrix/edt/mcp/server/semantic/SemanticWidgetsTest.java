@@ -46,6 +46,37 @@ public class SemanticWidgetsTest {
         }
     }
 
+    @Test public void aDeviceChangeAsksForARestartAndAScopeChangeDoesNot() throws Exception {
+        assumeDisplay();
+        Display display = Display.getCurrent();
+        boolean own = display == null;
+        if (own) { display = new Display(); }
+        Shell shell = new Shell(display);
+        var page = new SemanticPreferencePage();
+        var disk = new java.util.HashMap<String, String>();
+        var prompts = new java.util.ArrayList<String>();
+        try {
+            var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(disk), "", k -> { }, "", java.util.Map.of());
+            page.restartPrompt = prompts::add;
+            var combos = controls(root).filter(c -> c instanceof Combo).map(c -> (Combo) c).toList();
+            Combo device = combos.stream().filter(c -> java.util.List.of(c.getItems()).contains("gpu")).findFirst().orElseThrow();
+            Combo scope = combos.stream().filter(c -> c != device).findFirst().orElseThrow();
+            device.select(java.util.List.of(device.getItems()).indexOf("cpu"));
+            assertTrue(page.performOk());
+            assertEquals(java.util.List.of(UiMessages.text("providerRestart")), prompts);
+            assertTrue(page.performOk());
+            assertEquals("a second Apply with nothing changed does not ask again", 1, prompts.size());
+            scope.select((scope.getSelectionIndex() + 1) % scope.getItemCount());
+            assertTrue(page.performOk());
+            assertEquals("the scope is read live", 1, prompts.size());
+            page.performDefaults();
+            assertTrue(page.performOk());
+            assertEquals("Restore Defaults moves the device off the persisted cpu", 2, prompts.size());
+        } finally {
+            page.dispose(); shell.dispose(); if (own) { display.dispose(); }
+        }
+    }
+
     @Test public void inheritedProblemsDoNotBlockApplyAndWarningsAreVisible() {
         assumeDisplay();
         Display display = Display.getCurrent();
