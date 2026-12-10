@@ -261,8 +261,11 @@ public class BackgroundJobsSlotRetentionTest
                 AtomicReference<BackgroundJobs.JobSnapshot> answered = new AtomicReference<>();
                 Thread waiter = new Thread(() -> answered.set(jobs.await(id, 10_000)));
                 waiter.start();
-                waiter.join(300);
+                // The waiter either parks inside await (the fix) or has already answered (no fix); never neither.
+                com.ditrix.edt.mcp.server.Poller.waitUntil("the waiter parks in await or answers", //$NON-NLS-1$
+                    () -> waiter.getState() == Thread.State.TIMED_WAITING || answered.get() != null);
                 assertNull("the answer must wait for the owner's slot release", answered.get());
+                assertEquals(Thread.State.TIMED_WAITING, waiter.getState());
                 releaseCallback.countDown();
                 waiter.join(5_000);
                 BackgroundJobs.JobSnapshot terminal = answered.get();
