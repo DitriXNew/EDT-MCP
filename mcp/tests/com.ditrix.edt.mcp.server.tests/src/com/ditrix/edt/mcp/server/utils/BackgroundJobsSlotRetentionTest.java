@@ -167,6 +167,109 @@ public class BackgroundJobsSlotRetentionTest
         }
     }
 
+    /** An answer the owner produced is returned once its slot release has run, callback included (#1206). */
+    @Test(timeout = 15_000)
+    public void ownerResultIsAnsweredOnlyAfterItsSlotReleaseCallbackReturns() throws Exception
+    {
+        assertAnswerWaitsForTheOwnersRelease(() -> "done", BackgroundJobs.Status.DONE); //$NON-NLS-1$
+    }
+
+    /** The same holds for a failure the owner raised. */
+    @Test(timeout = 15_000)
+    public void ownerFailureIsAnsweredOnlyAfterItsSlotReleaseCallbackReturns() throws Exception
+    {
+        assertAnswerWaitsForTheOwnersRelease(() -> { throw new IllegalStateException("broken"); }, //$NON-NLS-1$
+            BackgroundJobs.Status.FAILED);
+    }
+
+    /** A deadline failure is answered at once: the owner it could not stop keeps the slot. */
+    @Test(timeout = 15_000)
+    public void deadlineFailureIsAnsweredWithoutWaitingForTheOwner() throws Exception
+    {
+        CountDownLatch releaseOwner = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 1))
+        {
+            String id = jobs.start("owner", 50, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                awaitIgnoringInterrupts(releaseOwner);
+                return "late"; //$NON-NLS-1$
+            }).getId();
+            try
+            {
+                long started = System.nanoTime();
+                BackgroundJobs.JobSnapshot terminal = jobs.await(id, 10_000);
+                assertEquals(BackgroundJobs.Status.FAILED, terminal.getStatus());
+                assertTrue(terminal.isSlotHeld());
+                assertTrue("a deadline failure must not wait for the owner",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 5_000);
+            }
+            finally
+            {
+                releaseOwner.countDown();
+            }
+        }
+    }
+
+    private interface Outcome
+    {
+        Object produce() throws Exception;
+    }
+
+    /** Holds the owner's slot-release callback, then checks that a waiting caller is answered only after it. */
+    private static void assertAnswerWaitsForTheOwnersRelease(Outcome outcome, BackgroundJobs.Status expected)
+        throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch releaseOwner = new CountDownLatch(1);
+        CountDownLatch inRelease = new CountDownLatch(1);
+        CountDownLatch releaseCallback = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(1, 1))
+        {
+            String id = jobs.start("owner", Long.MAX_VALUE, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                entered.countDown();
+                awaitIgnoringInterrupts(releaseOwner);
+                return outcome.produce();
+            }).getId();
+            try
+            {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                Object record = record(jobs, id);
+                Field callback = record.getClass().getDeclaredField("slotRelease"); //$NON-NLS-1$
+                callback.setAccessible(true);
+                synchronized (record)
+                {
+                    Runnable original = (Runnable)callback.get(record);
+                    callback.set(record, (Runnable)() -> {
+                        inRelease.countDown();
+                        awaitIgnoringInterrupts(releaseCallback);
+                        original.run();
+                    });
+                }
+                releaseOwner.countDown();
+                assertTrue(inRelease.await(5, TimeUnit.SECONDS));
+                // The outcome is published and polling sees it; the owner's release has not returned.
+                assertEquals(expected, jobs.get(id).getStatus());
+                assertTrue(jobs.get(id).isSlotHeld());
+                AtomicReference<BackgroundJobs.JobSnapshot> answered = new AtomicReference<>();
+                Thread waiter = new Thread(() -> answered.set(jobs.await(id, 10_000)));
+                waiter.start();
+                waiter.join(300);
+                assertNull("the answer must wait for the owner's slot release", answered.get());
+                releaseCallback.countDown();
+                waiter.join(5_000);
+                BackgroundJobs.JobSnapshot terminal = answered.get();
+                assertNotNull(terminal);
+                assertEquals(expected, terminal.getStatus());
+                assertFalse(terminal.isSlotHeld());
+                assertNotNull(jobs.start("other", Long.MAX_VALUE, 1, "accepted", p -> null)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            finally
+            {
+                releaseOwner.countDown();
+                releaseCallback.countDown();
+            }
+        }
+    }
+
     private static Object record(BackgroundJobs jobs, String id) throws ReflectiveOperationException
     {
         Field records = BackgroundJobs.class.getDeclaredField("jobs"); //$NON-NLS-1$
