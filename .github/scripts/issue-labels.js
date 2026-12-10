@@ -2,8 +2,9 @@
 // Labels from the answers of an issue form (.github/ISSUE_TEMPLATE/*.yml). A form renders each answer under
 // "### <label>"; the leading token of a chosen option names the label. Only labels listed here are applied.
 
+// The axes and their vocabulary are the triage rule of discussion #518; prio:, effort: and the flags are set at triage.
 const AREAS = new Set(['metadata', 'bsl', 'forms', 'query-dcs', 'infobase', 'roles', 'launch-debug', 'templates',
-  'git', 'project', 'protocol', 'ui-settings', 'perf']);
+  'git', 'project', 'protocol', 'ui-settings', 'perf', 'e2e-ci', 'build', 'process']);
 const KINDS = new Set(['feature', 'enhancement', 'infra', 'docs', 'research']);
 const RISKS = new Set(['data-loss', 'cascade', 'security']);
 
@@ -20,7 +21,7 @@ function sections(body) {
 
 function tokens(answer) {
   // A multiple-choice answer is the chosen options joined by ", "; options carry no commas.
-  return String(answer || '').split(',').map(option => (option.trim().match(/^[a-z][a-z-]*/) || [''])[0]);
+  return String(answer || '').split(',').map(option => (option.trim().match(/^[a-z][a-z0-9-]*/) || [''])[0]);
 }
 
 function labelsFor(body) {

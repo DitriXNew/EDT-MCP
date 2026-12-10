@@ -62,7 +62,7 @@ class IssueLabelsTest(unittest.TestCase):
                         if option in UNLABELLED:
                             self.assertEqual([], got)
                         else:
-                            token = re.match(r"[a-z][a-z-]*", option).group(0)
+                            token = re.match(r"[a-z][a-z0-9-]*", option).group(0)
                             self.assertEqual([LABELLED[label] + token], got)
                         checked += 1
         self.assertGreater(checked, 20, "no labelled dropdowns were found in the issue forms")

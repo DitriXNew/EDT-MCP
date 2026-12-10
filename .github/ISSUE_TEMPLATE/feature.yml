@@ -5,7 +5,8 @@ body:
     attributes:
       value: |
         Describe the agent's task, not only the API. The acceptance cases become the tests, so the change is
-        reviewed against them. Write in English; Russian 1C data is fine as it is.
+        reviewed against them. Title: `<tool or area>: <what is missing>`.
+        Write in English or Russian. Labels follow the triage rule in [discussion #518](https://github.com/DitriXNew/EDT-MCP/discussions/518).
   - type: dropdown
     id: kind
     attributes:
@@ -20,7 +21,7 @@ body:
     id: area
     attributes:
       label: Area
-      description: Applies the matching area label.
+      description: Applies the matching area label. Pick where the fix goes, not where the symptom shows.
       options:
         - metadata (objects and properties and synonyms)
         - bsl (modules and code navigation and code search)
@@ -93,6 +94,16 @@ body:
     attributes:
       label: Alternatives and workarounds
       description: What you do today instead, and why it is not enough.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope
+      description: What this issue does not change. It keeps the fix from spreading into neighbouring areas.
+  - type: textarea
+    id: related
+    attributes:
+      label: Related issues
+      description: Parent epic, issues this depends on or blocks, duplicates, the issue this was split from.
   - type: checkboxes
     id: checks
     attributes:

@@ -1,6 +1,10 @@
 name: Task
 description: Build, CI, e2e harness or test debt; documentation; or a research question with no agreed shape yet.
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: `<area>: <what>`. Write in English or Russian. Labels follow the triage rule in [discussion #518](https://github.com/DitriXNew/EDT-MCP/discussions/518).
   - type: dropdown
     id: kind
     attributes:
@@ -10,6 +14,31 @@ body:
         - infra (build and packaging and CI and the e2e harness and test debt)
         - docs (guide and description and README text only)
         - research (a spike or an open question with no agreed shape yet)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Applies the matching area label. Pick where the change goes.
+      options:
+        - e2e-ci (the e2e harness and CI workflows and test debt)
+        - build (build and packaging)
+        - process (workflow and conventions and contributor docs)
+        - metadata (objects and properties and synonyms)
+        - bsl (modules and code navigation and code search)
+        - forms
+        - query-dcs (queries and data composition schemas)
+        - infobase (infobases and database update and sessions)
+        - roles (rights and access restrictions)
+        - launch-debug (launch and debugging and tests)
+        - templates (spreadsheet and text templates)
+        - git
+        - project (projects and import and export and builds)
+        - protocol (MCP transport and wire contract)
+        - ui-settings (preferences and UI)
+        - perf (speed and memory)
+        - not sure
     validations:
       required: true
   - type: textarea
@@ -29,3 +58,13 @@ body:
         - a ratchet test fails when ...
     validations:
       required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope
+      description: What this issue does not change. It keeps the fix from spreading into neighbouring areas.
+  - type: textarea
+    id: related
+    attributes:
+      label: Related issues
+      description: Parent epic, issues this depends on or blocks, duplicates, the issue this was split from.

@@ -6,3 +6,6 @@ contact_links:
   - name: Contributing
     url: https://github.com/DitriXNew/EDT-MCP/blob/master/CONTRIBUTING.md
     about: How issues and pull requests are handled.
+  - name: Labels and triage
+    url: https://github.com/DitriXNew/EDT-MCP/discussions/518
+    about: The label axes (type, prio, effort, area, risk), the flags and the order issues are taken in.

@@ -6,7 +6,8 @@ body:
     attributes:
       value: |
         One defect per issue. Write the exact MCP call, so the issue can be reproduced and turned into a test.
-        Write in English; Russian 1C data (names, synonyms, BSL) is fine as it is.
+        Title: `<tool>: <symptom>`, e.g. `get_metadata_details full=true: document registers collapse to [N items]`.
+        Write in English or Russian. Labels follow the triage rule in [discussion #518](https://github.com/DitriXNew/EDT-MCP/discussions/518).
   - type: input
     id: tools
     attributes:
@@ -19,7 +20,7 @@ body:
     id: area
     attributes:
       label: Area
-      description: Applies the matching area label.
+      description: Applies the matching area label. Pick where the fix goes, not where the symptom shows.
       options:
         - metadata (objects and properties and synonyms)
         - bsl (modules and code navigation and code search)
@@ -108,6 +109,23 @@ body:
         - English Name, English script variant: ...
         - Russian Name, Russian script variant: ...
         - unknown object: a clear error that names the FQN
+  - type: textarea
+    id: checked
+    attributes:
+      label: What was checked
+      description: >-
+        Our code (file:line and what it does now) and the platform (the public interface or method, and where that
+        is known from), not a guess. An issue that names both can be taken without questions.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope
+      description: What this issue does not change. It keeps the fix from spreading into neighbouring areas.
+  - type: textarea
+    id: related
+    attributes:
+      label: Related issues
+      description: Parent epic, issues this depends on or blocks, duplicates, the issue this was split from.
   - type: checkboxes
     id: checks
     attributes:

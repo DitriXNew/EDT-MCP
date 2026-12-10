@@ -7,11 +7,27 @@ written with a coding agent. The rules below hold for people and agents alike. B
 ## Before you start
 
 1. **Start from an issue.** Open one with an issue form, which applies the type and area labels. Fill in the cases:
-   a change without stated cases cannot be reviewed against anything.
+   a change without stated cases cannot be reviewed against anything. Issue text may be English or Russian.
 2. **Check for work in progress.** Look at the open PRs that reference the issue, not only its assignees.
 3. **Read the rules for your area.** [CLAUDE.md](CLAUDE.md) lists the hard don'ts and the "think twice" zones.
    The skills in [.claude/skills/](.claude/skills/) describe how to do each kind of change right. They are plain
    Markdown, so agents other than Claude Code should read them too ([AGENTS.md](AGENTS.md) maps them).
+
+## Labels and triage
+
+The rule is [discussion #518](https://github.com/DitriXNew/EDT-MCP/discussions/518); in short:
+
+- Every open issue carries exactly one label on each axis: `type:` (bug, feature, enhancement, infra, docs,
+  research), `area:` (where the fix goes, not where the symptom shows), `prio:` (P0-critical to P3-low) and
+  `effort:` (XS to XL, sized by the proof needed, not by lines). The form sets `type:` and `area:`; triage sets
+  `prio:` and `effort:`.
+- `risk:` (data-loss, security, cascade) is optional and comes from the form. A `risk:` issue is not taken without
+  the maintainer's go-ahead.
+- Flags: `agent-ready` (repro, expected result and building blocks are stated), `quick-win`, `needs:decision` (ask
+  in the issue, do not start coding), `needs:verification`, `blocked`, `epic`, `status:in-progress`, `duplicate`
+  (link the overlapping issue, do not close silently).
+- `bug` vs `enhancement`: a tool that answers success with a wrong or partial result is a bug; one that refuses
+  honestly and documents the gap is an enhancement.
 
 ## Making the change
 
