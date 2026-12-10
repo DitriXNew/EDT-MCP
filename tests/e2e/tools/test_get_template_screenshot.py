@@ -69,6 +69,7 @@ import struct
 import time
 
 from harness import (
+    clean_call,
     call,
     calls_aborted,
     assert_ok,
@@ -403,7 +404,7 @@ def test_screenshot_leaves_no_moxel_listener_behind_after_a_project_restart():
     _assert_nonempty_png(r, "CommonTemplate.PrintForm")
 
     # Restart the project context: the namespace the render document lived in goes inactive.
-    assert_ok(call("clean_project", {"projectName": PROJECT}),
+    assert_ok(clean_call({"projectName": PROJECT}),
               "clean_project restarts the fixture's project context")
     wait_for_project_ready()
 

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/** A small BSL lexer for the preview: the 1C editor's colour classes, no parsing. */
+final class BslHighlighter {
+    enum Kind { KEYWORD, IDENTIFIER, COMMENT, STRING, NUMBER, OPERATOR, PREPROCESSOR }
+    record Token(int start, int length, Kind kind) {}
+
+    // English and Russian BSL keywords, lower case.
+    private static final Set<String> KEYWORDS = Set.of("if", "then", "elsif", "else", "endif", "for", "each", "in", "to", "do", "while", "enddo", "procedure", "endprocedure", "function", "endfunction", "var", "return", "continue", "break", "and", "or", "not", "try", "except", "raise", "endtry", "new", "execute", "export", "goto", "true", "false", "undefined", "null", "val", "addhandler", "removehandler", "async", "await", "\u0435\u0441\u043b\u0438", "\u0442\u043e\u0433\u0434\u0430", "\u0438\u043d\u0430\u0447\u0435\u0435\u0441\u043b\u0438", "\u0438\u043d\u0430\u0447\u0435", "\u043a\u043e\u043d\u0435\u0446\u0435\u0441\u043b\u0438", "\u0434\u043b\u044f", "\u043a\u0430\u0436\u0434\u043e\u0433\u043e", "\u0438\u0437", "\u043f\u043e", "\u0446\u0438\u043a\u043b", "\u043f\u043e\u043a\u0430", "\u043a\u043e\u043d\u0435\u0446\u0446\u0438\u043a\u043b\u0430", "\u043f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430", "\u043a\u043e\u043d\u0435\u0446\u043f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u044b", "\u0444\u0443\u043d\u043a\u0446\u0438\u044f", "\u043a\u043e\u043d\u0435\u0446\u0444\u0443\u043d\u043a\u0446\u0438\u0438", "\u043f\u0435\u0440\u0435\u043c", "\u0432\u043e\u0437\u0432\u0440\u0430\u0442", "\u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c", "\u043f\u0440\u0435\u0440\u0432\u0430\u0442\u044c", "\u0438", "\u0438\u043b\u0438", "\u043d\u0435", "\u043f\u043e\u043f\u044b\u0442\u043a\u0430", "\u0438\u0441\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435", "\u0432\u044b\u0437\u0432\u0430\u0442\u044c\u0438\u0441\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435", "\u043a\u043e\u043d\u0435\u0446\u043f\u043e\u043f\u044b\u0442\u043a\u0438", "\u043d\u043e\u0432\u044b\u0439", "\u0432\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u044c", "\u044d\u043a\u0441\u043f\u043e\u0440\u0442", "\u043f\u0435\u0440\u0435\u0439\u0442\u0438", "\u0438\u0441\u0442\u0438\u043d\u0430", "\u043b\u043e\u0436\u044c", "\u043d\u0435\u043e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u043e", "\u0437\u043d\u0430\u0447", "\u0434\u043e\u0431\u0430\u0432\u0438\u0442\u044c\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0447\u0438\u043a", "\u0443\u0434\u0430\u043b\u0438\u0442\u044c\u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0447\u0438\u043a", "\u0430\u0441\u0438\u043d\u0445", "\u0436\u0434\u0430\u0442\u044c");
+    private static final String OPERATORS = "();,=+-*/<>[]?%.";
+
+    private BslHighlighter() {}
+
+    static List<Token> tokens(String text) {
+        var tokens = new ArrayList<Token>();
+        int n = text.length();
+        int i = 0;
+        boolean lineStart = true;
+        while (i < n) {
+            char c = text.charAt(i);
+            int start = i;
+            if (c == '\n') { lineStart = true; i++; continue; }
+            if (Character.isWhitespace(c)) { i++; continue; }
+            if (c == '/' && i + 1 < n && text.charAt(i + 1) == '/') {
+                i = lineEnd(text, i);
+                tokens.add(new Token(start, i - start, Kind.COMMENT));
+            } else if ((c == '#' || c == '&') && lineStart) {
+                i = lineEnd(text, i);
+                tokens.add(new Token(start, i - start, Kind.PREPROCESSOR));
+            } else if (c == '"') {
+                i++;
+                while (i < n) {
+                    if (text.charAt(i) == '"') {
+                        if (i + 1 < n && text.charAt(i + 1) == '"') { i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                tokens.add(new Token(start, i - start, Kind.STRING));
+            } else if (c == '\'') {
+                int close = text.indexOf('\'', i + 1);
+                i = close < 0 ? n : close + 1;
+                tokens.add(new Token(start, i - start, Kind.STRING));
+            } else if (Character.isLetter(c) || c == '_') {
+                while (i < n && (Character.isLetterOrDigit(text.charAt(i)) || text.charAt(i) == '_')) { i++; }
+                String word = text.substring(start, i).toLowerCase(Locale.ROOT);
+                tokens.add(new Token(start, i - start, KEYWORDS.contains(word) ? Kind.KEYWORD : Kind.IDENTIFIER));
+            } else if (Character.isDigit(c)) {
+                while (i < n && (Character.isDigit(text.charAt(i)) || text.charAt(i) == '.')) { i++; }
+                tokens.add(new Token(start, i - start, Kind.NUMBER));
+            } else {
+                i++;
+                if (OPERATORS.indexOf(c) >= 0) { tokens.add(new Token(start, 1, Kind.OPERATOR)); }
+            }
+            lineStart = false;
+        }
+        return tokens;
+    }
+
+    private static int lineEnd(String text, int from) {
+        int end = text.indexOf('\n', from);
+        return end < 0 ? text.length() : end;
+    }
+}

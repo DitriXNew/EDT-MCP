@@ -25,6 +25,10 @@ Fixture inventory (TestConfiguration, English Names):
   SessionParameter.SessionParameter.
 """
 
+import json
+import re
+import time
+
 from harness import (
     call,
     assert_no_marker_fields,
@@ -327,6 +331,194 @@ def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
                     "the guide's parameter list must name the timeout parameter")
 
 
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
+    # #582: on a ready project the wait is a no-op - 0 and a small positive value behave as an omitted one.
+    settle_or_fail("wait_for_ready delete")
+    assert_contains(_list_commonmodules(), "Calc", "baseline: CommonModule.Calc must exist")
+    for seconds in (0, 2):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc",
+                                     "waitForReadySeconds": seconds})
+        assert_ok(r, "preview with waitForReadySeconds=%s" % seconds)
+        assert r.structured.get("action") == "preview", r.structured
+        # A ready project: the job (seconds > 0) ends within the default waitSeconds and answers inline.
+        assert "jobId" not in r.structured and "status" not in r.structured, r.structured
+    assert_no_diff("a preview with waitForReadySeconds must not touch the project")
+
+    # The confirm job may outlive the default waitSeconds (export barrier): wait the maximum, poll if still pending.
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                 "waitForReadySeconds": 2, "waitSeconds": 45})
+    assert_ok(r, "confirm delete with waitForReadySeconds=2")
+    result = _final_delete_answer(r, "confirm delete with waitForReadySeconds=2")
+    assert result.get("action") == "executed", result
+    assert_not_contains(_list_commonmodules(), "| Calc ", "CommonModule.Calc must be gone")
+    g = call("get_tool_guide", {"toolName": "delete_metadata"})
+    assert_ok(g, "the delete_metadata guide must be readable")
+    assert_contains(g.text, "waitForReadySeconds", "the guide must document waitForReadySeconds")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_invalid_values_refused_before_any_change():
+    settle_or_fail("wait_for_ready invalid")
+    for bad in (-1, 901, 100000, "soon", 1.5):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                     "waitForReadySeconds": bad})
+        message = assert_error(r, "waitForReadySeconds=%r" % (bad,))
+        assert_contains(message, "waitForReadySeconds", "the refusal must name the parameter")
+        if isinstance(bad, int):
+            assert_contains(message, "0 to", "an out-of-range value's refusal must state the accepted range")
+        else:
+            # A non-integer is refused by the shared schema validator before the tool runs.
+            assert_contains(message, "integer", "a non-integer value's refusal must say an integer is expected")
+    assert_contains(_list_commonmodules(), "Calc", "refused values must not delete CommonModule.Calc")
+    assert_no_diff("refused waitForReadySeconds values must not touch the project")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_batch_accepts_zero_and_small_value_and_refuses_invalid():
+    settle_or_fail("wait_for_ready batch")
+    operations = _batch_operations("Command.WaitReadyAbsent")
+    for seconds in (0, 2):
+        r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                     "waitForReadySeconds": seconds})
+        # The absent member is refused by the batch preflight - which proves the wait did not stand in the way
+        # and that the parameter is a known batch key (an unknown one would be refused by name).
+        message = assert_error(r, "batch with waitForReadySeconds=%s" % seconds)
+        assert_not_contains(message, "waitForReadySeconds", "a valid wait must not be what is refused")
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations,
+                                 "waitForReadySeconds": -5})
+    assert_error(r, "batch with a negative waitForReadySeconds")
+    assert any("waitForReadySeconds" in entry["error"] for entry in r.structured["errors"]), r.structured
+    assert r.structured["applied"] == [] and r.structured["committed"] is False, r.structured
+    r = call("delete_metadata", {"projectName": PROJECT, "operations": operations, "waitSeconds": 5})
+    assert_error(r, "batch with waitSeconds but no waitForReadySeconds")
+    assert any("waitSeconds applies only with" in entry["error"] for entry in r.structured["errors"]), r.structured
+    assert_no_diff("the batch wait checks must not touch the project")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_wait_seconds_without_a_ready_wait_is_refused():
+    # #582: waitSeconds belongs to the job a positive waitForReadySeconds starts; never silently ignored.
+    settle_or_fail("wait_for_ready waitSeconds alone")
+    for args in ({"waitSeconds": 5}, {"waitSeconds": 5, "waitForReadySeconds": 0}):
+        r = call("delete_metadata", dict({"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True}, **args))
+        message = assert_error(r, "waitSeconds with %r" % (args,))
+        assert_contains(message, "waitSeconds applies only with waitForReadySeconds > 0", "the refusal names the rule")
+        assert "jobId" not in r.structured, r.structured
+    for bad in (-1, 46):
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                     "waitForReadySeconds": 5, "waitSeconds": bad})
+        message = assert_error(r, "waitSeconds=%r" % (bad,))
+        assert_contains(message, "waitSeconds", "the refusal must name the parameter")
+        assert "jobId" not in r.structured, r.structured
+    assert_contains(_list_commonmodules(), "Calc", "refused calls must not delete CommonModule.Calc")
+    assert_no_diff("refused waitSeconds values must not touch the project")
+
+
+_JOB_STATE_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
+_JOB_RESULT_MARKER = "\n## Result\n\n"
+
+
+def _poll_delete_job(job_id, ctx):
+    """Poll get_job_status until the delete job is terminal; returns the status response."""
+    deadline = time.monotonic() + 300
+    while True:
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        assert_ok(status, ctx + ": poll the delete job")
+        state = _JOB_STATE_RE.search(status.text)
+        if (state.group(1) if state else "") != "running":
+            return status
+        assert time.monotonic() < deadline, "%s: delete job %s still running: %s" % (ctx, job_id, status.text)
+
+
+def _job_result(status, ctx):
+    """The final JSON answer a done delete job carries in its get_job_status ## Result."""
+    assert "# Background job: done" in status.text and _JOB_RESULT_MARKER in status.text, \
+        "%s: %s" % (ctx, status.text)
+    return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1])
+
+
+def _final_delete_answer(r, ctx):
+    """The final delete answer: inline, or (a still-running job) the polled job result."""
+    s = r.structured or {}
+    if s.get("status") == "running" and s.get("jobId"):
+        return _job_result(_poll_delete_job(s["jobId"], ctx), ctx)
+    assert "jobId" not in s, "%s: a finished job answers inline without a jobId: %r" % (ctx, s)
+    return s
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_confirm_job_deletes_once_and_duplicate_is_refused_naming_the_blocking_job():
+    # #582: a confirm job started with waitSeconds=0 deletes its target exactly once; a second call while the job
+    # runs is refused (nothing ran) and names the running job as blockingJobId - never as its own jobId.
+    cmd = "E2EWaitJobCmd"
+    fqn = "Catalog.Catalog.Command." + cmd
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed command for the job delete")
+    wait_for_project_ready()
+    args = {"projectName": PROJECT, "fqn": fqn, "confirm": True, "waitForReadySeconds": 30, "waitSeconds": 0}
+    r = call("delete_metadata", args)
+    assert_ok(r, "a zero-wait confirm job start")
+    s = r.structured
+    job_id = s.get("jobId")
+    assert job_id and s.get("status") == "running", "waitSeconds=0 returns the pending jobId: %r" % (s,)
+    assert "action" not in s, "pending = accepted, nothing reported deleted: %r" % (s,)
+    second = call("delete_metadata", args)
+    s2 = second.structured or {}
+    status = _poll_delete_job(job_id, "confirm job")
+    result = _job_result(status, "confirm job")
+    assert result.get("success") is True and result.get("action") == "executed", result
+    if s2.get("status") == "running":
+        # The first job had already ended: the second is a fresh job and must find nothing to delete.
+        late = _job_result(_poll_delete_job(s2["jobId"], "late second job"), "late second job")
+        assert late.get("success") is False, "the second delete must not delete again: %r" % (late,)
+    elif s2.get("blockingJobId") is None:
+        # The first job had already ended and the second ran inline: nothing left to delete.
+        assert s2.get("success") is False, "the second delete must not delete again: %r" % (s2,)
+    else:
+        message = assert_error(second, "a second call while the job runs")
+        assert s2.get("blockingJobId") == job_id, "the refusal names the running job: %r" % (s2,)
+        assert "jobId" not in s2, "the holder is not the second call's job: %r" % (s2,)
+        assert s2.get("reason") == "busyWithAnotherJob", s2
+        assert_contains(message, "Nothing ran.", "the refused call did not run")
+        assert_contains(message, "Repeat this call after that job ends", "the refusal says to repeat later")
+    assert_not_contains(_list_catalogs(), "| " + cmd + " ", "the command row must be gone")
+    poll_disk_lacks("src/Catalogs/Catalog/Catalog.mdo", cmd, ctx="the job-deleted command must be gone from the .mdo")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_wait_for_ready_job_round_trip_wait_seconds_zero_returns_job_id_then_the_preview():
+    # #582: waitSeconds=0 returns the pending jobId at once (accepted, nothing changed); get_job_status then
+    # carries the final preview answer verbatim. A second call while it runs is refused naming it (blockingJobId).
+    settle_or_fail("wait_for_ready job round trip")
+    args = {"projectName": PROJECT, "fqn": "CommonModule.Calc", "waitForReadySeconds": 30, "waitSeconds": 0}
+    r = call("delete_metadata", args)
+    assert_ok(r, "a zero-wait job start")
+    s = r.structured
+    job_id = s.get("jobId")
+    assert job_id, s
+    jobs = [job_id]
+    try:
+        assert s.get("status") == "running", "the start answer must really be the pending branch: %r" % (s,)
+        assert s.get("success") is True and "action" not in s, "pending = accepted, nothing deleted: %r" % (s,)
+        assert_contains(s.get("message") or "", "get_job_status", "the pending answer names the polling tool")
+        second = call("delete_metadata", args)
+        s2 = second.structured or {}
+        if s2.get("status") == "running":
+            jobs.append(s2["jobId"])  # the first job had already ended: a fresh job, polled below
+        else:
+            message = assert_error(second, "a second call while the job runs")
+            assert_contains(message, "Nothing ran.", "the duplicate did not run")
+            assert s2.get("blockingJobId") == job_id, "the duplicate names the running job: %r" % (s2,)
+            assert "jobId" not in s2, "the holder is not the duplicate's own job: %r" % (s2,)
+    finally:
+        statuses = [_poll_delete_job(j, "delete job round trip") for j in jobs]
+    result = _job_result(statuses[0], "delete job round trip")
+    assert result.get("success") is True and result.get("action") == "preview", result
+    assert result.get("fqn") == "CommonModule.Calc", result
+    assert_contains(_list_commonmodules(), "Calc", "a preview job must not delete CommonModule.Calc")
+    assert_no_diff("a preview job must not touch the project")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy — FORM members (the cross-model hop: delete an item / attribute / command /
 # handler from the editable .form). Fixture: Catalog.Catalog has form "ItemForm".
@@ -471,6 +663,90 @@ def test_batch_preview_then_confirm_deletes_group_and_commands_once():
     for name in ["BatchGroup", "BatchFirst", "BatchSecond", "BatchChild"]:
         assert_not_contains(readback.text, name, "batch removed " + name)
     assert_contains(readback.text, "BatchKeep", "unselected command survives in model")
+
+
+def _assert_failure_facts(data, index, reason, retry_safe, ctx):
+    """#582: every batch failure answer names the failing operation and carries the #693 retry facts."""
+    for key in ("applied", "committed", "rollbackPerformed", "persistenceState", "remainingState", "safeRetry",
+                "failedOperation", "retry"):
+        assert key in data, "%s: missing %s in %r" % (ctx, key, data)
+    failed = data["failedOperation"]
+    assert failed["index"] == index and failed["action"] == "delete", (ctx, failed)
+    assert failed["reason"] == reason and failed["message"], (ctx, failed)
+    assert data["retry"]["safe"] is retry_safe and data["retry"]["instruction"], (ctx, data["retry"])
+    return failed
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_batch_third_operation_failure_names_op_and_changes_nothing():
+    """Operations 1-2 are valid, operation 3 is not: nothing is applied and the answer names operation 3.
+
+    A failure INSIDE the BM transaction (after a clean preflight) cannot be provoked deterministically
+    without a test hook, so the rollback of earlier removals is proven by the unit test
+    DeleteMetadataBatchTest.thirdOperationFailureEscapesOneWriteBoundaryAndCommitsNothing; this e2e
+    proves the live whole-request refusal and that the form is unchanged on disk and in the model."""
+    for member in ("Command.BatchFailOne", "Command.BatchFailTwo"):
+        assert_ok(call("create_metadata", {
+            "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm." + member}), "seed " + member)
+        wait_for_project_ready()
+    settle_or_fail("batch third-operation failure")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(read_disk(_FORM), "<name>%s</name>" % name, "positive disk control " + name)
+    before = tree_snapshot()
+    r = call("delete_metadata", {
+        "projectName": PROJECT,
+        "operations": _batch_operations("Command.BatchFailOne", "Command.BatchFailTwo", "Command.BatchFailThree"),
+        "confirm": True, "atomic": True,
+    })
+    assert_error(r, "third operation does not exist")
+    data = r.structured
+    assert data["reason"] == "invalidBatch", data
+    failed = _assert_failure_facts(data, 2, "invalidNow", True, "third operation")
+    assert failed["fqn"].endswith("Command.BatchFailThree"), failed
+    assert_error_quality(failed["message"], names=["BatchFailThree"], suggests=["get_metadata_details"])
+    assert data["applied"] == [] and data["committed"] is False, data
+    assert data["rollbackPerformed"] is False and data["persistenceState"] == "unchanged", data
+    assert "mutationCommitted" not in data and "mutationOutcomeUnknown" not in data, data
+    assert_tree_unchanged(before, "a refused batch must not touch the form")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(read_disk(_FORM), "<name>%s</name>" % name, "disk keeps " + name)
+    readback = call("get_metadata_details", {"projectName": PROJECT,
+                                             "objectFqns": ["Catalog.Catalog.Form.ItemForm"]})
+    assert_ok(readback, "refused batch model read-back")
+    for name in ("BatchFailOne", "BatchFailTwo"):
+        assert_contains(readback.text, name, "model keeps " + name)
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_batch_success_reports_the_written_object_marker_members_693():
+    """A batch success reports the shared written-object marker members (markersIncomplete, markerCount,
+    markers) that create_metadata reports too (#693), with consistent types and count; a single delete
+    reports none (test_delete_success_carries_no_marker_fields). Marker entries themselves are compared
+    only when both answers carry some - this test does not claim their shapes are equal otherwise."""
+    created = call("create_metadata", {
+        "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Command.BatchMarkOne"})
+    assert_ok(created, "seed marker command one")
+    wait_for_project_ready()
+    assert_ok(call("create_metadata", {
+        "projectName": PROJECT, "fqn": "Catalog.Catalog.Form.ItemForm.Command.BatchMarkTwo"}), "seed two")
+    wait_for_project_ready()
+    settle_or_fail("batch markers")
+    result = call("delete_metadata", {
+        "projectName": PROJECT, "operations": _batch_operations("Command.BatchMarkOne", "Command.BatchMarkTwo"),
+        "confirm": True})
+    assert_ok(result, "confirmed batch")
+    data = result.structured
+    marker_keys = {key for key in ("markersIncomplete", "markerCount", "markers") if key in created.structured}
+    assert marker_keys == {"markersIncomplete", "markerCount", "markers"}, created.structured
+    for key in marker_keys:
+        assert key in data, "batch success lacks the #693 member %s: %r" % (key, data)
+    assert isinstance(data["markersIncomplete"], bool) and isinstance(created.structured["markersIncomplete"], bool)
+    assert isinstance(data["markerCount"], int) and data["markerCount"] == len(data["markers"]), data
+    if data["markers"] and created.structured["markers"]:
+        assert set(data["markers"][0]) == set(created.structured["markers"][0]), (data["markers"][0],
+                                                                                 created.structured["markers"][0])
+    assert data["committed"] is True and data["rollbackPerformed"] is False and data["applied"] == [0, 1], data
+    assert "failedOperation" not in data, data
 
 
 def _seed_form_attribute(attr):

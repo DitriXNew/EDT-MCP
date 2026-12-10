@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
+import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 
 /** Exercises the production shutdown plan through public stop(), without mocking OSGi or starting SWT. */
 public class ActivatorStopTest
@@ -25,7 +26,7 @@ public class ActivatorStopTest
     private static final List<String> STEP_NAMES = List.of(
         "QueryValidationJobs.shutdownShared", "StdioPluginSupport.stop", //$NON-NLS-1$ //$NON-NLS-2$
         "HeadlessLifetime.close", "bridgeRegistration.unregister", //$NON-NLS-1$ //$NON-NLS-2$
-        "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
+        "SearchInCodeJobs.shutdownShared", "BackgroundJobs.shutdownShared", "McpServer.stop", //$NON-NLS-1$ //$NON-NLS-2$
         "McpCallHistoryFileLog.shutdown", "ListenerDisposables.disposeAll", //$NON-NLS-1$ //$NON-NLS-2$
         "RestartEvidenceSource.close", "EdtServices.dispose", //$NON-NLS-1$ //$NON-NLS-2$
         "StartupOrchestrator.stop", "log stopped"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -225,6 +226,8 @@ public class ActivatorStopTest
                 failures.get("HeadlessLifetime.close")), //$NON-NLS-1$
             action(visits, "bridgeRegistration.unregister", //$NON-NLS-1$
                 failures.get("bridgeRegistration.unregister")), //$NON-NLS-1$
+            action(visits, "SearchInCodeJobs.shutdownShared", //$NON-NLS-1$
+                failures.get("SearchInCodeJobs.shutdownShared")), //$NON-NLS-1$
             action(visits, "BackgroundJobs.shutdownShared", //$NON-NLS-1$
                 failures.get("BackgroundJobs.shutdownShared")), //$NON-NLS-1$
             action(visits, "McpServer.stop", failures.get("McpServer.stop")), //$NON-NLS-1$ //$NON-NLS-2$
@@ -303,4 +306,37 @@ public class ActivatorStopTest
             if (frameworkFailure != null) { ActivatorStopTest.<Exception>throwUnchanged(frameworkFailure); }
         }
     }
-}
+    @Test public void stopQuiescesSemanticHostBeforeEdtServicesDisposeInBothHostKinds() throws Exception
+    {
+        var context = org.osgi.framework.FrameworkUtil.getBundle(Activator.class).getBundleContext();
+        for (boolean headless : new boolean[] { false, true }) {
+            var visited = new ArrayList<String>();
+            var activator = new Activator() {
+                @Override ShutdownActions defaultShutdownActions() {
+                    var production = super.defaultShutdownActions();
+                    RestartEvidenceSource.Step<Exception> noop = () -> { };
+                    return new ShutdownActions(noop, noop, production.closeHeadless(), production.unregisterBridge(),
+                        noop, noop, noop, noop, noop, noop, () -> {
+                            assertEquals(List.of("checkpoint"), visited);
+                            visited.add("dispose");
+                        }, noop, noop);
+                }
+                @Override void stopFramework(BundleContext ignored) { }
+            };
+            try (var lifetime = new HeadlessLifetime(java.time.Duration.ZERO, () -> { })) {
+                activator.startSemanticBridge(context, headless ? lifetime : null, () -> { }, true);
+                var ref = context.getServiceReference(com.ditrix.edt.mcp.server.semantic.api.SemanticHost.class);
+                var host = context.getService(ref);
+                var lease = host.acquireLease(() -> { });
+                host.registerPreDrain(() -> { visited.add("checkpoint"); lease.close(); });
+                try {
+                    Field singleton = Activator.class.getDeclaredField("plugin");
+                    singleton.setAccessible(true);
+                    Object previous = singleton.get(null);
+                    try { activator.stop(context); }
+                    finally { singleton.set(null, previous); }
+                    assertEquals(List.of("checkpoint", "dispose"), visited);
+                } finally { context.ungetService(ref); }
+            }
+        }
+    }}

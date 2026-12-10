@@ -72,6 +72,7 @@ import tempfile
 import time
 
 from harness import (
+    clean_call,
     export_call, export_output_settled,
     call,
     assert_ok,
@@ -230,7 +231,7 @@ def test_export_right_after_clean_project_writes_a_root():
 
     Anti-cheat: success without files on disk, or any other error, fails.
     """
-    cleaned = call("clean_project", {"projectName": PROJECT})
+    cleaned = clean_call({"projectName": PROJECT})
     assert_ok(cleaned, "clean before the immediate export")
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_clean_")
     try:

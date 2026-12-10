@@ -38,3 +38,5 @@ Polling never changes a job. To stop work, call `cancel_job` first without
 `confirm` to preview the owner, state, progress, and any owner-declared destructive
 cancellation warning, then repeat with `confirm=true` only if cancellation is
 still intended.
+
+For Multi-EDT proxy calls, supply the optional `projectName` of the job owner; it is ignored locally.

@@ -33,6 +33,7 @@ Fixture inventory used (TestConfiguration, English Names):
 """
 
 from harness import (
+    clean_call,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
     wait_for_project_ready, settle_or_fail,
@@ -288,7 +289,7 @@ def test_listing_right_after_clean_project_lists_or_says_restarting():
     leaked NullPointerException / "Unknown error" (the pre-fix answer). A tool that fails the
     race either way fails one of the two branches.
     """
-    cleaned = call("clean_project", {"projectName": PROJECT})
+    cleaned = clean_call({"projectName": PROJECT})
     assert_ok(cleaned, "clean before the immediate listing")
     r = call("get_metadata_objects", {"projectName": PROJECT, "limit": 1000})
     if r.is_error:

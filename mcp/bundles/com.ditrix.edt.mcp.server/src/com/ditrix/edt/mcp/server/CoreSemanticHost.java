@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiFunction;
+
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceRegistration;
+import org.osgi.util.tracker.ServiceTracker;
+
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
+import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SemanticJobs;
+
+/** Owns the optional service connection and its registrations for one core lifetime. */
+final class CoreSemanticHost implements SemanticHost, AutoCloseable
+{
+    private final HeadlessLifetime lifetime;
+    private final boolean ownsLifetime;
+    private final ServiceTracker<SemanticSearchService, SemanticSearchService> tracker;
+    private final List<Registration> registrations = new ArrayList<>();
+    private ServiceRegistration<SemanticHost> service;
+    private boolean closing;
+    private boolean closed;
+
+    CoreSemanticHost(BundleContext context, HeadlessLifetime headless)
+    {
+        ownsLifetime = headless == null;
+        lifetime = ownsLifetime ? HeadlessLifetime.windowed() : headless;
+        tracker = new ServiceTracker<>(context, SemanticSearchService.class, null);
+        try { tracker.open(); }
+        catch (RuntimeException | Error e) {
+            try { tracker.close(); }
+            catch (RuntimeException | Error cleanup) { if (cleanup != e) { e.addSuppressed(cleanup); } }
+            if (ownsLifetime) { lifetime.close(); }
+            throw e;
+        }
+    }
+
+    void publish(BundleContext context)
+    {
+        synchronized (this) { ensureAdmission(); }
+        var registration = context.registerService(SemanticHost.class, this, null);
+        synchronized (this) {
+            if (!closing && !closed) {
+                service = registration;
+                return;
+            }
+        }
+        // close() won the race; the framework may already have dropped the registration.
+        try { registration.unregister(); }
+        catch (IllegalStateException alreadyUnregistered) { /* Nothing left to withdraw. */ }
+    }
+
+    synchronized SemanticSearchService searchService() { ensureOpen(); return tracker.getService(); }
+
+    private static IProject project(String projectName)
+    {
+        var context = ProjectContext.of(projectName);
+        if (!context.isOpen()) { throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName)); }
+        return context.project();
+    }
+
+    @Override public <T> T readBatch(String projectName, String taskName,
+        BiFunction<IBmTransaction, IProgressMonitor, T> read)
+    {
+        ensureOpen();
+        var resolved = BmModelResolver.resolve(project(projectName));
+        if (!resolved.isAvailable())
+        {
+            throw new IllegalStateException("BM model unavailable for '" + projectName + "'. "
+                + McpConstants.RETRY_SAME_CALL_LATER);
+        }
+        return BmTransactions.read(resolved.getModel(), taskName, read::apply);
+    }
+
+    @Override public List<String> workspaceProjects()
+    {
+        ensureOpen();
+        return workspaceProjects(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getProjects(),
+            // Membership needs a registered V8 project, not idle derived data: every save makes a project BUILDING.
+            ProjectStateChecker::hasBmModelProjectNature, p -> ExtensionOriginUtils.resolveV8Project(p) != null);
+    }
+
+    static List<String> workspaceProjects(IProject[] projects, java.util.function.Function<IProject, Boolean> nature,
+        java.util.function.Predicate<IProject> ready)
+    {
+        var names = new ArrayList<String>();
+        for (IProject project : projects) {
+            if (!project.isOpen()) { continue; }
+            Boolean edt;
+            boolean determined;
+            try {
+                edt = nature.apply(project);
+                determined = edt != null && (!edt || ready.test(project));
+            } catch (RuntimeException unavailable) {
+                throw new IllegalStateException("Cannot determine workspace projects: " + project.getName()
+                    + ". " + McpConstants.RETRY_SAME_CALL_LATER, unavailable);
+            }
+            if (!determined) {
+                throw new IllegalStateException("Cannot determine workspace projects: " + project.getName()
+                    + ". " + McpConstants.RETRY_SAME_CALL_LATER);
+            }
+            if (edt) { names.add(project.getName()); }
+        }
+        names.sort(String::compareTo);
+        return List.copyOf(names);
+    }
+
+    @Override public String codeLanguage(String projectName)
+    {
+        ensureOpen();
+        IProject requested = project(projectName);
+        var v8Project = ExtensionOriginUtils.resolveV8Project(requested);
+        var variant = v8Project == null ? null : v8Project.getScriptVariant();
+        if (variant == null && ExtensionOriginUtils.isExtensionProject(requested)) {
+            var base = ExtensionOriginUtils.resolveV8Project(ExtensionOriginUtils.resolveBaseProject(requested));
+            variant = base == null ? null : base.getScriptVariant();
+        }
+        if (variant == null) {
+            throw new IllegalStateException("Configuration script variant unavailable for " + projectName);
+        }
+        return variant.getName();
+    }
+
+    @Override public java.nio.file.Path projectRoot(String projectName) {
+        var location = project(projectName).getLocation();
+        if (location == null) { throw new IllegalStateException("Project root unavailable for " + projectName); }
+        return location.toFile().toPath();
+    }
+
+    @Override public ProjectModules enumerateModules(String projectName)
+    {
+        IProject project = project(projectName);
+        String language = codeLanguage(projectName);
+        // Path B enumerates saved workspace resources, outside the BM read.
+        var paths = new ArrayList<String>();
+        var src = project.findMember(BslModuleUtils.SOURCE_FOLDER);
+        if (src == null) {
+            throw new IllegalStateException("Source folder unavailable for " + projectName);
+        }
+        try {
+            src.accept(resource -> {
+                if (resource instanceof IFile file && "bsl".equalsIgnoreCase(file.getFileExtension())) {
+                    paths.add(file.getProjectRelativePath().removeFirstSegments(1).toPortableString());
+                }
+                return true;
+            });
+        } catch (CoreException e) {
+            throw new IllegalStateException("Cannot enumerate modules for " + projectName, e);
+        }
+        paths.sort(String::compareTo);
+        return new ProjectModules(language, oldCommentFormat(projectName), paths);
+    }
+
+    @Override public boolean oldCommentFormat(String projectName) {
+        // EDT DocumentationCommentProperties.read uses this project preference and default.
+        return new ProjectScope(project(projectName)).getNode("DocumentationCommentProperties")
+            .getBoolean("oldCommentFormat", true);
+    }
+
+    @Override public ModuleFingerprint moduleFingerprint(String projectName, String modulePath)
+    {
+        ensureOpen();
+        var file = BslModuleUtils.resolveModuleFile(project(projectName), modulePath);
+        if (file == null || !file.exists()) { throw new IllegalStateException("Saved module disappeared: " + modulePath); }
+        try (var in = file.getContents()) {
+            byte[] bytes = in.readAllBytes();
+            String source = new String(bytes, java.nio.charset.Charset.forName(file.getCharset()));
+            if (source.startsWith("\uFEFF")) { source = source.substring(1); }
+            String metadata = "";
+            var parent = file.getParent();
+            var mdo = parent.getFile(new org.eclipse.core.runtime.Path(parent.getName() + ".mdo"));
+            if (mdo.exists()) {
+                try (var meta = mdo.getContents()) { metadata = sha256(meta.readAllBytes()); }
+            }
+            return new ModuleFingerprint(sha256(bytes),
+                sha256(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)), metadata);
+        } catch (java.io.IOException | CoreException e) {
+            throw new IllegalStateException("Cannot fingerprint saved module: " + modulePath, e);
+        }
+    }
+
+    private static String sha256(byte[] bytes)
+    {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    @Override public Module loadModule(String projectName, String modulePath)
+    {
+        ensureOpen();
+        return BslModuleUtils.loadModuleForIndex(project(projectName), modulePath);
+    }
+
+    @Override public Kind kind() { ensureOpen(); return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }
+
+    @Override public synchronized Registration registerJobSource(SemanticJobSource source)
+    {
+        ensureAdmission();
+        return remember(SemanticJobs.register(source));
+    }
+
+    @Override public synchronized Registration acquireLease(Duration maximumDuration, Runnable onExpiry)
+    {
+        ensureAdmission();
+        return remember(lifetime.boundedLease(maximumDuration, onExpiry)::close);
+    }
+
+    @Override public synchronized Registration registerPreDrain(Runnable callback)
+    {
+        ensureAdmission();
+        return remember(lifetime.registerPreDrain(callback)::close);
+    }
+
+    private void ensureAdmission()
+    {
+        if (closing) { throw new IllegalStateException("Semantic host is stopping"); }
+        ensureOpen();
+    }
+
+    private synchronized void ensureOpen()
+    {
+        if (closed) { throw new IllegalStateException("Semantic host is stopping"); }
+    }
+
+    private Registration remember(Registration registration)
+    {
+        registrations.add(registration);
+        return () -> {
+            synchronized (this) {
+                if (!registrations.remove(registration)) { return; }
+            }
+            registration.close();
+        };
+    }
+
+    @Override public void close()
+    {
+        List<Registration> pending;
+        synchronized (this) {
+            if (closing) { return; }
+            closing = true;
+        }
+        lifetime.quiesce();
+        synchronized (this) {
+            closed = true;
+            pending = List.copyOf(registrations);
+            registrations.clear();
+        }
+        try {
+            if (service != null) { service.unregister(); }
+        } finally {
+            try { tracker.close(); }
+            finally {
+                for (var registration : pending) {
+                    try { registration.close(); }
+                    catch (RuntimeException e) { Activator.logError("Cannot close semantic host registration", e); }
+                }
+                if (ownsLifetime) { lifetime.close(); }
+            }
+        }
+    }
+}

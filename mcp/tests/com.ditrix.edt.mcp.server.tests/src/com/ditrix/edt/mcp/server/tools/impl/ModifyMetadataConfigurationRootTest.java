@@ -113,6 +113,24 @@ public class ModifyMetadataConfigurationRootTest
             props("{name:'version', value:'1.0'}"), false, true)); //$NON-NLS-1$
     }
 
+    /** Issue #1169: defaultRoles passes the root allow-list of a native root, an extension's and a mobile-only one. */
+    @Test
+    public void testTheDefaultRolesAreAcceptedOnEveryRoot()
+    {
+        List<JsonObject> roles = props("{name:'defaultRoles', value:['Role.Admin']}"); //$NON-NLS-1$
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, false));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, true));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, false, true));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(props("{name:'DefaultRoles', value:[]}"), true)); //$NON-NLS-1$
+        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false,
+            props("{name:'version', value:'1.0'}", "{name:'defaultRoles', value:['Role.Admin']}"), true)); //$NON-NLS-1$ //$NON-NLS-2$
+        // the sibling role list stays closed
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(
+            props("{name:'standaloneConfigurationRestrictionRoles', value:[]}"), false); //$NON-NLS-1$
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("defaultRoles")); //$NON-NLS-1$
+    }
+
     @Test
     public void testTheNameIsRefusedWithoutARenamePointer()
     {
@@ -236,7 +254,8 @@ public class ModifyMetadataConfigurationRootTest
         String listed = "`" + String.join("`, `", NINE.subList(0, NINE.size() - 1)) + "` and `" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + NINE.get(NINE.size() - 1) + "`"; //$NON-NLS-1$
         assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine (a configuration " //$NON-NLS-1$
-            + "root also takes `dataLockControlMode`, an extension's root three more, below): " + listed //$NON-NLS-1$
+            + "root also takes `dataLockControlMode`, an extension's root three more, below; every root takes " //$NON-NLS-1$
+            + "`defaultRoles`): " + listed //$NON-NLS-1$
             + " - nine of the properties EDT's own editor lets you edit on an extension root (the others stay " //$NON-NLS-1$
             + "closed, see below), and an extension root keeps all nine on disk.")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`get_configuration_properties` also reads the root's name, behaviour " //$NON-NLS-1$
@@ -248,6 +267,8 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(guide, guide.contains("`configuration-data-lock-mode`")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("disables this property for a configuration used only on mobile devices")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("fqn:'Configuration', properties:[{name:'version'")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("`defaultRoles` takes a JSON array of role references")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("{name:'defaultRoles', state:'Extended'}")); //$NON-NLS-1$
     }
 
     /** What the dispatch handed to the write; it must hand the root over only once nothing was refused. */

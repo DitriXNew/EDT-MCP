@@ -25,6 +25,7 @@ touch the base project, so assert_no_diff() (which is scoped to it) holds throug
 """
 
 from harness import (
+    clean_call,
     call, assert_ok, assert_error, assert_error_quality, assert_contains,
     assert_not_contains, assert_no_diff, assert_no_diff_rel, poll_diff_contains_rel,
     poll_disk_contains_all, read_fixture_file, reset_fixture_rel, wait_for_project_ready,
@@ -353,7 +354,7 @@ def test_extobj_create_a_new_root_data_processor():
                                fixture_rel=EXT_OBJECTS_REL)
     finally:
         reset_fixture_rel(EXT_OBJECTS_REL)
-        call("clean_project", {"projectName": EXT_OBJECTS_PROJECT})
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
     assert_no_diff_rel(EXT_OBJECTS_REL, "the fixture must be back at its baseline")
     assert_no_diff("the base project must never be touched by this test")
 
@@ -383,7 +384,7 @@ def test_extobj_create_a_new_root_report_by_its_russian_type_token():
         assert_contains(details.text, "ExternalReport: " + name, "MODEL read-back of the new report")
     finally:
         reset_fixture_rel(EXT_OBJECTS_REL)
-        call("clean_project", {"projectName": EXT_OBJECTS_PROJECT})
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
     assert_no_diff_rel(EXT_OBJECTS_REL, "the fixture must be back at its baseline")
 
 
@@ -429,7 +430,7 @@ def test_extobj_modify_a_form_member_title():
                                ctx="the title must reach Form.form on disk")
     finally:
         reset_fixture_rel(EXT_OBJECTS_REL)
-        call("clean_project", {"projectName": EXT_OBJECTS_PROJECT})
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
     assert_no_diff_rel(EXT_OBJECTS_REL, "the fixture must be back at its baseline")
     assert_no_diff("the base project must never be touched by this test")
 
@@ -473,7 +474,7 @@ def test_extobj_form_attribute_accepts_own_concrete_produced_type():
                         "the form model must expose the concrete produced type on the new attribute")
     finally:
         reset_fixture_rel(EXT_OBJECTS_REL)
-        call("clean_project", {"projectName": EXT_OBJECTS_PROJECT})
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
     assert_no_diff_rel(EXT_OBJECTS_REL, "the produced-type round trip must leave no diff")
     assert_no_diff("the base project must never be touched by this test")
 

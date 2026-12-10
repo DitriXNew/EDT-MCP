@@ -51,6 +51,31 @@ public class ValidateQueryModuleTest
         verifyNoMoreInteractions(service);
     }
 
+    private static boolean hasFields(com.google.gson.JsonObject query)
+    {
+        return query.toString().contains("availableFields");
+    }
+
+    @Test
+    public void moduleModeAppliesIncludeFieldsToValidAndInvalidLiterals()
+    {
+        IProject project = mock(IProject.class);
+        QueryValidationService service = mock(QueryValidationService.class);
+        when(service.validate(project, "SELECT 1", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.withField(false));
+        when(service.validate(project, "SELECT 2", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.withField(true));
+        String source = "Procedure Q()\n A = \"SELECT 1\";\n B = \"SELECT 2\";\nEndProcedure\n";
+        var tool = new ValidateQueryTool(service);
+        for (Boolean flag : new Boolean[] {null, Boolean.FALSE, Boolean.TRUE})
+        {
+            var queries = JsonParser.parseString(tool.validateModuleText(project, source, "Q", false,
+                CancelIndicator.NullImpl, new ValidateQueryTool.ModuleProgress("Module.bsl", false), flag))
+                .getAsJsonObject().getAsJsonArray("queries");
+            assertEquals(2, queries.size());
+            assertEquals(String.valueOf(flag), flag == Boolean.TRUE, hasFields(queries.get(0).getAsJsonObject()));
+            assertEquals(String.valueOf(flag), flag != Boolean.FALSE, hasFields(queries.get(1).getAsJsonObject()));
+        }
+    }
+
     @Test
     public void moduleReadUsesStoredFileContents()
         throws Exception

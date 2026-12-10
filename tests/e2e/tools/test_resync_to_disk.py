@@ -88,6 +88,7 @@ import shutil
 import time
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -467,7 +468,7 @@ def _seed_unknown_alignment():
         raise AssertionError("setup failed: the tooltip carries no alignment of its own")
     with open(os.path.join(PROJECT_DIR, FORM_FILE), "w", encoding="utf-8", newline="") as f:
         f.write(xml[:pos] + "<horizontalAlign>Leftmost</horizontalAlign>" + xml[pos + len(good):])
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload the form from disk")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload the form from disk")
     wait_for_project_ready()
 
 
@@ -711,7 +712,7 @@ def test_orphaned_role_rights_are_reported_then_removed_on_request():
         raise AssertionError("setup failed: Configuration.mdo does not register %s" % gone)
     with open(cfg, "w", encoding="utf-8", newline="") as f:
         f.write("".join(l for l in text.splitlines(True) if line not in l))
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "re-read the project from disk")
+    assert_ok(clean_call({"projectName": PROJECT}), "re-read the project from disk")
     settle_or_fail("the re-read")
 
     # 1. Report only: found, addressed, and the file untouched.

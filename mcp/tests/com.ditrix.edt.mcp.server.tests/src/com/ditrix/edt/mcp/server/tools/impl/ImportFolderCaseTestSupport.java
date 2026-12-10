@@ -149,7 +149,7 @@ public abstract class ImportFolderCaseTestSupport
 
     String executeXml(String name, RecordingRunner runner)
     {
-        return ImportConfigurationFromXmlTool.executeWith(
+        return ImportXmlTestJobs.run(
             Map.of("importPath", dump.toString(), "projectName", name), runner, new ReadyLifecycle(), 5_000);
     }
 

@@ -75,6 +75,7 @@ import re
 import time
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -480,7 +481,7 @@ def test_limit_bounds_a_search_on_the_extension_project_with_a_russian_type_toke
 @e2e_test(tool="find_references", kind="action")
 def test_scan_right_after_clean_project_is_complete_or_says_so():
     """A clean must not lead to a silent omission of the adopted Calc reference (#800)."""
-    cleaned = call("clean_project", {"projectName": PROJECT})
+    cleaned = clean_call({"projectName": PROJECT})
     assert_ok(cleaned, "clean before the immediate reference scan")
     result = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc"})
     assert_ok(result, "reference scan immediately after clean")

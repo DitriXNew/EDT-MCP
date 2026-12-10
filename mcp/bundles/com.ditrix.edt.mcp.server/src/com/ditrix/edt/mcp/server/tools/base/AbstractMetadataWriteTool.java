@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -25,10 +27,14 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BatchConsentGrant;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
@@ -37,6 +43,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
@@ -248,6 +255,114 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     @Override
     public final String execute(Map<String, String> params)
     {
+        if (jobModeRequested(params))
+        {
+            return MetadataWriteJobs.submit(this, params);
+        }
+        return finishAnswer(params, executeGated(params, WriteRun.DIRECT));
+    }
+
+    /**
+     * Whether this call runs as a background job (#582): by default when it asks to wait for the project to become
+     * ready ({@link #waitForReadyMs} positive). Otherwise the synchronous path, unchanged.
+     */
+    protected boolean jobModeRequested(Map<String, String> params)
+    {
+        return waitForReadyMs(params) > 0L;
+    }
+
+    /**
+     * Whether the call writes the model (a preview does not). A writing job commits ({@code tryCommit}) immediately
+     * before the UI hand-off; one that does not stays abandonable throughout.
+     */
+    protected boolean mutatingCall(Map<String, String> params)
+    {
+        return true;
+    }
+
+    /**
+     * What a background job of this call targets, for its accepted message (so a call refused because this job
+     * holds the project learns what it is doing); {@code null}: only the project.
+     */
+    protected String jobTarget(Map<String, String> params)
+    {
+        return null;
+    }
+
+    /**
+     * The total budget of this call as a background job: the readiness wait plus the synchronous phases. Writers
+     * with a precise phase registry override it.
+     */
+    protected long jobBudgetMs(Map<String, String> params)
+    {
+        return waitForReadyMs(params) + McpServer.DEFERRED_RESPONSE_DEADLINE_MS;
+    }
+
+    /** Test seam: the registry background writes run in. */
+    protected BackgroundJobs backgroundJobs()
+    {
+        return BackgroundJobs.shared();
+    }
+
+    /**
+     * Test seam: whether the caller is the SWT thread (#1158: the UI thread never waits). Such a call still runs as a
+     * job, but returns its {@code jobId} at once: the job itself needs the UI thread for the hand-off.
+     */
+    protected boolean callerOnUiThread()
+    {
+        return ProjectLifecycle.onUiThread();
+    }
+
+    /**
+     * How one run of the gated pipeline is driven: the readiness wait it makes first, the check made immediately
+     * before the UI hand-off (a job's {@code tryCommit}; its answer decides whether the hand-off happens at all),
+     * whether the run was cancelled, and the hold a bounded hand-off takes (a job retains its project reservation
+     * until the UI work really ends, even when the bounded wait for it ends first; {@code null}: none).
+     * {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed, nothing held.
+     */
+    record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant)
+    {
+        static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null, null);
+
+        /** A run without a batch consent: the tool's own gate asks. */
+        WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+            Supplier<Runnable> handOffHold)
+        {
+            this(readyWaitMs, beforeHandOff, cancelled, handOffHold, null);
+        }
+    }
+
+    /**
+     * One step of an {@code apply_metadata_changes} batch (#582): the FULL pipeline of a direct call - readiness
+     * wait, gates, pre-flight, hand-off, export barrier, markers - under the batch's drive, finished like a direct
+     * call. The batch adds no gate of its own.
+     *
+     * @param params the step's parameters, {@code projectName} included
+     * @param run the batch's drive of this step
+     * @return the tool's own final answer
+     */
+    final String executeStep(Map<String, String> params, WriteRun run)
+    {
+        return finishAnswer(params, executeGated(params, run));
+    }
+
+    /**
+     * The final answer boundary: EVERY answer of {@link #execute} passes here last - the request validation, the
+     * pre-mutation gates, the bounded hand-off outcomes, the export barrier and the admission markers included -
+     * so a fact derived from the answer's mutation evidence is derived from its final form. Identity by default.
+     *
+     * @param params the raw tool arguments
+     * @param answer the answer about to leave the tool
+     * @return the answer to return
+     */
+    protected String finishAnswer(Map<String, String> params, String answer)
+    {
+        return answer;
+    }
+
+    String executeGated(Map<String, String> params, WriteRun run)
+    {
         String validationError = validateRequest(params);
         if (validationError != null)
         {
@@ -258,6 +373,22 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // pre-flight (delete's cascade settle waits up to a minute), consent, SWT work or a BM transaction. Every
         // project the call writes is gated (#1154: a cross-project clone's destination too).
         List<String> gated = lifecycleGatedProjects(params);
+        if (run.readyWaitMs() > 0L)
+        {
+            // #582: only a background job waits (its worker is never the SWT thread), before the pre-flight,
+            // consent, the hand-off and any change; a project still not ready is refused with nothing run.
+            String notReady = awaitReadyOrRefusal(run, projectName, gated);
+            if (notReady != null)
+            {
+                return preMutationRefusal(notReady);
+            }
+        }
+        return executeAfterWait(params, projectName, gated, run);
+    }
+
+    private String executeAfterWait(Map<String, String> params, String projectName, List<String> gated,
+        WriteRun run)
+    {
         String lifecycle = lifecycleRefusalOrNull(gated);
         if (lifecycle != null)
         {
@@ -277,10 +408,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         // on the calling thread before marshalling onto the UI thread.
         // Note: this pre-UI derived-data gate covers projectName only; the UI-thread lifecycle re-check later
         // covers every gated project (the clone destination too).
-        String building = writeGateError(requiresFullDerivedData(),
-            () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
-            () -> ProjectStateChecker.buildingErrorOrNull(projectName),
-            () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
+        String building = buildingRefusalOrNull(projectName);
         if (building != null)
         {
             return preMutationRefusal(building);
@@ -289,15 +417,106 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         AtomicReference<String> resultRef = new AtomicReference<>();
         // Created only after the preflight phase returned: the two phases never share a deadline.
         ConsentOperationBudget budget = consentOperationBudget(params);
-        WriteScope scope = new WriteScope();
+        WriteScope scope = scopeFor(run);
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
-            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget));
+            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget, run));
+    }
+
+    /**
+     * The write scope of one call: a batch step's scope carries the batch consent of that step (#582), so the grant
+     * is bound exactly while the step's work runs in it and never outside.
+     *
+     * @param run the drive of this call
+     * @return the new, unbound scope
+     */
+    static WriteScope scopeFor(WriteRun run)
+    {
+        WriteScope scope = new WriteScope();
+        scope.setConsentGrant(run.consentGrant());
+        return scope;
+    }
+
+    /**
+     * The hand-off gate of a job-driven call (#582): its {@code beforeHandOff} is asked right before the UI-thread
+     * hand-off and decides whether the hand-off happens at all.
+     *
+     * @param toolName the tool's name
+     * @param run the drive of this call
+     * @return the refusal (nothing ran) when the hand-off is not allowed, else {@code null}
+     */
+    static String handOffRefusalOrNull(String toolName, WriteRun run)
+    {
+        if (run.beforeHandOff().getAsBoolean())
+        {
+            return null;
+        }
+        return ToolResult.error(toolName + " was cancelled or ran out of its job budget before the write. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
+    }
+
+    /** The derived-data build gate of the project the call names (#922): a refusal text, or {@code null} when open; a test seam. */
+    protected String buildingRefusalOrNull(String projectName)
+    {
+        return writeGateError(requiresFullDerivedData(),
+            () -> ProjectStateChecker.checkoutReloadErrorOrNull(projectName),
+            () -> ProjectStateChecker.buildingErrorOrNull(projectName),
+            () -> ProjectStateChecker.modelBuildingErrorOrNull(projectName));
+    }
+
+    /**
+     * Optional wait for the write gates to open (#582, {@code waitForReadySeconds}): zero (the default) leaves the
+     * gates to refuse at once, exactly as without the feature; positive runs the call as a background job that waits.
+     *
+     * @param params the tool parameters, already validated
+     * @return the wait in milliseconds, {@code 0} for none
+     */
+    protected long waitForReadyMs(Map<String, String> params)
+    {
+        return 0L;
+    }
+
+    /** Test seam: the quiet period a gate must stay open before the wait ends. */
+    protected long waitForReadyQuietMs()
+    {
+        return WriteReadinessWait.QUIET_MS;
+    }
+
+    /**
+     * Waits - in a background job, before the pre-flight and any change - for the lifecycle and build gates to
+     * open. Returns {@code null} to go on (ready); the ordinary gates that follow then decide as always. Otherwise
+     * the refusal those gates would give, naming the wait (or the cancellation).
+     */
+    String awaitReadyOrRefusal(WriteRun run, String projectName, List<String> gated)
+    {
+        long waitMs = run.readyWaitMs();
+        AtomicReference<String> last = new AtomicReference<>();
+        Supplier<String> gate = () -> {
+            String refusal = lifecycleRefusalOrNull(gated);
+            if (refusal == null)
+            {
+                refusal = buildingRefusalOrNull(projectName);
+            }
+            last.set(refusal);
+            return refusal;
+        };
+        WriteReadinessWait.Outcome outcome = WriteReadinessWait.await(gate, waitMs, waitForReadyQuietMs(),
+            run.cancelled());
+        if (outcome == WriteReadinessWait.Outcome.READY)
+        {
+            return null;
+        }
+        if (outcome == WriteReadinessWait.Outcome.TIMED_OUT && gate.get() == null)
+        {
+            return null; // opened at the last moment: carry on, the ordinary gates decide
+        }
+        return WriteReadinessWait.refusal(last.get(), outcome, (int)(waitMs / 1000L));
     }
 
     private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,
-        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget)
+        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget,
+        WriteRun run)
     {
         try
         {
@@ -329,12 +548,22 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 }
             });
 
+            // #582: the irreversible step of a background job. Its tryCommit is asked HERE, immediately before the
+            // hand-off, and its answer decides whether the hand-off happens at all (the direct call always may).
+            String handOffRefusal = handOffRefusalOrNull(getName(), run);
+            if (handOffRefusal != null)
+            {
+                return preMutationRefusal(handOffRefusal);
+            }
             long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {
+                // A job keeps its project reserved until the UI work really ends: the bounded wait below may end
+                // first while the UI runnable can still delete (released by the bounded job's completion).
                 BoundedJob.Result bounded = ConsentOperationBudget.run(getName() + ": UI-thread work", //$NON-NLS-1$
                     boundMs, budget,
-                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)), null);
+                    monitor -> display.accept(ConsentOperationBudget.bind(budget, uiThreadWork)),
+                    run.handOffHold().get());
                 if (bounded.getOutcome() != BoundedJob.Outcome.COMPLETED)
                 {
                     // The caller is bounded, not SWT. The UI runnable may still record a commit or

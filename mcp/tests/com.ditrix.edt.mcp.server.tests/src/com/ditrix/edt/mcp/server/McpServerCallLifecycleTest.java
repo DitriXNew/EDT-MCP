@@ -357,13 +357,23 @@ public class McpServerCallLifecycleTest
         start("a", first, admission);
         waitUntil("the tool returned and its result was written", () -> first.closes.get() == 1);
         // The host drains while the job runs; its drained step, run by the job's lease as it closes, fails.
+        var leaseReleasePath = new java.util.concurrent.atomic.AtomicBoolean();
+        var drained = new CountDownLatch(1);
         lifetime.requestShutdown(() -> {
+            leaseReleasePath.set(StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                frame.getClassName().startsWith(HeadlessLifetime.class.getName() + "$")
+                    && frame.getMethodName().equals("close"))));
+            drained.countDown();
             throw new IllegalStateException("the drained step fails, for the test");
         });
+        assertTrue(lifetime.awaitPreDrain(java.time.Duration.ofSeconds(5)));
+        assertEquals(1, drained.getCount());
         assertEquals("the job keeps the permit", 0, admission.availablePermits());
 
         jobGate.countDown();
         assertTrue("the job ended", jobEnded.await(10, TimeUnit.SECONDS));
+        assertTrue(drained.await(5, TimeUnit.SECONDS));
+        assertTrue("drained ran during lease release", leaseReleasePath.get());
         waitUntil("the permit came back all the same", () -> admission.availablePermits() == 1);
         lifetime.close();
     }

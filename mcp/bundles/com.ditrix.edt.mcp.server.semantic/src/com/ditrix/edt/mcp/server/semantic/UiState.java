@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
+import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
+
+final class UiState {
+    // Parsed from KeywordSearchService.folderCoverage's detail.
+    private static final java.util.regex.Pattern MATCHING_FILES = java.util.regex.Pattern.compile("; matching files: (\\d+);");
+    private static final java.util.regex.Pattern IGNORED = java.util.regex.Pattern.compile("; ignored by -: lines: (\\d+);");
+    private static final java.util.regex.Pattern OTHER_KIND = java.util.regex.Pattern.compile("they hold (\\d+) (\\.feature|Markdown) files?:");
+    static java.util.Set<String> projectFilter(org.eclipse.ui.IMemento memento) {
+        var projects = new java.util.TreeSet<String>();
+        if (memento != null) {
+            for (var child : memento.getChildren("projectFilter")) {
+                if (child.getID() != null) { projects.add(child.getID()); }
+            }
+        }
+        return projects;
+    }
+    static void saveProjectFilter(org.eclipse.ui.IMemento memento, java.util.Set<String> projects) {
+        for (String project : projects) { memento.createChild("projectFilter", project); }
+    }
+    static String projectLabel(java.util.Set<String> projects) {
+        return projects.isEmpty() ? text("allProjects") : projects.size() == 1 ? projects.iterator().next() : text("projectCount", projects.size());
+    }
+    static String state(Coverage coverage) {
+        if (coverage.problem() != null || coverage.message().contains("breaker open")) { return text("error"); }
+        if (coverage.readiness() == Readiness.stopped && coverage.message().contains("Settings changed:")) { return text("incomplete"); }
+        if (coverage.message().contains("downloading")) { return text("downloading"); }
+        if (coverage.keywordProgress() != null && (coverage.keywordProgress().state().startsWith("Warming up")
+            || coverage.keywordProgress().state().equals("Clearing") || coverage.keywordProgress().percent() != null)
+            && !"Stopping".equals(coverage.keywordProgress().state())) { return text("indexing"); }
+        if (coverage.message().contains("Latest job ") || coverage.keywordProgress() != null
+            && "Stopping".equals(coverage.keywordProgress().state())) { return text("stopped"); }
+        if (coverage.readiness() == Readiness.ready && incomplete(coverage)) { return text("incomplete"); }
+        if (coverage.readiness() == Readiness.ready && coverage.message().startsWith("Keyword-only")) {
+            return text("keywordOnly");
+        }
+        return text(coverage.readiness().name());
+    }
+    static boolean incomplete(Coverage coverage) {
+        return coverage.message().contains("incomplete vectors") || coverage.message().contains("incomplete vector refresh")
+            // Skipped entries (missing folder, oversize file) are permanent: the tooltip lists them, green stays reachable.
+            || coverage.sources().stream().anyMatch(source -> source.pending() > 0);
+    }
+    static String shortState(Coverage c) {
+        String label = state(c);
+        if (label.equals(text("downloading"))) {
+            var match = java.util.regex.Pattern.compile("downloading[^;]*?\\b(\\d+)/(\\d+) bytes").matcher(c.message());
+            if (match.find()) {
+                long total = Long.parseLong(match.group(2));
+                if (total > 0) { label += " " + (long)(100.0 * Long.parseLong(match.group(1)) / total) + "%"; }
+            }
+        } else if (c.keywordProgress() != null && c.keywordProgress().percent() != null) {
+            label += " " + c.keywordProgress().percent() + "%";
+        }
+        return label;
+    }
+    static String phase(PhaseProgress p) {
+        if (p == null) { return text("unknown"); }
+        String state = switch (p.state()) {
+            case "Indexing", "indexing" -> text("indexing");
+            case "ready", "Checkpointed" -> text("ready");
+            case "notIndexed", "Not indexed" -> text("notIndexed");
+            case "stopped", "Stopping" -> text("stopped");
+            case "Warming up", "Warming up (enumerating modules)" -> text("warmingPhase");
+            case "Embedding" -> text("embedding");
+            case "Checkpointing" -> text("checkpointing");
+            case "Waiting for modules", "Waiting for embeddings" -> text("waiting");
+            case "Clearing" -> text("clearIndex");
+            default -> p.state();
+        };
+        return state + (p.percent() == null ? "" : " " + p.percent() + "%") + " · " + (p.documentsPerSecond() == null ? text("warming")
+            : text("rate", p.documentsPerSecond())) + " · " + (p.etaSeconds() == null ? text("etaUnknown")
+            : text("eta", p.etaSeconds() / 60, p.etaSeconds() % 60));
+    }
+    static String summary(Coverage c) {
+        String problem = c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem());
+        return shortState(c) + problem + " · " + text("keywordPhase", phase(c.keywordProgress()))
+            + " · " + text("vectorPhase", phase(c.vectorProgress())) + settingsReason(c);
+    }
+    private static String settingsReason(Coverage c) {
+        int start = c.message().indexOf("Settings changed:");
+        if (start < 0) { return ""; }
+        for (String tail : java.util.List.of("; start indexing.", "; the running job is indexing them.")) {
+            int end = c.message().indexOf(tail, start);
+            if (end >= 0) { return " - " + localizedSettings(c.message().substring(start, end + tail.length())); }
+        }
+        return " - " + localizedSettings(c.message().substring(start));
+    }
+    private static String localizedSettings(String reason) {
+        return reason.replace("indexing scope", text("changedScope"))
+            .replace("documentation folders", text("changedDocs")).replace("test folders", text("changedTests"));
+    }
+    // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
+    static String detail(Coverage c) {
+        var lines = new java.util.ArrayList<String>();
+        var freshness = c.freshness();
+        lines.add(shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem()))
+            + (freshness == null || freshness.lastIndexedAtMs() == null ? ""
+                : " · " + text("lastIndexed", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                    .format(java.time.Instant.ofEpochMilli(freshness.lastIndexedAtMs()).atZone(java.time.ZoneId.systemDefault())))));
+        var keyword = c.keywordProgress();
+        if (c.readiness() == Readiness.indexing || keyword != null && keyword.percent() != null) {
+            lines.add(text("keywordPhase", phase(keyword)));
+            lines.add(text("vectorPhase", phase(c.vectorProgress())));
+        }
+        boolean swapped = false;
+        for (var s : c.sources()) {
+            String detail = s.detail() == null ? "" : s.detail();
+            var other = OTHER_KIND.matcher(detail);
+            boolean sourceSwapped = detail.contains("settings look swapped") && other.find();
+            swapped |= sourceSwapped;
+            var files = MATCHING_FILES.matcher(detail);
+            // A folder source counts the files it found and the chunks cut from them.
+            String counts = files.find() ? text("folderCounts", files.group(1), String.valueOf(s.indexed()))
+                : String.valueOf(s.indexed());
+            lines.add(text(s.source().name()) + ": " + counts
+                + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
+                + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
+                + (ignored(detail) > 0 ? ", " + text("briefIgnored", ignored(detail)) : "")
+                + (sourceSwapped ? " - " + text("foldersSwapped", other.group(1), other.group(2))
+                    : s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : ""));
+        }
+        // One actionable line, not one per swapped source.
+        if (swapped) { lines.add(text("foldersSwappedFix")); }
+        String reason = settingsReason(c);
+        if (!reason.isEmpty()) { lines.add(reason.substring(3)); }
+        return String.join("\n", lines);
+    }
+    static String downloadMessage(SidecarEmbeddingProvider.DownloadPlan plan) {
+        var lines = new java.util.ArrayList<String>();
+        lines.add(text("downloadIntro"));
+        if (plan.modelBytes() > 0) { lines.add(text("downloadModel", plan.modelBytes() / 1048576.0)); }
+        if (plan.sidecarBytes() > 0) { lines.add(text("downloadSidecar", plan.sidecarBytes() / 1048576.0)); }
+        lines.add(text("downloadSource", String.join(", ", plan.sources())));
+        lines.add(text("downloadFolders"));
+        plan.folders().forEach(folder -> lines.add(folder.toString()));
+        lines.add("");
+        lines.add(text("downloadAfter"));
+        return String.join("\n", lines);
+    }
+    /** Null when the folder holds a model bundle the built-in engine loads, else why it does not. */
+    static String modelFolderProblem(java.nio.file.Path folder) {
+        try {
+            new ModelStore(folder, true, ModelStore.MIRROR, null, ModelStore.ASSETS).checkBundle();
+            return null;
+        } catch (java.io.IOException e) { return String.valueOf(e.getMessage()); }
+    }
+    /** Null when the folder holds the sidecar executable, else why it does not. */
+    static String sidecarFolderProblem(java.nio.file.Path folder, boolean windows) {
+        String name = SidecarStore.executableName(windows);
+        var file = folder.resolve(name);
+        boolean usable = java.nio.file.Files.isRegularFile(file) && (windows || java.nio.file.Files.isExecutable(file));
+        return usable ? null : text("sidecarMissing", name);
+    }
+    static String clearMessage(CacheStatus status) {
+        return text("clearConfirm", status.vectorBytes() / 1048576.0, status.registeredWorkspaces());
+    }
+    private static long ignored(String detail) {
+        var m = IGNORED.matcher(detail);
+        return m.find() ? Long.parseLong(m.group(1)) : 0;
+    }
+}

@@ -83,6 +83,7 @@ public class Activator extends AbstractUIPlugin
 
     /** In-process bridge exposed to sibling OSGi bundles by string service name. */
     private ServiceRegistration<?> bridgeRegistration;
+    private volatile CoreSemanticHost semanticHost;
 
     /**
      * EDT platform service access (OSGi service trackers + their getters).
@@ -105,6 +106,7 @@ public class Activator extends AbstractUIPlugin
         RestartEvidenceSource.Step<Exception> stopStdio,
         RestartEvidenceSource.Step<Exception> closeHeadless,
         RestartEvidenceSource.Step<Exception> unregisterBridge,
+        RestartEvidenceSource.Step<Exception> shutdownSearchJobs,
         RestartEvidenceSource.Step<Exception> shutdownBackgroundJobs,
         RestartEvidenceSource.Step<Exception> stopServer,
         RestartEvidenceSource.Step<Exception> shutdownHistory,
@@ -128,13 +130,14 @@ public class Activator extends AbstractUIPlugin
         this.shutdownActions = shutdownActions;
     }
 
-    private ShutdownActions defaultShutdownActions()
+    ShutdownActions defaultShutdownActions()
     {
         return new ShutdownActions(
             QueryValidationJobs::shutdownShared,
             com.ditrix.edt.mcp.server.transport.StdioPluginSupport::stop,
             this::closeHeadlessLifetime,
             this::unregisterBridge,
+            com.ditrix.edt.mcp.server.utils.SearchInCodeJobs::shutdownShared,
             BackgroundJobs::shutdownShared,
             () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); } },
             McpCallHistoryFileLog::shutdown,
@@ -150,6 +153,7 @@ public class Activator extends AbstractUIPlugin
     {
         super.start(context);
         QueryValidationJobs.startShared();
+        com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.startShared();
         if (HostKind.current() == HostKind.WINDOWED) { NativeRenderModeProbe.captureStartupModes(); }
         plugin = this; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
         mcpServer = new McpServer();
@@ -172,13 +176,16 @@ public class Activator extends AbstractUIPlugin
         {
             // The bridge is still published here: the headless test application has no EDT
             // services to wait for, and the bridge's own contract is what those tests exercise.
-            if (HostKind.current() != HostKind.HEADLESS) { publishBridge(context); }
+            if (HostKind.current() != HostKind.HEADLESS) { startSemanticBridge(context, null, () -> { }, false); }
             logInfo("EDT MCP Server plugin started in headless mode (startup integrations skipped)"); //$NON-NLS-1$
             return;
         }
 
         // Initialize service trackers
         services.init(context);
+
+        // Before any Designer launch of this EDT: remove the /@ parameter files a crash left behind. Never throws.
+        com.ditrix.edt.mcp.server.utils.repository.DesignerBatchFiles.cleanLeftoversOnStartup();
 
         // A failed activation never reaches stop(), so the restart evidence source rolls itself
         // back when any later step throws: its orchestrator listeners are not framework-managed.
@@ -188,11 +195,7 @@ public class Activator extends AbstractUIPlugin
             // would otherwise call tools whose EDT services (IBmModelManager, ICheckScheduler) are
             // still null and get transient "service unavailable" failures. Visibility of the
             // service has to mean the tools it advertises are usable.
-            publishBridge(context);
-
-            // Run startup orchestration (group service + UI integrations) in the
-            // same order as before.
-            orchestrator.start(headless);
+            startSemanticBridge(context, null, () -> orchestrator.start(headless), true);
 
             logInfo("EDT MCP Server plugin started"); //$NON-NLS-1$
         });
@@ -201,14 +204,19 @@ public class Activator extends AbstractUIPlugin
     void startHeadlessCore(HeadlessLifetime lifetime)
     {
         headlessLifetime.set(lifetime);
-        mcpServer.registerTools();
-        services.init(getBundle().getBundleContext(), false);
-        // Same rollback as start(): a core that fails to start must not leave listeners behind.
-        restartEvidence.startThen(getBundle().getBundleContext(), () -> {
-            publishBridge(getBundle().getBundleContext());
-            orchestrator.start(true);
+        try {
+            mcpServer.registerTools();
+            var context = getBundle().getBundleContext();
+            services.init(context, false);
+            restartEvidence.startThen(context, () ->
+                startSemanticBridge(context, lifetime, () -> orchestrator.start(true), true));
             new McpCoreStartup(System::getenv).start();
-        });
+        } catch (RuntimeException | Error e) {
+            rollbackSemanticBridge(e);
+            try { restartEvidence.close(); }
+            catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
+            throw e;
+        }
     }
 
     /** @return the journal, or null before platform services start, after stop, or after a failed start */
@@ -270,6 +278,7 @@ public class Activator extends AbstractUIPlugin
             new LifecycleCleanup.Step("HeadlessLifetime.close", actions.closeHeadless()), //$NON-NLS-1$
             new LifecycleCleanup.Step("bridgeRegistration.unregister", actions.unregisterBridge()), //$NON-NLS-1$
             // Cancel conversations before disposing the services and class loader they use.
+            new LifecycleCleanup.Step("SearchInCodeJobs.shutdownShared", actions.shutdownSearchJobs()), //$NON-NLS-1$
             new LifecycleCleanup.Step("BackgroundJobs.shutdownShared", actions.shutdownBackgroundJobs()), //$NON-NLS-1$
             new LifecycleCleanup.Step("McpServer.stop", actions.stopServer()), //$NON-NLS-1$
             new LifecycleCleanup.Step("McpCallHistoryFileLog.shutdown", actions.shutdownHistory()), //$NON-NLS-1$
@@ -289,8 +298,41 @@ public class Activator extends AbstractUIPlugin
 
     private void closeHeadlessLifetime()
     {
-        HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
-        if (lifetime != null) { lifetime.close(); }
+        CoreSemanticHost host = semanticHost;
+        semanticHost = null;
+        try { if (host != null) { host.close(); } }
+        finally {
+            HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
+            if (lifetime != null) { lifetime.close(); }
+        }
+    }
+
+    /** The tracker and field must be visible before bridge registration notifies consumers. */
+    void startSemanticBridge(BundleContext context, HeadlessLifetime lifetime, Runnable start, boolean publishHost)
+    {
+        try {
+            semanticHost = new CoreSemanticHost(context, lifetime);
+            publishBridge(context);
+            start.run();
+            if (publishHost) { semanticHost.publish(context); }
+        } catch (RuntimeException | Error e) {
+            rollbackSemanticBridge(e);
+            throw e;
+        }
+    }
+
+    private void rollbackSemanticBridge(Throwable failure)
+    {
+        try { closeHeadlessLifetime(); }
+        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } }
+        try { unregisterBridge(); }
+        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } }
+    }
+
+    public com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService getSemanticSearchService()
+    {
+        CoreSemanticHost host = semanticHost;
+        return host == null ? null : host.searchService();
     }
 
     private void unregisterBridge()

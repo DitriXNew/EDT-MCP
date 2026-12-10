@@ -16,8 +16,17 @@
 
   <name>Repositories</name>
 
-  <modules>
-    <module>com.ditrix.edt.mcp.server.repository</module>
-  </modules>
+  <profiles>
+    <profile>
+      <id>semantic-search</id>
+      <activation><property><name>!semantic.coreOnly</name></property></activation>
+      <modules><module>com.ditrix.edt.mcp.server.repository</module></modules>
+    </profile>
+    <profile>
+      <id>core-only</id>
+      <activation><property><name>semantic.coreOnly</name></property></activation>
+      <modules><module>com.ditrix.edt.mcp.server.core.repository</module></modules>
+    </profile>
+  </profiles>
 
 </project>

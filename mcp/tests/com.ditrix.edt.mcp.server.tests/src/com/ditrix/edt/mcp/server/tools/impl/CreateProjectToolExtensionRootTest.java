@@ -189,7 +189,7 @@ public class CreateProjectToolExtensionRootTest
         assertTrue(message, message.contains("EDT's wizard also creates a default role")); //$NON-NLS-1$
         assertTrue(message, message.contains("this tool does not")); //$NON-NLS-1$
         assertTrue(message, message.contains("defaultRoles")); //$NON-NLS-1$
-        assertTrue(message, message.contains("add it in EDT")); //$NON-NLS-1$
+        assertTrue(message, message.contains("modify_metadata")); //$NON-NLS-1$
     }
 
     @Test

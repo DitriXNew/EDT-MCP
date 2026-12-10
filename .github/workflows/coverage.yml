@@ -97,16 +97,14 @@ jobs:
       - name: Merge unit + e2e coverage
         shell: bash
         run: |
-          set -uxo pipefail
+          set -euxo pipefail
           UNIT=mcp/tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
           curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.15/org.jacoco.cli-0.8.15-nodeps.jar" \
             -o "$RUNNER_TEMP/jacococli.jar"
           EXECS=$(ls coverage-execs/*.exec 2>/dev/null || true)
-          if [ -n "$EXECS" ]; then
-            java -jar "$RUNNER_TEMP/jacococli.jar" merge "$UNIT" $EXECS --destfile "$RUNNER_TEMP/merged.exec"
-            cp "$RUNNER_TEMP/merged.exec" "$UNIT"
-            echo "[coverage] merged unit + e2e exec into $UNIT"
-          else
+          java -jar "$RUNNER_TEMP/jacococli.jar" merge "$UNIT" mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec $EXECS --destfile "$RUNNER_TEMP/merged.exec"
+          cp "$RUNNER_TEMP/merged.exec" "$UNIT"
+          if [ -z "$EXECS" ]; then
             echo "[coverage] WARNING: no e2e exec downloaded — analysing unit coverage only"
           fi
 
@@ -116,7 +114,7 @@ jobs:
         # platform even for a plain jacoco:report: with the bundle alone in the reactor it
         # looks for com.ditrix.edt.mcp:default:target in the local repository, which verify
         # never installs there. Keeping the module in the reactor supplies it.
-        run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server jacoco:report
+        run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
 
       - name: Compute Sonar PR/branch args
         id: sonarargs

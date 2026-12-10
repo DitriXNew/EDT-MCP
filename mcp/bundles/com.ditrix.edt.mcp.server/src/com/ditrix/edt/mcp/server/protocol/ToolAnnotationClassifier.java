@@ -52,6 +52,7 @@ public final class ToolAnnotationClassifier
         "clone_metadata_object",
         "clone_metadata_set",
         "delete_metadata", //$NON-NLS-1$
+        "apply_metadata_changes", //$NON-NLS-1$
         "update_database", //$NON-NLS-1$
         "infobase_sessions",
         "infobase_extensions", //$NON-NLS-1$
@@ -77,6 +78,7 @@ public final class ToolAnnotationClassifier
      * "other writes" bucket and are published to clients as mutations.
      */
     private static final Set<String> READ_ONLY_TOOLS = Set.of(
+        "semantic_search",
         "go_to_definition", //$NON-NLS-1$
         "debug_status", //$NON-NLS-1$
         // observes a debug session; the snapshot it records is our own registry, not the debuggee

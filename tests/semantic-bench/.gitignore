@@ -1,0 +1,5 @@
+# Derived from licensed configuration sources: never commit.
+out/
+cache/
+.venv/
+__pycache__/

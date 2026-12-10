@@ -73,15 +73,17 @@ public class StdioHostApplication implements IApplication
             initialized = true;
             runtime.initialize();
             try (HeadlessLifetime lifetime = new HeadlessLifetime(idle, this::stop)) {
-                runtime.armHostShutdown(completion -> lifetime.requestShutdown(() -> {
-                    shutdownCompletion = completion;
-                    stop();
-                }));
-                // Startup counts as work, including project restoration and import.
-                try (var startup = lifetime.tool()) { runtime.startCore(lifetime); }
-                if (!runtime.ipcRunning()) { throw new IllegalStateException("Headless IPC listener failed to start; inspect the EDT workspace log"); }
-                context.applicationRunning();
-                stopped.await();
+                try {
+                    runtime.armHostShutdown(completion -> lifetime.requestShutdown(() -> {
+                        shutdownCompletion = completion;
+                        stop();
+                    }));
+                    // Startup counts as work, including project restoration and import.
+                    try (var startup = lifetime.tool()) { runtime.startCore(lifetime); }
+                    if (!runtime.ipcRunning()) { throw new IllegalStateException("Headless IPC listener failed to start; inspect the EDT workspace log"); }
+                    context.applicationRunning();
+                    stopped.await();
+                } finally { lifetime.quiesce(); }
             }
         }
         catch (Exception | LinkageError e)

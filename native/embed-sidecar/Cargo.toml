@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "rcore-sidecar"
+version = "0.1.0"
+edition = "2021"
+description = "Offline embedding process for EDT-MCP"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
+base64 = "=0.22.1"
+hmac-sha256 = "=1.1.14"
+fastembed = { version = "=5.16.0", default-features = false, optional = true }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-24"], optional = true }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+fastembed = { version = "=5.16.0", default-features = false, optional = true, features = ["directml"] }
+ort = { version = "=2.0.0-rc.12", default-features = false, optional = true, features = ["directml", "download-binaries", "tls-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.186"
+
+[[bin]]
+name = "rcore-sidecar"
+path = "src/sidecar.rs"
+
+[features]
+default = ["sidecar-model"]
+sidecar-model = ["dep:fastembed", "dep:ort", "dep:tracing-subscriber"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

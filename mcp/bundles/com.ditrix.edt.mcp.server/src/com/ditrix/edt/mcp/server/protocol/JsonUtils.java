@@ -462,30 +462,32 @@ public final class JsonUtils
      */
     public static boolean extractBooleanArgument(Map<String, String> params, String argumentName, boolean defaultValue)
     {
-        if (params == null || argumentName == null)
-        {
-            return defaultValue;
-        }
-        
-        String value = params.get(argumentName);
-        if (value == null || value.isEmpty())
-        {
-            return defaultValue;
-        }
-        
-        value = value.trim().toLowerCase(Locale.ROOT);
-        if ("true".equals(value) || "1".equals(value) || "yes".equals(value)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        {
-            return true;
-        }
-        else if ("false".equals(value) || "0".equals(value) || "no".equals(value)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        {
-            return false;
-        }
-        
-        return defaultValue;
+        Boolean value = parseBoolean(params == null || argumentName == null ? null : params.get(argumentName));
+        return value == null ? defaultValue : value;
     }
-    
+
+    /** Accept the same boolean tokens, but reject a supplied invalid value. */
+    public static boolean extractBooleanArgument(Map<String, String> params, String argumentName, boolean defaultValue, boolean strict)
+    {
+        if (!strict) { return extractBooleanArgument(params, argumentName, defaultValue); }
+        if (params == null || !params.containsKey(argumentName)) { return defaultValue; }
+        String raw = params.get(argumentName);
+        Boolean value = parseBoolean(raw);
+        if (value == null) {
+            throw new IllegalArgumentException(argumentName + "='" + raw + "' is invalid; use true or false (1/0, yes/no).");
+        }
+        return value;
+    }
+
+    private static Boolean parseBoolean(String value)
+    {
+        if (value == null) { return null; }
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "true", "1", "yes" -> Boolean.TRUE;
+            case "false", "0", "no" -> Boolean.FALSE;
+            default -> null;
+        };
+    }
     /**
      * Reads an exact whole number from text, including a decimal or exponent rendering such as
      * {@code "2.0"} or {@code "1.0E7"}. Null, blank, fractional, non-finite, non-numeric and
@@ -657,8 +659,8 @@ public final class JsonUtils
         Integer value = parseIntegralInt(raw);
         if (value == null || value < min || value > max)
         {
-            throw new IllegalArgumentException(name + "='" + raw + "' must be an integer in "
-                + min + ".." + max + "; retry with a valid value");
+            throw new IllegalArgumentException(name + "='" + (value == null ? raw : value) + "' must be an integer in "
+                + min + ".." + max + "; retry with a valid value.");
         }
         return value;
     }

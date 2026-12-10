@@ -4,7 +4,7 @@ This reference provides generated descriptions, parameters and guides; [tool ove
 
 One page per tool: what it does, every parameter, and how it works. Generated from the live server by `docs/generate_tool_docs.py` (re-run to refresh; the source of truth is each tool's Java).
 
-**117 tools.**
+**120 tools.**
 
 ## Core
 
@@ -33,6 +33,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | Tool | Description |
 |------|-------------|
 | [`adopt_metadata_object`](adopt_metadata_object.md) | Add a base-configuration object or member to an extension for customization. Parameters and examples: get_tool_guide('adopt_metadata_object'). |
+| [`apply_metadata_changes`](apply_metadata_changes.md) | Run a sequence of create_metadata / modify_metadata / delete_metadata calls on one project in one request. Each step is {action, ...that tool's own arguments without projectName}. The whole batch is checked first. Steps then run in order and the batch STOPS at the first failed step: earlier steps stay applied, each step is atomic on its own, the batch is not. With a delete step, call WITHOUT confirm to preview, then again with confirm=true and expectedHash. A jobId may be returned: poll get_job_status. Before any retry check that job and send only retry.remainingOperations, never completed steps. Parameters and examples: get_tool_guide('apply_metadata_changes'). |
 | [`business_process_route_map`](business_process_route_map.md) | Read, replace or remove a BusinessProcess route map. Call action='get' before replacing; replace discards all existing items, preserving point identity only… |
 | [`clone_metadata_object`](clone_metadata_object.md) | Clone one metadata object with EDT's native paste semantics. Call once without confirm to preview, then repeat the same newName and transfer selection with c… |
 | [`clone_metadata_set`](clone_metadata_set.md) | Clone a set of metadata objects into another project with EDT's native copy, optionally swapping a name prefix. Call without confirm to preview the plan, the… |
@@ -68,8 +69,10 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`go_to_definition`](go_to_definition.md) | Locate the source definition of a BSL symbol or metadata object. Parameters and examples: get_tool_guide('go_to_definition'). |
 | [`open_editor`](open_editor.md) | Open an EDT editor for metadata, a managed form, or BSL source. Requires Allow UI navigation in MCP Server preferences (off by default). Parameters and examp… |
 | [`read_method_source`](read_method_source.md) | Inspect the source of one or more BSL procedures or functions. Parameters and examples: get_tool_guide('read_method_source'). |
+| [`semantic_index`](semantic_index.md) | Start, inspect, rebuild or clear the workspace semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index'). |
+| [`semantic_search`](semantic_search.md) | Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use… |
 | [`validate_query`](validate_query.md) | Check a 1C query or stored BSL query literals for syntax and metadata-reference errors. Parameters and examples: get_tool_guide('validate_query'). |
-| [`write_module_source`](write_module_source.md) | Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Parameters and examples: get_tool_guide(… |
+| [`write_module_source`](write_module_source.md) | Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. If semantic_search is available, search… |
 
 ## Debug
 

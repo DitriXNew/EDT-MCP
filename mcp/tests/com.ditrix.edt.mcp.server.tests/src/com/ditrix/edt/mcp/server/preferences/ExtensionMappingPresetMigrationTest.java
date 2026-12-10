@@ -33,18 +33,19 @@ public class ExtensionMappingPresetMigrationTest
                 Set<String> expected = preset.isReadOnly()
                     ? disabledSibling
                         ? Set.of("owner_disabled", "modify_metadata", //$NON-NLS-1$ //$NON-NLS-2$
-                            "set_extension_object_mapping", "clone_metadata_set") //$NON-NLS-1$ //$NON-NLS-2$
-                        : Set.of("owner_disabled", "set_extension_object_mapping", "clone_metadata_set") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                            "set_extension_object_mapping", "clone_metadata_set", "apply_metadata_changes") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        : Set.of("owner_disabled", "set_extension_object_mapping", "clone_metadata_set", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                            "apply_metadata_changes")
                     : disabledSibling
                         ? Set.of("owner_disabled", "modify_metadata", "set_extension_object_mapping") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         : Set.of("owner_disabled"); //$NON-NLS-1$
-                assertEquals(preset.getId(), expected, ToolSettingsService.parseDisabledTools(
+                assertEquals(preset.getId(), ToolMigrationTestSupport.withSemanticV31(preset.getId(), expected), ToolSettingsService.parseDisabledTools(
                     store.getString(PreferenceConstants.PREF_DISABLED_TOOLS)));
                 assertEquals(preset.isReadOnly() || disabledSibling
                     ? List.of(PreferenceConstants.PREF_DISABLED_TOOLS, PreferenceConstants.PREF_TOOL_PREFS_MIGRATION)
                     : List.of(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
                 assertEquals(preset.getId(), store.getString(PreferenceConstants.PREF_TOOL_PRESET_ID));
-                assertEquals(29, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+                assertEquals(31, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
                 store.setValue(PreferenceConstants.PREF_DISABLED_TOOLS, "owner_disabled"); //$NON-NLS-1$
                 writes.clear();
                 ToolSettingsService.ensureMigratedForTest(store);
@@ -68,14 +69,14 @@ public class ExtensionMappingPresetMigrationTest
             store.addPropertyChangeListener(event -> writes.add(event.getProperty()));
             ToolSettingsService.ensureMigratedForTest(store);
             Set<String> expected = preset.isReadOnly()
-                ? Set.of("owner_disabled", "modify_metadata", "clone_metadata_set") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                ? Set.of("owner_disabled", "modify_metadata", "clone_metadata_set", "apply_metadata_changes") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 : Set.of("owner_disabled", "modify_metadata"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals(preset.getId(), expected, ToolSettingsService.parseDisabledTools(
+            assertEquals(preset.getId(), ToolMigrationTestSupport.withSemanticV31(preset.getId(), expected), ToolSettingsService.parseDisabledTools(
                 store.getString(PreferenceConstants.PREF_DISABLED_TOOLS)));
             assertEquals(preset.isReadOnly()
                 ? List.of(PreferenceConstants.PREF_DISABLED_TOOLS, PreferenceConstants.PREF_TOOL_PREFS_MIGRATION)
                 : List.of(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
-            assertEquals(29, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+            assertEquals(31, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
             writes.clear();
             ToolSettingsService.ensureMigratedForTest(store);
             assertTrue(writes.isEmpty());

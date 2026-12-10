@@ -192,13 +192,42 @@ public class CleanProjectToolRecoveryAdmissionTest
 
         JsonObject run(long timeoutMs)
         {
+            return run(timeoutMs, CleanProjectTool.CleanJobHooks.sync(timeoutMs));
+        }
+
+        JsonObject run(long timeoutMs, CleanProjectTool.CleanJobHooks hooks)
+        {
             CleanCollection collection = new CleanCollection();
             collection.projectsToClean.add(new ProjectCleanInfo(workspace.target.getWorkspaceProject(),
                 workspace.target, "Target"));
             collection.projectNamesList.add("Target");
             return JsonParser.parseString(CleanProjectTool.runCleanLifecycle(collection, timeoutMs, 0,
-                (info, monitor) -> onClean.run(), this)).getAsJsonObject();
+                (info, monitor) -> onClean.run(), this, targets -> null, hooks)).getAsJsonObject();
         }
+    }
+
+    /**
+     * The recovery start runs in a platform job that can outlive its bounded wait: it must keep the job's admission
+     * slot until it ENDS, like the clean build does, so a second clean cannot start on top of a start still in flight.
+     */
+    @Test
+    public void recoveryStartRetainsTheSlotUntilItEnds() throws Exception
+    {
+        Workspace work = new Workspace();
+        Platform platform = new Platform(work);
+        List<String> progress = new CopyOnWriteArrayList<>();
+        List<String> retainedAfter = new CopyOnWriteArrayList<>();
+        CountDownLatch released = new CountDownLatch(2);
+        var hooks = new CleanProjectTool.CleanJobHooks(() -> true, () -> {
+            retainedAfter.add(progress.isEmpty() ? "" : progress.get(progress.size() - 1));
+            return released::countDown;
+        }, progress::add, System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
+        JsonObject result = platform.run(5_000, hooks);
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals("[\"Sibling\"]", result.getAsJsonArray("recovered").toString());
+        assertTrue("the recovery start must retain the slot, after its progress line: " + retainedAfter,
+            retainedAfter.stream().anyMatch(line -> line.startsWith("Recovery start")));
+        await(released);
     }
 
     @Test

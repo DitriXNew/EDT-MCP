@@ -49,6 +49,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.metadata.MetadataFormatterRegistry;
+import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter;
 import com.ditrix.edt.mcp.server.utils.AdoptedTypeCell;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -1138,6 +1139,9 @@ public class GetMetadataDetailsTool implements IMcpTool
         return formatAssignableSection("## Assignable properties: ", fqn, obj); //$NON-NLS-1$
     }
 
+    /** The Allowed cell of an extension root's defaultRoles row while its control state is None (issue #1169). */
+    static final String DEFAULT_ROLES_STATE_NOTE = "state must be Extended/Checked/Notify"; //$NON-NLS-1$
+
     /** Renders the separately-labeled content-root section appended for a common form. */
     static String formatFormContentRootAssignable(String fqn, EObject obj)
     {
@@ -1260,6 +1264,13 @@ public class GetMetadataDetailsTool implements IMcpTool
                     : p.valueKind == MetadataPropertyIntrospector.ValueKind.EXCLUDED_COMMANDS
                         ? Pagination.boundedListing(p.allowedValues, ExcludedCommandsSupport.MAX_LISTED)
                         : String.join(", ", p.allowedValues); //$NON-NLS-1$
+            if (obj instanceof Configuration && p.feature == MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES
+                && AdoptedPropertyRouter.wouldDrop(obj, p.feature))
+            {
+                // Issue #1169: an extension root whose defaultRoles state is None refuses the write (EDT's writer
+                // would drop the value), so the row says what to do first; the Current cell stays a pure value.
+                allowed = DEFAULT_ROLES_STATE_NOTE;
+            }
             String current = p.feature == MdClassPackage.Literals.BASIC_FEATURE__TYPE
                 ? AdoptedTypeCell.render(obj, p.feature, p.currentValue, project) : p.currentValue;
             sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), current, allowed));

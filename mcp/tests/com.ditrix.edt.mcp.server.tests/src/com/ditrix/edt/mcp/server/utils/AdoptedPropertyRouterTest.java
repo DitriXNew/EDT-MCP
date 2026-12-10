@@ -191,6 +191,20 @@ public class AdoptedPropertyRouterTest
     }
 
     @Test
+    public void testTheExtensionRootsDefaultRolesIsDroppedWhileItsStateIsNone()
+    {
+        // Issue #1169: a None state means EDT's writer leaves the list out, so the write is refused.
+        Configuration root = adoptedRoot();
+        ((ConfigurationExtension)root.getExtension()).setDefaultRoles(MdPropertyState.NONE);
+        assertTrue(AdoptedPropertyRouter.wouldDrop(root, MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES));
+        Routing routing = route(root, "Configuration", V8_5_1, new FakePlatform(), //$NON-NLS-1$
+            new AdoptedPropertyRouter.Change(MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES, null, null));
+        assertRefused(routing, "'defaultRoles' of Configuration was not written", "None", "Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        ((ConfigurationExtension)root.getExtension()).setDefaultRoles(MdPropertyState.EXTENDED);
+        assertFalse(AdoptedPropertyRouter.wouldDrop(root, MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES));
+    }
+
+    @Test
     public void testTheStateIsFoundByTheExactName()
     {
         // BasicFeature.toolTip against BasicFeatureExtension.tooltip: EDT's writer looks the state up by the
