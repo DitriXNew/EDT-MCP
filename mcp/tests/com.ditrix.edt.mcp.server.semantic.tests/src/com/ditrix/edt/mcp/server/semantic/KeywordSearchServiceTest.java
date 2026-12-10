@@ -1201,12 +1201,13 @@ public class KeywordSearchServiceTest
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
+        var query = new SearchRequest(Set.of(), "find existing product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
         var cold = new AtomicInteger();
         var waits = new AtomicInteger();
         var provider = new VectorLayerTest.Provider() {
             @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
                 if (texts.get(0).startsWith("q:") && cold.getAndDecrement() > 0) {
-                    throw new EmbeddingProvider.QueryNotReady("Query sidecar is still starting; retry later");
+                    throw EmbeddingProvider.QueryNotReady.starting("Query sidecar is still starting; retry later");
                 }
                 return super.rawEmbed(texts);
             }
@@ -1220,13 +1221,18 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             cold.set(1);
-            var ui = service.search(request(), () -> false);
+            var ui = service.search(query, () -> false);
             assertFalse(ui.coverage().message(), ui.coverage().message().contains("Keyword-only"));
             assertEquals("The view waited once for the starting model", 1, waits.get());
             cold.set(1);
-            var tool = service.search(request());
-            assertTrue("The agent tool does not wait: " + tool.coverage().message(), tool.coverage().message().contains("Keyword-only"));
-            assertEquals(1, waits.get());
+            var tool = service.search(query);
+            assertTrue(tool.coverage().message(), tool.coverage().message().startsWith("Dense"));
+            assertTrue(tool.hits().get(0).text(), tool.hits().get(0).text().contains("KNN score:"));
+            assertEquals(2, waits.get());
+            cold.set(2);
+            var fallback = service.search(query);
+            assertTrue(fallback.coverage().message(), fallback.coverage().message().contains("the query model is starting"));
+            assertTrue(service.status().coverage().message(), service.status().coverage().message().startsWith("Vector generation available"));
         }
     }
     @Test public void interactiveFindSimilarWaitsForAColdModel() throws Exception {
@@ -1238,7 +1244,7 @@ public class KeywordSearchServiceTest
         var waits = new AtomicInteger();
         var provider = new VectorLayerTest.Provider() {
             @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
-                if (cold.getAndDecrement() > 0) { throw new EmbeddingProvider.QueryNotReady("Query sidecar is still starting; retry later"); }
+                if (cold.getAndDecrement() > 0) { throw EmbeddingProvider.QueryNotReady.starting("Query sidecar is still starting; retry later"); }
                 return super.rawEmbed(texts);
             }
             @Override public boolean awaitQueryReady(java.time.Duration wait, java.util.function.BooleanSupplier superseded) {
@@ -1260,8 +1266,8 @@ public class KeywordSearchServiceTest
             assertEquals(1, waits.get());
             cold.set(1);
             var tool = service.similar(request(), location);
-            assertTrue(tool.coverage().message(), tool.coverage().message().contains("Keyword-only"));
-            assertEquals("The agent API does not wait", 1, waits.get());
+            assertTrue(tool.coverage().message(), tool.coverage().message().startsWith("Dense"));
+            assertEquals(2, waits.get());
         }
     }
     @Test public void supersededSearchNeverReachesTheQueryProvider() throws Exception {
@@ -1544,6 +1550,8 @@ public class KeywordSearchServiceTest
                     assertTrue(message, message.contains(
                         "Built-in engine not downloaded yet: start indexing in EDT and confirm the download"));
                     assertTrue(mode + " start and search must not contact either mirror: " + requests, requests.isEmpty());
+                    String problem = service.status().coverage().problem();
+                    assertNull("An engine not downloaded yet is the expected state, not a problem: " + problem, problem);
                 }
             }
         } finally { server.stop(0); }
@@ -1789,6 +1797,8 @@ public class KeywordSearchServiceTest
             assertEquals(1, service.status().coverage().sources().get(0).indexed());
             assertEquals(1, service.status().coverage().sources().get(0).skipped());
             assertTrue(service.status().coverage().sources().get(0).detail().contains("Partial extraction"));
+            assertTrue(service.status().coverage().sources().get(0).detail().contains("fix the module source"));
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
         }
         try (var fresh = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
             assertEquals(State.DONE, fresh.await(fresh.start(), 30000).state());
@@ -2361,7 +2371,7 @@ public class KeywordSearchServiceTest
         try (var service = new KeywordSearchService(host, root, scopeAll)) {
             var stale = service.status().coverage().freshness();
             assertEquals(FreshnessState.needsIndexing, stale.state());
-            assertTrue(stale.reasons().toString(), stale.reasons().toString().contains("SCOPES"));
+            assertTrue(stale.reasons().toString(), stale.reasons().toString().contains("indexing scope"));
             assertNotNull("The published index keeps its completion time", stale.lastIndexedAtMs());
             host.blockEnumeration = true;
             String id = service.start();
@@ -2372,7 +2382,7 @@ public class KeywordSearchServiceTest
                 assertEquals(FreshnessState.indexing, running.state());
                 assertEquals(id, running.jobId());
                 assertFalse("An explicit start", running.automaticJob());
-                assertTrue(coverage.message(), coverage.message().contains("Settings changed: SCOPES; the running job is indexing them."));
+                assertTrue(coverage.message(), coverage.message().contains("Settings changed: indexing scope; the running job is indexing them."));
                 assertFalse(coverage.message(), coverage.message().contains("not indexed yet; start indexing"));
                 assertEquals("A second start joins the running pass", id, service.start());
                 var joined = service.submit(true);
@@ -2742,12 +2752,12 @@ public class KeywordSearchServiceTest
                 do { provider.unloadIdle(); } while (!provider.status().contains("query not resident") && System.nanoTime() < unloadBy && sleep(20));
                 assertTrue(provider.status(), provider.status().contains("query not resident"));
                 java.nio.file.Files.createFile(gate);
-                assertEquals(1, assertBudgetFallback(service, request()).total());
+                assertEquals(1, assertColdBudgetFallback(service, request()).total());
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
                 while (!java.nio.file.Files.exists(starting) && System.nanoTime() < until) { Thread.sleep(20); }
                 assertTrue("Startup must continue past the first query", java.nio.file.Files.exists(starting));
                 // Repeated waiting must neither start another child nor trip the breaker/cooldown.
-                for (int i = 0; i < 3; i++) { assertBudgetFallback(service, request()); }
+                for (int i = 0; i < 3; i++) { assertColdBudgetFallback(service, request()); }
                 var starts = java.nio.file.Files.readAllLines(starting);
                 assertEquals("Only one process may start", 1, starts.size());
                 assertTrue("The initial process must survive timeouts",
@@ -2800,6 +2810,16 @@ public class KeywordSearchServiceTest
                 assertEquals(0, provider.recentFailureCount());
             } finally { java.nio.file.Files.deleteIfExists(gate); }
         } finally { fake.temp.delete(); }
+    }
+
+    private static SearchResult assertColdBudgetFallback(KeywordSearchService service, SearchRequest request) {
+        long before = System.nanoTime();
+        var result = service.search(request);
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+        System.out.println("Cold startup fallback: " + elapsed + " ms");
+        assertTrue("Cold query took " + elapsed + " ms", elapsed < 13000);
+        assertTrue(result.coverage().message(), result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting"));
+        return result;
     }
 
     private static SearchResult assertBudgetFallback(KeywordSearchService service, SearchRequest request) {
@@ -3829,7 +3849,7 @@ public class KeywordSearchServiceTest
             current.set(configured);
             var status = service.status().coverage();
             assertEquals(Readiness.stopped, status.readiness());
-            assertTrue(status.message(), status.message().contains("Settings changed: DOC_DIRS not indexed yet"));
+            assertTrue(status.message(), status.message().contains("Settings changed: documentation folders not indexed yet"));
             assertEquals(Readiness.stopped, service.search(request()).coverage().readiness());
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(Readiness.ready, service.status().coverage().readiness());
@@ -3837,14 +3857,14 @@ public class KeywordSearchServiceTest
             assertEquals("", hit.location().projectName());
             current.set(keywordSettings());
             assertEquals(Readiness.stopped, service.status().coverage().readiness());
-            assertTrue(service.status().coverage().message().contains("Settings changed: DOC_DIRS not indexed yet"));
+            assertTrue(service.status().coverage().message().contains("Settings changed: documentation folders not indexed yet"));
             assertEquals(0, service.search(folderRequest("quartzfication")).total());
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(Readiness.ready, service.status().coverage().readiness());
             assertEquals(0, service.status().coverage().sources().get(1).indexed());
             current.set(SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none", "EDT_MCP_SEMANTIC_SCOPES", "all")));
             assertEquals(Readiness.stopped, service.status().coverage().readiness());
-            assertTrue(service.search(request()).coverage().message().contains("SCOPES not indexed yet"));
+            assertTrue(service.search(request()).coverage().message().contains("indexing scope not indexed yet"));
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(Readiness.ready, service.status().coverage().readiness());
         }
@@ -3863,6 +3883,10 @@ public class KeywordSearchServiceTest
         var foreignFile = java.nio.file.Files.writeString(foreign.resolve("data.bin"), "keep");
         var sibling = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("legacy") + ".pending"));
         var siblingFile = java.nio.file.Files.writeString(sibling.resolve("data.bin"), "keep");
+        var empty = new KeywordIndex(root, "empty");
+        try (var build = empty.new Build()) { build.checkpoint(Map.of("base", "empty")); }
+        var emptyPending = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("empty") + ".pending"));
+        java.nio.file.Files.createFile(emptyPending.resolve("write.lock"));
         var reverse = new KeywordIndex(root, "reverse");
         try (var build = reverse.staging().new Build()) { build.checkpoint(Map.of("base", "reverse")); }
         var reversePath = java.nio.file.Files.createDirectories(root.resolve(MethodExtractor.hash("reverse")));
@@ -3870,6 +3894,7 @@ public class KeywordSearchServiceTest
         try (var lock = locked.new ProjectLock();
              var service = new KeywordSearchService(new Host(false), root, keywordSettings())) {
             assertFalse(java.nio.file.Files.exists(root.resolve(MethodExtractor.hash("legacy"))));
+            assertFalse(java.nio.file.Files.exists(emptyPending));
             assertNotNull("A held writer lock keeps the directory", locked.summary());
             assertEquals("keep", java.nio.file.Files.readString(foreignFile));
             assertTrue("Foreign same-hash pending file removed", java.nio.file.Files.exists(siblingFile));
@@ -3918,6 +3943,34 @@ public class KeywordSearchServiceTest
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             while (service.search(request()).total() != 6 && System.nanoTime() < deadline) { Thread.sleep(50); }
             assertEquals("The re-check indexes the project that finished registering", 6, service.search(request()).total());
+        }
+    }
+
+    @Test public void completedIndexDoesNotDetectOfflineEditsUntilExplicitStart() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        host.fingerprints = true;
+        var root = temp.newFolder().toPath();
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+        }
+        host.sourceOverrides.put("base/CommonModules/M0/Module.bsl", "Procedure OfflineEdit() Export\nEndProcedure\n");
+        host.modules.set(0);
+        try (var service = new KeywordSearchService(host, root, keywordSettings())) {
+            var query = new SearchRequest(Set.of(), "OfflineEdit", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
+            assertTrue(service.search(query).hits().isEmpty());
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals("OfflineEdit", ((MethodHit)service.search(query).hits().get(0)).methodName());
+            assertEquals("A complete workspace pass reloads both modules, even with fingerprints", 2, host.modules.get());
+        }
+    }
+    @Test public void projectFilterBeforeAnyIndexNamesTheStartAction() throws Exception {
+        try (var service = new KeywordSearchService(new Host(false), temp.newFolder().toPath(), keywordSettings())) {
+            var query = new SearchRequest(Set.of("base"), "find", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var failure = assertThrows(IllegalArgumentException.class, () -> service.search(query));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("Nothing is indexed yet: call semantic_index action=start"));
         }
     }
 }

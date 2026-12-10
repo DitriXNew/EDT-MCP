@@ -172,6 +172,7 @@ final class VectorCache {
                 atomic(identity(id).resolve("header"), out -> writeHeader(out, next));
             }
             cleanTemps(identity(id));
+            cleanStaleImports();
             sweepStaleCompactions(identity(id));
             try (var paths = Files.list(identity(id))) {
                 for (Path epoch : paths.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
@@ -396,6 +397,21 @@ final class VectorCache {
         try (var channel = FileChannel.open(dir, StandardOpenOption.READ)) { channel.force(true); }
         catch (IOException | UnsupportedOperationException e) { /* Not supported on every filesystem. */ }
     }
+    private void cleanStaleImports() throws IOException {
+        // Import verification runs outside the cache lock; leave recent transfers alone.
+        long cutoff = System.currentTimeMillis() - Duration.ofDays(1).toMillis();
+        try (var paths = Files.list(root)) {
+            for (Path path : paths.filter(p -> p.getFileName().toString().matches("import-[0-9]+\\.tmp")).toList()) {
+                try {
+                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                        && Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff) {
+                        Files.deleteIfExists(path);
+                    }
+                } catch (IOException ignored) { /* A concurrent transfer or locked file is not a cache failure. */ }
+            }
+        }
+    }
+
     private static void cleanTemps(Path dir) throws IOException {
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) { return; }
         try (var paths = Files.list(dir)) {

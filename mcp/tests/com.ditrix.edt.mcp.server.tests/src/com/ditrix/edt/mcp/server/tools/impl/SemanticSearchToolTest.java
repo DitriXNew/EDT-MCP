@@ -113,14 +113,14 @@ public class SemanticSearchToolTest
         var service = mock(SemanticSearchService.class);
         var location = new Location("P", "tests/a.feature", 10, 12);
         when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of("P", "Russian")),
-            1, List.of(new TestHit(location, TestKind.step, "Feature", "Scenario", List.of("@tag"),
-                "Нажать кнопку", 4, List.of(location)))));
+            1, List.of(new TestHit(location, TestKind.scenario, "Feature", "Scenario", List.of("@tag"),
+                "Нажать кнопку", 0, List.of(), 0.42f))));
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projects", "[\"P\"]",
             "query", "Нажать кнопку", "sources", "[\"tests\"]"));
         verify(service).search(new SearchRequest(Set.of("P"), "Нажать кнопку", Set.of(), Visibility.exported,
             true, Set.of(Source.tests), 10, 0));
-        assertTrue(result, result.contains("tests/a.feature:10-12"));
-        assertTrue(result, result.contains("usage=4"));
+        assertTrue(result, result.contains("tests/a.feature | 10-12"));
+        assertTrue(result, result.contains("KNN score: 0.42"));
         assertTrue(result, result.contains("Нажать кнопку"));
     }
 
@@ -160,9 +160,9 @@ public class SemanticSearchToolTest
         var service = mock(SemanticSearchService.class);
         when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
         var tool = new SemanticSearchTool(() -> service);
-        assertFalse(JsonUtils.isErrorResponse(tool.execute(Map.of("projects", "[\"P\"]", "query", "q",
+        assertFalse(JsonUtils.isErrorResponse(tool.execute(Map.of("projects", "P, Q", "query", "q",
             "sources", "methods, tests", "moduleKinds", "common,form"))));
-        verify(service).search(new SearchRequest(Set.of("P"), "q", Set.of(ModuleKind.common, ModuleKind.form),
+        verify(service).search(new SearchRequest(Set.of("P", "Q"), "q", Set.of(ModuleKind.common, ModuleKind.form),
             Visibility.exported, true, Set.of(Source.methods, Source.tests), 10, 0));
     }
 
@@ -220,7 +220,7 @@ public class SemanticSearchToolTest
     @Test public void projectsMustBeStringArrayAndUnknownNamesAreActionable() {
         var service = mock(SemanticSearchService.class);
         var tool = new SemanticSearchTool(() -> service);
-        for (String value : List.of("{}", "[1]", "[null]", "[\"\"]", "P")) {
+        for (String value : List.of("{}", "[1]", "[null]", "[\"\"]", ",", "P,,Q", "P,", " ")) {
             String result = tool.execute(Map.of("query", "find", "projects", value));
             assertTrue(result, JsonUtils.isErrorResponse(result));
             assertTrue(result, result.contains("projects"));
@@ -230,5 +230,21 @@ public class SemanticSearchToolTest
         String result = tool.execute(Map.of("query", "find", "projects", "[\"missing\"]"));
         assertTrue(result, JsonUtils.isErrorResponse(result));
         assertTrue(result, result.contains("missing") && result.contains("P, Q"));
+    }
+
+    @Test public void reportsColdModelOnFirstLineAndScoresForFolderHits() {
+        var service = mock(SemanticSearchService.class);
+        var loc = new Location("P", "docs/guide.md", 1, 2);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(),
+            "Keyword-only (BM25): the query model is starting; repeat the call in a few seconds", Map.of()), 0, List.of()));
+        var tool = new SemanticSearchTool(() -> service);
+        assertTrue(tool.execute(Map.of("query", "q")).startsWith("Ranking: keyword-only for this call (the query model is starting)"));
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(),
+            "Dense (KNN)", Map.of()), 2, List.of(
+                new DocumentationHit(loc, List.of("Guide"), "text", 0.8f),
+                new TestHit(loc, TestKind.scenario, "F", "S", List.of(), "text", 0, List.of(), 0.4f))));
+        var result = tool.execute(Map.of("query", "q"));
+        assertTrue(result, result.contains("KNN score: 0.8"));
+        assertTrue(result, result.contains("KNN score: 0.4"));
     }
 }

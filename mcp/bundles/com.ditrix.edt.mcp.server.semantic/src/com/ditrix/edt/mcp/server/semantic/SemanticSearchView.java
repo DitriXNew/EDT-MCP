@@ -44,6 +44,7 @@ public final class SemanticSearchView extends ViewPart {
     private org.eclipse.jface.resource.LocalResourceManager resources;
     private final Map<String, Image> images = new HashMap<>();
     private final Map<Source, Image> icons = new EnumMap<>(Source.class);
+    private boolean denseRoute;
     private java.util.List<Hit> results = java.util.List.of(), found = java.util.List.of();
     private java.util.List<StatusWatcher.Row> status = java.util.List.of();
     private DebouncedQuery debounce;
@@ -190,7 +191,7 @@ public final class SemanticSearchView extends ViewPart {
         columns.setColumnData(resultColumn, new org.eclipse.jface.viewers.ColumnWeightData(100, 120));
         confidenceWidth = Math.max(confidence.getWidth(), 60);
         showConfidence();
-        hybrid.addListener(SWT.Selection, e -> { showConfidence(); filtersChanged(); });
+        hybrid.addListener(SWT.Selection, e -> filtersChanged());
         // Copy actions between the results and the preview.
         var bottom = new Composite(sash, SWT.NONE);
         var bottomLayout = new GridLayout(2, false); bottomLayout.marginWidth = 0; bottomLayout.marginHeight = 0; bottomLayout.verticalSpacing = 0;
@@ -209,7 +210,7 @@ public final class SemanticSearchView extends ViewPart {
         showAll.setImage(sharedImage(ISharedImages.IMG_TOOL_FORWARD));
         showAll.setText(text("showAllLabel"));
         showAll.setEnabled(false);
-        showAll.addListener(SWT.Selection, e -> { showHits(found); if (hits.getItemCount() > 0) { preview(); } });
+        showAll.addListener(SWT.Selection, e -> { showHits(found, denseRoute); if (hits.getItemCount() > 0) { preview(); } });
         preview = new StyledText(bottom, SWT.READ_ONLY | SWT.MULTI | SWT.V_SCROLL | SWT.H_SCROLL | SWT.BORDER);
         preview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
         preview.setFont(org.eclipse.jface.resource.JFaceResources.getTextFont());
@@ -328,7 +329,7 @@ public final class SemanticSearchView extends ViewPart {
                     if (disposed || query.isDisposed() || debounce.generation() != id) { return; }
                     if (previewTask != null) { previewTask.cancel(true); }
                     previewGeneration++;
-                    showHits(result.hits());
+                    showHits(result.hits(), result.coverage().message() != null && result.coverage().message().startsWith("Dense (KNN)"));
                     if (hits.getItemCount() > 0) { preview(); return; }
                     // Nothing found: say why in the preview area (not indexed, indexing, a folder source's problem).
                     var why = new StringBuilder(text("noResults")).append("\n").append(UiState.summary(result.coverage()));
@@ -377,7 +378,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     // Confidence compares matches by meaning; a hybrid search ranks by words too, so the column is hidden.
     private void showConfidence() {
-        boolean shown = !hybrid.getSelection();
+        boolean shown = denseRoute;
         columns.setColumnData(confidence, new org.eclipse.jface.viewers.ColumnPixelData(shown ? confidenceWidth : 0, shown, false));
         confidence.setResizable(shown);
         hits.getParent().layout(true);
@@ -390,17 +391,23 @@ public final class SemanticSearchView extends ViewPart {
     // Hits grouped by metadata type and object, in rank order of each group's best hit; filters show their counts.
     // Dense hits below the cutoff share of the best score are hidden until "Show all" is pressed.
     void showHits(java.util.List<Hit> all) {
+        showHits(all, all.stream().anyMatch(h -> SemanticUi.knnScore(h) != null)
+            && all.stream().noneMatch(h -> h.text().split("\\R", 2)[0].contains("; RRF score: ")));
+    }
+    void showHits(java.util.List<Hit> all, boolean appliedDenseRoute) {
         // A pending leaf preview must never land on replaced results.
         if (previewTask != null) { previewTask.cancel(true); }
         previewGeneration++;
         this.found = all;
+        denseRoute = appliedDenseRoute;
+        showConfidence();
         Double best = all.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
-        int percent = cutoff.getAsInt();
+        int percent = denseRoute ? cutoff.getAsInt() : 0;
         long weak = all.stream().filter(h -> SemanticUi.weak(h, best, percent)).count();
         var found = showAll.getSelection() ? all : all.stream().filter(h -> !SemanticUi.weak(h, best, percent)).toList();
         showAll.setEnabled(weak > 0);
         showAll.setText(weak > 0 ? text("showAllCount", weak) : text("showAllLabel"));
-        showAll.setToolTipText(weak > 0 ? text("showAll", weak, percent) : null);
+        showAll.setToolTipText(weak > 0 ? text(showAll.getSelection() ? "showAllPressed" : "showAll", weak, percent) : null);
         showAll.getParent().getParent().layout(true);
         results = found;
         searchOutput = false;

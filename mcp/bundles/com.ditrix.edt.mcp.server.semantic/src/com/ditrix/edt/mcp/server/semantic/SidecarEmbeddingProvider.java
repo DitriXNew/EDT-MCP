@@ -145,8 +145,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
 
     @Override public Runnable beginRun(BooleanSupplier cancelled) { return beginRun(cancelled, true); }
 
-    @Override public Runnable beginRun(BooleanSupplier cancelled, boolean explicit) {
-        cancellation.set(cancelled); download.set(explicit);
+    @Override public Runnable beginRun(BooleanSupplier cancelled, boolean mayDownload) {
+        cancellation.set(cancelled); download.set(mayDownload);
         return () -> { cancellation.remove(); download.remove(); };
     }
 
@@ -172,8 +172,17 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         catch (ModelStore.ModelUnavailable e) { return true; }
     }
 
+    /** True when every missing part can be installed from verified local files, without the network. */
+    boolean canPrepareLocally() {
+        if (sidecarStore != null && !sidecarStore.present() && !sidecarStore.cachedArchive()) { return false; }
+        if (store.supplied) { return true; }
+        try { store.hashes(); return true; }
+        catch (ModelStore.ModelUnavailable e) { return false; }
+    }
+
+    /** Installs missing parts from verified local files; fetches them only in a run that may download. */
     void prepareModel(Consumer<String> progress) throws ModelStore.ModelUnavailable {
-        if (!Boolean.TRUE.equals(download.get())) { return; }
+        boolean fetch = Boolean.TRUE.equals(download.get());
         preparing = true;
         BooleanSupplier stop = cancelled();
         try {
@@ -184,8 +193,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 try { slot.close(); } finally { slot.lock.unlock(); }
             }
             Consumer<String> update = s -> { state = s; progress.accept(s); };
-            if (sidecarStore != null) { sidecarStore.ensure(true, stop, update); }
-            store.ensure(true, stop, update);
+            if (sidecarStore != null) { sidecarStore.ensure(fetch, true, stop, update); }
+            store.ensure(fetch, stop, update);
             state = "idle-unloaded";
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -237,7 +246,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         try {
             startup.get(Math.min(remaining(deadline), STARTUP_POLL.toNanos()), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
-            throw new QueryNotReady("Query sidecar is still starting; retry later");
+            throw QueryNotReady.starting("Query sidecar is still starting; retry later");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new QueryNotReady("Embedding stopped");
@@ -248,7 +257,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             }
             throw new IOException("Query sidecar startup failed", e.getCause());
         }
-        return new QueryNotReady("Query sidecar ready; retry with a fresh budget");
+        return QueryNotReady.starting("Query sidecar ready; retry with a fresh budget");
     }
 
     private long requireQueryBudget(long deadline) throws QueryNotReady {

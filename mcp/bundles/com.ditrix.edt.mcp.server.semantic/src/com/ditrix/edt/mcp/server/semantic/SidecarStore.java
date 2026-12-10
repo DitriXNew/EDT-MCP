@@ -213,14 +213,16 @@ final class SidecarStore {
     }
     /** The archive a start would download first, or null when there is nothing to download. */
     ModelStore.Asset pendingDownload() {
-        if (supplied || !published() || present()) { return null; }
         // A verified cached archive is extracted, not downloaded again.
+        return supplied || !published() || present() || cachedArchive() ? null : asset;
+    }
+    /** True when the pinned archive is already cached with its pinned size and SHA-256. */
+    boolean cachedArchive() {
         Path cached = archives().resolve(asset.name());
         try {
-            if (Files.isRegularFile(cached, LinkOption.NOFOLLOW_LINKS) && Files.size(cached) == asset.size()
-                && asset.sha256().equals(ModelStore.sha256(cached))) { return null; }
-        } catch (IOException | RuntimeException e) { /* Unreadable cache: the start downloads it. */ }
-        return asset;
+            return Files.isRegularFile(cached, LinkOption.NOFOLLOW_LINKS) && Files.size(cached) == asset.size()
+                && asset.sha256().equals(ModelStore.sha256(cached));
+        } catch (IOException | RuntimeException e) { return false; }
     }
     Path directory() { return directory; }
     String source() { return ModelStore.host(mirror); }
@@ -240,9 +242,18 @@ final class SidecarStore {
         return "Built-in engine not downloaded yet: start indexing in EDT and confirm the download";
     }
 
+    /** Checks the installation; with {@code download} also installs it, fetching what the cache lacks. */
     void ensure(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        ensure(download, download, cancelled, progress);
+    }
+
+    /**
+     * {@code installCached}: install a verified cached archive without the network. Only model preparation passes
+     * it, after closing the residents; a search or refresh merely checks.
+     */
+    void ensure(boolean download, boolean installCached, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
         if (present()) { return; }
-        if (supplied || !published() || !download) { throw new IOException(missingReason()); }
+        if (supplied || !published() || !download && !(installCached && cachedArchive())) { throw new IOException(missingReason()); }
         try {
             // One lock across all platforms and versions: cleanup cannot race
             // another downloader's extraction or publication.
@@ -250,8 +261,8 @@ final class SidecarStore {
                 if (present()) { return; }
                 cleanup(progress);
                 var archive = archives().resolve(asset.name());
-                if (!Files.isRegularFile(archive) || Files.size(archive) != asset.size()
-                    || !ModelStore.sha256(archive).equals(asset.sha256())) {
+                if (!cachedArchive()) {
+                    if (!download) { throw new IOException(missingReason()); }
                     downloader.download(asset, archive, cancelled, progress);
                 }
                 progress.accept("extracting verified sidecar " + asset.name());
@@ -280,7 +291,11 @@ final class SidecarStore {
                 } finally { bestEffortDelete(stage, progress); }
             });
             failure = null;
-        } catch (IOException | RuntimeException e) { failure = String.valueOf(e.getMessage()); throw new IOException(missingReason(), e); }
+        } catch (IOException | RuntimeException e) {
+            // Only a fetch can fail as a download; a local install keeps the not-downloaded reason.
+            if (download) { failure = String.valueOf(e.getMessage()); }
+            throw new IOException(missingReason(), e);
+        }
     }
 
     static void retryMove(PinnedDownload.Action move) throws IOException {
@@ -354,13 +369,11 @@ final class SidecarStore {
         catch (IOException | RuntimeException e) { progress.accept("Old sidecar directory still in use: " + path); }
     }
 
-    private static void deleteTree(Path path) throws IOException {
+    static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) { return; }
         Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
             @Override public FileVisitResult preVisitDirectory(Path dir, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
-                Path link = FolderCorpus.linkOnTheWay(dir.toAbsolutePath().normalize());
-                if (link == null) { return FileVisitResult.CONTINUE; }
-                if (!link.equals(dir.toAbsolutePath().normalize())) { throw new IOException("Linked cleanup ancestor: " + link); }
+                if (!FolderCorpus.linked(dir, attrs)) { return FileVisitResult.CONTINUE; }
                 Files.delete(dir);
                 return FileVisitResult.SKIP_SUBTREE;
             }

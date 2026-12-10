@@ -56,10 +56,39 @@ public final class SemanticToolSupport
             Arrays.stream(type.getEnumConstants()).map(Enum::name).toList()));
     }
 
+    private static boolean indexingToolsEnabled() {
+        var settings = com.ditrix.edt.mcp.server.preferences.ToolSettingsService.getInstance();
+        return indexingToolsEnabled(settings::isToolEnabled);
+    }
+
+    static boolean indexingToolsEnabled(java.util.function.Predicate<String> enabled) {
+        return enabled.test("semantic_index") && enabled.test("get_job_status");
+    }
+
+    private static final String INDICATOR = "ask the user to start indexing from the Semantic status-bar indicator";
+
+    public static String checkIndex() {
+        return indexingToolsEnabled() ? "Check semantic_index action=status and retry." : "Check the Semantic status-bar indicator and retry.";
+    }
+
+    public static String guidance(String prose) {
+        return guidance(prose, indexingToolsEnabled());
+    }
+
+    static String guidance(String prose, boolean enabled) {
+        if (prose == null || enabled) { return prose; }
+        return prose.replace("run semantic_index action=clearIndex, then start", "ask the user to clear and start indexing from the Semantic status-bar indicator")
+            .replace("run semantic_index action=start", INDICATOR)
+            .replace("call semantic_index action=start", INDICATOR)
+            .replace("resume with semantic_index action=start", INDICATOR)
+            .replace("confirm with semantic_index action=start", INDICATOR);
+    }
+
     public static String coverage(SemanticSearchService.Coverage coverage)
     {
         var result = new StringBuilder("## Coverage\n\n");
-        String index = indexLine(coverage, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
+        boolean enabled = indexingToolsEnabled();
+        String index = indexLine(coverage, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), enabled);
         if (index != null) { result.append(index).append("\n\n"); }
         result.append("Readiness: ").append(coverage.readiness()).append("\n\n");
         if (coverage.codeLanguages().isEmpty()) {
@@ -74,10 +103,11 @@ public final class SemanticToolSupport
             result.append("For documentation and tests, write queries in the document's own language.\n\n");
         }
         if (coverage.message() != null) {
-            result.append(MarkdownUtils.escapeMarkdown(coverage.message())).append("\n\n");
+            result.append(prose(guidance(coverage.message(), enabled))).append("\n\n");
         }
         if (coverage.readiness() == SemanticSearchService.Readiness.notIndexed) {
-            result.append("Start indexing with `semantic_index action=start` or the indicator.\n\n");
+            result.append(enabled ? "Start indexing with `semantic_index action=start` or the indicator.\n\n"
+                : "Please " + INDICATOR + ".\n\n");
         }
         if (coverage.keywordProgress() != null) {
             result.append("Keyword progress: ").append(coverage.keywordProgress().describe()).append("\n\n");
@@ -88,7 +118,7 @@ public final class SemanticToolSupport
         result.append(MarkdownUtils.tableHeader("Source", "Scope", "Indexed", "Pending", "Skipped", "Detail"));
         for (var source : coverage.sources()) {
             result.append(MarkdownUtils.tableRow(source.source().name(), source.scope(), Long.toString(source.indexed()),
-                Long.toString(source.pending()), Long.toString(source.skipped()), source.detail()));
+                Long.toString(source.pending()), Long.toString(source.skipped()), guidance(source.detail(), enabled)));
         }
         return result.toString();
     }
@@ -99,15 +129,22 @@ public final class SemanticToolSupport
      */
     public static String indexLine(SemanticSearchService.Coverage coverage, long nowMs, java.time.ZoneId zone)
     {
+        return indexLine(coverage, nowMs, zone, indexingToolsEnabled());
+    }
+
+    static String indexLine(SemanticSearchService.Coverage coverage, long nowMs, java.time.ZoneId zone, boolean indexingToolsEnabled) {
         var freshness = coverage.freshness();
         if (freshness == null) { return null; }
         String last = freshness.lastIndexedAtMs() == null ? null : time(freshness.lastIndexedAtMs(), zone);
-        String start = "call semantic_index action=start: it returns a jobId; poll get_job_status with it to know when indexing ends.";
+        String start = indexingToolsEnabled ? "call semantic_index action=start: it returns a jobId; poll get_job_status with it to know when indexing ends."
+            : INDICATOR + ".";
         return switch (freshness.state()) {
-            case upToDate -> "Index: up to date" + (last == null ? "" : "; last indexed " + last) + ". No indexing needed.";
+            case upToDate -> "Index: no changes seen since " + (last == null ? "the last pass" : last)
+                + "; changes made while EDT was closed are not detected: "
+                + (indexingToolsEnabled ? "run semantic_index action=start" : INDICATOR) + " after an external update.";
             case notIndexed -> "Index: not indexed yet; " + start;
             case disabled -> "Index: semantic search is disabled (EDT_MCP_SEMANTIC_ENABLED).";
-            case needsIndexing -> "Index: needs indexing (" + MarkdownUtils.escapeMarkdown(String.join("; ", freshness.reasons())) + ")"
+            case needsIndexing -> "Index: needs indexing (" + prose(guidance(String.join("; ", freshness.reasons()), indexingToolsEnabled)) + ")"
                 + (last == null ? "" : "; last completed " + last) + ". Results may be stale; " + start;
             case indexing -> "Index: indexing now, job " + MarkdownUtils.inlineCode(freshness.jobId()) + " ("
                 + (freshness.automaticJob() ? "an automatic refresh after a change" : "an explicit start: the user, or a semantic_index call")
@@ -115,7 +152,8 @@ public final class SemanticToolSupport
                     : "; an explicit pass " + MarkdownUtils.inlineCode(freshness.queuedJobId()) + " is queued after it")
                 + "; " + finish(coverage, nowMs, zone) + ". Results come from the last published index"
                 + (last == null ? "" : " (completed " + last + ")")
-                + " until it ends. Do not start another pass; poll get_job_status with this jobId to know when it ends.";
+                + " until it ends. Do not start another pass; " + (indexingToolsEnabled
+                    ? "poll get_job_status with this jobId to know when it ends." : "watch the Semantic status-bar indicator.");
         };
     }
 
@@ -136,6 +174,15 @@ public final class SemanticToolSupport
     {
         return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm xxx")
             .format(java.time.Instant.ofEpochMilli(epochMs).atZone(zone));
+    }
+
+    // Coverage prose embeds paths, setting values and error text. Neutralize what would render as Markdown,
+    // but keep tool names (intraword underscores never emphasize) and Windows backslashes readable.
+    static String prose(String text)
+    {
+        if (text == null) { return null; }
+        return text.replace("*", "\\*").replace("`", "\\`").replace("[", "\\[").replace("]", "\\]") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+            .replace("<", "&lt;").replaceAll("(?<![\\p{L}\\p{N}])_|_(?![\\p{L}\\p{N}])", "\\\\_"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     private static String escapeValue(String value)

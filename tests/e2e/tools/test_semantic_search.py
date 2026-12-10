@@ -94,6 +94,10 @@ def test_configured_folders_and_method_only_filters():
         rows = [line for line in result.text.splitlines() if line.startswith("| " + source + " |") and filename in line]
         assert len(rows) == 1, result.text
         assert title in rows[0] and excerpt in rows[0], rows[0]
+        if "Dense (KNN)" in result.text:
+            assert "KNN score:" in rows[0], rows[0]
+        if "the query model is starting" in result.text:
+            assert result.text.startswith("Ranking: keyword-only for this call"), result.text
         assert ("1-2" if source == "documentation" else "4-9") in rows[0], rows[0]
         if source == "tests":
             assert "@smoke" in rows[0], rows[0]
@@ -101,9 +105,10 @@ def test_configured_folders_and_method_only_filters():
         unrestricted = call("semantic_search", {**base, "sources": [source], "projects": []})
         assert_ok(unrestricted, "empty projects means all")
         assert "**Found:** 1" in unrestricted.text, unrestricted.text
-        filtered = call("semantic_search", {**base, "sources": [source], "projects": [PROJECT]})
-        assert_ok(filtered, "project-filtered external folder search")
-        assert "**Found:** 0" in filtered.text, filtered.text
+        for projects in ([PROJECT], PROJECT):
+            filtered = call("semantic_search", {**base, "sources": [source], "projects": projects})
+            assert_ok(filtered, f"project-filtered external folder search ({projects!r})")
+            assert "**Found:** 0" in filtered.text, filtered.text
     unknown = call("semantic_search", {"query": "q", "projects": ["__unknown_semantic_project__"]})
     assert unknown.is_error, unknown.text
     assert "__unknown_semantic_project__" in unknown.error_text() and PROJECT in unknown.error_text(), unknown.text

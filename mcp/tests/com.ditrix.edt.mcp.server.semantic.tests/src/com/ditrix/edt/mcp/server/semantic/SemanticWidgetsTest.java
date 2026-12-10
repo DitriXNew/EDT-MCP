@@ -304,11 +304,16 @@ public class SemanticWidgetsTest {
             assertTrue(tree.getColumn(1).getWidth() > 0);
             // A hybrid search ranks by words too: no confidence column.
             view.hybrid.setSelection(true);
-            view.hybrid.notifyListeners(SWT.Selection, new Event());
-            assertFalse(view.confidenceShown());
+            view.showHits(java.util.List.of(pause, close));
+            assertTrue(view.confidenceShown());
+            assertTrue(view.showAll.isEnabled());
             assertEquals(UiMessages.text("hybridTip"), view.hybrid.getToolTipText());
+            view.showHits(java.util.List.of(pause, close), false);
+            assertFalse(view.confidenceShown());
+            assertFalse(view.showAll.isEnabled());
+            assertEquals(2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
             view.hybrid.setSelection(false);
-            view.hybrid.notifyListeners(SWT.Selection, new Event());
+            view.showHits(java.util.List.of(pause, close));
             assertTrue(view.confidenceShown());
             // The toggle re-ran the (empty) query; show the dense hits again.
             view.showHits(java.util.List.of(pause, close));
@@ -321,6 +326,7 @@ public class SemanticWidgetsTest {
             view.showAll.setSelection(true);
             view.showAll.notifyListeners(SWT.Selection, new Event());
             assertEquals(2, tree.getItem(0).getItem(0).getItem(0).getItemCount());
+            assertEquals(UiMessages.text("showAllPressed", 1, 80), view.showAll.getToolTipText());
             assertEquals("53%", tree.getItem(0).getItem(0).getItem(0).getItem(1).getText(1));
             assertEquals("The weak hit is shown greyed", SemanticUi.muted(tree.getForeground().getRGB(), tree.getBackground().getRGB()),
                 tree.getItem(0).getItem(0).getItem(0).getItem(1).getForeground().getRGB());

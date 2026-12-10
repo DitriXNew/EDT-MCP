@@ -106,7 +106,7 @@ final class KeywordIndex
                         clearedPublished = clearLegacy(index.path, false);
                         clearedPending = clearLegacy(staged.path, true);
                     }
-                    if (clearedPending) { removeEmptyIndexDirectory(staged.path); }
+                    if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
                     if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
                 } catch (IOException | RuntimeException locked) { continue; }
             }
@@ -137,8 +137,22 @@ final class KeywordIndex
         return candidate.toRealPath().equals(root.toRealPath().resolve(candidate.getFileName()));
     }
 
+    private static boolean emptyPending(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return false; }
+        try (var entries = Files.list(directory)) {
+            if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, "generation.lock").contains(p.getFileName().toString()))) { return false; }
+        }
+        try (var dir = new NIOFSDirectory(directory);
+             var generation = dir.obtainLock("generation.lock");
+             var writer = dir.obtainLock(IndexWriter.WRITE_LOCK_NAME)) { return true; }
+    }
+
     private static void removeEmptyIndexDirectory(Path directory) {
         try {
+            if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return; }
+            try (var entries = Files.list(directory)) {
+                if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, "generation.lock").contains(p.getFileName().toString()))) { return; }
+            }
             Files.deleteIfExists(directory.resolve(IndexWriter.WRITE_LOCK_NAME));
             Files.deleteIfExists(directory.resolve("generation.lock"));
             Files.deleteIfExists(directory);
@@ -460,6 +474,9 @@ final class KeywordIndex
             });
             details.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:")).limit(10)
                 .forEach(e -> summary.put(e.getKey(), e.getValue()));
+            summary.put("partialExtraction", Long.toString(details.entrySet().stream()
+                .filter(e -> e.getKey().startsWith("skipped:") && e.getValue().matches("(Partial extraction \\(\\d+ methods indexed\\): )?Incomplete method declaration(?:: [^;]+)?(; Incomplete method declaration(?:: [^;]+)?)*"))
+                .count()));
             summary.put("details", file);
             summary.put("detailsBytes", Long.toString(Files.size(path.resolve(file))));
             final String keep = previousDetails;
@@ -871,21 +888,26 @@ final class KeywordIndex
     {
         var values = new LinkedHashSet<String>();
         values.add(MethodExtractor.lower(text.strip()));
+        var tokens = new ArrayList<String>();
         var token = new StringBuilder();
         text.codePoints().forEach(c -> {
             if (Character.isLetterOrDigit(c) || c == '_' || c == '.') { token.appendCodePoint(c); }
-            else { addExact(values, token); }
+            else { addExact(tokens, token); }
         });
-        addExact(values, token);
+        addExact(tokens, token);
+        for (String candidate : tokens) {
+            if (tokens.size() == 1 || candidate.contains(".") || candidate.contains("_")
+                || candidate.matches(".*\\p{Ll}\\p{Lu}.*")) { values.add(MethodExtractor.lower(candidate)); }
+        }
         return values;
     }
 
-    private static void addExact(Set<String> values, StringBuilder token)
+    private static void addExact(List<String> values, StringBuilder token)
     {
         String value = token.toString();
         while (value.startsWith(".")) { value = value.substring(1); }
         while (value.endsWith(".")) { value = value.substring(0, value.length() - 1); }
-        if (!value.isEmpty()) { values.add(MethodExtractor.lower(value)); }
+        if (!value.isEmpty()) { values.add(value); }
         token.setLength(0);
     }
 

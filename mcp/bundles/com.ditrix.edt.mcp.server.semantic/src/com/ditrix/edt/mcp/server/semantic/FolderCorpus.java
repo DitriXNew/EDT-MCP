@@ -240,7 +240,7 @@ final class FolderCorpus {
         String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
         return name.startsWith(".") || name.equalsIgnoreCase("node_modules") || Files.isHidden(dir);
     }
-    private static boolean linked(Path path, BasicFileAttributes attrs) throws IOException {
+    static boolean linked(Path path, BasicFileAttributes attrs) throws IOException {
         return attrs.isSymbolicLink() || attrs.isOther() &&
             !path.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(path.toRealPath());
     }

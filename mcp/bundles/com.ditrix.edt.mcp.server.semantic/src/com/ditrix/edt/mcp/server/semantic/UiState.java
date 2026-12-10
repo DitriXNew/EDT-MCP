@@ -85,9 +85,13 @@ final class UiState {
         if (start < 0) { return ""; }
         for (String tail : java.util.List.of("; start indexing.", "; the running job is indexing them.")) {
             int end = c.message().indexOf(tail, start);
-            if (end >= 0) { return " - " + c.message().substring(start, end + tail.length()); }
+            if (end >= 0) { return " - " + localizedSettings(c.message().substring(start, end + tail.length())); }
         }
-        return " - " + c.message().substring(start);
+        return " - " + localizedSettings(c.message().substring(start));
+    }
+    private static String localizedSettings(String reason) {
+        return reason.replace("indexing scope", text("changedScope"))
+            .replace("documentation folders", text("changedDocs")).replace("test folders", text("changedTests"));
     }
     // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
     static String detail(Coverage c) {

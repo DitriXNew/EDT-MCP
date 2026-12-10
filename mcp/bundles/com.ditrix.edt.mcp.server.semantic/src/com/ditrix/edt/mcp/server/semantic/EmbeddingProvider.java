@@ -21,7 +21,7 @@ interface EmbeddingProvider {
     default void validateIdentity() throws IOException {}
     default List<float[]> embedDocumentQuery(List<String> texts) throws IOException { return embed(texts, Role.DOCUMENT); }
     default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
-    default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) { return beginRun(cancelled); }
+    default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean download) { return beginRun(cancelled); }
     default boolean remote() { return false; }
     // A lifecycle lease shares the deadline across validation and embedding.
     // HTTP providers use separate budgets for the validation and embedding phases.
@@ -42,10 +42,15 @@ interface EmbeddingProvider {
         Stopped(String message) { super(message); }
         Stopped(String message, Throwable cause) { super(message, cause); }
     }
-    // Waiting for a resident query process is not a failed embedding request.
+    // A transient query deferral is not a failed embedding request. Only model startup
+    // may be retried with a fresh inference budget, not a busy slot or expired query.
     final class QueryNotReady extends IOException {
-        QueryNotReady(String message) { super(message); }
-        QueryNotReady(String message, Throwable cause) { super(message, cause); }
+        private final boolean startup;
+        QueryNotReady(String message) { this(message, false); }
+        private QueryNotReady(String message, boolean startup) { super(message); this.startup = startup; }
+        QueryNotReady(String message, Throwable cause) { super(message, cause); this.startup = false; }
+        static QueryNotReady starting(String message) { return new QueryNotReady(message, true); }
+        boolean startup() { return startup; }
     }
     // Scope cancellation to the ingestion thread, never an unrelated query.
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled) { return () -> {}; }

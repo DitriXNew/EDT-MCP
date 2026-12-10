@@ -430,11 +430,11 @@ public class SemanticUiModelsTest {
     }
     @Test public void detailShowsWhenTheIndexLastCompletedAndARunningPassApplyingSettings() {
         long last = java.time.LocalDateTime.of(2026, 12, 9, 15, 40).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
-        var coverage = new Coverage(Readiness.indexing, List.of(), "Keyword-only. Settings changed: DOC_DIRS; the running job is indexing them. Provider: none.",
+        var coverage = new Coverage(Readiness.indexing, List.of(), "Keyword-only. Settings changed: documentation folders; the running job is indexing them. Provider: none.",
             Map.of(), null, null, null, new Freshness(FreshnessState.indexing, last, "job", false, null, List.of()));
         String detail = UiState.detail(coverage);
         assertTrue(detail, detail.startsWith(UiState.shortState(coverage) + " · " + UiMessages.text("lastIndexed", "2026-12-09 15:40")));
-        assertTrue(detail, detail.endsWith("\nSettings changed: DOC_DIRS; the running job is indexing them."));
+        assertTrue(detail, detail.endsWith("\nSettings changed: documentation folders; the running job is indexing them."));
     }
     @Test public void folderLinesCountFilesAndNameASwapOnce() {
         var folders = new Coverage(Readiness.ready, List.of(
@@ -554,9 +554,9 @@ public class SemanticUiModelsTest {
         UiState.saveProjectFilter(memento, Set.of("P", "Q"));
         assertEquals(Set.of("P", "Q"), UiState.projectFilter(memento));
         assertEquals(Set.of(), UiState.projectFilter(null));
-        var incomplete = new Coverage(Readiness.stopped, List.of(), "Settings changed: DOC_DIRS not indexed yet; start indexing.", Map.of());
+        var incomplete = new Coverage(Readiness.stopped, List.of(), "Settings changed: documentation folders not indexed yet; start indexing.", Map.of());
         assertEquals(UiMessages.text("incomplete"), UiState.state(incomplete));
-        assertTrue(UiState.summary(incomplete).contains("DOC_DIRS"));
+        assertTrue(UiState.summary(incomplete).contains(UiMessages.text("changedDocs")));
     }
 
     @Test public void permanentSkipsKeepTheIndexCompleteButPendingWorkDoesNot() {

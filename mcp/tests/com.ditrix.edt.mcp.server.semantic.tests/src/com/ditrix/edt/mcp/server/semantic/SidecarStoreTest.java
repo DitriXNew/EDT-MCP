@@ -64,6 +64,28 @@ public class SidecarStoreTest {
         return bytes.toByteArray();
     }
 
+    @Test public void aVerifiedCachedArchiveInstallsWithoutDownloadPermission() throws Exception {
+        Path dest = Files.createDirectory(temp.newFolder().toPath().resolve("0.1.0")).resolve("win32-x86_64");
+        var content = zip("rcore-sidecar.exe");
+        Path fixture = temp.newFile().toPath();
+        Files.write(fixture, content);
+        var asset = new ModelStore.Asset("sidecar.zip", content.length, ModelStore.sha256(fixture));
+        // The mirror is unreachable: anything that tried to fetch would fail.
+        var store = new SidecarStore(dest, false, true, "test", asset, "http://127.0.0.1:1", HttpClient.newHttpClient());
+        assertTrue(assertThrows(IOException.class, () -> store.ensure(false, () -> false, s -> {}))
+            .getMessage().contains("confirm the download"));
+        Files.createDirectories(store.archives());
+        Files.write(store.archives().resolve("sidecar.zip"), content);
+        assertNull("Nothing to announce for a verified cache", store.pendingDownload());
+        assertThrows("A search or refresh only checks; it never installs", IOException.class,
+            () -> store.ensure(false, () -> false, s -> {}));
+        assertFalse(store.present());
+        store.ensure(false, true, () -> false, s -> {});
+        assertTrue("Model preparation installs the cached archive without the network", store.present());
+        assertFalse("A local install is no failed download", store.missingReason().contains("download failed"));
+        assertEquals("sidecar", Files.readString(store.executable()));
+    }
+
     private void download(String name, boolean mismatch, boolean resume) throws Exception {
         Path root = temp.newFolder().toPath();
         Path dest = Files.createDirectory(root.resolve("0.1.0")).resolve("win32-x86_64");
@@ -426,5 +448,27 @@ public class SidecarStoreTest {
             try { transfer.get(10, java.util.concurrent.TimeUnit.SECONDS); }
             catch (java.util.concurrent.ExecutionException ignored) { /* Preserve assertion failure. */ }
         }
+    }
+
+    @Test public void cleanupBelowLinkedAncestorButNotThroughLinkedRoot() throws Exception {
+        Path target = temp.newFolder().toPath();
+        Path link = temp.getRoot().toPath().resolve("linked-ancestor");
+        if (java.io.File.separatorChar == '\\') {
+            var process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), target.toString())
+                .redirectErrorStream(true).start();
+            Assume.assumeTrue(process.waitFor() == 0);
+        } else {
+            try { Files.createSymbolicLink(link, target); }
+            catch (IOException | UnsupportedOperationException e) { Assume.assumeNoException(e); }
+        }
+        try {
+            Path retired = Files.createDirectory(target.resolve("retired"));
+            Files.writeString(retired.resolve("old"), "old");
+            Path keep = Files.writeString(target.resolve("keep"), "keep");
+            SidecarStore.deleteTree(link.resolve("retired"));
+            assertFalse(Files.exists(retired));
+            SidecarStore.deleteTree(link);
+            assertEquals("keep", Files.readString(keep));
+        } finally { Files.deleteIfExists(link); }
     }
 }

@@ -17,7 +17,7 @@ public class KeywordIndexTest
 
     private static MethodDocument doc(String name, ModuleKind kind, boolean deprecated, boolean exported, String text)
     {
-        return new MethodDocument("base", "CommonModules/Test/Module.bsl", name, 0, false, "Test." + name,
+        return new MethodDocument("base", "CommonModules/Test/Module.bsl", name, 0, false, ("ЗначениеРеквизитаОбъекта".equals(name) ? "ОбщегоНазначения." : "Test.") + name,
             IdentifierSplitter.words(name), "Procedure " + name + "() Export", text, "", "",
             kind, exported, deprecated, List.of("Public"), 1, 3, "hash", "English");
     }
@@ -476,6 +476,26 @@ public class KeywordIndexTest
             var values = leaf.getBinaryDocValues("halfVector");
             assertTrue(values.advanceExact(0));
             assertEquals(512, values.binaryValue().length);
+        }
+    }
+
+    @Test public void sentencesPinOnlyIdentifierTokens() throws Exception {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        try (var build = index.new Build()) {
+            for (String name : List.of("Find", "ReserveGoods", "ЗначениеРеквизитаОбъекта", "Получить")) {
+                build.add(doc(name, ModuleKind.common, false, true, "noise"), new float[]{0,1}, name);
+            }
+            build.add(doc("Meaning", ModuleKind.common, false, true, "meaning"), new float[]{1,0}, "meaning");
+            build.checkpoint(Map.of("generation", "test"));
+            for (String query : List.of("Find the item", "Получить значение объекта")) {
+                var page = index.search(request(query, Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
+                assertEquals("Meaning", ((MethodHit) page.hits().get(0)).methodName());
+            }
+            for (String query : List.of("Find", "use ReserveGoods now", "use ОбщегоНазначения.ЗначениеРеквизитаОбъекта now",
+                    "ОбщегоНазначения.ЗначениеРеквизитаОбъекта", "Получить")) {
+                var page = index.search(request(query, Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
+                assertTrue(query, page.hits().get(0).text().contains("exact-name match"));
+            }
         }
     }
 }

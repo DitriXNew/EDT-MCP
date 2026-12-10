@@ -1,33 +1,30 @@
 ## Usage
 
-Requires optional semantic-search in EDT 2026.2+. Searches the workspace index; optional `projects` limits hits to named indexed projects. An empty list searches all projects.
+Requires optional semantic-search in EDT 2026.2+. Filter by `projects` (array or comma-separated names); omit or pass [] for the workspace.
+With a multi-EDT proxy, select the workspace via `workspacePath`.
 Check coverage for partial results and unsupported scopes.
 
-## What is indexed
+## Ranking and scope
 
-Each method's call path (`Module.Method`), name split into words, signature and documentation comment
-(description, parameters, return). Method bodies are NOT indexed.
-Default scope: exported methods of common, manager, object and other modules (forms off).
+Indexes method call path, name words, signature and doc comment (not body).
+Default scope: exported common, manager, object and other modules (forms off).
+Query in an indexed project's code language (see coverage), like the desired doc comment.
+For exact code text use `search_in_code`; callers: `get_method_call_hierarchy`; object usages: `find_references`.
+Exact names/call paths pin case-insensitively for the whole stripped query and identifier tokens (dot,
+underscore, lowercase-to-uppercase transition, or a one-token query).
+If the first line reports keyword-only because the query model is starting, repeat in a few seconds.
 
-Phrase the query like the first line of the desired method's doc comment, in an indexed project's code language
-(reported in coverage): "Returns the value of an object's attribute by reference" /
-"Возвращает значение реквизита объекта по ссылке".
-For exact text in code use `search_in_code`; for a method's callers `get_method_call_hierarchy`;
-for usages of a metadata object `find_references`.
-
-- `sources`: `methods`, `documentation`, `tests` (all by default).
-- `moduleKinds`: `common`, `manager`, `object`, `other`, `form` (indexed scope by default).
-- `visibility` (default `exported`) and `moduleKinds` filter methods, not documentation or tests.
-- `includeDeprecated`: deprecated methods included and flagged by default.
-- `hybrid` (false): results rank by meaning only. Set it only when the user asks for hybrid search;
-  it also ranks by the query's words when the query is in the code language.
+- `sources`: `methods`, `documentation`, `tests` (all default).
+- `moduleKinds`: `common`, `manager`, `object`, `other`, `form` (indexed scope).
+- `visibility` (default `exported`) and `moduleKinds` filter methods only.
+- `includeDeprecated`: true; deprecated methods are flagged.
+- `hybrid`: false; set only on request to also rank by words when query and code scripts match.
 - `limit` (10, max 50), `offset` (0): page hits.
 
-Use the method locator with `read_method_source` for unique method names or
-`read_module_source` with the indicated line range for duplicated declarations.
-If source has moved, re-search or re-index. Documentation hits include an excerpt of up to 600 characters. A test hit
-holds a scenario's title, tags, description and comments, not its steps: read the file at its line range.
+Use `read_method_source` for unique names; for duplicate declarations use `read_module_source` at the indicated lines.
+`declaration` identifies the declaration ordinal; `hash` identifies indexed method text, not write_module_source.expectedHash.
+If source moved, re-search or start indexing. Documentation excerpts are at most 600 characters.
+Documentation/test paths are absolute file-system paths, possibly outside the project; read with a file tool, not read_module_source.
+Test hits contain scenario title, tags, description and comments, not steps.
 
-Act on the `Index:` line at the top of Coverage. `needs indexing` or `not indexed`: call
-`semantic_index action=start` and poll `get_job_status` with its job ID. `indexing now`: results come
-from the last published index; wait on the given job ID instead of starting another pass.
+Follow the Coverage `Index:` line: start indexing if needed, or wait for the running pass; it provides the available route.

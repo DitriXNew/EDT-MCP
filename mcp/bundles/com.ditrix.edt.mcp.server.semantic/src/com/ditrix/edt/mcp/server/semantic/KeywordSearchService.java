@@ -303,8 +303,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping, job.download);
                             try {
                                 if (vectors != null && vectors.provider instanceof SidecarEmbeddingProvider sidecar
-                                    && job.download && sidecar.needsModelPreparation()) {
-                                    // Publish the keyword generation before any potentially long download.
+                                    && !job.automatic && sidecar.needsModelPreparation()
+                                    && (job.download || sidecar.canPrepareLocally())) {
+                                    // An explicit start installs from verified local files; only job.download
+                                    // (an IDE start the user confirmed) may fetch. Publish keywords first.
                                     job.vectorError = "Sidecar/model preparation pending";
                                     rebuild(job);
                                     job.allowCancellation();
@@ -1388,31 +1390,32 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     @Override public SearchResult search(SearchRequest request)
     {
-        return search(request, null, () -> false, false);
+        return search(request, null, () -> false, TOOL_QUERY_MODEL_WAIT);
     }
 
     @Override public SearchResult similar(SearchRequest request, Location selection) {
-        return search(request, selection, () -> false, false);
+        return search(request, selection, () -> false, TOOL_QUERY_MODEL_WAIT);
     }
 
     /** UI search that gives up before taking the query slot once {@code superseded} turns true. */
     SearchResult search(SearchRequest request, BooleanSupplier superseded) {
-        return search(request, null, superseded, true);
+        return search(request, null, superseded, QUERY_MODEL_WAIT);
     }
 
     SearchResult similar(SearchRequest request, Location selection, BooleanSupplier superseded) {
-        return search(request, selection, superseded, true);
+        return search(request, selection, superseded, QUERY_MODEL_WAIT);
     }
     // How long an interactive search waits for a cold query model before falling back to keywords.
+    static final java.time.Duration TOOL_QUERY_MODEL_WAIT = java.time.Duration.ofSeconds(10);
     static final java.time.Duration QUERY_MODEL_WAIT = java.time.Duration.ofSeconds(60);
 
     @FunctionalInterface private interface VectorCall { float[] embed() throws IOException; }
 
-    // An interactive search waits for a cold query model and embeds again; the agent tool reports it and moves on.
-    private float[] waitingForModel(VectorCall call, boolean wait, BooleanSupplier superseded) throws IOException {
+    // A cold query waits within its caller's budget, then retries the embedding once.
+    private float[] waitingForModel(VectorCall call, java.time.Duration wait, BooleanSupplier superseded) throws IOException {
         try { return call.embed(); }
         catch (EmbeddingProvider.QueryNotReady e) {
-            if (!wait || !vectors.provider.awaitQueryReady(QUERY_MODEL_WAIT, superseded)) { throw e; }
+            if (!e.startup() || !vectors.provider.awaitQueryReady(wait, superseded)) { throw e; }
             checkSuperseded(superseded);
             return call.embed();
         }
@@ -1422,11 +1425,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (superseded.getAsBoolean()) { throw new java.util.concurrent.CancellationException("Search superseded"); }
     }
 
-    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel) {
+    private SearchResult search(SearchRequest request, Location selection, BooleanSupplier superseded, java.time.Duration waitForModel) {
         return withCurrentSettings(() -> searchPublished(request, selection, superseded, waitForModel));
     }
 
-    private SearchResult searchPublished(SearchRequest request, Location selection, BooleanSupplier superseded, boolean waitForModel)
+    private SearchResult searchPublished(SearchRequest request, Location selection, BooleanSupplier superseded, java.time.Duration waitForModel)
     {
         checkSuperseded(superseded);
         var projectNames = liveProjects();
@@ -1448,7 +1451,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var indexed = indexedProjects(manifest);
             var unknown = new java.util.TreeSet<>(request.projects());
             unknown.removeAll(indexed);
-            if (!unknown.isEmpty()) { throw new IllegalArgumentException("Unknown projects " + unknown + "; indexed projects: " + indexed); }
+            if (!unknown.isEmpty()) { throw new IllegalArgumentException(indexed.isEmpty() && (manifest == null || manifest.count() == 0)
+                ? "Nothing is indexed yet: call semantic_index action=start"
+                : "Unknown projects " + unknown + (indexed.isEmpty() ? "; no projects indexed; omit projects for the whole workspace" : "; indexed projects: " + indexed)); }
             for (Source source : List.of(Source.documentation, Source.tests)) {
                 if (!configuredFolders(source).isEmpty() && manifest != null) {
                     String expected = expectedFolderConfig(source, projectNames, manifest.data());
@@ -1506,7 +1511,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     checkSuperseded(superseded);
                     route = "Keyword-only (BM25): " + reason(e) + "; query script " + script + ", code script " + codeScript
                         + "; requested route " + (hybrid ? "hybrid" : "dense");
-                    queryProblems.put(base, route);
+                    if (e instanceof EmbeddingProvider.QueryNotReady notReady) {
+                        if (notReady.startup()) { route = "Keyword-only (BM25): the query model is starting; repeat the call in a few seconds"; }
+                    } else { queryProblems.put(base, route); }
                 }
             }
             synchronized (ioLock) {
@@ -1514,7 +1521,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     var snapshot = index.searchSnapshot(request, request.projects(), queryVector, hybrid,
                         manifest == null ? null : manifest.data().get("generation"), selected, expectedFolders);
                     if (snapshot.generationChanged()) {
-                        route = "Keyword-only (BM25): generation changed during query; retry";
+                        route = route != null && route.startsWith("Keyword-only (BM25): the query model is starting")
+                            ? route + "; generation changed during query"
+                            : "Keyword-only (BM25): generation changed during query; retry";
                     }
                     manifest = snapshot.manifest();
                     page = snapshot.page();
@@ -1621,11 +1630,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean loading = projectNames == null;
         boolean scopeChanged = !scope.equals(effectiveSettings().scope().name());
         var changedSettings = new ArrayList<String>();
-        if (scopeChanged) { changedSettings.add("SCOPES"); }
+        if (scopeChanged) { changedSettings.add("indexing scope"); }
         if (manifest != null) {
             for (Source source : List.of(Source.documentation, Source.tests)) {
                 if (!folderSettings(source).equals(data.get(source + ":settings"))) {
-                    changedSettings.add(source == Source.documentation ? "DOC_DIRS" : "TEST_DIRS");
+                    changedSettings.add(source == Source.documentation ? "documentation folders" : "test folders");
                 }
             }
         }
@@ -1636,7 +1645,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean membershipChanged = !missing.isEmpty() || !removed.isEmpty();
         if (manifest != null && !loading && !membershipChanged) {
             for (Source source : List.of(Source.documentation, Source.tests)) {
-                String key = source == Source.documentation ? "DOC_DIRS" : "TEST_DIRS";
+                String key = source == Source.documentation ? "documentation folders" : "test folders";
                 if (!folderConfig(source, projectNames).equals(data.get(source + ":config")) && !changedSettings.contains(key)) {
                     changedSettings.add(key);
                 }
@@ -1671,6 +1680,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
         if (loading) { reason += " Workspace project list is still loading."; }
         if (membershipChanged && manifest != null) { reason += " Workspace project set changed; start indexing."; }
+        long partial = Long.parseLong(data.getOrDefault("partialExtraction", "0"));
+        if (partial > 0) { detail += " Incomplete method declarations in " + partial + " modules; fix the module source."; }
         if (skipped > 0) {
             detail += " Modules with coverage warnings: " + data.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:"))
                 .sorted(Map.Entry.comparingByKey()).limit(10)
@@ -1698,8 +1709,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean downloadQueued = next != null && !next.stopping() && next.download;
         boolean preparingBuiltin = runningVectorJob
             && vectors.provider instanceof SidecarEmbeddingProvider sidecar
-            && (downloadQueued || job.download
-                && (sidecar.preparingModel() || "Sidecar/model preparation pending".equals(jobVectorError)));
+            && (downloadQueued || sidecar.preparingModel()
+                || job.download && "Sidecar/model preparation pending".equals(jobVectorError));
         String providerUnavailable = vectors == null || route != null || preparingBuiltin
             ? null : vectors.provider.unavailableReason();
         String vectorReason = providerUnavailable != null ? providerUnavailable
@@ -1745,7 +1756,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             + (running && request == null ? job.liveVectorCoverage() : "")
             + (manifest == null ? "" : "Generation " + data.get("generation") + "; "
                 + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
-                + data.getOrDefault("vectorCount", "0") + "/" + manifest.count() + (sourceCount(data, Source.documentation, "indexed") + sourceCount(data, Source.tests, "indexed") == 0 ? " methods" : " documents") + " have vectors; published snapshot, reindex to refresh. ")
+                + data.getOrDefault("vectorCount", "0") + "/" + manifest.count() + (sourceCount(data, Source.documentation, "indexed") + sourceCount(data, Source.tests, "indexed") == 0 ? " methods" : " documents") + " have vectors; published snapshot" + (running ? ". " : ", start indexing to refresh. "))
             + tokenizerSummary(Long.parseLong(data.getOrDefault("tokenizerRejected", "0")))
             + reason : "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
         String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind();
@@ -1803,8 +1814,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + (job.stopReason != null ? ": " + job.stopReason : job.error != null ? ": " + job.error : ""));
         }
         if (data.containsKey("detailsProblem")) { reasons.add(data.get("detailsProblem")); }
-        if (Long.parseLong(data.getOrDefault("skipped", "0")) > 0) {
-            reasons.add("some modules were unavailable or partially extracted; retry indexing");
+        if (Long.parseLong(data.getOrDefault("skipped", "0")) > Long.parseLong(data.getOrDefault("partialExtraction", "0"))) {
+            reasons.add("some modules were unavailable or changed; retry indexing");
         }
         if (vectors != null && vectors.provider.unavailableReason() == null) {
             long withVectors = Long.parseLong(data.getOrDefault("vectorCount", "0"));

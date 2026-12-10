@@ -12,7 +12,7 @@ public interface SemanticSearchService
     enum Visibility { publicApi, internalApi, exported, all }
     enum Source { methods, documentation, tests }
     enum Readiness { notIndexed, indexing, ready, stopped }
-    enum TestKind { scenario, step }
+    enum TestKind { scenario }
 
     /** Empty moduleKinds means the indexed scope; paging is applied by the provider. */
     /** {@code hybrid} also ranks by the query's words where its language allows; otherwise by meaning only. */

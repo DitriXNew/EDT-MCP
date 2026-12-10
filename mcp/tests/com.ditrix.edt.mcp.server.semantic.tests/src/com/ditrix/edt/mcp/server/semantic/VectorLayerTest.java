@@ -770,11 +770,16 @@ public class VectorLayerTest {
         assertEquals(24 + 4 * (78 + 4), Files.size(pack));
         Files.write(directory.resolve("header"), new byte[0]);
         Files.write(directory.resolve("write-123.tmp"), new byte[]{1});
+        var staleImport = Files.write(root.resolve("import-123.tmp"), new byte[]{1});
+        Files.setLastModifiedTime(staleImport, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - java.time.Duration.ofDays(2).toMillis()));
+        var liveImport = Files.write(root.resolve("import-456.tmp"), new byte[]{1});
         var repaired = new VectorSession(new Provider(), new VectorCache(root));
         repaired.check();
         assertEquals(1, repaired.epoch());
         assertEquals(1, repaired.documents(List.of("a")).embedded());
         assertFalse(Files.exists(directory.resolve("write-123.tmp")));
+        assertFalse(Files.exists(staleImport));
+        assertTrue(Files.exists(liveImport));
         assertArrayEquals(batch.vectors().get(0), repaired.documents(List.of("a")).vectors().get(0), 0.0005f);
     }
 

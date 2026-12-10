@@ -38,10 +38,10 @@ Quickly switch between common tool configurations using presets:
 
 | Preset | Description |
 |--------|-------------|
-| **All Tools** | Explicitly enable every tool, including those disabled by default |
-| **Analysis Only** | Read-only analysis — Core reads, comparison and git branch listing, Errors, Code Intelligence, Tags; `clean_project`, `resync_to_disk`, `create_project`, `delete_project`, `set_extension_base_project`, git branch changes, infobase binding and `project_checks` are off; `revalidate_objects` and `enable_toolset` stay enabled |
-| **Code Review** | Analysis + BSL code reading (excludes `write_module_source`) |
-| **Development** | Full development without debugging tools |
+| **All Tools** | Explicitly enable every tool, including both semantic tools and those disabled by default |
+| **Analysis Only** | Read-only analysis — Core reads, comparison and git branch listing, Errors, Code Intelligence, Tags; `clean_project`, `resync_to_disk`, `create_project`, `delete_project`, `set_extension_base_project`, git branch changes, infobase binding and `project_checks` are off; `revalidate_objects` and `enable_toolset` stay enabled; `semantic_search` and `semantic_index` off |
+| **Code Review** | Analysis + BSL code reading (excludes `write_module_source`); `semantic_search` on, `semantic_index`, `get_job_status` and `cancel_job` off |
+| **Development** | Full development without debugging tools; `semantic_search` and `semantic_index` on |
 
 Select a preset from the dropdown in the Tools tab. The dropdown shows the preset you last chose and keeps it when you tick or untick individual tools, so later preset-owed updates (for example a new mutating tool disabled in the read-only presets) still reach your edited profile. Choose "Custom", "Disable all" or "Restore Defaults" to opt out. Profiles saved by older versions are recognised once, on upgrade.
 

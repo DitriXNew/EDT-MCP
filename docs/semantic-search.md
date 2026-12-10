@@ -78,8 +78,7 @@ representations (vectors) of documents. The provider converts a query
 into a vector so search can rank related descriptions, even when the
 words differ.
 
-Exact method names and call paths found in the query are pinned before
-other ranked results, case-insensitively, within the selected filters.
+Exact method names and call paths pin before ranked results, case-insensitively within the selected filters, for the whole stripped query and tokens containing a dot, underscore, lowercase-to-uppercase transition, or the sole token of a one-token query.
 With usable vectors, the remaining results rank by meaning (**Dense (KNN)**,
 vector similarity) unless a hybrid search is requested: `hybrid=true` in
 `semantic_search`, or the hybrid toggle right of the query in the Semantic
@@ -90,7 +89,7 @@ search view. A hybrid search is routed by the query script and the BSL script va
 - **Dense (KNN)**: different scripts still use vector similarity alone,
   rather than mixing unrelated keyword rankings.
 - **Keyword-only (BM25)**: if vectors or the provider are unavailable,
-  keyword search remains usable on the indexed snapshot.
+  keyword search remains usable on the indexed snapshot. A cold query model waits up to ten seconds in the tool before falling back; if the first line says it is starting, repeat the query in a few seconds.
 
 For folders, hybrid eligibility depends on each chunk's stored language,
 so a mixed-source hybrid search can report hybrid even when method scripts differ.
@@ -106,8 +105,7 @@ can still work with usable vectors. For folders, use the documents’ own langua
 Before trusting an empty result or assuming the whole workspace was
 searched, read **Coverage** in the MCP response (or the IDE status):
 
-- The `Index:` line, written for an agent to act on: **up to date** with the
-  time the index was last completed; **indexing now** with the job ID, whether
+- The `Index:` line, written for an agent to act on: **no changes seen** since the last completed pass (changes made while EDT was closed are not detected; start indexing after an external update); **indexing now** with the job ID, whether
   an automatic refresh or an explicit start (the user or a `semantic_index`
   call) began it, and the estimated finish; **needs indexing** with the
   reasons (changed settings or project set, an unfinished pass, vectors not
@@ -115,7 +113,7 @@ searched, read **Coverage** in the MCP response (or the IDE status):
   published index. `semantic_index action=start` during a pass joins it and
   returns its job ID, or queues an explicit pass after an automatic refresh;
   the response says which, so an agent waits on that job ID with
-  `get_job_status` instead of starting another pass.
+  `get_job_status` instead of starting another pass. If indexing or job-status tools are disabled, ask the user to use the Semantic status-bar indicator.
 - Readiness: `notIndexed`, `indexing`, `stopped` or `ready`.
   A ready keyword snapshot does not imply that vectors are ready.
 - Code language for each project, based on the BSL script variant.
@@ -293,7 +291,7 @@ indicator in the status bar; the full machine-readable report is
 | Start indexing | Panel, status-bar menu, `semantic_index action=start` | Nothing | Reconciles the projects and folders with the index, reusing unchanged entries and cached vectors; applies changed scope, folders and project set. |
 | Full reindex | Panel, status-bar menu, `action=reindex` | Nothing until the new index is published | Re-reads every module; vectors come from the shared cache. |
 | Clear workspace index | Status-bar menu, `action=clearIndex` | This workspace's index (search is empty until the next pass) | A full pass; vectors come from the shared cache. |
-| Clear shared cache | General tab | The cache files of every workspace | Texts already in a workspace index keep their vectors; the rest are embedded again. |
+| Clear shared cache | General tab, status-bar menu | The cache files of every workspace | Texts already in a workspace index keep their vectors; the rest are embedded again. |
 
 ## Indexing and maintenance
 
@@ -317,10 +315,9 @@ with `semantic_index action=status`, poll with `get_job_status`, or
 stop with `cancel_job`. A subsequent start can resume a matching
 checkpoint. Keyword and vector coverage may be partial while work runs.
 
-After an index exists, saved project changes can trigger incremental
-refresh. Configured documentation/test folders are also checked periodically
+After an index exists, saved project changes trigger incremental refresh. Configured documentation/test folders are also checked periodically
 (the normal walk interval is ten minutes, with a per-workspace automatic
-folder-job limit). Explicit start reconciles changes without waiting.
+folder-job limit of one per 30 minutes). Explicit start reconciles changes without waiting.
 
 Use `reindex` (Full reindex) to rebuild rather than resume a checkpoint.
 Use `clearIndex` to remove the workspace index and manifest, not the
@@ -351,7 +348,7 @@ reported and keyword search remains available.
 - **Status indicator**: `Semantic: <state>`, left of MCP in the status bar. Hover for a short
   summary: the state, progress while indexing, and the indexed count per source (the full report is
   `semantic_index action=status`); click it and choose Start indexing, Stop indexing, Full
-  reindex, Clear workspace index and Open Semantic search. Green means complete coverage with vectors; keyword-only, incomplete, indexing and error states have distinct colors.
+  reindex, Clear workspace index, Clear shared cache and Open Semantic search. Green means complete coverage with vectors; keyword-only, incomplete, indexing and error states have distinct colors.
 ![Semantic search view](../img/semantic-search-view.png)
 
 - **Semantic search view**: open with Ctrl+Alt+Shift+K on Windows/Linux, or Window > Show View > MCP Server > Semantic search.
@@ -373,7 +370,7 @@ reported and keyword search remains available.
   | Manager | Methods of manager modules (catalogs, documents, registers and so on). |
   | Object | Methods of object, record set and value manager modules. |
   | Other | Methods of every other module: commands, session, application, external connection and others. |
-  | Form | Methods of form modules; indexed only when the indexing scope includes them (Preferences > MCP Server > Semantic search > Scope). |
+  | Form | Methods of form modules; indexed only when the indexing scope includes them (Preferences > MCP Server > Semantic search > General > Indexing > Scope). |
 
   Results form a tree by project, then metadata type and object (EDT's metadata
   icons), ordered by each group's best hit; each method shows its parameters and the BSL outline icon

@@ -92,7 +92,7 @@ public class SemanticSearchTool implements IMcpTool
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
             return render(provider.search(request), request.offset());
         } catch (RuntimeException e) {
-            return ToolResult.error("Semantic search failed: " + SemanticToolSupport.failureSentence(e) + " Check semantic_index action=status and retry.").toJson();
+            return ToolResult.error("Semantic search failed: " + SemanticToolSupport.guidance(SemanticToolSupport.failureSentence(e)) + " " + SemanticToolSupport.checkIndex()).toJson();
         }
     }
 
@@ -100,6 +100,12 @@ public class SemanticSearchTool implements IMcpTool
     {
         if (raw == null) { return Set.of(); }
         try {
+            if (!raw.stripLeading().startsWith("[")) {
+                if (raw.stripLeading().startsWith("{") || raw.isBlank()) { throw new IllegalArgumentException(); }
+                var names = JsonUtils.extractArrayArgument(Map.of("projects", raw), "projects");
+                if (names == null || names.isEmpty() || raw.split(",", -1).length != names.size()) { throw new IllegalArgumentException(); }
+                return Set.copyOf(names);
+            }
             var array = com.google.gson.JsonParser.parseString(raw).getAsJsonArray();
             var names = new java.util.LinkedHashSet<String>();
             for (var value : array) {
@@ -110,13 +116,17 @@ public class SemanticSearchTool implements IMcpTool
             }
             return Set.copyOf(names);
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("projects must be an array of nonblank indexed project names; use semantic_index action=status, or omit projects for the whole workspace.");
+            throw new IllegalArgumentException("projects must be nonblank indexed project names (array or comma-separated); omit projects for the whole workspace.");
         }
     }
 
     private static String render(SearchResult result, int offset)
     {
-        var out = new StringBuilder("# Semantic search\n\n");
+        var out = new StringBuilder();
+        if (result.coverage().message() != null && result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting")) {
+            out.append("Ranking: keyword-only for this call (the query model is starting); repeat the call in a few seconds\n\n");
+        }
+        out.append("# Semantic search\n\n");
         out.append(SemanticToolSupport.coverage(result.coverage()));
         out.append("\n**Found:** ").append(result.total());
         if (result.hits().isEmpty() && offset >= result.total() && offset > 0) {
@@ -137,18 +147,14 @@ public class SemanticSearchTool implements IMcpTool
                 title = String.join(" > ", doc.headings());
             } else {
                 var test = (TestHit) hit;
-                title = test.kind() == TestKind.scenario
-                    ? "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
-                        + "; steps are not indexed: read the file at these lines"
-                    : "step";
-                if (test.kind() == TestKind.step) {
-                    title += "; usage=" + test.usageCount() + "; examples=" + test.examples().stream()
-                        .map(example -> (example.projectName().isEmpty() ? "" : example.projectName() + "/") + example.path() + ":" + example.startLine() + "-" + example.endLine())
-                        .collect(java.util.stream.Collectors.joining(", "));
-                }
+                title = "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
+                    + "; steps are not indexed: read the file at these lines";
             }
+            Float similarity = hit instanceof DocumentationHit doc ? doc.similarity()
+                : hit instanceof TestHit test ? test.similarity() : null;
+            String text = similarity == null ? hit.text() : "KNN score: " + similarity + "\n" + hit.text();
             out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), location.path(),
-                location.startLine() + "-" + location.endLine(), title, hit.text()));
+                location.startLine() + "-" + location.endLine(), title, text));
         }
         return out.toString();
     }

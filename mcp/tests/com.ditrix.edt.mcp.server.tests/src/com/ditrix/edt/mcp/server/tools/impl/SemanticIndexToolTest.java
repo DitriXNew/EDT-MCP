@@ -118,12 +118,12 @@ public class SemanticIndexToolTest
         var utc = java.time.ZoneOffset.UTC;
         long last = java.time.Instant.parse("2026-12-09T15:40:00Z").toEpochMilli();
         long now = java.time.Instant.parse("2026-12-09T17:00:00Z").toEpochMilli();
-        assertEquals("Index: up to date; last indexed 2026-12-09 15:40 +00:00. No indexing needed.",
+        assertEquals("Index: no changes seen since 2026-12-09 15:40 +00:00; changes made while EDT was closed are not detected: run semantic_index action=start after an external update.",
             com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
                 new Freshness(FreshnessState.upToDate, last, null, false, null, List.of()), null, null), now, utc));
         String stale = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(new Freshness(FreshnessState.needsIndexing,
-            last, null, false, null, List.of("settings changed since the last pass: DOC_DIRS")), null, null), now, utc);
-        assertTrue(stale, stale.startsWith("Index: needs indexing (settings changed since the last pass: DOC\\_DIRS); last completed 2026-12-09 15:40 +00:00."));
+            last, null, false, null, List.of("settings changed since the last pass: documentation folders")), null, null), now, utc);
+        assertTrue(stale, stale.startsWith("Index: needs indexing (settings changed since the last pass: documentation folders); last completed 2026-12-09 15:40 +00:00."));
         assertTrue(stale, stale.contains("call semantic_index action=start: it returns a jobId; poll get_job_status"));
         String running = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
             new Freshness(FreshnessState.indexing, last, "job-1", true, "job-2", List.of()),
