@@ -10,7 +10,6 @@ import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -701,7 +700,7 @@ public class McpProtocolHandler
             {
                 Log.warning(formatErrorLogLine(tool.getName(), extractErrorMessage(result)));
             }
-            logToolCallCompletion(tool.getName(), elapsedMs, isError);
+            logToolCallCompletion(tool.getName(), elapsedMs, isError, params);
         }
     }
 
@@ -1052,11 +1051,12 @@ public class McpProtocolHandler
      * @param toolName the tool name
      * @param elapsedMs wall-clock duration in milliseconds
      * @param isError whether the call ended in an error outcome
+     * @param params the caller-supplied tool arguments
      */
-    private void logToolCallCompletion(String toolName, long elapsedMs, boolean isError)
+    private void logToolCallCompletion(String toolName, long elapsedMs, boolean isError, Map<String, String> params)
     {
         String line = formatCompletionLine(toolName, elapsedMs, isError);
-        if (isWarnWorthy(elapsedMs, isError))
+        if (isWarnWorthy(elapsedMs, isError, params))
         {
             Log.warning(line);
         }
@@ -1076,7 +1076,25 @@ public class McpProtocolHandler
      */
     static boolean isWarnWorthy(long elapsedMs, boolean isError)
     {
-        return isError || elapsedMs >= SLOW_TOOL_CALL_MS;
+        return isWarnWorthy(elapsedMs, isError, Map.of());
+    }
+
+    static boolean isWarnWorthy(long elapsedMs, boolean isError, Map<String, String> params)
+    {
+        if (isError)
+        {
+            return true;
+        }
+        int waitSeconds = 0;
+        try
+        {
+            waitSeconds = JsonUtils.extractStrictInt(params, "waitSeconds", 0, 0, Integer.MAX_VALUE); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException e)
+        {
+            // Invalid arguments do not excuse a slow call.
+        }
+        return elapsedMs - waitSeconds * 1000L >= SLOW_TOOL_CALL_MS;
     }
 
     /**
@@ -1219,33 +1237,7 @@ public class McpProtocolHandler
      */
     private Map<String, String> extractToolParams(JsonRpcRequest request)
     {
-        Map<String, String> params = new HashMap<>();
-        
-        Map<String, Object> arguments = request != null ? request.getArguments() : null;
-        if (arguments == null)
-        {
-            return params;
-        }
-        
-        // Convert all arguments to strings
-        for (Map.Entry<String, Object> entry : arguments.entrySet())
-        {
-            Object value = entry.getValue();
-            if (value != null)
-            {
-                if (value instanceof List || value instanceof Map)
-                {
-                    // Serialize complex types back to JSON
-                    params.put(entry.getKey(), GsonProvider.toJson(value));
-                }
-                else
-                {
-                    params.put(entry.getKey(), value.toString());
-                }
-            }
-        }
-        
-        return params;
+        return ToolCallArguments.toParams(request != null ? request.getArguments() : null);
     }
     
     /**

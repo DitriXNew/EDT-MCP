@@ -164,12 +164,8 @@ public class MutationBoundaryRatchetTest
             "Export owner: native entry without observed publication/root refusal; entered/settled model.")), //$NON-NLS-1$
         Map.entry("tools/impl/GenerateTranslationStringsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ImportConfigurationFromXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Import API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ImportExistingProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ImportProjectFromFileTool.java", new MarkerOwner(2, //$NON-NLS-1$
-            "File import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseExtensionsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Output schema declaration only; no marker construction.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseSessionsTool.java", new MarkerOwner(4, //$NON-NLS-1$
@@ -194,16 +190,27 @@ public class MutationBoundaryRatchetTest
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Module write evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("utils/CleanProjectJobs.java", new MarkerOwner(6, //$NON-NLS-1$
+            "clean_project job answers: the commit point of the owner decides which failure carries the unknown-outcome marker.")), //$NON-NLS-1$
         Map.entry("utils/CloneCallEvidence.java", new MarkerOwner(1, //$NON-NLS-1$
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/CommittedCloneInventory.java", new MarkerOwner(1, //$NON-NLS-1$
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
+        Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Import jobs' answer renderer: import API entry evidence of both import tools, outside this cap model.")), //$NON-NLS-1$
         Map.entry("utils/HeadlessInfobaseUpdate.java", new MarkerOwner(2, //$NON-NLS-1$
             "Independent database update protocol, outside the six capped tools.")), //$NON-NLS-1$
-        Map.entry("utils/MetadataDeleteBatch.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Reads an existing marker in the batch final-boundary normaliser; no marker construction.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataWriteJobs.java", new MarkerOwner(4, //$NON-NLS-1$
+            "Metadata-write job (#582): a lost job record, a FAILED snapshot's marker, a job failure after tryCommit " //$NON-NLS-1$
+            + "and its marked failure.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchRunner.java", new MarkerOwner(7, //$NON-NLS-1$
+            "Metadata batch (#582): a lost job record, a failure after the first write, a step that threw " //$NON-NLS-1$
+            + "(classified unknown), the FAILED snapshot's marker and its marked failure, a stopped batch whose " //$NON-NLS-1$
+            + "first step's outcome is unknown, and a job stopped by cancel_job that left no account.")), //$NON-NLS-1$
+        Map.entry("utils/WriteOutcome.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Reads the unknown-outcome marker of a finished write answer; no marker construction.")), //$NON-NLS-1$
         Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$
             "One bounded-outcome classifier; observed evidence suppresses retry advice; consent delegates."))); //$NON-NLS-1$
 

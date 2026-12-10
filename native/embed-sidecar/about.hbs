@@ -1,0 +1,15 @@
+THIRD-PARTY NOTICES — EDT-MCP embedding sidecar
+Rust dependencies from the locked Windows and Linux build graphs.
+Native ONNX Runtime and DirectML terms are provided separately in this archive.
+
+{{#each licenses}}
+===============================================================================
+{{name}} ({{id}})
+Applies to:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}} {{#if crate.repository}}({{crate.repository}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

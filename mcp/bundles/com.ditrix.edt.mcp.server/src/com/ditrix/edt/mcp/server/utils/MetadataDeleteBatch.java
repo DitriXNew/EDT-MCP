@@ -26,7 +26,8 @@ public final class MetadataDeleteBatch
     public static final String OPERATIONS = "operations";
     public static final String ATOMIC = "atomic";
     public static final int MAX_OPERATIONS = 100;
-    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force");
+    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force", WriteReadinessWait.KEY,
+        WriteReadinessWait.KEY_WAIT_SECONDS);
 
     public final List<Operation> operations = new ArrayList<>();
     public final List<Map<String, Object>> errors = new ArrayList<>();
@@ -73,6 +74,17 @@ public final class MetadataDeleteBatch
             {
                 batch.error(-1, "invalidNow", "Parameter '" + key + "' must be a boolean; pass true or false.");
             }
+        }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError != null)
+        {
+            batch.error(-1, "invalidNow", waitError);
+        }
+        String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
+            MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError == null && waitSecondsError != null)
+        {
+            batch.error(-1, "invalidNow", waitSecondsError);
         }
         if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get("force")))
         {
@@ -262,10 +274,8 @@ public final class MetadataDeleteBatch
         {
             return answer;
         }
-        boolean committed = isTrue(result.get(ToolResult.KEY_MUTATION_COMMITTED)) || isTrue(result.get("committed"))
-            || nonEmptyArray(result.get("applied"));
-        boolean unknown = isTrue(result.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN))
-            || nonEmptyArray(result.get("possibleApplied"));
+        boolean committed = WriteOutcome.committed(result);
+        boolean unknown = WriteOutcome.unknown(result);
         if (!result.has("failedOperation") || !result.get("failedOperation").isJsonObject())
         {
             String reason = string(result.get("reason"));
@@ -287,6 +297,10 @@ public final class MetadataDeleteBatch
         {
             instruction = "Do not resend the batch blindly: operations may be applied. Read back every target "
                 + "with get_metadata_details and inspect Form.form first.";
+        }
+        else if (WriteReadinessWait.REASON_BUSY.equals(string(result.get("reason"))))
+        {
+            instruction = McpConstants.NOTHING_RAN + " Another job holds the project: repeat this call after that job ends.";
         }
         else
         {
@@ -311,16 +325,6 @@ public final class MetadataDeleteBatch
             }
         }
         return GsonProvider.toJson(result);
-    }
-
-    private static boolean isTrue(JsonElement value)
-    {
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() && value.getAsBoolean();
-    }
-
-    private static boolean nonEmptyArray(JsonElement value)
-    {
-        return value != null && value.isJsonArray() && !value.getAsJsonArray().isEmpty();
     }
 
     /** Machine-readable retry advice that mirrors the free-text safeRetry. */

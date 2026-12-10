@@ -38,7 +38,8 @@ import time
 import uuid
 
 from harness import (
-    export_call, export_output_settled,
+    clean_call,
+    export_call, export_output_settled, import_xml_call,
     E2ESkip,
     call,
     assert_ok,
@@ -509,7 +510,7 @@ def _adopted_copy_path(directory, module):
 
 def _reimport(effective, ctx):
     """clean_project on the created extension - the deterministic re-import of its edited root - then settles."""
-    assert_ok(call("clean_project", {"projectName": effective}), "re-import the extension root " + ctx)
+    assert_ok(clean_call({"projectName": effective}), "re-import the extension root " + ctx)
     settle_or_fail("the extension after its root was re-imported " + ctx)
 
 
@@ -759,7 +760,7 @@ def test_extension_compatibility_defaults_to_the_base_mode_not_the_runtime():
         with open(configuration_xml, "w", encoding="utf-8") as f:
             f.write(text)
 
-        im = call("import_configuration_from_xml", {"importPath": dump_dir, "projectName": NEW_BASE_8327})
+        im = import_xml_call({"importPath": dump_dir, "projectName": NEW_BASE_8327})
         assert_ok(im, "import the patched dump as a new base")
         settle_or_fail("the imported base before it is extended")
 

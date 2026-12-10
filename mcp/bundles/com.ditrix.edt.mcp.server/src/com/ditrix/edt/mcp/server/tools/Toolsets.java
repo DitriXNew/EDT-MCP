@@ -141,7 +141,7 @@ public final class Toolsets
 
         assign(METADATA,
             "set_extension_object_mapping", //$NON-NLS-1$
-            "sort_metadata", "create_metadata", "modify_metadata", "template_content", "delete_metadata", "dcs", "business_process_route_map", "search_in_dcs", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "sort_metadata", "create_metadata", "modify_metadata", "apply_metadata_changes", "template_content", "delete_metadata", "dcs", "business_process_route_map", "search_in_dcs", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             "rename_metadata_object", "clone_metadata_object", "clone_metadata_set", "adopt_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "list_common_pictures", "export_common_picture", //$NON-NLS-1$ //$NON-NLS-2$
             "get_subsystem_content", "list_subsystems", //$NON-NLS-1$ //$NON-NLS-2$
@@ -149,6 +149,7 @@ public final class Toolsets
             "create_launch_config", "delete_launch_config"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assign(CODE,
+            "semantic_search", "semantic_index",
             "open_editor",
             "write_module_source", "read_method_source", "get_method_call_hierarchy", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "get_outgoing_structures", "go_to_definition", "get_symbol_info", "find_references", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

@@ -27,7 +27,7 @@ public class HostToolCapabilitiesTest
             store.setValue(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_TOOL_PREFS_MIGRATION,
                 com.ditrix.edt.mcp.server.preferences.PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
             org.mockito.Mockito.when(com.ditrix.edt.mcp.server.Activator.getDefault().getPreferenceStore()).thenReturn(store);
-            for (String name : List.of("read_method_source", "get_module_structure", "get_symbol_info",
+            for (String name : List.of("semantic_search", "semantic_index", "read_method_source", "get_module_structure", "get_symbol_info",
                 "go_to_definition", "find_references", "get_method_call_hierarchy", "validate_query",
                 "get_configuration_properties", "get_outgoing_structures", "list_subsystems", "get_subsystem_content",
                 "get_platform_documentation", "create_metadata", "modify_metadata", "template_content", "sort_metadata", "resync_to_disk",

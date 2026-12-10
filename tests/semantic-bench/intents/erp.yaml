@@ -1,0 +1,561 @@
+# Locked intents for 1C:ERP (Russian code). 50 intents, ordered from simple to complex.
+# Written by Claude with the code open; the goldens are to be cross-checked by a blind Haiku run
+# (Haiku sees only the queries, searches the code itself, and every disagreement is adjudicated).
+# difficulty: 1 = wording close to the method name/description; 2 = a paraphrase in other words;
+#             3 = a task/scenario a developer would type, sharing as few words with the method name as possible.
+# Grades: 3 = the method to call (every equally valid twin too); 2 = an equally usable variant
+# (a lower/higher-level twin); 1 = acceptable (deprecated wrapper, related or narrower method).
+
+# ---------------------------------------------------------------- difficulty 1
+
+- id: erp-currency-rate-on-date
+  split: locked
+  difficulty: 1
+  ru: получить курс валюты на дату
+  en: get the exchange rate of a currency on a given date
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::ПолучитьКурсВалюты, grade: 3}
+      - {key: CommonModules/РаботаСКурсамиВалют/Module.bsl::ПолучитьКурсВалюты, grade: 3}
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::ПолучитьКурсВалютыИзКэша, grade: 1}
+
+- id: erp-convert-amount-currency
+  split: locked
+  difficulty: 1
+  ru: пересчитать сумму из одной валюты в другую
+  en: convert an amount from one currency to another
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::ПересчитатьВВалюту, grade: 3}
+      - {key: CommonModules/РаботаСКурсамиВалют/Module.bsl::ПересчитатьВВалюту, grade: 3}
+      - {key: CommonModules/РаботаСКурсамиВалютКлиентСервер/Module.bsl::ПересчитатьПоКурсу, grade: 2}  # added after the blind run
+
+- id: erp-amount-in-words
+  split: locked
+  difficulty: 1
+  ru: сумма прописью в указанной валюте
+  en: amount in words in the given currency
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСКурсамиВалют/Module.bsl::СформироватьСуммуПрописью, grade: 3}
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::СформироватьСуммуПрописью, grade: 3}
+      - {key: CommonModules/ОбщегоНазначенияБПВызовСервера/Module.bsl::СформироватьСуммуПрописью, grade: 2}
+      - {key: CommonModules/ОбменСКонтрагентамиПереопределяемый/Module.bsl::СуммаПрописью, grade: 1}
+      - {key: CommonModules/ОбменСКонтрагентамиУТ/Module.bsl::СуммаПрописью, grade: 1}
+
+- id: erp-default-company
+  split: locked
+  difficulty: 1
+  ru: какую организацию подставлять по умолчанию
+  en: which company to use by default
+  targets:
+    erp:
+      - {key: Catalogs/Организации/ManagerModule.bsl::ОрганизацияПоУмолчанию, grade: 3}
+      - {key: Catalogs/Организации/ManagerModule.bsl::ПолучитьОрганизациюПоУмолчанию, grade: 2}
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ПолучитьОрганизациюПоУмолчанию, grade: 2}
+      - {key: CommonModules/ОбщегоНазначенияБЭД/Module.bsl::ОрганизацияПоУмолчанию, grade: 1}
+      - {key: CommonModules/ИнтеграцияЭДО/Module.bsl::ОрганизацияПоУмолчанию, grade: 1}
+      - {key: CommonModules/ЗащитаПерсональныхДанныхПереопределяемый/Module.bsl::ОрганизацияПоУмолчанию, grade: 1}
+      - {key: CommonModules/РегламентированнаяОтчетность/Module.bsl::ПолучитьОрганизациюПоУмолчанию, grade: 1}
+
+- id: erp-package-coefficient
+  split: locked
+  difficulty: 1
+  ru: коэффициент упаковки номенклатуры
+  en: packaging unit coefficient of an item
+  targets:
+    erp:
+      - {key: Catalogs/УпаковкиЕдиницыИзмерения/ManagerModule.bsl::КоэффициентУпаковки, grade: 3}
+      - {key: Catalogs/УпаковкиЕдиницыИзмерения/ManagerModule.bsl::КоэффициентыУпаковок, grade: 2}
+      - {key: CommonModules/ИнтеграцияИСВызовСервераУТ/Module.bsl::КоэффициентУпаковки, grade: 1}
+      - {key: CommonModules/ИнтеграцияИСВызовСервера/Module.bsl::КоэффициентУпаковки, grade: 1}
+      - {key: CommonModules/ИнтеграцияИСПереопределяемый/Module.bsl::КоэффициентУпаковки, grade: 1}
+      - {key: CommonModules/УстановкаЦенКлиентСервер/Module.bsl::ПолучитьКоэффициентУпаковкиНоменклатуры, grade: 1}  # added after the blind run
+
+- id: erp-item-vat-rate
+  split: locked
+  difficulty: 1
+  ru: получить ставку НДС номенклатуры
+  en: get the VAT rate of an item
+  targets:
+    erp:
+      - {key: CommonModules/УчетНДСУП/Module.bsl::СтавкаНДСНоменклатуры, grade: 3}
+      - {key: CommonModules/УчетНДСУП/Module.bsl::СтавкаНДСПоНоменклатуреИНалогообложению, grade: 2}
+      - {key: InformationRegisters/СтавкиНДСНоменклатуры/ManagerModule.bsl::АктуальнаяСтавкаНДСНоменклатурыПоОсновнойСтране, grade: 2}  # added after the blind run
+
+- id: erp-management-currency
+  split: locked
+  difficulty: 1
+  ru: валюта управленческого учета
+  en: management accounting currency
+  targets:
+    erp:
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ВалютаУправленческогоУчета, grade: 3}
+
+- id: erp-regulated-currency-of-company
+  split: locked
+  difficulty: 1
+  ru: валюта регламентированного учета организации
+  en: statutory accounting currency of a company
+  targets:
+    erp:
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ВалютаРегламентированногоУчетаОрганизации, grade: 3}
+      - {key: CommonModules/ЗначениеНастроекВызовСервера/Module.bsl::ВалютаРегламентированногоУчетаОрганизации, grade: 3}
+      - {key: CommonModules/ЗначениеНастроекКлиентСерверПовтИсп/Module.bsl::ВалютаРегламентированногоУчетаОрганизации, grade: 3}
+      - {key: CommonModules/НастройкиСистемыЛокализация/Module.bsl::ВалютаРегламентированногоУчетаПоУмолчанию, grade: 1}
+
+- id: erp-cross-rate
+  split: locked
+  difficulty: 1
+  ru: кросс-курс двух валют
+  en: cross rate of two currencies
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::ПолучитьКроссКурсВалют, grade: 3}
+
+- id: erp-is-datamatrix
+  split: locked
+  difficulty: 1
+  ru: проверить, что штрихкод в формате Data Matrix
+  en: check that a barcode is in the Data Matrix format
+  targets:
+    erp:
+      - {key: CommonModules/АкцизныеМаркиКлиентСервер/Module.bsl::ЭтоШтрихкодDataMatrix, grade: 3}
+
+- id: erp-ozon-upload-stock
+  split: locked
+  difficulty: 1
+  ru: выгрузить остатки товаров на Ozon
+  en: upload product stock balances to Ozon
+  targets:
+    erp:
+      - {key: CommonModules/ИнтеграцияСМаркетплейсомOzonСервер/Module.bsl::ВыгрузитьОстаткиТоваров, grade: 3}
+      - {key: CommonModules/ИнтеграцияСМаркетплейсомOzonСервер/Module.bsl::ВыгрузитьОстаткиТоваровРегламентнымЗаданием, grade: 2}
+
+- id: erp-vacation-certificate
+  split: locked
+  difficulty: 1
+  ru: справка по отпускам сотрудника на дату
+  en: employee vacation statement as of a date
+  targets:
+    erp:
+      - {key: CommonModules/ОстаткиОтпусков/Module.bsl::СправкаПоОтпускамСотрудника, grade: 3}
+      - {key: CommonModules/ОстаткиОтпусков/Module.bsl::ПечатнаяФормаСправкиПоОтпускамСотрудника, grade: 2}
+      - {key: CommonModules/ОстаткиОтпусков/Module.bsl::ОстаткиОтпусков, grade: 1}
+
+- id: erp-delivery-tariffs
+  split: locked
+  difficulty: 1
+  ru: получить список доступных тарифов службы доставки
+  en: get the list of available delivery service tariffs
+  targets:
+    erp:
+      - {key: CommonModules/СервисДоставки/Module.bsl::ПолучитьТарифы, grade: 3}
+      - {key: CommonModules/СервисДоставки/Module.bsl::ПолучитьТариф, grade: 2}
+
+- id: erp-sbp-qr-image
+  split: locked
+  difficulty: 1
+  ru: изображение QR-кода для оплаты через Систему быстрых платежей
+  en: QR code image for a Faster Payments System (SBP) payment
+  targets:
+    erp:
+      - {key: CommonModules/СистемаБыстрыхПлатежей/Module.bsl::ИзображениеQRКодаСБП, grade: 3}
+
+- id: erp-write-event-log
+  split: locked
+  difficulty: 1
+  ru: записать сообщение в журнал регистрации
+  en: write a message to the event log
+  targets:
+    erp:
+      - {key: CommonModules/ЖурналРегистрации/Module.bsl::ДобавитьСообщениеДляЖурналаРегистрации, grade: 3}
+      - {key: CommonModules/ЖурналРегистрацииКлиент/Module.bsl::ДобавитьСообщениеДляЖурналаРегистрации, grade: 3}
+      - {key: CommonModules/ЖурналРегистрации/Module.bsl::ЗаписатьСобытияВЖурналРегистрации, grade: 2}  # added after the blind run
+
+# ---------------------------------------------------------------- difficulty 2
+
+- id: erp-company-bank-account-default
+  split: locked
+  difficulty: 2
+  ru: какой расчетный счет нашей фирмы подставить, если он у нее единственный
+  en: which settlement account of our own legal entity to fill in when it has only one
+  targets:
+    erp:
+      - {key: Catalogs/БанковскиеСчетаОрганизаций/ManagerModule.bsl::ПолучитьБанковскийСчетОрганизацииПоУмолчанию, grade: 3}
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ПолучитьБанковскийСчетОрганизацииПоУмолчанию, grade: 3}
+      - {key: CommonModules/ОбщегоНазначенияУТВызовСервера/Module.bsl::БанковскийСчетОрганизацииПоУмолчанию, grade: 3}
+
+- id: erp-round-price-by-price-type
+  split: locked
+  difficulty: 2
+  ru: привести рассчитанную цену к правилам округления, заданным для вида цен
+  en: apply the rounding rules configured for a price type to a calculated price
+  targets:
+    erp:
+      - {key: CommonModules/УстановкаЦенКлиентСервер/Module.bsl::ОкруглитьЦену, grade: 3}
+      - {key: CommonModules/ЦенообразованиеКлиентСервер/Module.bsl::ОкруглитьЦену, grade: 1}
+
+- id: erp-item-has-variants
+  split: locked
+  difficulty: 2
+  ru: ведется ли у этого товара учет в разрезе вариантов вроде размера и цвета
+  en: does this product track variants such as size and color
+  targets:
+    erp:
+      - {key: Catalogs/Номенклатура/ManagerModule.bsl::ХарактеристикиИспользуются, grade: 3}
+      - {key: Catalogs/Номенклатура/ManagerModule.bsl::ПроверитьИспользованиеХарактеристикИПолучитьВладельцаДляВыбора, grade: 1}
+      - {key: CommonModules/ИнтеграцияИС/Module.bsl::ХарактеристикиИспользуются, grade: 1}
+
+- id: erp-series-on-warehouse
+  split: locked
+  difficulty: 2
+  ru: учитываются ли на конкретном складе партии (серии) товаров
+  en: are product batches (series) tracked on a particular warehouse
+  targets:
+    erp:
+      - {key: CommonModules/СкладыСервер/Module.bsl::ИспользованиеСерийНаСкладе, grade: 3}
+      - {key: CommonModules/СкладыСервер/Module.bsl::ИспользованиеСерийНаСкладеПоПолитикамУчета, grade: 1}
+
+- id: erp-order-scheme-on-shipment
+  split: locked
+  difficulty: 2
+  ru: нужно ли на этом складе оформлять расходный ордер при отгрузке
+  en: does this warehouse require a separate outgoing warehouse order when goods are shipped
+  targets:
+    erp:
+      - {key: CommonModules/СкладыСервер/Module.bsl::ИспользоватьОрдернуюСхемуПриОтгрузке, grade: 3}
+      - {key: CommonModules/ПроверкаИПодборПродукцииИСМПУТВызовСервера/Module.bsl::ИспользоватьОрдернуюСхемуПриОтгрузке, grade: 2}
+      - {key: CommonModules/СкладыСервер/Module.bsl::ЕстьОрдерныйНаОтгрузкуСклад, grade: 1}
+
+- id: erp-partner-of-counterparty
+  split: locked
+  difficulty: 2
+  ru: найти партнера, к которому относится юридическое лицо контрагента
+  en: find the business partner that a counterparty legal entity belongs to
+  targets:
+    erp:
+      - {key: CommonModules/ДенежныеСредстваСервер/Module.bsl::ПолучитьПартнераПоКонтрагенту, grade: 3}
+      - {key: CommonModules/КоммерческиеПредложенияДокументыПереопределяемый/Module.bsl::ПолучитьПартнераПоКонтрагенту, grade: 2}
+      - {key: CommonModules/КоммерческиеПредложенияДокументыУТ/Module.bsl::ПолучитьПартнераПоКонтрагенту, grade: 2}
+
+- id: erp-default-price-type
+  split: locked
+  difficulty: 2
+  ru: какой тип цены брать, если в базе заведен только один
+  en: which price type to use when only one exists in the database
+  targets:
+    erp:
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ВидЦеныПоУмолчанию, grade: 3}
+      - {key: Catalogs/ВидыЦен/ManagerModule.bsl::ВидЦеныПоУмолчанию, grade: 3}
+      - {key: Catalogs/ВидыЦен/ManagerModule.bsl::ВидЦеныИПризнакЦенаВключаетНДСПоУмолчанию, grade: 2}
+
+- id: erp-document-currency-change
+  split: locked
+  difficulty: 2
+  ru: при смене валюты документа пересчитать все его суммы
+  en: recalculate all amounts of a document after its currency is changed
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСКурсамиВалютУТ/Module.bsl::ПересчитатьСуммуДокументаВВалюту, grade: 3}
+      - {key: CommonModules/ПродажиСервер/Module.bsl::ПересчитатьСуммуДокументаВВалюту, grade: 3}
+      - {key: CommonModules/Ценообразование/Module.bsl::ПересчитатьСуммыВВалютуТовары, grade: 2}
+      - {key: CommonModules/Ценообразование/Module.bsl::ПересчитатьСуммыТабличнойЧастиВВалюту, grade: 1}
+      - {key: CommonModules/ДенежныеСредстваСервер/Module.bsl::ПересчетСуммДокументаВВалюту, grade: 2}  # added after the blind run
+
+- id: erp-bank-by-bic
+  split: locked
+  difficulty: 2
+  ru: найти банк по банковскому идентификационному коду или корсчету
+  en: look up a bank by its bank identification code or correspondent account
+  targets:
+    erp:
+      - {key: CommonModules/ДенежныеСредстваСервер/Module.bsl::ПолучитьСписокБанковПоРеквизитам, grade: 3}
+      - {key: CommonModules/РаботаСБанками/Module.bsl::СведенияБИК, grade: 3}
+      - {key: DataProcessors/ЗагрузкаКлассификатораБанков/ManagerModule.bsl::СведенияБИК, grade: 2}
+      - {key: CommonModules/СЭДОФСС/Module.bsl::НайтиБанкПоБИК, grade: 2}
+      - {key: CommonModules/ДенежныеСредстваСервер/Module.bsl::Банк, grade: 1}
+      - {key: CommonModules/ДенежныеСредстваСервер/Module.bsl::ЗаполнитьБИКиКоррСчет, grade: 1}
+
+- id: erp-default-sales-terms
+  split: locked
+  difficulty: 2
+  ru: условия продажи клиенту, когда отдельное соглашение с ним не заключено
+  en: sales terms for a customer when there is no specific agreement with them
+  targets:
+    erp:
+      - {key: CommonModules/ПродажиСервер/Module.bsl::ПолучитьУсловияПродажПоУмолчанию, grade: 3}
+      - {key: CommonModules/ПродажиСервер/Module.bsl::ПолучитьУсловияПродаж, grade: 1}
+
+- id: erp-warehouse-responsible
+  split: locked
+  difficulty: 2
+  ru: кто материально ответственное лицо на складе
+  en: who is the person accountable for a warehouse
+  targets:
+    erp:
+      - {key: CommonModules/ЗначениеНастроекПовтИсп/Module.bsl::ПолучитьОтветственногоПоСкладу, grade: 3}
+      - {key: CommonModules/ПродажиСервер/Module.bsl::ПолучитьОтветственногоПоСкладу, grade: 3}
+      - {key: CommonModules/ЗакупкиСервер/Module.bsl::ПолучитьОтветственногоПоСкладу, grade: 3}
+
+- id: erp-single-price-by-filter
+  split: locked
+  difficulty: 2
+  ru: узнать одну цену конкретного товара из прайса по виду цены и дате
+  en: look up a single price of a specific product from the price list by price type and date
+  targets:
+    erp:
+      - {key: CommonModules/ЦеныПредприятияЗаполнениеСервер/Module.bsl::ПолучитьЦенуПоОтбору, grade: 3}
+      - {key: CommonModules/ЦеныПартнеровЗаполнениеСервер/Module.bsl::ПолучитьЦенуПоОтбору, grade: 2}
+      - {key: CommonModules/ЦеныПредприятияЗаполнениеСервер/Module.bsl::НовыйПараметрыОтбораПолучитьЦенуПоОтбору, grade: 1}
+
+- id: erp-calc-discounts
+  split: locked
+  difficulty: 2
+  ru: применить к документу автоматические скидки и наценки
+  en: apply automatic discounts and markups to a document
+  targets:
+    erp:
+      - {key: CommonModules/СкидкиНаценкиСервер/Module.bsl::Рассчитать, grade: 3}
+      - {key: CommonModules/СкидкиНаценкиЗаполнениеСервер/Module.bsl::Рассчитать, grade: 3}
+      - {key: CommonModules/СкидкиНаценкиСервер/Module.bsl::РассчитатьДеревоСкидокНаценок, grade: 1}
+
+- id: erp-employee-hr-data
+  split: locked
+  difficulty: 2
+  ru: получить должность и подразделение сотрудников на дату
+  en: get the job position and department of employees as of a date
+  targets:
+    erp:
+      - {key: CommonModules/КадровыйУчет/Module.bsl::КадровыеДанныеСотрудников, grade: 3}
+      - {key: CommonModules/КадровыйУчет/Module.bsl::КадровыеДанныеСотрудниковПоТаблицеЗначений, grade: 2}
+      - {key: CommonModules/КадровыйУчет/Module.bsl::КадровыеДанныеСотрудника, grade: 2}  # added after the blind run
+
+- id: erp-background-job
+  split: locked
+  difficulty: 2
+  ru: запустить долгую серверную функцию в фоне, чтобы форма не зависала
+  en: run a long server function in the background so the form does not freeze
+  targets:
+    erp:
+      - {key: CommonModules/ДлительныеОперации/Module.bsl::ВыполнитьФункцию, grade: 3}
+      - {key: CommonModules/ДлительныеОперации/Module.bsl::ВыполнитьПроцедуру, grade: 2}
+      - {key: CommonModules/ДлительныеОперации/Module.bsl::ВыполнитьВФоне, grade: 1}
+
+- id: erp-send-email
+  split: locked
+  difficulty: 2
+  ru: отправить письмо с вложением из учетной записи электронной почты
+  en: send an email with an attachment from a mail account
+  targets:
+    erp:
+      - {key: CommonModules/РаботаСПочтовымиСообщениями/Module.bsl::ОтправитьПисьмо, grade: 3}
+      - {key: CommonModules/РаботаСПочтовымиСообщениями/Module.bsl::ОтправитьПочтовоеСообщение, grade: 2}
+
+- id: erp-decline-full-name
+  split: locked
+  difficulty: 2
+  ru: поставить фамилию, имя и отчество человека в родительный падеж
+  en: put a person's full name into the genitive case
+  targets:
+    erp:
+      - {key: CommonModules/СклонениеПредставленийОбъектов/Module.bsl::ПросклонятьФИО, grade: 3}
+      - {key: CommonModules/ФизическиеЛицаЗарплатаКадрыРасширенный/Module.bsl::ПросклонятьФамилиюИнициалы, grade: 1}
+      - {key: CommonModules/ЗарплатаКадрыОтчеты/Module.bsl::ПросклоненныеФИО, grade: 1}
+
+- id: erp-inn-checksum
+  split: locked
+  difficulty: 2
+  ru: проверить, что ИНН контрагента корректен по длине и контрольной сумме
+  en: validate a counterparty taxpayer number (INN) by its length and check digits
+  targets:
+    erp:
+      - {key: CommonModules/РегламентированныеДанныеКлиентСервер/Module.bsl::ИННСоответствуетТребованиям, grade: 3}
+      - {key: CommonModules/ОборудованиеЧекопечатающиеУстройстваКлиентСервер/Module.bsl::ИННСоответствуетТребованиям, grade: 2}
+      - {key: CommonModules/СПАРКРиски/Module.bsl::ИННСоответствуетТребованиям, grade: 2}
+      - {key: CommonModules/РегламентированнаяОтчетностьБанкРоссии/Module.bsl::ИННСоответствуетТребованиям, grade: 2}
+      - {key: CommonModules/ФормированиеФискальныхЧековСервер/Module.bsl::ИННСоответствуетТребованиямНаСервере, grade: 1}
+      - {key: CommonModules/РегламентированнаяОтчетностьВызовСервера/Module.bsl::ИННСоответствуетТребованиямНаСервере, grade: 1}
+      - {key: CommonModules/ИдентификационныеНомераНалогоплательщиковКлиентСервер/Module.bsl::ПроверитьСоответствиеТребованиямИНН, grade: 2}  # added after the blind run
+
+- id: erp-edo-send-all
+  split: locked
+  difficulty: 2
+  ru: отправить контрагентам все подготовленные электронные документы организации
+  en: send all prepared electronic documents of a company to its counterparties
+  targets:
+    erp:
+      - {key: CommonModules/ЭлектронныеДокументыЭДО/Module.bsl::ОтправитьВсеДокументы, grade: 3}
+      - {key: CommonModules/ОбменСКонтрагентамиИнтеграцияКлиент/Module.bsl::ПодписатьОтправитьДокументыПоЭДО, grade: 1}  # added after the blind run
+
+- id: erp-delivery-order
+  split: locked
+  difficulty: 2
+  ru: создать у перевозчика заявку на доставку груза клиенту
+  en: create a shipment request with a carrier to deliver goods to a customer
+  targets:
+    erp:
+      - {key: CommonModules/СервисДоставки/Module.bsl::СоздатьИзменитьЗаказНаДоставку, grade: 3}
+      - {key: CommonModules/СервисДоставки/Module.bsl::СоздатьМультизаказНаДоставку, grade: 2}
+
+# ---------------------------------------------------------------- difficulty 3
+
+- id: erp-pick-batches-nearest-expiry
+  split: locked
+  difficulty: 3
+  ru: подобрать партии в строки так, чтобы первыми уходили товары с ближайшим сроком годности
+  en: pick batches for the lines so that goods expiring soonest leave first
+  targets:
+    erp:
+      - {key: CommonModules/НоменклатураСервер/Module.bsl::ЗаполнитьСерииПоFEFO, grade: 3}
+
+- id: erp-customs-numbers-from-last-receipts
+  split: locked
+  difficulty: 3
+  ru: проставить в строках номера таможенных деклараций такие же, с какими товар приходил в последний раз
+  en: fill customs declaration numbers in the lines from the ones the goods arrived with most recently
+  targets:
+    erp:
+      - {key: CommonModules/ЗакупкиСервер/Module.bsl::ЗаполнитьНомераГТДПоПоследнимПоступлениям, grade: 3}
+      - {key: CommonModules/ЗакупкиСервер/Module.bsl::ЗаполнитьНомераГТДВТабличнойЧасти, grade: 2}
+      - {key: CommonModules/ЗакупкиСервер/Module.bsl::ЗаполнитьНомераГТДПоУчетнымДанным, grade: 2}
+      - {key: Documents/ПоступлениеТоваровНаСклад/ManagerModule.bsl::ЗаполнитьНомераГТД, grade: 1}  # added after the blind run
+
+- id: erp-negative-stock-at-month-close
+  split: locked
+  difficulty: 3
+  ru: при закрытии месяца найти, где количество товара у организации ушло в минус
+  en: during month-end closing, find where a company's goods quantity went below zero
+  targets:
+    erp:
+      - {key: CommonModules/ЗапасыСервер/Module.bsl::ПроверкаОтрицательныхОстатковТоваровОрганизаций, grade: 3}
+
+- id: erp-incoming-doc-name-suggestions
+  split: locked
+  difficulty: 3
+  ru: подсказывать, как поставщик называет свои накладные, по его последним присланным документам
+  en: suggest how a supplier titles its invoices, based on the latest documents received from it
+  targets:
+    erp:
+      - {key: CommonModules/ЗакупкиСервер/Module.bsl::ЗаполнитьСписокВыбораНаименованиеВходящегоДокумента, grade: 3}
+
+- id: erp-egais-oldest-certificates
+  split: locked
+  difficulty: 3
+  ru: для списания алкоголя с первого регистра подобрать справки Б начиная с самых старых
+  en: to write off alcohol from the first register, pick the B certificates starting from the oldest
+  targets:
+    erp:
+      - {key: CommonModules/ИнтеграцияЕГАИС/Module.bsl::ПодобратьСправки2ДляСписанияИзРегистра1, grade: 3}
+      - {key: CommonModules/ИнтеграцияЕГАИС/Module.bsl::ПодобратьСправки2ДляВозвратаИзРегистра2, grade: 1}
+
+- id: erp-scheduled-month-end
+  split: locked
+  difficulty: 3
+  ru: по расписанию прогнать все регламентные операции конца периода
+  en: run all period-end routine operations on a schedule
+  targets:
+    erp:
+      - {key: CommonModules/ЗакрытиеМесяцаСервер/Module.bsl::ВыполнитьЗакрытиеМесяца, grade: 3}
+      - {key: CommonModules/ЗакрытиеМесяцаСервер/Module.bsl::ВыполнитьЗакрытиеМесяцаВФоновомЗадании, grade: 2}
+
+- id: erp-reorder-recommendations
+  split: locked
+  difficulty: 3
+  ru: ночью пересчитывать, сколько товара надо дозаказать, чтобы на складах держался нужный уровень
+  en: recompute overnight how much stock to reorder so warehouses stay at the target level
+  targets:
+    erp:
+      - {key: CommonModules/ОбеспечениеСервер/Module.bsl::РасчетРекомендацийПоддержанияЗапасов, grade: 3}
+      - {key: CommonModules/ОбеспечениеСервер/Module.bsl::РасчетРекомендацийПоддержанияЗапасовНаСкладе, grade: 2}
+
+- id: erp-pack-to-base-rounding-error
+  split: locked
+  difficulty: 3
+  ru: убедиться, что при переводе количества из упаковок в базовые единицы не набежала погрешность больше допустимой
+  en: make sure converting a quantity from packs to base units did not introduce more error than allowed
+  targets:
+    erp:
+      - {key: CommonModules/НоменклатураСервер/Module.bsl::ПроверитьОкруглениеКоличества, grade: 3}
+
+- id: erp-prices-at-cost
+  split: locked
+  difficulty: 3
+  ru: поставить в строки товаров цену, равную их фактической стоимости на складе организации
+  en: set the line prices equal to the actual cost of the goods in the company's warehouse
+  targets:
+    erp:
+      - {key: CommonModules/ПродажиСервер/Module.bsl::ЗаполнитьЦеныПоСебестоимости, grade: 3}
+
+- id: erp-vat-rate-allowed
+  split: locked
+  difficulty: 3
+  ru: убедиться, что выбранный в строке процент налога на добавленную стоимость допустим для организации на дату документа
+  en: make sure the value-added tax percentage chosen in a line is allowed for the company on the document date
+  targets:
+    erp:
+      - {key: CommonModules/УчетНДСУП/Module.bsl::СтавкаНДСКорректна, grade: 3}
+
+- id: erp-closed-period-edit
+  split: locked
+  difficulty: 3
+  ru: не дать пользователю поправить документ, если его период уже закрыт для изменений
+  en: stop a user from editing a document whose period is already locked
+  targets:
+    erp:
+      - {key: CommonModules/ДатыЗапретаИзменения/Module.bsl::ИзменениеЗапрещено, grade: 3}
+      - {key: CommonModules/ДатыЗапретаИзмененияСлужебный/Module.bsl::ИзменениеЗапрещено, grade: 1}
+      - {key: CommonModules/ДатыЗапретаИзменения/Module.bsl::НайденЗапретИзмененияДанных, grade: 2}  # added after the blind run
+
+- id: erp-add-working-days
+  split: locked
+  difficulty: 3
+  ru: посчитать срок оплаты как дату плюс десять рабочих дней с учетом праздников
+  en: compute a due date as a date plus ten business days, skipping holidays
+  targets:
+    erp:
+      - {key: CommonModules/КалендарныеГрафики/Module.bsl::ДатаПоКалендарю, grade: 3}
+      - {key: CommonModules/КалендарныеГрафики/Module.bsl::ДатыПоКалендарю, grade: 2}
+
+- id: erp-split-payment-schedule
+  split: locked
+  difficulty: 3
+  ru: разбить сумму продажи по датам оплаты на предоплату и постоплату
+  en: split a sale amount over payment dates into prepayment and post-payment parts
+  targets:
+    erp:
+      - {key: CommonModules/ЭтапыОплатыСервер/Module.bsl::ЗаполнитьЭтапыОплаты, grade: 3}
+      - {key: CommonModules/ЭтапыОплатыСервер/Module.bsl::ЗаполнитьЭтапыОплатыПоСоглашению, grade: 2}
+      - {key: CommonModules/ЭтапыОплатыСервер/Module.bsl::ЗаполнитьЭтапыОплатыПоГрафикуОплаты, grade: 2}
+      - {key: CommonModules/ЭтапыОплатыСервер/Module.bsl::ЗаполнитьЭтапыОплатыПоГрафикуИсполнения, grade: 1}
+      - {key: CommonModules/ЭтапыОплатыСервер/Module.bsl::ЗаполнитьЭтапыОплатыДокументаПоШаблону, grade: 1}
+      - {key: CommonModules/ВзаиморасчетыСервер/Module.bsl::ПроверитьЗаполнитьЭтапыГрафикаОплаты, grade: 2}  # added after the blind run
+
+- id: erp-split-scanned-marking-code
+  split: locked
+  difficulty: 3
+  ru: разложить отсканированный код Честного знака на GTIN, серийный номер и криптохвост
+  en: split a scanned Chestny Znak code into GTIN, serial number and crypto tail
+  targets:
+    erp:
+      - {key: CommonModules/ИнтерфейсИСМП/Module.bsl::РазобратьИНормализоватьКодМаркировки, grade: 3}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебный/Module.bsl::РазобратьКодМаркировки, grade: 3}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебныйКлиент/Module.bsl::РазобратьКодМаркировки, grade: 3}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебныйКлиентСервер/Module.bsl::РазобратьКодМаркировки, grade: 3}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебный/Module.bsl::РазобратьКодМаркировкиИспользуяПредыдущиеРезультаты, grade: 2}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебныйКлиент/Module.bsl::РазобратьКодМаркировкиИспользуяПредыдущиеРезультаты, grade: 2}
+      - {key: CommonModules/РазборКодаМаркировкиИССлужебныйКлиентСервер/Module.bsl::РазобратьКодМаркировкиИспользуяПредыдущиеРезультаты, grade: 2}
+      - {key: CommonModules/МенеджерОборудованияМаркировкаКлиентСервер/Module.bsl::РазобратьШтриховойКодТовара, grade: 1}
+      - {key: CommonModules/МенеджерОборудованияМаркировкаКлиентСервер/Module.bsl::РазобратьКодМаркировки, grade: 1}
+
+- id: erp-product-of-specification
+  split: locked
+  difficulty: 3
+  ru: узнать, какое изделие выпускается по ресурсной спецификации, и его характеристику
+  en: find out which product a bill of materials produces and its variant
+  targets:
+    erp:
+      - {key: Catalogs/РесурсныеСпецификации/ManagerModule.bsl::ДанныеОсновногоИзделияСпецификации, grade: 3}
+      - {key: CommonModules/УправлениеДаннымиОбИзделияхКлиентСервер/Module.bsl::ДанныеОсновногоИзделияСпецификации, grade: 3}
+      - {key: CommonModules/УправлениеДаннымиОбИзделияхКлиентСервер/Module.bsl::ОсновнойРеквизитОсновногоИзделияСпецификации, grade: 1}
+      - {key: Catalogs/РесурсныеСпецификации/ManagerModule.bsl::ОписаниеПартииВыпуска, grade: 1}  # added after the blind run

@@ -10,6 +10,7 @@ import os
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     PROJECT, PROJECT_DIR, assert_error, assert_error_quality, assert_no_diff, assert_ok,
     assert_tree_unchanged, call, e2e_test, poll_disk_contains_all,
     poll_disk_path_gone, tree_snapshot, wait_for_project_ready,
@@ -224,7 +225,7 @@ def test_the_route_map_survives_clean_project():
     with _process("Clean") as fqn:
         result = _replace(fqn)
         _disk(result, ["Begin", "Task", "Done", "BeginTask", "TaskDone"])
-        clean = call("clean_project", {"projectName": PROJECT})
+        clean = clean_call({"projectName": PROJECT})
         assert_ok(clean, "reimport the separately attached route map")
         wait_for_project_ready()
         _assert_basic_read(fqn)

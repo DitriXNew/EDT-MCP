@@ -115,6 +115,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
@@ -447,6 +448,12 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     /** Input key: caller-side bound on the UI-thread delete work, in seconds. */
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
+    /** Input key: optional bounded wait for the project to become ready (#582); {@link WriteReadinessWait#KEY}. */
+    static final String KEY_WAIT_FOR_READY = "waitForReadySeconds"; //$NON-NLS-1$
+
+    /** Input key: how long a waitForReadySeconds call waits for its job (#582); {@link WriteReadinessWait#KEY_WAIT_SECONDS}. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     /**
      * Default bound on UI-thread delete work. Clear the measured 301s legitimate refactoring,
      * while reserving preflight and both possible post-delete export waits. Work already started
@@ -522,7 +529,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             + "button's command, an XDTO type) are left broken - re-check with " //$NON-NLS-1$
             + "get_metadata_details (find_references takes TOP-level FQNs only, not these members). " //$NON-NLS-1$
             + "Pass exactly one of fqn or operations: operations deletes members of one form atomically; " //$NON-NLS-1$
-            + "preview the complete batch before confirming. Parameters and examples: " //$NON-NLS-1$
+            + "preview the complete batch before confirming. With waitForReadySeconds the call may return a " //$NON-NLS-1$
+            + "jobId: poll get_job_status and do not repeat the delete while it runs. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('delete_metadata')."; //$NON-NLS-1$
     }
 
@@ -552,6 +560,15 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + "overrides a vendor-support lock. Default " //$NON-NLS-1$
                 + "false = on confirm=true either condition BLOCKS deletion and is listed under its " //$NON-NLS-1$
                 + "own output fields (independent of 'confirm', which is the preview gate).") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_FOR_READY,
+                "Optional: wait up to this many seconds (0.." + MetadataCascadeBudget.MAX_READY_WAIT_SECONDS //$NON-NLS-1$
+                + ") for the project to stop restarting/building before the delete, instead of refusing at once. " //$NON-NLS-1$
+                + "Positive runs the call as a background job (see waitSeconds); still not ready then: refused, " //$NON-NLS-1$
+                + "nothing changed. Default 0 = synchronous.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Only with waitForReadySeconds > 0: how long this call waits for the job (0.." //$NON-NLS-1$
+                + WriteReadinessWait.MAX_WAIT_SECONDS + ", default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
+                + "). Finished in time: the final answer; otherwise jobId to poll with get_job_status.") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT,
                 "How long to wait for the UI-thread delete work, in seconds (default " //$NON-NLS-1$
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$
@@ -580,6 +597,15 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params);
             return batch.errors.isEmpty() ? null : batch.refusal();
         }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError == null && params.containsKey(KEY_WAIT_SECONDS))
+        {
+            waitError = WriteReadinessWait.waitSecondsInvalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        }
+        if (waitError != null)
+        {
+            return ToolResult.error(waitError).toJson();
+        }
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         if (fqn == null || fqn.isBlank())
         {
@@ -595,6 +621,48 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
     {
         return params.containsKey(MetadataDeleteBatch.OPERATIONS);
+    }
+
+    @Override
+    protected long waitForReadyMs(Map<String, String> params)
+    {
+        return readyWaitSeconds(params) * 1000L;
+    }
+
+    /** A preview never writes: its job never commits and stays abandonable throughout. */
+    @Override
+    protected boolean mutatingCall(Map<String, String> params)
+    {
+        return JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+    }
+
+    /** The delete's target for a job's accepted message: the fqn, or the batch size. */
+    @Override
+    protected String jobTarget(Map<String, String> params)
+    {
+        String what = params.containsKey(MetadataDeleteBatch.OPERATIONS) ? "an operations batch" //$NON-NLS-1$
+            : params.get("fqn"); //$NON-NLS-1$
+        return what == null ? null
+            : what + (JsonUtils.extractBooleanArgument(params, "confirm", false) ? ", confirm" : ", preview"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** The readiness deadline plus every phase a synchronous delete with this bound may take (#582). */
+    @Override
+    protected long jobBudgetMs(Map<String, String> params)
+    {
+        return MetadataCascadeBudget.jobBudgetMs(readyWaitSeconds(params),
+            (int)(resolveDeleteTimeoutMs(params) / 1000L));
+    }
+
+    /** The validated {@code waitForReadySeconds}, {@code 0} when omitted (or invalid, which validation refused). */
+    static int readyWaitSeconds(Map<String, String> params)
+    {
+        if (JsonUtils.extractStringArgument(params, KEY_WAIT_FOR_READY) == null)
+        {
+            return 0;
+        }
+        Integer seconds = WriteReadinessWait.requestedSeconds(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        return seconds == null ? 0 : seconds.intValue();
     }
 
     @Override
@@ -782,6 +850,11 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     {
         return WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the request succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("jobId", "Background job of a waitForReadySeconds call; poll get_job_status") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("status", "Job status when the call returned before the job ended ('running'): " //$NON-NLS-1$ //$NON-NLS-2$
+                + "accepted, nothing reported changed yet") //$NON-NLS-1$
+            .stringProperty("blockingJobId", "A refused waitForReadySeconds call: the other job that holds the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "project (not this call's job; repeat this call after it ends)") //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview', 'executed' or 'blocked'") //$NON-NLS-1$
             .stringProperty("fqn", "FQN of the node targeted for deletion") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("contentHash", "Form-attribute/column preview token; pass as expectedHash on confirm") //$NON-NLS-1$ //$NON-NLS-2$

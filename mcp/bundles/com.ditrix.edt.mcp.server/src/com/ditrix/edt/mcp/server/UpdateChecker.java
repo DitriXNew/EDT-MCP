@@ -8,16 +8,23 @@ package com.ditrix.edt.mcp.server;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Checks GitHub Releases for a newer version of the EDT MCP Server plugin.
@@ -33,13 +40,19 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
  */
 public final class UpdateChecker // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
 {
-    /** GitHub API URL for the latest release. */
+    /** GitHub API URL for the release list, including paginated older releases. */
     private static final String RELEASES_API_URL =
-        "https://api.github.com/repos/DitriXNew/EDT-MCP/releases/latest"; //$NON-NLS-1$
+        "https://api.github.com/repos/DitriXNew/EDT-MCP/releases"; //$NON-NLS-1$
 
     /** GitHub Releases page URL opened in a browser on "Download". */
     public static final String RELEASES_PAGE_URL =
-        "https://github.com/DitriXNew/EDT-MCP/releases/latest"; //$NON-NLS-1$
+        "https://github.com/DitriXNew/EDT-MCP/releases"; //$NON-NLS-1$
+
+    private static final int PAGE_SIZE = 30;
+    private static final int MAX_PAGES = 3;
+    // Accept the historical v.1.24.7 spelling as well as canonical product tags.
+    private static final Pattern VERSION = Pattern.compile("(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"); //$NON-NLS-1$
+    private static final Pattern PRODUCT_TAG = Pattern.compile("v\\.?(" + VERSION.pattern() + ")"); //$NON-NLS-1$
 
     /** Initial delay before the very first check (ms). */
     private static final long INITIAL_DELAY_MS = 10_000L;
@@ -170,29 +183,23 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
         Activator.logInfo("EDT MCP Server update check started (current: " + McpConstants.PLUGIN_VERSION + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         try
         {
-            String[] info = fetchReleaseInfo();
-            if (info == null || info[0] == null || info[0].isEmpty())
+            ProductRelease info = fetchReleaseInfo(UpdateChecker::fetchRelease);
+            if (info == null)
             {
-                Activator.logInfo("EDT MCP Server update check: no release info returned from GitHub API"); //$NON-NLS-1$
+                updateAvailable.set(false);
+                latestVersion.set("");
+                releaseNotes.set("");
+                releaseUrl.set(RELEASES_PAGE_URL);
+                Activator.logInfo("EDT MCP Server update check: no stable product release found"); //$NON-NLS-1$
                 return;
             }
 
-            Activator.logInfo("EDT MCP Server update check: GitHub returned tag_name='" + info[0] + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logInfo("EDT MCP Server update check: GitHub returned tag_name='" + info.tag() + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
-            // Strip leading 'v' / 'V' prefix and any immediately following dot (e.g. "v.1.24.7" → "1.24.7")
-            String remote = info[0];
-            if (remote.startsWith("v") || remote.startsWith("V")) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                remote = remote.substring(1);
-            }
-            if (remote.startsWith(".")) //$NON-NLS-1$
-            {
-                remote = remote.substring(1);
-            }
-
+            String remote = info.version();
             latestVersion.set(remote);
-            if (info[1] != null) releaseNotes.set(info[1]);
-            if (info[2] != null) releaseUrl.set(info[2]);
+            releaseNotes.set(info.notes());
+            releaseUrl.set(info.url());
 
             boolean newer = isNewer(remote, McpConstants.PLUGIN_VERSION);
             Activator.logInfo("EDT MCP Server update check: remote=" + remote //$NON-NLS-1$
@@ -222,68 +229,107 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
         }
     }
 
-    /**
-     * Fetches release info from the GitHub Releases API.
-     * @return String[3]: [0]=tag_name, [1]=body (release notes), [2]=html_url; or null on error.
-     */
-    private String[] fetchReleaseInfo() throws Exception
+    record ProductRelease(String tag, String version, String notes)
     {
-        URL url = new URL(RELEASES_API_URL); // NOSONAR deprecated EDT API used intentionally (no non-deprecated equivalent here)
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setRequestMethod("GET"); //$NON-NLS-1$
-        connection.setConnectTimeout(TIMEOUT_MS);
-        connection.setReadTimeout(TIMEOUT_MS);
-        connection.setRequestProperty("Accept", "application/vnd.github+json"); //$NON-NLS-1$ //$NON-NLS-2$
-        connection.setRequestProperty(
-            "User-Agent", //$NON-NLS-1$
-            "EDT-MCP-Plugin/" + McpConstants.PLUGIN_VERSION); //$NON-NLS-1$
-
-        int responseCode = connection.getResponseCode();
-        if (responseCode != HttpURLConnection.HTTP_OK)
+        String url()
         {
-            Activator.logInfo("EDT MCP Server update check: GitHub API returned HTTP " + responseCode); //$NON-NLS-1$
-            return null; // NOSONAR null is a deliberate signal (omit/sentinel), not an empty collection
+            return RELEASES_PAGE_URL + "/tag/" + tag; //$NON-NLS-1$
         }
+    }
 
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(
-            new InputStreamReader(connection.getInputStream(), "UTF-8"))) //$NON-NLS-1$
+    @FunctionalInterface
+    interface ReleaseFetcher
+    {
+        JsonElement fetch(String suffix) throws Exception;
+    }
+
+    /** Normally one request; search a bounded release list if Latest is not a product. */
+    static ProductRelease fetchReleaseInfo(ReleaseFetcher fetcher) throws Exception
+    {
+        ProductRelease latest = productRelease(fetcher.fetch("/latest")); //$NON-NLS-1$
+        if (latest != null)
         {
-            String line;
-            while ((line = reader.readLine()) != null)
+            return latest;
+        }
+        ProductRelease best = null;
+        for (int page = 1; page <= MAX_PAGES; page++)
+        {
+            JsonArray releases = fetcher.fetch("?per_page=" + PAGE_SIZE + "&page=" + page).getAsJsonArray(); //$NON-NLS-1$ //$NON-NLS-2$
+            for (JsonElement release : releases)
             {
-                sb.append(line);
+                ProductRelease candidate = productRelease(release);
+                if (candidate != null && (best == null || isNewer(candidate.version(), best.version())))
+                {
+                    best = candidate;
+                }
+            }
+            if (releases.size() < PAGE_SIZE)
+            {
+                break;
+            }
+        }
+        return best;
+    }
+
+    private static ProductRelease productRelease(JsonElement release)
+    {
+        if (release == null || !release.isJsonObject())
+        {
+            return null;
+        }
+        JsonObject obj = release.getAsJsonObject();
+        if (!isFalse(obj.get("draft")) || !isFalse(obj.get("prerelease"))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return null;
+        }
+        String tag = stringValue(obj.get("tag_name")); //$NON-NLS-1$
+        var matcher = PRODUCT_TAG.matcher(tag);
+        return matcher.matches() ? new ProductRelease(tag, matcher.group(1), stringValue(obj.get("body"))) : null; //$NON-NLS-1$
+    }
+
+    private static boolean isFalse(JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
+            && !value.getAsBoolean();
+    }
+
+    private static String stringValue(JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+            ? value.getAsString() : "";
+    }
+
+    private static JsonElement fetchRelease(String suffix) throws Exception
+    {
+        URL url = new URL(RELEASES_API_URL + suffix); // NOSONAR deprecated EDT API used intentionally
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        try
+        {
+            connection.setRequestMethod("GET"); //$NON-NLS-1$
+            connection.setConnectTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setRequestProperty("Accept", "application/vnd.github+json"); //$NON-NLS-1$ //$NON-NLS-2$
+            connection.setRequestProperty("User-Agent", "EDT-MCP-Plugin/" + McpConstants.PLUGIN_VERSION); //$NON-NLS-1$ //$NON-NLS-2$
+            int responseCode = connection.getResponseCode();
+            if (responseCode == HttpURLConnection.HTTP_NOT_FOUND && "/latest".equals(suffix)) //$NON-NLS-1$
+            {
+                // GitHub has no Latest release (e.g. a repository with only prereleases).
+                return null;
+            }
+            if (responseCode != HttpURLConnection.HTTP_OK)
+            {
+                throw new java.io.IOException("GitHub API returned HTTP " + responseCode); //$NON-NLS-1$
+            }
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)))
+            {
+                return JsonParser.parseReader(reader);
             }
         }
         finally
         {
             connection.disconnect();
         }
-
-        com.google.gson.JsonElement element =
-            com.google.gson.JsonParser.parseString(sb.toString());
-        if (element.isJsonObject())
-        {
-            com.google.gson.JsonObject obj = element.getAsJsonObject();
-            String tagName = null;
-            String body    = null;
-            String htmlUrl = null;
-
-            com.google.gson.JsonElement tagEl = obj.get("tag_name"); //$NON-NLS-1$
-            if (tagEl != null && !tagEl.isJsonNull()) tagName = tagEl.getAsString();
-
-            com.google.gson.JsonElement bodyEl = obj.get("body"); //$NON-NLS-1$
-            if (bodyEl != null && !bodyEl.isJsonNull()) body = bodyEl.getAsString();
-
-            com.google.gson.JsonElement urlEl = obj.get("html_url"); //$NON-NLS-1$
-            if (urlEl != null && !urlEl.isJsonNull()) htmlUrl = urlEl.getAsString();
-
-            if (tagName != null)
-            {
-                return new String[] { tagName, body, htmlUrl };
-            }
-        }
-        return null; // NOSONAR null is a deliberate signal (omit/sentinel), not an empty collection
     }
 
     /**
@@ -318,37 +364,20 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
      */
     static boolean isNewer(String remote, String current)
     {
-        int[] r = parseParts(remote);
-        int[] c = parseParts(current);
+        if (!VERSION.matcher(remote).matches() || !VERSION.matcher(current).matches())
+        {
+            return false;
+        }
+        String[] r = remote.split("\\."); //$NON-NLS-1$
+        String[] c = current.split("\\."); //$NON-NLS-1$
         for (int i = 0; i < Math.min(r.length, c.length); i++)
         {
-            if (r[i] > c[i])
+            int comparison = new BigInteger(r[i]).compareTo(new BigInteger(c[i]));
+            if (comparison != 0)
             {
-                return true;
-            }
-            if (r[i] < c[i])
-            {
-                return false;
+                return comparison > 0;
             }
         }
         return r.length > c.length;
-    }
-
-    private static int[] parseParts(String version)
-    {
-        String[] parts = version.split("\\."); //$NON-NLS-1$
-        int[] result = new int[parts.length];
-        for (int i = 0; i < parts.length; i++)
-        {
-            try
-            {
-                result[i] = Integer.parseInt(parts[i].trim());
-            }
-            catch (NumberFormatException e)
-            {
-                result[i] = 0;
-            }
-        }
-        return result;
     }
 }
