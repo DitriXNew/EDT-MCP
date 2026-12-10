@@ -87,8 +87,12 @@ public final class TechLogReader
 
         private Index(Index scan, Capture capture)
         {
-            events = scan.events; groups = scan.groups; kinds = scan.kinds; infobases = scan.infobases;
-            processNames = scan.processNames; errors = scan.errors;
+            events = java.util.Collections.unmodifiableList(scan.events);
+            groups = java.util.Collections.unmodifiableMap(scan.groups);
+            kinds = java.util.Collections.unmodifiableMap(scan.kinds);
+            infobases = java.util.Collections.unmodifiableSet(scan.infobases);
+            processNames = java.util.Collections.unmodifiableSet(scan.processNames);
+            errors = java.util.Collections.unmodifiableList(scan.errors);
             bytesRead = scan.bytesRead; totalBytes = scan.totalBytes; weight = scan.weight; files = scan.files;
             readEvents = scan.readEvents; rejected = scan.rejected; incompleteTail = scan.incompleteTail;
             limited = scan.limited; budgetSeconds = scan.budgetSeconds; skippedFiles = scan.skippedFiles;
@@ -96,7 +100,7 @@ public final class TechLogReader
             this.capture = capture;
         }
 
-        /** This scan with {@code capture}; the scan's collections are shared, not copied. */
+        /** This scan with {@code capture}: read-only views of the scan's collections, not copies. */
         public Index with(Capture capture)
         {
             return new Index(this, capture);

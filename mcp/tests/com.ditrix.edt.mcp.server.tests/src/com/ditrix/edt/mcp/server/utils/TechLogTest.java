@@ -152,13 +152,14 @@ public class TechLogTest
         }
     }
 
-    /** A manifest as TechLogCapture.start writes it (no original config, nothing created). */
+    /** The first line of {@code text} that starts with {@code prefix}. */
     private static String line(String text, String prefix)
     {
         return text.lines().filter(l -> l.startsWith(prefix)).findFirst()
             .orElseThrow(() -> new AssertionError(prefix + " in " + text));
     }
 
+    /** A manifest as TechLogCapture.start writes it (no original config, nothing created). */
     private static JsonObject ownManifest()
     {
         JsonObject m = new JsonObject();
@@ -302,6 +303,16 @@ public class TechLogTest
         String before = TechLogAnalysis.coverage(first), after = TechLogAnalysis.coverage(second);
         assertTrue(before, before.contains("Capture settings: ") && before.contains("Not enabled by profile errors"));
         assertTrue(after, after.contains("No capture manifest") && !after.contains("Capture settings: "));
+    }
+
+    /** Two spellings of one file share its cached scan, so forgetting the file reaches both. */
+    @Test public void aFileReadUnderAnotherSpellingSharesItsCachedScan() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        Path detour = log.getParent().resolve("..").resolve(log.getParent().getFileName()).resolve(log.getFileName());
+        var direct = TechLogReader.read(log, 1, 10, null, null);
+        assertSame(direct.sources, TechLogReader.read(detour, 1, 10, null, null).sources);
+        assertEquals(log.toAbsolutePath().normalize(), direct.sources.get(0).file());
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
@@ -674,9 +685,9 @@ public class TechLogTest
     @Test public void cacheInvalidatesOnSizeAndMtimeAndPointersRefuseStaleFile() throws Exception
     {
         Path p = file(event("CALL", "1") + "\n"); var before = TechLogReader.read(p, 1, 10, null, null);
-        assertSame(before.events, TechLogReader.read(p, 1, 10, null, null).events);
+        assertSame(before.sources, TechLogReader.read(p, 1, 10, null, null).sources);
         Files.writeString(p, event("EXCP", "1") + "\n" + event("CALL", "1") + "\n");
-        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before.events, after.events); assertEquals(2, after.events.size());
+        var after = TechLogReader.read(p, 1, 10, null, null); assertNotSame(before.sources, after.sources); assertEquals(2, after.events.size());
         try { TechLogReader.reread(before.events.get(0).pointer()); fail(); }
         catch (IOException e) { assertTrue(e.getMessage().contains("Repeat summary")); }
     }
