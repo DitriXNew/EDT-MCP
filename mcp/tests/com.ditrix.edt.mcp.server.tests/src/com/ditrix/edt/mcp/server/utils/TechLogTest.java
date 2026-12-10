@@ -330,6 +330,31 @@ public class TechLogTest
         assertEquals(root.resolve("other").resolve("x.log").toRealPath(), index.sources.get(0).file());
     }
 
+    /** A link named like an archive is read as one, wherever its target lives and whatever the target is named. */
+    @Test public void anArchiveGivenThroughALinkIsReadAsAnArchive() throws Exception
+    {
+        Path root = temporary.newFolder().toPath();
+        Path blob = Files.createDirectories(root.resolve("objects")).resolve("blob");
+        try (var out = new ZipOutputStream(Files.newOutputStream(blob)))
+        {
+            out.putNextEntry(new ZipEntry("a.log"));
+            out.write((event("EXCP", "1") + "\n").getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        Path link = root.resolve("capture.log.zip");
+        try
+        {
+            Files.createSymbolicLink(link, blob);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        var index = TechLogReader.read(link, 1, 10, null, null);
+        assertEquals(index.errors.toString(), 1, index.events.size());
+        assertEquals("a.log", index.sources.get(0).member());
+    }
+
     @Test public void aRelativePathIsRefused() throws Exception
     {
         Path log = file(event("EXCP", "1") + "\n");

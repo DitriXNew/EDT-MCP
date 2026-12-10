@@ -180,9 +180,10 @@ public final class TechLogReader
     }
 
     public static List<Source> sources(Path path) throws IOException
-    { return sources(path, Long.MAX_VALUE); }
+    { return sources(path, path, Long.MAX_VALUE); }
 
-    private static List<Source> sources(Path path, long deadline) throws IOException
+    /** {@code named}: the file as the caller gave it, whose name says its format when {@code path} is its real path. */
+    private static List<Source> sources(Path path, Path named, long deadline) throws IOException
     {
         if (!path.isAbsolute() || !Files.exists(path))
             throw new IOException("Path '" + path + "' must be an existing absolute file or directory; pass path again.");
@@ -208,7 +209,7 @@ public final class TechLogReader
         {
             if (Files.isDirectory(path)) checkDiscovery(path, deadline, result.size());
             long size = Files.size(file), mtime = Files.getLastModifiedTime(file).toMillis();
-            if (file.toString().endsWith(".zip"))
+            if ((Files.isDirectory(path) ? file : named).toString().endsWith(".zip"))
             {
                 try (ZipFile zip = new ZipFile(file.toFile()))
                 {
@@ -282,7 +283,7 @@ public final class TechLogReader
             }
         }
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
-        List<Source> sources = sources(path, deadline);
+        List<Source> sources = sources(path, named, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);
         LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : time(to);
         if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
@@ -311,7 +312,7 @@ public final class TechLogReader
                 scan(input, source, index, budget, deadline, lower, upper);
             }
         }
-        if (!index.limited && !sources.equals(sources(path, deadline)))
+        if (!index.limited && !sources.equals(sources(path, named, deadline)))
         {
             index.limited = true;
             index.limitReason = "Log files changed during the scan; repeat summary after stopping capture";
