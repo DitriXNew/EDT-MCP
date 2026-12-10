@@ -1438,8 +1438,9 @@ public class RenameMetadataObjectTool implements IMcpTool
         {
             // Released at once only when the work provably ended or never started: COMPLETED,
             // TIMED_OUT_BEFORE_START (our cancel kept it from starting), or run() raising - it
-            // raises only before the job is scheduled, or from the scheduler after running the
-            // callback itself. TIMED_OUT, INTERRUPTED and NOT_RUN (a suspended Job manager may
+            // raises only before the job is scheduled, from the scheduler after running the
+            // callback itself, or with the work's Error after its Job ended. TIMED_OUT,
+            // INTERRUPTED and NOT_RUN (a suspended Job manager may
             // still run the job) wait for the done notification.
             boolean conclusive = result == null
                 || result.getOutcome() == BoundedJob.Outcome.COMPLETED

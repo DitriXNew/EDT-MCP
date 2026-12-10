@@ -197,6 +197,36 @@ public class ToolWaitBudgetTest
         });
     }
 
+    /** An Error of the work reaches the caller after its Job ended, and the caller releases on the way out. */
+    @Test
+    public void aWorkErrorIsReleasedByTheCallerOnItsWayOut()
+    {
+        AtomicReference<Thread> releasedOn = new AtomicReference<>();
+        AtomicInteger ended = new AtomicInteger();
+        WorkError thrown = new WorkError();
+        try
+        {
+            ToolWaitBudget.call("phase", 10_000L, () -> { //$NON-NLS-1$
+                throw thrown;
+            }, false, () -> {
+                releasedOn.compareAndSet(null, Thread.currentThread());
+                ended.incrementAndGet();
+            });
+            fail("the work's Error must reach the caller"); //$NON-NLS-1$
+        }
+        catch (WorkError e)
+        {
+            assertSame(thrown, e);
+        }
+        assertEquals(1, ended.get());
+        assertSame(Thread.currentThread(), releasedOn.get());
+    }
+
+    private static final class WorkError extends Error
+    {
+        private static final long serialVersionUID = 1L;
+    }
+
     private static void assertReleasedByTheCaller(Supplier<String> work)
     {
         AtomicReference<Thread> releasedOn = new AtomicReference<>();
