@@ -66,17 +66,12 @@ final class SidecarProcess implements AutoCloseable {
                 finally { replies.offer(EOF); }
             }, "EDT sidecar stdout").start();
             daemon(() -> {
-                try (var in = process.getErrorStream()) {
-                    byte[] buffer = new byte[2048];
-                    long last = 0;
-                    boolean first = true;
-                    for (int n; (n = in.read(buffer)) != -1;) {
-                        long now = System.nanoTime();
-                        if (first || now - last > TimeUnit.SECONDS.toNanos(5)) {
-                            first = false;
-                            try { log.accept(new String(buffer, 0, n, StandardCharsets.UTF_8)); }
+                try (var in = new BufferedInputStream(process.getErrorStream())) {
+                    var filter = new StderrFilter();
+                    for (String line; (line = stderrLine(in)) != null;) {
+                        if (filter.accept(line, System.nanoTime())) {
+                            try { log.accept(line); }
                             catch (RuntimeException e) { /* Continue draining during host teardown. */ }
-                            last = now;
                         }
                     }
                 } catch (IOException e) { /* Process ended. */ }
@@ -90,8 +85,40 @@ final class SidecarProcess implements AutoCloseable {
         }
     }
 
+    /** An error line always reaches the log, up to 100 per process; any other line at most once per 5 s. */
+    static final class StderrFilter {
+        private static final java.util.regex.Pattern ROUTINE = java.util.regex.Pattern.compile("\\b(WARN|INFO|DEBUG|TRACE)\\b");
+        private static final java.util.regex.Pattern ERROR = java.util.regex.Pattern.compile("(?i)\\b(error|panicked|fatal)\\b");
+        private long last;
+        private boolean routineLogged;
+        private int errors;
+
+        boolean accept(String line, long nanos) {
+            if (!ROUTINE.matcher(line).find() && ERROR.matcher(line).find()) { return errors++ < 100; }
+            if (routineLogged && nanos - last <= TimeUnit.SECONDS.toNanos(5)) { return false; }
+            routineLogged = true;
+            last = nanos;
+            return true;
+        }
+    }
+
     static Thread daemon(Runnable run, String name) {
         Thread thread = new Thread(run, name); thread.setDaemon(true); return thread;
+    }
+
+    static final int MAX_STDERR_LINE = 2048;
+
+    /** One stderr line, cut to MAX_STDERR_LINE bytes; the rest of a longer line is drained, not kept. */
+    static String stderrLine(InputStream in) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        boolean cut = false;
+        int b;
+        while ((b = in.read()) != -1 && b != '\n') {
+            if (bytes.size() < MAX_STDERR_LINE) { bytes.write(b); } else { cut = true; }
+        }
+        if (b == -1 && bytes.size() == 0 && !cut) { return null; }
+        String line = new String(bytes.toByteArray(), StandardCharsets.UTF_8).stripTrailing();
+        return cut ? line + " [truncated]" : line;
     }
 
     private static String line(InputStream in) throws IOException {

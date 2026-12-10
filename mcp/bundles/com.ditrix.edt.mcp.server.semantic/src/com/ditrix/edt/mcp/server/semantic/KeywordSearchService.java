@@ -1446,7 +1446,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         MethodDocument selected = selection == null ? null : resolveSelection(selection);
         if (selected != null) {
             request = new SearchRequest(request.projects(), selected.embedText(), request.moduleKinds(),
-                request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset(), request.hybrid());
+                request.visibility(), request.includeDeprecated(), request.sources(), request.limit(), request.offset(), request.hybrid(),
+                request.top());
         }
         try {
             synchronized (ioLock) { manifest = index.summary(); }
@@ -1599,10 +1600,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return names;
     }
 
-    // Dense ranking returns the nearest documents whatever their distance; say so, and why hybrid was not applied.
+    // A vector route returns the nearest documents whatever their distance; say so, and why hybrid was not applied.
     static String denseNotes(String vectorRoute, String hybridDropped) {
-        if (!vectorRoute.startsWith("Dense")) { return ""; }
-        return "; Found counts exact-name matches plus up to 100 nearest hits, not relevant matches: hits far below the best KNN score are unrelated"
+        return "; scores only order this query's hits, they do not mean relevant: read a candidate before reusing it or concluding none exists"
             + (hybridDropped == null ? "" : "; hybrid requested but not applied: " + hybridDropped);
     }
 

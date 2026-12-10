@@ -29,9 +29,12 @@ public class SemanticSearchToolTest
     {
         var schema = com.google.gson.JsonParser.parseString(new SemanticSearchTool(() -> null).getInputSchema()).getAsJsonObject();
         var properties = schema.getAsJsonObject("properties");
-        assertEquals("Page size (default 10, maximum 50).",
+        assertEquals("Page size (default top, maximum 50).",
             properties.getAsJsonObject("limit").get("description").getAsString());
-        assertEquals(Set.of("projects", "query", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "limit", "offset"),
+        assertEquals("How many best-ranked candidates to return besides exact-name matches (default 20, maximum 100).",
+            properties.getAsJsonObject("top").get("description").getAsString());
+        assertEquals("integer", properties.getAsJsonObject("top").get("type").getAsString());
+        assertEquals(Set.of("projects", "query", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", "limit", "offset"),
             properties.keySet());
         assertEquals("[\"query\"]", schema.getAsJsonArray("required").toString());
         assertEquals("[\"methods\",\"documentation\",\"tests\"]",
@@ -64,7 +67,7 @@ public class SemanticSearchToolTest
         var captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(service).search(captor.capture());
         assertEquals(new SearchRequest(Set.of("P"), "Find", Set.of(ModuleKind.common, ModuleKind.form), Visibility.all,
-            false, Set.of(Source.methods, Source.documentation), 2, 3, true), captor.getValue());
+            false, Set.of(Source.methods, Source.documentation), 2, 3, true, 20), captor.getValue());
         assertTrue(result, result.contains("Code language: Russian (ERP); English (MyExt). Keyword and hybrid ranking need queries in it; dense ranking also matches other languages."));
         assertTrue(result, result.contains("next page: offset=5"));
         assertTrue(result, result.contains("X\\|Y"));
@@ -81,7 +84,8 @@ public class SemanticSearchToolTest
         var tool = new SemanticSearchTool(() -> service);
         String result = tool.execute(Map.of("query", "q"));
         verify(service).search(new SearchRequest(Set.of(), "q", Set.of(), Visibility.exported, true,
-            Set.of(Source.values()), 10, 0, false));
+            Set.of(Source.values()), 20, 0, false, 20));
+        assertTrue(result, result.contains("**Found:** 0 (exact-name matches plus at most top=20 ranked hits)"));
         assertTrue(result, result.contains("semantic_index action=start"));
         assertTrue(result, result.contains("Code language: unavailable."));
     }
@@ -94,7 +98,42 @@ public class SemanticSearchToolTest
         var tool = new SemanticSearchTool(() -> service);
         tool.execute(Map.of("projects", "[\"P\"]", "query", "q", "limit", "51"));
         verify(service).search(new SearchRequest(Set.of("P"), "q", Set.of(), Visibility.exported, true,
-            Set.of(Source.values()), 50, 0));
+            Set.of(Source.values()), 50, 0, false, 20));
+    }
+
+    @Test public void topSetsTheCandidateCountAndTheDefaultPage()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(
+            new Coverage(Readiness.ready, List.of(), null, Map.of("P", "English")), 0, List.of()));
+        var tool = new SemanticSearchTool(() -> service);
+        tool.execute(Map.of("query", "q", "top", "5"));
+        verify(service).search(new SearchRequest(Set.of(), "q", Set.of(), Visibility.exported, true,
+            Set.of(Source.values()), 5, 0, false, 5));
+        tool.execute(Map.of("query", "q", "top", "80"));
+        verify(service).search(new SearchRequest(Set.of(), "q", Set.of(), Visibility.exported, true,
+            Set.of(Source.values()), 50, 0, false, 80));
+        tool.execute(Map.of("query", "q", "top", "80", "limit", "10", "offset", "10"));
+        verify(service).search(new SearchRequest(Set.of(), "q", Set.of(), Visibility.exported, true,
+            Set.of(Source.values()), 10, 10, false, 80));
+        for (String bad : List.of("0", "101", "-1", "1.5", "many")) {
+            String result = tool.execute(Map.of("query", "q", "top", bad));
+            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, result.contains("top='") && result.contains("must be an integer in 1..100"));
+        }
+    }
+
+    @Test public void hybridFolderHitsShowTheirRanksAndDenseScore()
+    {
+        var service = mock(SemanticSearchService.class);
+        when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of("P", "English")),
+            2, List.of(new DocumentationHit(new Location("P", "docs/a.md", 82, 97), List.of("Guide"), "text", 0.5f,
+                "hybrid: keyword #2, meaning #1"),
+            new TestHit(new Location("P", "t.feature", 1, 4), TestKind.scenario, "F", "S", List.of(), "steps", 0, List.of(), null,
+                "hybrid: keyword #1, meaning not in top 100"))));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("query", "q", "hybrid", "true"));
+        assertTrue(result, result.contains("hybrid: keyword #2, meaning #1; KNN score: 0.5 text"));
+        assertTrue(result, result.contains("hybrid: keyword #1, meaning not in top 100 steps"));
     }
 
     @Test public void coverageCopiesCodeLanguagesAndEscapesValues()
@@ -118,7 +157,7 @@ public class SemanticSearchToolTest
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projects", "[\"P\"]",
             "query", "Нажать кнопку", "sources", "[\"tests\"]"));
         verify(service).search(new SearchRequest(Set.of("P"), "Нажать кнопку", Set.of(), Visibility.exported,
-            true, Set.of(Source.tests), 10, 0));
+            true, Set.of(Source.tests), 20, 0, false, 20));
         assertTrue(result, result.contains("tests/a.feature | 10-12"));
         assertTrue(result, result.contains("KNN score: 0.42"));
         assertTrue(result, result.contains("Нажать кнопку"));
@@ -163,7 +202,7 @@ public class SemanticSearchToolTest
         assertFalse(JsonUtils.isErrorResponse(tool.execute(Map.of("projects", "P, Q", "query", "q",
             "sources", "methods, tests", "moduleKinds", "common,form"))));
         verify(service).search(new SearchRequest(Set.of("P", "Q"), "q", Set.of(ModuleKind.common, ModuleKind.form),
-            Visibility.exported, true, Set.of(Source.methods, Source.tests), 10, 0));
+            Visibility.exported, true, Set.of(Source.methods, Source.tests), 20, 0, false, 20));
     }
 
     @Test public void acceptsAllBooleanTokensUsingSharedParser()
@@ -176,7 +215,7 @@ public class SemanticSearchToolTest
             var params = Map.of("projects", "[\"P\"]", "query", "q", "includeDeprecated", token);
             assertFalse(token, JsonUtils.isErrorResponse(tool.execute(params)));
             verify(service).search(new SearchRequest(Set.of("P"), "q", Set.of(), Visibility.exported,
-                entry.getValue(), Set.of(Source.values()), 10, 0));
+                entry.getValue(), Set.of(Source.values()), 20, 0, false, 20));
             reset(service);
         }
     }
