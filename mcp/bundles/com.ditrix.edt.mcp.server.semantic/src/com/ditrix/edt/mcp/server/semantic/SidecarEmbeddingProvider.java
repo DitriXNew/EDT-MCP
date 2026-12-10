@@ -519,6 +519,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         boolean fallback = slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(device)
             && (e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
                 || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code()));
+        boolean failedOnDirectML = slot.directML; // close() resets it
         slot.close();
         if (slot == query) { querySlow = ""; }
         if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
@@ -526,7 +527,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (!preparing) { state = reason; }
             // A missing model is reported in the status; a refused call repeats the failure that opened the breaker.
             if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
-                warn((slot == query ? "query" : "indexing") + " session failed on " + (slot.directML ? "DirectML" : "CPU")
+                warn((slot == query ? "query" : "indexing") + " session failed on " + (failedOnDirectML ? "DirectML" : "CPU")
                     + ": " + reason + (fallback ? "; the next indexing launch uses CPU" : ""));
             }
             if (fallback) {

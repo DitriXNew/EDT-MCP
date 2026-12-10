@@ -66,9 +66,9 @@ final class SidecarProcess implements AutoCloseable {
                 finally { replies.offer(EOF); }
             }, "EDT sidecar stdout").start();
             daemon(() -> {
-                try (var in = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+                try (var in = new BufferedInputStream(process.getErrorStream())) {
                     var filter = new StderrFilter();
-                    for (String line; (line = in.readLine()) != null;) {
+                    for (String line; (line = stderrLine(in)) != null;) {
                         if (filter.accept(line, System.nanoTime())) {
                             try { log.accept(line); }
                             catch (RuntimeException e) { /* Continue draining during host teardown. */ }
@@ -104,6 +104,21 @@ final class SidecarProcess implements AutoCloseable {
 
     static Thread daemon(Runnable run, String name) {
         Thread thread = new Thread(run, name); thread.setDaemon(true); return thread;
+    }
+
+    static final int MAX_STDERR_LINE = 2048;
+
+    /** One stderr line, cut to MAX_STDERR_LINE bytes; the rest of a longer line is drained, not kept. */
+    static String stderrLine(InputStream in) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        boolean cut = false;
+        int b;
+        while ((b = in.read()) != -1 && b != '\n') {
+            if (bytes.size() < MAX_STDERR_LINE) { bytes.write(b); } else { cut = true; }
+        }
+        if (b == -1 && bytes.size() == 0 && !cut) { return null; }
+        String line = new String(bytes.toByteArray(), StandardCharsets.UTF_8).stripTrailing();
+        return cut ? line + " [truncated]" : line;
     }
 
     private static String line(InputStream in) throws IOException {

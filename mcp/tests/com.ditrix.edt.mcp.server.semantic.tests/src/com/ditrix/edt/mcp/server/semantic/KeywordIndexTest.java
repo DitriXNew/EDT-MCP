@@ -105,18 +105,31 @@ public class KeywordIndexTest
         String folder = temp.getRoot().getPath();
         var section = List.of("Guide", "Reserve");
         try (var build = index.new Build()) {
-            build.add(chunk(folder, section, 0, 82, 95, "Reserve goods for an order."), new float[]{1,0}, "a", "");
-            build.add(chunk(folder, section, 1, 86, 97, "Reserve goods, then confirm the order."), new float[]{0.9f,0.1f}, "b", "");
+            build.add(chunk(folder, section, 0, 82, 95, "Reserve goods for an order.\nThe reserve holds stock until shipping."), new float[]{1,0}, "a", "");
+            build.add(chunk(folder, section, 1, 86, 97, "The reserve holds stock until shipping.\nThen ship."), new float[]{0.9f,0.1f}, "b", "");
             build.add(chunk(folder, section, 2, 120, 130, "Release a reservation."), new float[]{0.8f,0.2f}, "c", "");
             build.add(chunk(folder, List.of("Guide", "Release"), 0, 90, 96, "Reserve goods elsewhere."), new float[]{0.7f,0.3f}, "d", "");
+            // Pieces of one long line: same line numbers, different text.
+            build.add(chunk(folder, section, 3, 140, 140, "Reserve goods: first part of a long line."), new float[]{0.6f,0.4f}, "e", "");
+            build.add(chunk(folder, section, 4, 140, 140, "second part of the same long line, about reserve."), new float[]{0.5f,0.5f}, "f", "");
             build.checkpoint(Map.of("generation", "test"));
             var request = new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
                 Set.of(Source.documentation), 10, 0);
             var page = index.search(request, Set.of("base"), new float[]{1,0}, false);
-            assertEquals("The repeated chunk is dropped; a disjoint chunk and another section stay", 3, page.total());
+            assertEquals("The repeated chunk is dropped; disjoint chunks, line pieces and another section stay", 5, page.total());
             var lines = page.hits().stream().map(hit -> hit.location().startLine() + "-" + hit.location().endLine()).toList();
-            assertEquals(List.of("82-97", "120-130", "90-96"), lines);
+            assertEquals(List.of("82-97", "120-130", "90-96", "140-140", "140-140"), lines);
         }
+    }
+
+    @Test public void suffixPrefixMeasuresTheRepeatedText()
+    {
+        assertEquals(5, KeywordIndex.suffixPrefix("abc hello", "hello world"));
+        assertEquals(0, KeywordIndex.suffixPrefix("hello world", "abc hello"));
+        assertEquals(0, KeywordIndex.suffixPrefix("first piece", "second piece"));
+        assertEquals(3, KeywordIndex.suffixPrefix("aaa", "aaaa"));
+        assertEquals(4, KeywordIndex.suffixPrefix("xabab", "ababz"));
+        assertEquals(0, KeywordIndex.suffixPrefix("", "a"));
     }
 
     @Test public void topCapsRankedHitsAfterRankingButNeverExactMatches() throws Exception

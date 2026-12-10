@@ -805,27 +805,33 @@ final class KeywordIndex
     }
 
     /**
-     * Drops a documentation chunk that mostly repeats a better-ranked chunk of the same file and section;
-     * the kept chunk's span grows to cover both. Returns each kept documentation hit's span.
+     * Drops a documentation chunk whose text mostly repeats a better-ranked chunk of the same file and section;
+     * the kept chunk's span grows to cover both. Returns each kept documentation hit's span. Pieces of one long
+     * line share their line numbers but not their text, so the repeat is measured on the text.
      */
     static Map<Integer, int[]> mergeOverlaps(IndexSearcher searcher, List<ScoreDoc> ranked) throws IOException {
         var spans = new java.util.HashMap<Integer, int[]>();
+        var texts = new java.util.HashMap<Integer, String>();
         var kept = new java.util.HashMap<String, List<Integer>>();
-        var fields = Set.of("source", "project", "path", "heading", "start", "end");
+        var fields = Set.of("source", "project", "path", "heading", "start", "end", "description");
         for (var it = ranked.iterator(); it.hasNext();) {
             var score = it.next();
             var doc = searcher.storedFields().document(score.doc, fields);
             if (!Source.documentation.name().equals(doc.get("source"))) { continue; }
             String section = doc.get("project") + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues("heading"));
             int[] span = { number(doc, "start"), number(doc, "end") };
+            String text = doc.get("description");
             int[] into = null;
             for (int other : kept.getOrDefault(section, List.of())) {
                 int[] best = spans.get(other);
-                int overlap = Math.min(best[1], span[1]) - Math.max(best[0], span[0]) + 1;
-                if (2 * overlap >= Math.min(best[1] - best[0], span[1] - span[0]) + 1) { into = best; break; }
+                String bestText = texts.get(other);
+                boolean linesMeet = Math.min(best[1], span[1]) >= Math.max(best[0], span[0]);
+                int repeated = Math.max(suffixPrefix(bestText, text), suffixPrefix(text, bestText));
+                if (linesMeet && 2 * repeated >= Math.min(bestText.length(), text.length())) { into = best; break; }
             }
             if (into == null) {
                 spans.put(score.doc, span);
+                texts.put(score.doc, text);
                 kept.computeIfAbsent(section, k -> new ArrayList<>()).add(score.doc);
             } else {
                 into[0] = Math.min(into[0], span[0]);
@@ -834,6 +840,23 @@ final class KeywordIndex
             }
         }
         return spans;
+    }
+
+    /** The length of the longest suffix of {@code a} that is also a prefix of {@code b} (KMP, linear). */
+    static int suffixPrefix(String a, String b) {
+        if (a.isEmpty() || b.isEmpty()) { return 0; }
+        int[] fail = new int[b.length()];
+        for (int i = 1, k = 0; i < b.length(); i++) {
+            while (k > 0 && b.charAt(i) != b.charAt(k)) { k = fail[k - 1]; }
+            if (b.charAt(i) == b.charAt(k)) { k++; }
+            fail[i] = k;
+        }
+        int k = 0;
+        for (int i = 0; i < a.length(); i++) {
+            while (k > 0 && (k == b.length() || a.charAt(i) != b.charAt(k))) { k = fail[k - 1]; }
+            if (a.charAt(i) == b.charAt(k)) { k++; }
+        }
+        return k;
     }
 
     private static void fuse(Map<Integer, Double> scores, ScoreDoc[] ranking)
