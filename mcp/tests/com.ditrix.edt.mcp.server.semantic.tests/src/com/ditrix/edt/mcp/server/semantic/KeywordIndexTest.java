@@ -42,10 +42,17 @@ public class KeywordIndexTest
             var hybrid = index.search(request, Set.of("base"), new float[]{1,0}, true);
             assertEquals("Needle", ((MethodHit)hybrid.hits().get(0)).methodName());
             String head = hybrid.hits().get(0).text().split("\\R", 2)[0];
-            assertTrue("A hybrid hit carries its dense similarity: " + head, head.matches(".*; RRF score: [0-9.]+; KNN score: [0-9.]+"));
+            assertTrue("A hybrid hit names its rank in each ranking and its dense similarity: " + head,
+                head.matches(".*; hybrid: keyword #1, meaning #2; KNN score: [0-9.]+"));
+            var both = index.search(new SearchRequest(Set.of(), "same lexical words", Set.of(), Visibility.exported, true,
+                Set.of(Source.methods), 10, 0, true), Set.of("base"), new float[]{1,0}, true);
+            String meaning = both.hits().get(1).text().split("\\R", 2)[0];
+            assertTrue(meaning, meaning.matches(".*; hybrid: keyword not in top 100, meaning #1; KNN score: [0-9.]+"));
             assertNotNull(SemanticUi.confidence(hybrid.hits().get(0), 1.0));
+            assertTrue(SemanticUi.hybrid(hybrid.hits().get(0)));
             assertFalse("A hybrid hit is never hidden", SemanticUi.weak(hybrid.hits().get(0), 100.0, 80));
-            assertFalse(dense.hits().get(0).text().contains("RRF"));
+            assertFalse(dense.hits().get(0).text().contains("hybrid"));
+            assertFalse(SemanticUi.hybrid(dense.hits().get(0)));
             var pinned = index.search(request("Needle", Set.of(), true, 0), Set.of("base"), new float[]{1,0}, false);
             assertEquals("Needle", ((MethodHit)pinned.hits().get(0)).methodName());
             assertTrue(pinned.hits().get(0).text().contains("exact-name match"));
@@ -75,8 +82,73 @@ public class KeywordIndexTest
             var hybrid = index.search(new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
                 Set.of(Source.documentation, Source.tests), 10, 0, true), Set.of("base"), new float[]{1,0}, true);
             assertTrue(hybrid.total() > 0);
-            for (var hit : hybrid.hits()) { assertNull("A hybrid rank counts words too", SemanticUi.knnScore(hit)); }
+            for (var hit : hybrid.hits()) {
+                assertNotNull("A hybrid folder hit keeps its dense similarity: " + hit, SemanticUi.knnScore(hit));
+                assertTrue(hit.toString(), SemanticUi.hybrid(hit));
+                assertFalse("A hybrid hit is never hidden", SemanticUi.weak(hit, 100.0, 80));
+            }
+            var document = (DocumentationHit) hybrid.hits().stream().filter(DocumentationHit.class::isInstance).findFirst().orElseThrow();
+            assertTrue(document.match(), document.match().matches("hybrid: keyword #[12], meaning #1"));
+            assertNull("A dense hit has no hybrid ranks", ((DocumentationHit) dense.hits().get(0)).match());
         }
+    }
+
+    private static TextDocument chunk(String folder, List<String> headings, int part, int start, int end, String text)
+    {
+        return new TextDocument(Source.documentation, "base", folder, "guide.md", headings, "", "", List.of(),
+            0, part, start, end, text, "", "en");
+    }
+
+    @Test public void overlappingChunksOfOneSectionShowOnceOverBothRanges() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        String folder = temp.getRoot().getPath();
+        var section = List.of("Guide", "Reserve");
+        try (var build = index.new Build()) {
+            build.add(chunk(folder, section, 0, 82, 95, "Reserve goods for an order."), new float[]{1,0}, "a", "");
+            build.add(chunk(folder, section, 1, 86, 97, "Reserve goods, then confirm the order."), new float[]{0.9f,0.1f}, "b", "");
+            build.add(chunk(folder, section, 2, 120, 130, "Release a reservation."), new float[]{0.8f,0.2f}, "c", "");
+            build.add(chunk(folder, List.of("Guide", "Release"), 0, 90, 96, "Reserve goods elsewhere."), new float[]{0.7f,0.3f}, "d", "");
+            build.checkpoint(Map.of("generation", "test"));
+            var request = new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
+                Set.of(Source.documentation), 10, 0);
+            var page = index.search(request, Set.of("base"), new float[]{1,0}, false);
+            assertEquals("The repeated chunk is dropped; a disjoint chunk and another section stay", 3, page.total());
+            var lines = page.hits().stream().map(hit -> hit.location().startLine() + "-" + hit.location().endLine()).toList();
+            assertEquals(List.of("82-97", "120-130", "90-96"), lines);
+        }
+    }
+
+    @Test public void topCapsRankedHitsAfterRankingButNeverExactMatches() throws Exception
+    {
+        var index = new KeywordIndex(temp.newFolder().toPath(), "base");
+        try (var build = index.new Build()) {
+            build.add(doc("Needle", ModuleKind.common, false, true, "same lexical words"), new float[]{0,1}, "a");
+            build.add(doc("First", ModuleKind.common, false, true, "same lexical words"), new float[]{1,0}, "b");
+            build.add(doc("Second", ModuleKind.common, false, true, "other words"), new float[]{0.9f,0.1f}, "c");
+            build.add(doc("Third", ModuleKind.common, false, true, "unrelated"), new float[]{0.8f,0.2f}, "d");
+            build.checkpoint(Map.of("generation", "test"));
+            for (boolean hybrid : List.of(false, true)) {
+                var all = index.search(new SearchRequest(Set.of(), "Test.Needle lexical words", Set.of(), Visibility.exported, true,
+                    Set.of(Source.methods), 10, 0, hybrid), Set.of("base"), new float[]{1,0}, hybrid);
+                var top = index.search(new SearchRequest(Set.of(), "Test.Needle lexical words", Set.of(), Visibility.exported, true,
+                    Set.of(Source.methods), 10, 0, hybrid, 2), Set.of("base"), new float[]{1,0}, hybrid);
+                assertEquals("The exact-name match plus two ranked hits", 3, top.total());
+                assertEquals(names(all).subList(0, 3), names(top));
+            }
+            var keyword = index.search(new SearchRequest(Set.of(), "lexical words", Set.of(), Visibility.exported, true,
+                Set.of(Source.methods), 10, 0, false, 1));
+            assertEquals("Without vectors top caps the keyword matches", 1, keyword.total());
+            assertEquals(1, keyword.hits().size());
+            var beyond = index.search(new SearchRequest(Set.of(), "lexical words", Set.of(), Visibility.exported, true,
+                Set.of(Source.methods), 10, 1, false, 1));
+            assertEquals(List.of(), beyond.hits());
+        }
+    }
+
+    private static List<String> names(KeywordIndex.Page page)
+    {
+        return page.hits().stream().map(hit -> ((MethodHit) hit).methodName()).toList();
     }
 
     @Test public void hitTextNamesTheExportFlagOnlyWhereVisibilityDoesNot() throws Exception

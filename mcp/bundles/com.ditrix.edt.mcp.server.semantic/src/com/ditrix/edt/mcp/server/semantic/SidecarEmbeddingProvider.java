@@ -524,6 +524,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
             String reason = String.valueOf(e.getMessage());
             if (!preparing) { state = reason; }
+            // A missing model is reported in the status; a refused call repeats the failure that opened the breaker.
+            if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
+                warn((slot == query ? "query" : "indexing") + " session failed on " + (slot.directML ? "DirectML" : "CPU")
+                    + ": " + reason + (fallback ? "; the next indexing launch uses CPU" : ""));
+            }
             if (fallback) {
                 // Do not publish partial vectors. The caller may retry the whole
                 // batch; the next bulk launch must use CPU even after idle unload.
@@ -549,6 +554,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             slot.close();
             // Speculation exempts its own launch failure, not the crash of
             // an already resident process discovered by that launch.
+            warn("sidecar process exited unexpectedly" + (fallback ? "; the next indexing launch uses CPU" : ""));
             if (fallback) { armFallback("Sidecar crashed"); }
             else { failure("Sidecar crashed"); }
             if (breaker != null) { throw new BreakerOpen(breaker); }
@@ -786,7 +792,13 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (failures.size() >= 3 && breaker == null) {
             breakerOpened = clock.getAsLong();
             breaker = reason;
+            warn("3 failures within 5 minutes; launches pause for 5 minutes: " + reason);
         }
+    }
+
+    private void warn(String message) {
+        try { log.accept(message); }
+        catch (RuntimeException e) { /* Logging must not change the failure being handled. */ }
     }
 
     private final ScheduledExecutorService idleExecutor = Executors.newSingleThreadScheduledExecutor(

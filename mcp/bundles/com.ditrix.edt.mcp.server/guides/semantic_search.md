@@ -19,7 +19,17 @@ If the first line reports keyword-only because the query model is starting, repe
 - `visibility` (default `exported`) and `moduleKinds` filter methods only.
 - `includeDeprecated`: true; deprecated methods are flagged.
 - `hybrid`: false; set only on request to also rank by words when query and code scripts match.
-- `limit` (10, max 50), `offset` (0): page hits.
+- `top` (20, max 100): best-ranked candidates kept besides exact-name matches; `Found` counts only those.
+- `limit` (default `top`, max 50), `offset` (0): page through them.
+
+## Reading the result
+
+Every hit is a candidate, never a verdict: nearest neighbours come back whatever their distance.
+A KNN score orders hits of one query; compare it only within that result, never against a fixed number.
+`exact-name match` pins an identifier. A hybrid hit shows its rank in each ranking
+(`keyword #k, meaning #m`); agreement on one hit is stronger evidence than either rank alone.
+Before reusing a method, read it; before concluding nothing exists, rephrase in the code language,
+try `hybrid`, raise `top`, then check names with `search_in_code`.
 
 Use `read_method_source` for unique names; for duplicate declarations use `read_module_source` at the indicated lines.
 `declaration` identifies the declaration ordinal; `hash` identifies indexed method text, not write_module_source.expectedHash.

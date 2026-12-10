@@ -648,7 +648,8 @@ final class KeywordIndex
                         }
                     }
                     request = new SearchRequest(request.projects(), request.query(), request.moduleKinds(),
-                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid());
+                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid(),
+                        request.top());
                 }
                 Page page = !request.sources().isEmpty()
                     ? search(reader, request, projects, changed ? null : vector, hybrid, excluded)
@@ -693,28 +694,36 @@ final class KeywordIndex
             // Keyword fusion only on request; otherwise every source ranks by meaning alone.
             boolean useHybrid = request.hybrid() && excluded == null && searcher.count(new BooleanQuery.Builder()
                 .add(filters, Occur.FILTER).add(hybridCandidates, Occur.FILTER).build()) > 0;
+            var keyword = new ScoreDoc[0];
             if (useHybrid) {
                 Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
                 var keywordCandidates = new BooleanQuery.Builder().add(rest, Occur.MUST)
                     .add(hybridCandidates, Occur.FILTER).build();
-                fuse(scores, searcher.search(keywordCandidates, 100).scoreDocs);
+                keyword = searcher.search(keywordCandidates, 100).scoreDocs;
+                fuse(scores, keyword);
                 fuse(scores, nearest);
                 scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
                     .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
             } else { ranked.addAll(List.of(nearest)); }
             final int omit = excludedDoc;
             ranked.removeIf(score -> score.doc == omit);
-            if (excluded != null && ranked.size() > 100) { ranked.subList(100, ranked.size()).clear(); }
+            var spans = mergeOverlaps(searcher, ranked);
+            // Both rankings stay 100 deep so the fused order does not depend on top.
+            if (ranked.size() > request.top()) { ranked.subList(request.top(), ranked.size()).clear(); }
             var results = new ArrayList<Hit>();
             if (request.offset() < pins) {
                 append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
             }
             int offset = Math.max(0, request.offset() - pins);
-            // A hybrid hit the dense ranking also found carries its similarity next to the fused score.
             var similarity = new java.util.HashMap<Integer, Float>();
             if (useHybrid) { for (var near : nearest) { similarity.put(near.doc, near.score); } }
+            var keywordRank = ranks(keyword);
+            var denseRank = ranks(nearest);
             for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
-                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(ranked.get(i).doc));
+                int doc = ranked.get(i).doc;
+                String match = !useHybrid ? null
+                    : "hybrid: " + rank("keyword", keywordRank.get(doc)) + ", " + rank("meaning", denseRank.get(doc));
+                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(doc), match, spans.get(doc));
             }
             String dropped = !request.hybrid() || useHybrid ? null
                 : excluded != null ? "find similar ranks by meaning only"
@@ -725,22 +734,24 @@ final class KeywordIndex
             return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
         }
         if (excludedDoc >= 0) {
-            int other = searcher.count(rest);
+            int all = searcher.count(rest);
             boolean matched = searcher.explain(rest, excludedDoc).isMatch();
+            int other = Math.min(all - (matched ? 1 : 0), request.top());
             var results = new ArrayList<Hit>();
             int seen = 0;
-            int bound = Math.min(other, request.offset() + request.limit() + 1);
+            int bound = Math.min(all, request.offset() + request.limit() + 1);
             if (bound > 0) {
                 for (var score : searcher.search(rest, bound).scoreDocs) {
                     if (score.doc == excludedDoc) { continue; }
-                    if (seen++ >= request.offset() && results.size() < request.limit()) {
+                    int index = seen++;
+                    if (index >= request.offset() && index < other && results.size() < request.limit()) {
                         appendHit(searcher, score, false, "BM25", results);
                     }
                 }
             }
-            return new Page(other - (matched ? 1 : 0), results);
+            return new Page(other, results);
         }
-        int other = searcher.count(rest);
+        int other = Math.min(searcher.count(rest), request.top());
         var results = new ArrayList<Hit>();
         if (request.offset() < pins) {
             append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
@@ -783,6 +794,48 @@ final class KeywordIndex
         return best.stream().sorted(order).toArray(ScoreDoc[]::new);
     }
 
+    private static Map<Integer, Integer> ranks(ScoreDoc[] ranking) {
+        var ranks = new java.util.HashMap<Integer, Integer>();
+        for (int i = 0; i < ranking.length; i++) { ranks.putIfAbsent(ranking[i].doc, i + 1); }
+        return ranks;
+    }
+
+    private static String rank(String ranking, Integer rank) {
+        return rank == null ? ranking + " not in top 100" : ranking + " #" + rank;
+    }
+
+    /**
+     * Drops a documentation chunk that mostly repeats a better-ranked chunk of the same file and section;
+     * the kept chunk's span grows to cover both. Returns each kept documentation hit's span.
+     */
+    static Map<Integer, int[]> mergeOverlaps(IndexSearcher searcher, List<ScoreDoc> ranked) throws IOException {
+        var spans = new java.util.HashMap<Integer, int[]>();
+        var kept = new java.util.HashMap<String, List<Integer>>();
+        var fields = Set.of("source", "project", "path", "heading", "start", "end");
+        for (var it = ranked.iterator(); it.hasNext();) {
+            var score = it.next();
+            var doc = searcher.storedFields().document(score.doc, fields);
+            if (!Source.documentation.name().equals(doc.get("source"))) { continue; }
+            String section = doc.get("project") + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues("heading"));
+            int[] span = { number(doc, "start"), number(doc, "end") };
+            int[] into = null;
+            for (int other : kept.getOrDefault(section, List.of())) {
+                int[] best = spans.get(other);
+                int overlap = Math.min(best[1], span[1]) - Math.max(best[0], span[0]) + 1;
+                if (2 * overlap >= Math.min(best[1] - best[0], span[1] - span[0]) + 1) { into = best; break; }
+            }
+            if (into == null) {
+                spans.put(score.doc, span);
+                kept.computeIfAbsent(section, k -> new ArrayList<>()).add(score.doc);
+            } else {
+                into[0] = Math.min(into[0], span[0]);
+                into[1] = Math.max(into[1], span[1]);
+                it.remove();
+            }
+        }
+        return spans;
+    }
+
     private static void fuse(Map<Integer, Double> scores, ScoreDoc[] ranking)
     {
         for (int i = 0; i < ranking.length; i++) {
@@ -810,23 +863,24 @@ final class KeywordIndex
     private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits)
         throws IOException
     {
-        appendHit(searcher, score, pinned, mode, hits, null);
+        appendHit(searcher, score, pinned, mode, hits, null, null, null);
     }
 
-    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits, Float similarity)
-        throws IOException
+    /** similarity: a hybrid hit's dense score; match: its rank in each ranking; span: merged documentation lines. */
+    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits,
+        Float similarity, String match, int[] span) throws IOException
     {
             var doc = searcher.storedFields().document(score.doc);
-            var location = new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end"));
-            // A hybrid rank also counts words, so only a pure dense search reports a folder hit's similarity.
-            Float dense = "KNN".equals(mode) ? score.score : null;
+            var location = new Location(doc.get("project"), doc.get("path"),
+                span == null ? number(doc, "start") : span[0], span == null ? number(doc, "end") : span[1]);
+            Float dense = "KNN".equals(mode) ? Float.valueOf(score.score) : similarity;
             if (Source.documentation.name().equals(doc.get("source"))) {
-                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description")), dense));
+                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description")), dense, match));
                 return;
             }
             if (Source.tests.name().equals(doc.get("source"))) {
                 hits.add(new TestHit(location, TestKind.scenario, doc.get("feature"), doc.get("scenario"),
-                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of(), dense));
+                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of(), dense, match));
                 return;
             }
             String visibility = doc.get("visibility");
@@ -834,9 +888,9 @@ final class KeywordIndex
             String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + visibility
                 + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
                 + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
-                + (pinned ? "; exact-name match" : "; " + mode + " score: " + score.score)
+                + (pinned ? "; exact-name match" : match != null ? "; " + match : "; " + mode + " score: " + score.score)
                 + (similarity == null ? "" : "; KNN score: " + similarity) + "\n" + excerpt(doc.get("description"));
-            hits.add(new MethodHit(new Location(doc.get("project"), doc.get("path"), number(doc,"start"), number(doc,"end")),
+            hits.add(new MethodHit(location,
                 doc.get("name"), number(doc,"ordinal"), doc.get("hash"), Boolean.parseBoolean(doc.get("duplicate")),
                 Boolean.parseBoolean(doc.get("deprecated")), doc.get("signature"), text));
     }

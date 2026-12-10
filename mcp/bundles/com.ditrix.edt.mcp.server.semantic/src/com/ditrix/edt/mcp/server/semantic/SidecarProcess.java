@@ -66,17 +66,12 @@ final class SidecarProcess implements AutoCloseable {
                 finally { replies.offer(EOF); }
             }, "EDT sidecar stdout").start();
             daemon(() -> {
-                try (var in = process.getErrorStream()) {
-                    byte[] buffer = new byte[2048];
-                    long last = 0;
-                    boolean first = true;
-                    for (int n; (n = in.read(buffer)) != -1;) {
-                        long now = System.nanoTime();
-                        if (first || now - last > TimeUnit.SECONDS.toNanos(5)) {
-                            first = false;
-                            try { log.accept(new String(buffer, 0, n, StandardCharsets.UTF_8)); }
+                try (var in = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+                    var filter = new StderrFilter();
+                    for (String line; (line = in.readLine()) != null;) {
+                        if (filter.accept(line, System.nanoTime())) {
+                            try { log.accept(line); }
                             catch (RuntimeException e) { /* Continue draining during host teardown. */ }
-                            last = now;
                         }
                     }
                 } catch (IOException e) { /* Process ended. */ }
@@ -87,6 +82,23 @@ final class SidecarProcess implements AutoCloseable {
             try { job.close(); } catch (Exception cleanup) { e.addSuppressed(cleanup); }
             closeStreams();
             throw e;
+        }
+    }
+
+    /** An error line always reaches the log, up to 100 per process; any other line at most once per 5 s. */
+    static final class StderrFilter {
+        private static final java.util.regex.Pattern ROUTINE = java.util.regex.Pattern.compile("\\b(WARN|INFO|DEBUG|TRACE)\\b");
+        private static final java.util.regex.Pattern ERROR = java.util.regex.Pattern.compile("(?i)\\b(error|panicked|fatal)\\b");
+        private long last;
+        private boolean routineLogged;
+        private int errors;
+
+        boolean accept(String line, long nanos) {
+            if (!ROUTINE.matcher(line).find() && ERROR.matcher(line).find()) { return errors++ < 100; }
+            if (routineLogged && nanos - last <= TimeUnit.SECONDS.toNanos(5)) { return false; }
+            routineLogged = true;
+            last = nanos;
+            return true;
         }
     }
 

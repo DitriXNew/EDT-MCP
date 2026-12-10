@@ -16,14 +16,24 @@ public interface SemanticSearchService
 
     /** Empty moduleKinds means the indexed scope; paging is applied by the provider. */
     /** {@code hybrid} also ranks by the query's words where its language allows; otherwise by meaning only. */
+    /** The most ranked candidates a search returns besides its exact-name matches. */
+    int MAX_TOP = 100;
+
+    /** {@code top}: how many best-ranked candidates the search keeps, 1..{@link #MAX_TOP}; pages cover only those. */
     record SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
-        Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid)
+        Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid, int top)
     {
         public SearchRequest
         {
             projects = Set.copyOf(projects);
             moduleKinds = Set.copyOf(moduleKinds);
             sources = Set.copyOf(sources);
+            if (top < 1 || top > MAX_TOP) { throw new IllegalArgumentException("top must be 1.." + MAX_TOP + ": " + top); }
+        }
+        public SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
+            Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid)
+        {
+            this(projects, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, hybrid, MAX_TOP);
         }
         public SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
             Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset)
@@ -128,19 +138,31 @@ public interface SemanticSearchService
         @Override public Source source() { return Source.methods; }
     }
 
-    /** {@code similarity}: the dense similarity of a search by meaning (not hybrid), or null. */
-    record DocumentationHit(Location location, List<String> headings, String text, Float similarity) implements Hit
+    /**
+     * {@code similarity}: the dense similarity when the search ranked by meaning, or null;
+     * {@code match}: a hybrid hit's rank in each ranking, or null.
+     */
+    record DocumentationHit(Location location, List<String> headings, String text, Float similarity, String match) implements Hit
     {
         public DocumentationHit { headings = List.copyOf(headings); }
+        public DocumentationHit(Location location, List<String> headings, String text, Float similarity)
+        {
+            this(location, headings, text, similarity, null);
+        }
         public DocumentationHit(Location location, List<String> headings, String text) { this(location, headings, text, null); }
         @Override public Source source() { return Source.documentation; }
     }
 
-    /** {@code similarity}: the dense similarity of a search by meaning (not hybrid), or null. */
+    /** {@code similarity} and {@code match}: as for {@link DocumentationHit}. */
     record TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
-        String text, int usageCount, List<Location> examples, Float similarity) implements Hit
+        String text, int usageCount, List<Location> examples, Float similarity, String match) implements Hit
     {
         public TestHit { tags = List.copyOf(tags); examples = List.copyOf(examples); }
+        public TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
+            String text, int usageCount, List<Location> examples, Float similarity)
+        {
+            this(location, kind, feature, scenario, tags, text, usageCount, examples, similarity, null);
+        }
         public TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
             String text, int usageCount, List<Location> examples)
         {
