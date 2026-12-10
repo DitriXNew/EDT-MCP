@@ -198,11 +198,7 @@ public class TranslateConfigurationTool implements IMcpTool
         {
             String error = CliReflectionErrors.toErrorJson(e,
                 "Translate configuration", "LanguageTool"); //$NON-NLS-1$ //$NON-NLS-2$
-            if (mutationApiReturned)
-            {
-                return ToolResult.markErrorAfterMutation(error);
-            }
-            return mutationApiEntered ? ToolResult.markErrorWithUnknownMutationOutcome(error) : error;
+            return CliReflectionErrors.withLanguageToolOutcome(error, e, mutationApiEntered, mutationApiReturned);
         }
     }
 

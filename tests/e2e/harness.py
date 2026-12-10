@@ -3737,8 +3737,8 @@ def assert_languagetool_error(r, action, api, project):
 
     Without LanguageTool only the server's not-available sentinel for the action's API is right. In the
     LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E, LanguageTool 1.11 pinned) only that version's refusal of
-    the fixture is, relayed as "<action> failed: <reason>". Outside that workflow, with LanguageTool installed, a
-    relayed reason that contains the project name passes.
+    the fixture is, relayed as "<action> failed: <reason>" and without a mutation-outcome mark (#1147). Outside
+    that workflow, with LanguageTool installed, a relayed reason that contains the project name passes.
     """
     err = r.error_text()
     if err == "LanguageTool %s is not available. Install LanguageTool in EDT." % api:
@@ -3755,6 +3755,14 @@ def assert_languagetool_error(r, action, api, project):
         if err != want:
             raise E2EAssertion("this run installs LanguageTool 1.11, so the answer must be %r, got: %r"
                                % (want, err[:300]))
+        s = r.structured
+        if not isinstance(s, dict) or s.get("success") is not False or s.get("error") != want:
+            raise E2EAssertion("the refusal must come as structuredContent {success: false, error: %r}, got: %r"
+                               % (want, s))
+        marks = [k for k in ("mutationOutcomeUnknown", "mutationCommitted") if k in s]
+        if marks:
+            raise E2EAssertion("LanguageTool refuses the fixture before it writes anything, so the refusal must "
+                               "carry no mutation mark, got %s in: %r" % (", ".join(marks), s))
         return
     if not err.startswith(prefix) or project not in err[len(prefix):]:
         raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"

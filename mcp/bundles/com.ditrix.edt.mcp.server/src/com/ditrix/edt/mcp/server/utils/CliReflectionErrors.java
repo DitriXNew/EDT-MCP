@@ -101,6 +101,31 @@ public final class CliReflectionErrors
     }
 
     /**
+     * The error of a reflective LanguageTool call, marked with its mutation outcome: after mutation once the call
+     * returned; unknown once it was entered, except for a LanguageTool refusal, which is raised before any write.
+     * That exemption rests on the refusal sites verified against LanguageTool 1.11 bytecode
+     * ({@link #LANGUAGE_TOOL_REFUSAL_SITES}); another version needs the same check.
+     *
+     * @param error the error JSON from {@link #toErrorJson}
+     * @param e the exception caught around the call
+     * @param entered whether the call was entered
+     * @param returned whether the call returned
+     * @return the error JSON with its outcome mark
+     */
+    public static String withLanguageToolOutcome(String error, Exception e, boolean entered, boolean returned)
+    {
+        if (returned)
+        {
+            return ToolResult.markErrorAfterMutation(error);
+        }
+        if (!entered || (e instanceof InvocationTargetException && isLanguageToolRefusal(e.getCause())))
+        {
+            return error;
+        }
+        return ToolResult.markErrorWithUnknownMutationOutcome(error);
+    }
+
+    /**
      * Whether {@code t} is a LanguageTool refusal: a {@code TranslationCliApiException} (by name) with
      * no cause, built in one of {@link #LANGUAGE_TOOL_REFUSAL_SITES}.
      *

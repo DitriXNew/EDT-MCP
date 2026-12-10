@@ -162,8 +162,6 @@ public class MutationBoundaryRatchetTest
             "Project deletion evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ExportConfigurationToXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Export owner: native entry without observed publication/root refusal; entered/settled model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/GenerateTranslationStringsTool.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ImportExistingProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseExtensionsTool.java", new MarkerOwner(1, //$NON-NLS-1$
@@ -184,14 +182,14 @@ public class MutationBoundaryRatchetTest
             "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/TranslateConfigurationTool.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Translation API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Module write evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("utils/CleanProjectJobs.java", new MarkerOwner(6, //$NON-NLS-1$
             "clean_project job answers: the commit point of the owner decides which failure carries the unknown-outcome marker.")), //$NON-NLS-1$
+        Map.entry("utils/CliReflectionErrors.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Translation API entry evidence for both LanguageTool tools; a LanguageTool pre-write refusal stays unmarked.")), //$NON-NLS-1$
         Map.entry("utils/CloneCallEvidence.java", new MarkerOwner(1, //$NON-NLS-1$
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/CommittedCloneInventory.java", new MarkerOwner(1, //$NON-NLS-1$

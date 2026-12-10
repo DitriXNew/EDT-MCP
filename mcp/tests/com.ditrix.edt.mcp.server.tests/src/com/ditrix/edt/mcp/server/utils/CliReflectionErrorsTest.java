@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
@@ -22,9 +23,11 @@ import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.PluginLog;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.langtool.v8.dt.cli.api.TranslationCliApiException;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * Tests {@link CliReflectionErrors#toErrorJson} — the shared error mapper used by the
@@ -268,5 +271,56 @@ public class CliReflectionErrorsTest
                 "getExportedObjects", "CurrentDescriptions.java", 1) }); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertLoggedAsError(restart, "Export"); //$NON-NLS-1$
+    }
+
+    /**
+     * The outcome mark {@link CliReflectionErrors#withLanguageToolOutcome} gives the error of {@code e}: a failed
+     * answer with at most one mark, set to {@code true}; "none" when both are absent.
+     */
+    private static String outcomeOf(Exception e, boolean entered, boolean returned)
+    {
+        Refusals.setSink(status -> { });
+        try (PluginLog log = PluginLog.of(s -> true))
+        {
+            JsonObject obj = JsonParser.parseString(CliReflectionErrors.withLanguageToolOutcome(
+                CliReflectionErrors.toErrorJson(e, "Translate configuration", "LanguageTool"), //$NON-NLS-1$ //$NON-NLS-2$
+                e, entered, returned)).getAsJsonObject();
+            assertEquals(obj.toString(), new JsonPrimitive(false), obj.get(ToolResult.KEY_SUCCESS));
+            boolean unknown = obj.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
+            boolean committed = obj.has(ToolResult.KEY_MUTATION_COMMITTED);
+            assertFalse("both marks: " + obj, unknown && committed); //$NON-NLS-1$
+            if (!unknown && !committed)
+            {
+                return "none"; //$NON-NLS-1$
+            }
+            String mark = unknown ? ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN : ToolResult.KEY_MUTATION_COMMITTED;
+            assertEquals(obj.toString(), new JsonPrimitive(true), obj.get(mark));
+            return unknown ? "unknown" : "committed"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** #1147: a pre-write refusal of LanguageTool carries no mutation mark; any other failure in the call does. */
+    @Test
+    public void onlyALanguageToolRefusalLeavesTheEnteredCallUnmarked()
+    {
+        assertEquals("none", outcomeOf(new InvocationTargetException(raisedByLanguageToolCheck( //$NON-NLS-1$
+            new TranslationCliApiException(NOT_TRANSLATABLE))), true, false));
+        assertEquals("none", outcomeOf(new InvocationTargetException(raisedIn(GENERATE_API, //$NON-NLS-1$
+            "internalGenerateTranslationStrings", new TranslationCliApiException("None of specified languages " //$NON-NLS-1$ //$NON-NLS-2$
+                + "found in the project: TestConfiguration"))), true, false)); //$NON-NLS-1$
+
+        TranslationCliApiException withCause = new TranslationCliApiException("Failed to write the storage"); //$NON-NLS-1$
+        withCause.initCause(new IllegalStateException("disk")); //$NON-NLS-1$
+        assertEquals("unknown", outcomeOf(new InvocationTargetException(raisedByLanguageToolCheck(withCause)), //$NON-NLS-1$
+            true, false));
+        assertEquals("unknown", outcomeOf(new InvocationTargetException(raisedIn(SYNCHRONIZE_API, //$NON-NLS-1$
+            "collectChangesAndTranslate", new TranslationCliApiException("Translated project should be translatable"))), //$NON-NLS-1$ //$NON-NLS-2$
+            true, false));
+        assertEquals("unknown", outcomeOf(new InvocationTargetException(raisedIn(GENERATE_API, //$NON-NLS-1$
+            "generateTranslationStrings", new TranslationCliApiException("Interrupted"))), true, false)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("unknown", outcomeOf(new IllegalStateException("after the call"), true, false)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals("committed", outcomeOf(new IllegalStateException("derived data"), true, true)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("none", outcomeOf(new NoSuchMethodException("synchronizeProject"), false, false)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }
