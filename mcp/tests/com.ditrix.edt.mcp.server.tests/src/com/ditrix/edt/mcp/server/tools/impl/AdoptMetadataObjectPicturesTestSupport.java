@@ -149,6 +149,8 @@ public abstract class AdoptMetadataObjectPicturesTestSupport
         when(baseProject.getName()).thenReturn("Base"); //$NON-NLS-1$
         when(extensionProject.getName()).thenReturn("tests"); //$NON-NLS-1$
         when(target.getProject()).thenReturn(extensionProject);
+        when(extensionProject.exists()).thenReturn(Boolean.TRUE);
+        when(extensionProject.isOpen()).thenReturn(Boolean.TRUE);
         when(target.getParentProject()).thenReturn(baseProject);
         IV8ProjectManager projects = mock(IV8ProjectManager.class);
         when(projects.getProjects(IExtensionProject.class)).thenReturn(List.of(target));
