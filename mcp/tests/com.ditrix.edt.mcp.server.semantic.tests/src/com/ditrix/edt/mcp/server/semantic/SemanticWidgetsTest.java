@@ -149,9 +149,9 @@ public class SemanticWidgetsTest {
         try {
             var root = (Composite) page.build(shell, SemanticUiModelsTest.preferences(new java.util.HashMap<>()), "", k -> {}, "",
                 java.util.Map.of());
-            var tabs = (TabFolder) controls(root).filter(TabFolder.class::isInstance).findFirst().orElseThrow();
+            var tabs = (org.eclipse.swt.custom.CTabFolder) controls(root).filter(org.eclipse.swt.custom.CTabFolder.class::isInstance).findFirst().orElseThrow();
             java.util.function.Supplier<java.util.List<String>> titles = () ->
-                java.util.Arrays.stream(tabs.getItems()).map(TabItem::getText).toList();
+                java.util.Arrays.stream(tabs.getItems()).map(org.eclipse.swt.custom.CTabItem::getText).toList();
             // General holds provider, indexing and cache; a provider's own tab shows only while it is selected.
             assertEquals(java.util.List.of(UiMessages.text("generalTab"), UiMessages.text("builtinGroup")), titles.get());
             assertSame(group(root, "builtinGroup"), tabs.getItem(1).getControl());
@@ -440,7 +440,7 @@ public class SemanticWidgetsTest {
                     }
                 });
                 assertTrue(provider + ": " + missing, missing.isEmpty());
-                var folder = controls(root).filter(TabFolder.class::isInstance).map(TabFolder.class::cast).findFirst().orElseThrow();
+                var folder = controls(root).filter(org.eclipse.swt.custom.CTabFolder.class::isInstance).map(org.eclipse.swt.custom.CTabFolder.class::cast).findFirst().orElseThrow();
                 for (var item : folder.getItems()) { assertNotNull(item.getText(), item.getToolTipText()); }
             } finally { page.dispose(); shell.dispose(); }
         }

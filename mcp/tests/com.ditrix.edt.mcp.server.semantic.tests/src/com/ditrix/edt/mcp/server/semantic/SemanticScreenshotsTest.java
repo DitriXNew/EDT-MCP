@@ -97,7 +97,7 @@ public class SemanticScreenshotsTest {
                 var results = new java.util.ArrayList<Label>();
                 collectCheckResults(root, results);
                 results.get(1).setText(UiMessages.text("checkFound", 19, 1) + "; " + UiMessages.text("briefIgnored", 4));
-                var folder = find(root, TabFolder.class);
+                var folder = find(root, org.eclipse.swt.custom.CTabFolder.class);
                 if (provider.equals("builtin")) {
                     save(display, shell, root, "semantic-preferences-general.png");
                 }

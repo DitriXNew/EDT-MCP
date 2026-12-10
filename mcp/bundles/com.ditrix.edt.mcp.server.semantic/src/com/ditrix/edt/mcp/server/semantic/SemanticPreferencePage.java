@@ -6,6 +6,8 @@ import java.util.List;
 import java.nio.file.Path;
 import org.eclipse.jface.preference.PreferencePage;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.CTabFolder;
+import org.eclipse.swt.custom.CTabItem;
 import org.eclipse.swt.layout.*;
 import org.eclipse.swt.widgets.*;
 import org.eclipse.ui.*;
@@ -22,8 +24,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     Label gpu;
     private Map<String, String> env;
     private Composite root, builtinGroup, openaiGroup;
-    private TabFolder tabs;
-    private TabItem engineTab, connectionTab;
+    private CTabFolder tabs;
+    private CTabItem engineTab, connectionTab;
     IndexingStatusPanel status;
     private String originalKey, indexingBaseline;
     private String nativeProblem;
@@ -68,11 +70,14 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var values = stored;
         nativeProblem = problem;
         // Tabs; a provider's own tab exists only while that provider is selected.
-        tabs = new TabFolder(root, SWT.TOP);
+        // CTabFolder, not the native TabFolder: the dark theme styles it (the native one paints white).
+        tabs = new CTabFolder(root, SWT.BORDER | SWT.TOP);
+        tabs.setSimple(true);
         tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
         var generalPage = new Composite(tabs, SWT.NONE);
         generalPage.setLayout(new GridLayout(1, false));
         tab(text("generalTab"), generalPage).setToolTipText(text("generalTabTip"));
+        tabs.setSelection(0);
         var provider = group(generalPage, "provider");
         builtin = radio(provider, "builtin"); builtin.setEnabled(nativeProblem.isEmpty());
         openai = radio(provider, "openai"); none = radio(provider, "none");
@@ -216,9 +221,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (parent.getLayout() instanceof GridLayout) { group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false)); }
         group.setLayout(new GridLayout(2, false)); return group;
     }
-    private TabItem tab(String label, Control control) { return tab(label, control, tabs.getItemCount()); }
-    private TabItem tab(String label, Control control, int index) {
-        var item = new TabItem(tabs, SWT.NONE, index); item.setText(label); item.setControl(control); return item;
+    private CTabItem tab(String label, Control control) { return tab(label, control, tabs.getItemCount()); }
+    private CTabItem tab(String label, Control control, int index) {
+        var item = new CTabItem(tabs, SWT.NONE, index); item.setText(label); item.setControl(control); return item;
     }
     // The input hint: the value in effect when the field stays empty (a format example where there is none).
     static String hint(String id, SemanticSettings settings) {
@@ -286,7 +291,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             child.setEnabled(openai.getSelection() && (child != key || originalKey != null));
         }
     }
-    private TabItem toggle(TabItem item, boolean show, String label, Composite control) {
+    private CTabItem toggle(CTabItem item, boolean show, String label, Composite control) {
         if (show && item == null) { var created = tab(text(label), control, 1); created.setToolTipText(text(label + "Tip")); return created; }
         if (!show && item != null) { item.dispose(); control.setVisible(false); return null; }
         return item;
