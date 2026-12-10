@@ -309,6 +309,11 @@ public class ConfigurationRootTest
             {
                 assertTrue(name, ConfigurationRoot.isSettable(name, false));
             }
+            else if (ConfigurationRoot.isRolesSetting(name))
+            {
+                assertTrue(name, ConfigurationRoot.isSettable(name, false));
+                assertTrue(name, ConfigurationRoot.isSettable(name, true));
+            }
             else
             {
                 assertFalse("'" + name + "' must stay closed on the root", ConfigurationRoot.isSettable(name)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -340,7 +345,7 @@ public class ConfigurationRootTest
     public void testAnExtensionRootAlsoTakesItsOwnThreeSettings()
     {
         List<String> extension = ConfigurationRoot.extensionSettableProperties();
-        assertEquals(extension.toString(), 12, extension.size());
+        assertEquals(extension.toString(), 13, extension.size());
         for (String name : new String[] { "keepMappingToExtendedConfigurationObjectsByIDs", "namePrefix", //$NON-NLS-1$ //$NON-NLS-2$
             "configurationExtensionCompatibilityMode" }) //$NON-NLS-1$
         {
@@ -368,9 +373,10 @@ public class ConfigurationRootTest
         assertFalse(ConfigurationRoot.isSettable("dataLockControlMode", true)); //$NON-NLS-1$
         assertFalse("the nine stay the surface of isSettable(name)", ConfigurationRoot.isSettable("dataLockControlMode")); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> nativeRoot = ConfigurationRoot.nativeSettableProperties();
-        assertEquals(nativeRoot.toString(), 10, nativeRoot.size());
+        assertEquals(nativeRoot.toString(), 11, nativeRoot.size());
         assertTrue(nativeRoot.containsAll(NINE));
         assertTrue(nativeRoot.contains("dataLockControlMode")); //$NON-NLS-1$
+        assertTrue(nativeRoot.contains("defaultRoles")); //$NON-NLS-1$
         assertNotNull(MetadataPropertyIntrospector.findFeature(MdClassFactory.eINSTANCE.createConfiguration(),
             "dataLockControlMode")); //$NON-NLS-1$
         String onExtension = ConfigurationRoot.notSettableMessage("dataLockControlMode", true); //$NON-NLS-1$
@@ -378,6 +384,34 @@ public class ConfigurationRootTest
         assertTrue(onExtension, onExtension.contains("namePrefix")); //$NON-NLS-1$
         String refusal = ConfigurationRoot.notSettableMessage("compatibilityMode", false); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("dataLockControlMode")); //$NON-NLS-1$
+    }
+
+    /** Issue #1169: the default roles are a setting of a root of either kind, not of the nine. */
+    @Test
+    public void testTheDefaultRolesAreSettableOnARootOfEitherKind()
+    {
+        assertTrue(ConfigurationRoot.isRolesSetting("defaultRoles")); //$NON-NLS-1$
+        assertTrue(ConfigurationRoot.isRolesSetting("DEFAULTROLES")); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isRolesSetting("version")); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isRolesSetting("standaloneConfigurationRestrictionRoles")); //$NON-NLS-1$
+        assertFalse(ConfigurationRoot.isRolesSetting(null));
+        for (boolean extension : new boolean[] { false, true })
+        {
+            assertTrue(ConfigurationRoot.isSettable("defaultRoles", extension)); //$NON-NLS-1$
+            assertTrue(ConfigurationRoot.isSettable("defaultRoles", extension, false)); //$NON-NLS-1$
+            // EDT disables only the data lock mode for a mobile-only configuration, not the roles
+            assertTrue(ConfigurationRoot.isSettable("defaultRoles", extension, true)); //$NON-NLS-1$
+            assertFalse(ConfigurationRoot.isSettable("standaloneConfigurationRestrictionRoles", extension)); //$NON-NLS-1$
+        }
+        assertFalse("the nine stay the surface of isSettable(name)", ConfigurationRoot.isSettable("defaultRoles")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(ConfigurationRoot.extensionSettableProperties().contains("defaultRoles")); //$NON-NLS-1$
+        assertNotNull(MetadataPropertyIntrospector.findFeature(MdClassFactory.eINSTANCE.createConfiguration(),
+            "defaultRoles")); //$NON-NLS-1$
+        for (String refusal : new String[] { ConfigurationRoot.notSettableMessage("compatibilityMode", false), //$NON-NLS-1$
+            ConfigurationRoot.notSettableMessage("compatibilityMode", true) }) //$NON-NLS-1$
+        {
+            assertTrue(refusal, refusal.contains("defaultRoles")); //$NON-NLS-1$
+        }
     }
 
     @Test

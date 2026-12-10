@@ -8,7 +8,8 @@ WHAT THE TOOL DOES
   (MetadataNodeResolver), reads its content SpreadsheetDocument from the BM model, and
   rasterizes it off-screen via a standalone moxel control - NO editor is opened - so it
   works for BOTH a common template (CommonTemplate.<Name>) AND an object-owned template
-  (<Type>.<Owner>.Template.<Name>).
+  (<Type>.<Owner>.Template.<Name>), and in an external-objects project an external data
+  processor / report template (ExternalDataProcessor.<Name>.Template.<Name>).
   Source: GetTemplateScreenshotTool.java + utils/TemplateScreenshotHelper.java.
 
 WIRE SHAPE (why this file reads r.raw, not r.text/r.structured)
@@ -48,6 +49,11 @@ FIXTURE TRUTH (TestConfiguration, English Names)
   - Owned template "Invoice" on Catalog "Catalog" at
     src/Catalogs/Catalog/Templates/Invoice/Template.mxlx (cell "Owned Invoice Template")
     -> FQN "Catalog.Catalog.Template.Invoice".
+  - ExternalObjects project (external-objects nature, issue #1134): external data processor
+    "ExtProc" and external report "ExtReport" (no templates in the fixture - the render test
+    creates one per owner) -> FQN "ExternalDataProcessor.ExtProc.Template.<T>" /
+    "ExternalReport.ExtReport.Template.<T>". "CommonTemplate.X" there is refused as an
+    external-objects project.
   - "Catalog.Catalog" itself is a Catalog (a real object of the WRONG kind for a template
     FQN). "Document"/non-existent names exercise the resolution errors.
 
@@ -63,6 +69,7 @@ import struct
 import time
 
 from harness import (
+    clean_call,
     call,
     calls_aborted,
     assert_ok,
@@ -71,10 +78,14 @@ from harness import (
     assert_no_diff,
     e2e_test,
     wait_for_project_ready,
+    reset_fixture_rel,
+    assert_no_diff_rel,
     E2ESkip,
     _fail,
     _workspace_dir,
     PROJECT,
+    EXT_OBJECTS_PROJECT,
+    EXT_OBJECTS_REL,
 )
 from tools.test_edt_log_ratchet import _ENTRY, _emit_log_probe, _entry_epoch
 
@@ -170,6 +181,49 @@ def test_capture_owned_template_returns_nonempty_png():
     assert_no_diff("discovering and rendering an owned template must not touch the project on disk")
 
 
+@e2e_test(tool="get_template_screenshot", kind="write-metadata")
+def test_capture_external_objects_template_returns_nonempty_png():
+    """Issue #1134: a template owned by an ExternalDataProcessor / ExternalReport of an
+    external-objects project renders like a configuration one (it was refused with "Cannot resolve
+    template"). The fixture has no template, so one is created per owner through create_metadata and
+    given a cell through template_content; the Russian type tokens must resolve to the same object."""
+    reset_fixture_rel(EXT_OBJECTS_REL)
+    cases = [
+        ("ExternalDataProcessor.ExtProc.Template.E2eShot1134", "ВнешняяОбработка.ExtProc.Макет.E2eShot1134"),
+        ("ExternalReport.ExtReport.Template.E2eShot1134", "ВнешнийОтчет.ExtReport.Макет.E2eShot1134"),
+    ]
+    created = []
+    try:
+        for fqn, ru_fqn in cases:
+            assert_ok(call("create_metadata", {"projectName": EXT_OBJECTS_PROJECT, "fqn": fqn,
+                                               "expectedNotExists": True}),
+                      "create an owned template " + fqn)
+            created.append(fqn)
+            wait_for_project_ready()
+            assert_ok(call("template_content", {
+                "method": "modify", "projectName": EXT_OBJECTS_PROJECT, "fqn": fqn,
+                "template": {"cells": [{"row": 0, "col": 0, "text": "E2E 1134 external template"}]},
+            }), "author a cell on " + fqn)
+            wait_for_project_ready()
+            for address in (fqn, ru_fqn):
+                r = call("get_template_screenshot",
+                         {"projectName": EXT_OBJECTS_PROJECT, "templatePath": address})
+                _assert_nonempty_png(r, address)
+
+        missing = "ExternalDataProcessor.ExtProc.Template.NoSuch_ZZZ_e2e"
+        r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": missing})
+        err = assert_error(r, "unknown external template")
+        assert_error_quality(err, names=[missing], suggests=["ExternalDataProcessor.<Name>.Template"],
+                             ctx="an unknown external template names the value and lists the external forms")
+    finally:
+        if not calls_aborted():
+            for fqn in reversed(created):
+                call("delete_metadata", {"projectName": EXT_OBJECTS_PROJECT, "fqn": fqn, "confirm": True})
+            wait_for_project_ready()
+    assert_no_diff_rel(EXT_OBJECTS_REL, "the external template round trip must leave no diff")
+    assert_no_diff("the base project must never be touched by this test")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # NEGATIVE MATRIX (each targets a REAL execute()/resolution error path)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -242,6 +296,18 @@ def test_non_template_object_rejected_with_guidance():
     assert_error_quality(err, names=[bad, "is not a template"], suggests=["CommonTemplate."],
                          ctx="wrong-kind object names the value and the accepted shape")
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_template_screenshot", kind="read")
+def test_common_template_in_external_objects_project_is_refused():
+    """Issue #1134: a configuration-only address in an external-objects project is refused with
+    the external-objects explanation (it holds only ExternalDataProcessor / ExternalReport)."""
+    bad = "CommonTemplate.PrintForm"
+    r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": bad})
+    err = assert_error(r, "common template in an external-objects project")
+    assert_error_quality(err, names=[bad, "EXTERNAL-OBJECTS"], suggests=["ExternalDataProcessor"],
+                         ctx="a configuration-only address in an external-objects project says so")
+    assert_no_diff_rel(EXT_OBJECTS_REL, "an invalid call must not touch the external-objects project")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -338,7 +404,7 @@ def test_screenshot_leaves_no_moxel_listener_behind_after_a_project_restart():
     _assert_nonempty_png(r, "CommonTemplate.PrintForm")
 
     # Restart the project context: the namespace the render document lived in goes inactive.
-    assert_ok(call("clean_project", {"projectName": PROJECT}),
+    assert_ok(clean_call({"projectName": PROJECT}),
               "clean_project restarts the fixture's project context")
     wait_for_project_ready()
 

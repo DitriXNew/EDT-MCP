@@ -10,6 +10,7 @@ Validates 1C queries with EDT's native Xtext parser and semantic checks, reporti
 - Pass exactly one of `queryText` or `modulePath`. `queryText` is complete query text, passed unchanged to the shared validator. Parameters (`&SearchString`) need not be bound. Example: `SELECT Ref FROM Catalog.Products WHERE Description LIKE &SearchString`.
 - `modulePath` - stored BSL path from `src/`, e.g. `CommonModules/MyModule/Module.bsl` (also accepts workspace absolute paths, like other module tools). Uses saved file text, never an unsaved editor buffer. The module is never validated as one query: query string literals are extracted from it (see Stored-module extraction) and each is validated on its own. Use `list_modules` to discover paths.
 - `method` - optional procedure/function name, case-insensitive in either language; only with `modulePath`. Omit it to scan the whole module, including module-level literals. Use `get_module_structure` for names.
+- `includeFields` - optional boolean. Omitted: `availableFields` is returned per source only when the query is not `VALID` (to help fix a misspelled field). `true` forces it for a valid query; `false` suppresses it even when not valid.
 - `dcsMode` - default `false`. Set `true` only for queries used inside a Data Composition Schema; this enables DCS-specific syntax (e.g. `{...}` braces, dataset fields) that a plain query would reject, and is echoed back as `dcsMode` in the result.
 
 ## Bilingual (ru/en) notes
@@ -25,8 +26,8 @@ A missing future source is `PARTIAL`; independent proven errors still make the r
 as warnings with `validationIncomplete:true` and their original `nativeSeverity`.
 Warnings and informational diagnostics alone do not invalidate a complete query.
 
-The `sources` census records native DBView resolution and computed `availableFields`
-with both `name` and `nameRu`. EDT supplies virtual-table fields, including fields
+The `sources` census records native DBView resolution (`resolution`) and, unless omitted
+(see `includeFields`), computed `availableFields` with both `name` and `nameRu`. EDT supplies virtual-table fields, including fields
 computed from table parameters. No query is executed and no field catalogue is
 maintained by this tool. Issue `origin` distinguishes resource diagnostics from the
 native validator. The result also includes `dcsMode`, `errorCount`, `warningCount`, `infoCount`, and an `issues` array. Each issue has `severity` (ERROR / WARNING / INFO), `message`, and, when located, `line`, `column` and `offset` (1-based line/column; non-positive locations are omitted).

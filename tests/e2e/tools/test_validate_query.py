@@ -103,6 +103,7 @@ def test_extension_union_scope_resolves_extension_owned_object():
     r = call("validate_query", {
         "projectName": TESTS_PROJECT,
         "queryText": "ВЫБРАТЬ Ссылка, ExtValue ИЗ Справочник.tests_ExtOnly",
+        "includeFields": True,
     })
     assert_ok(r, "extension union scope must resolve extension-owned objects")
     assert r.structured is not None, \
@@ -212,6 +213,54 @@ def test_broken_query_is_reported_invalid_with_issues():
     assert any(i.get("severity") == "ERROR" for i in issues), \
         "expected an ERROR-severity issue for a malformed query, got: %r" % (issues,)
 
+    assert_no_diff("validate_query is read-only; nothing may change on disk")
+
+
+@e2e_test(tool="validate_query", kind="read")
+def test_validate_query_valid_query_omits_available_fields_by_default():
+    r = call("validate_query", {
+        "projectName": PROJECT,
+        "queryText": "SELECT Ref FROM Catalog.Catalog",
+    })
+    assert_ok(r, "valid query")
+    assert r.structured.get("valid") is True, r.structured
+    sources = r.structured.get("sources")
+    assert sources and sources[0].get("resolution") == "RESOLVED", r.structured
+    assert all("availableFields" not in source for source in sources), r.structured
+    # offset is read from the live AST; it must survive resource unload.
+    assert all(isinstance(source.get("offset"), int) and source["offset"] >= 0
+               for source in sources), r.structured
+    assert_no_diff("validate_query is read-only; nothing may change on disk")
+
+
+@e2e_test(tool="validate_query", kind="read")
+def test_validate_query_include_fields_true_lists_fields_for_valid_query():
+    r = call("validate_query", {
+        "projectName": PROJECT,
+        "queryText": "SELECT Ref FROM Catalog.Catalog",
+        "includeFields": True,
+    })
+    assert_ok(r, "valid query with includeFields")
+    assert r.structured.get("valid") is True, r.structured
+    sources = r.structured.get("sources")
+    assert sources and sources[0].get("availableFields"), r.structured
+    assert_no_diff("validate_query is read-only; nothing may change on disk")
+
+
+@e2e_test(tool="validate_query", kind="read")
+def test_validate_query_invalid_query_keeps_available_fields_and_false_suppresses_them():
+    query = "SELECT T.NoSuchField913 FROM Catalog.Catalog AS T"
+    r = call("validate_query", {"projectName": PROJECT, "queryText": query})
+    assert_ok(r, "invalid query")
+    assert r.structured.get("valid") is False, r.structured
+    sources = r.structured.get("sources")
+    assert sources and sources[0].get("availableFields"), \
+        "an invalid query keeps availableFields to help fix the typo: %r" % (r.structured,)
+
+    r = call("validate_query", {"projectName": PROJECT, "queryText": query, "includeFields": False})
+    assert_ok(r, "invalid query with includeFields=false")
+    assert r.structured.get("valid") is False, r.structured
+    assert all("availableFields" not in source for source in r.structured.get("sources", [])), r.structured
     assert_no_diff("validate_query is read-only; nothing may change on disk")
 
 
@@ -460,7 +509,8 @@ def test_native_dbview_matrix_has_authoritative_bilingual_verdicts():
         ]:
             for requested, expected in [(field, "VALID"), ("MissingField513", "INVALID")]:
                 query = "%s T.%s %s %s %s T" % (select, requested, from_kw, source, as_kw)
-                r = call("validate_query", {"projectName": PROJECT, "queryText": query})
+                r = call("validate_query", {"projectName": PROJECT, "queryText": query,
+                                            "includeFields": True})
                 assert_ok(r, query)
                 payload = r.structured
                 assert payload and payload.get("validationState") == expected, (query, payload)

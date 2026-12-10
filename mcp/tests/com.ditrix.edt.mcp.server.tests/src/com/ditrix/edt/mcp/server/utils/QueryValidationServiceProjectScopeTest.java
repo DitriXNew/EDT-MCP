@@ -171,7 +171,7 @@ public class QueryValidationServiceProjectScopeTest
             assertEquals(dcsMode, resource.preComputeAnnounceAlias());
             assertEquals("Project 'MyExt' (extension; base configuration 'Base' requested, availability not verified)",
                 result.values().get("validationScope"));
-            assertTrue(result.values().get("sources").toString().contains("ExtValue"));
+            assertTrue(result.values(true).get("sources").toString().contains("ExtValue"));
         }
         assertEquals(2, loaded.size());
         assertTrue(loaded.stream().allMatch(r -> r.unloaded && QUERY.equals(r.text)));

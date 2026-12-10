@@ -52,6 +52,7 @@ public final class ToolAnnotationClassifier
         "clone_metadata_object",
         "clone_metadata_set",
         "delete_metadata", //$NON-NLS-1$
+        "apply_metadata_changes", //$NON-NLS-1$
         "update_database", //$NON-NLS-1$
         "infobase_sessions",
         "infobase_extensions", //$NON-NLS-1$

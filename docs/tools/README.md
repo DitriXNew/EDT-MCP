@@ -4,7 +4,7 @@ This reference provides generated descriptions, parameters and guides; [tool ove
 
 One page per tool: what it does, every parameter, and how it works. Generated from the live server by `docs/generate_tool_docs.py` (re-run to refresh; the source of truth is each tool's Java).
 
-**116 tools.**
+**118 tools.**
 
 ## Core
 
@@ -33,6 +33,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | Tool | Description |
 |------|-------------|
 | [`adopt_metadata_object`](adopt_metadata_object.md) | Add a base-configuration object or member to an extension for customization. Parameters and examples: get_tool_guide('adopt_metadata_object'). |
+| [`apply_metadata_changes`](apply_metadata_changes.md) | Run a sequence of create_metadata / modify_metadata / delete_metadata calls on one project in one request. Each step is {action, ...that tool's own arguments without projectName}. The whole batch is checked first. Steps then run in order and the batch STOPS at the first failed step: earlier steps stay applied, each step is atomic on its own, the batch is not. With a delete step, call WITHOUT confirm to preview, then again with confirm=true and expectedHash. A jobId may be returned: poll get_job_status. Before any retry check that job and send only retry.remainingOperations, never completed steps. Parameters and examples: get_tool_guide('apply_metadata_changes'). |
 | [`business_process_route_map`](business_process_route_map.md) | Read, replace or remove a BusinessProcess route map. Call action='get' before replacing; replace discards all existing items, preserving point identity only… |
 | [`clone_metadata_object`](clone_metadata_object.md) | Clone one metadata object with EDT's native paste semantics. Call once without confirm to preview, then repeat the same newName and transfer selection with c… |
 | [`clone_metadata_set`](clone_metadata_set.md) | Clone a set of metadata objects into another project with EDT's native copy, optionally swapping a name prefix. Call without confirm to preview the plan, the… |
@@ -164,6 +165,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`delete_project`](delete_project.md) | Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview,… |
 | [`export_configuration_to_file`](export_configuration_to_file.md) | Export the configuration (.cf) or an extension (.cfe) FROM an application's infobase to a file via the 1C thick client - the infobase's content, not the proj… |
 | [`export_configuration_to_xml`](export_configuration_to_xml.md) | Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After expo… |
+| [`get_bm_activity`](get_bm_activity.md) | Tell whether EDT's BM platform is idle, busy, waiting, likely stuck or deadlocked: gate counters, the threads owning active transactions, and the service operation waiting for them. Workspace-wide. Call it when clean_project or a writer reports a BM service operation waiting. The verdict is a hint; observedForMs counts from this tool's first sight. Full parameters and examples: call get_tool_guide('get_bm_activity'). |
 | [`get_check_description`](get_check_description.md) | Understand an EDT validation rule and how to fix its diagnostic. Parameters and examples: get_tool_guide('get_check_description'). |
 | [`get_event_log`](get_event_log.md) | Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLi… |
 | [`get_markers`](get_markers.md) | Find bookmarks and TODO-style task markers in the workspace. Parameters and examples: get_tool_guide('get_markers'). |

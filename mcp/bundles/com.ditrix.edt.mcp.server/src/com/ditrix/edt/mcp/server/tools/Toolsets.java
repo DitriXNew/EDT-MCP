@@ -141,7 +141,7 @@ public final class Toolsets
 
         assign(METADATA,
             "set_extension_object_mapping", //$NON-NLS-1$
-            "sort_metadata", "create_metadata", "modify_metadata", "template_content", "delete_metadata", "dcs", "business_process_route_map", "search_in_dcs", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "sort_metadata", "create_metadata", "modify_metadata", "apply_metadata_changes", "template_content", "delete_metadata", "dcs", "business_process_route_map", "search_in_dcs", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             "rename_metadata_object", "clone_metadata_object", "clone_metadata_set", "adopt_metadata_object", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "list_common_pictures", "export_common_picture", //$NON-NLS-1$ //$NON-NLS-2$
             "get_subsystem_content", "list_subsystems", //$NON-NLS-1$ //$NON-NLS-2$
@@ -188,7 +188,7 @@ public final class Toolsets
             "import_project_from_file", "import_existing_project", //$NON-NLS-1$ //$NON-NLS-2$
             "get_problem_summary", "get_project_errors", "validate_xdto_package", "get_markers", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "get_event_log", //$NON-NLS-1$
-            "get_mcp_history", //$NON-NLS-1$
+            "get_mcp_history", "get_bm_activity", //$NON-NLS-1$ //$NON-NLS-2$
             "list_git_branches", "switch_git_branch", "set_branch_infobase", "create_git_branch", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "project_checks", //$NON-NLS-1$
             "get_check_description", "apply_quick_fix", "get_platform_documentation"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

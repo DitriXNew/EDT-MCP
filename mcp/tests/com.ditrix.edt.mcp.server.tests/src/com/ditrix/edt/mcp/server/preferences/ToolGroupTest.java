@@ -176,7 +176,8 @@ public class ToolGroupTest
         assertTrue(tools.contains("enable_toolset")); //$NON-NLS-1$
         assertTrue(tools.contains("get_event_log")); //$NON-NLS-1$
         assertTrue(tools.contains("get_mcp_history")); //$NON-NLS-1$
-        assertEquals(20, tools.size());
+        assertTrue(tools.contains("get_bm_activity")); //$NON-NLS-1$
+        assertEquals(21, tools.size());
     }
 
     @Test
@@ -254,6 +255,6 @@ public class ToolGroupTest
         assertFalse(tools.contains("add_form_item"));
         assertTrue(tools.contains("sort_metadata"));
         assertTrue(tools.contains("set_extension_object_mapping")); //$NON-NLS-1$
-        assertEquals(12, tools.size());
+        assertEquals(13, tools.size());
     }
 }

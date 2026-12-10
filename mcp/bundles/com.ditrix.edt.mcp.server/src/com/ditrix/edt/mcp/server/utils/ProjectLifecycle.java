@@ -243,6 +243,13 @@ public final class ProjectLifecycle
          */
         public String writeRefusalOrNull(String projectName, String operationName)
         {
+            String refusal = phaseRefusalOrNull(projectName, operationName);
+            // The gate counters, when a service operation waits: a restart that does not end may be a jammed BM gate.
+            return refusal == null ? null : BmActivityReader.withGateHint(refusal);
+        }
+
+        private String phaseRefusalOrNull(String projectName, String operationName)
+        {
             switch (phase())
             {
                 case RESTARTING:
@@ -421,7 +428,7 @@ public final class ProjectLifecycle
     }
 
     /** Whether the calling thread is the SWT UI thread; never on a headless host or without a usable SWT. */
-    static boolean onUiThread()
+    public static boolean onUiThread()
     {
         if (HostKind.current() == HostKind.HEADLESS)
         {

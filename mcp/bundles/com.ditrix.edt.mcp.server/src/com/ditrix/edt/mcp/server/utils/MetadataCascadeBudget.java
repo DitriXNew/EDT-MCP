@@ -192,6 +192,29 @@ public final class MetadataCascadeBudget
     /** Preserve the old 420s default only when it fits the complete delete wait budget. */
     public static final int DEFAULT_DELETE_TIMEOUT_SECONDS = Math.min(420, MAX_DELETE_TIMEOUT_SECONDS);
 
+    /**
+     * Largest {@code waitForReadySeconds} of a delete (#582). A positive wait runs as a background job, off the HTTP
+     * call, so it is no longer derived from the call budget: above a medium rebuild, and bounded so a waiting job does
+     * not hold a shared worker for hours. Larger values are refused, not clamped.
+     */
+    public static final int MAX_READY_WAIT_SECONDS = 900;
+
+    /**
+     * The total budget of a delete job (#582): the readiness deadline plus every phase a synchronous confirm may take
+     * today with this delete bound (settle, consent, the bound itself, export), on the larger host. Its expiry before
+     * the hand-off fails the job with nothing run; after the hand-off the delete's own bound and outcome govern.
+     *
+     * @param readySeconds the requested {@code waitForReadySeconds}
+     * @param deleteTimeoutSeconds the accepted delete bound
+     * @return the budget in milliseconds
+     */
+    public static long jobBudgetMs(int readySeconds, int deleteTimeoutSeconds)
+    {
+        long phasesMs = Math.max(Path.DELETE_CONFIRM.totalMs(deleteTimeoutSeconds * 1000L, HostKind.WINDOWED),
+            Path.DELETE_CONFIRM.totalMs(deleteTimeoutSeconds * 1000L, HostKind.HEADLESS));
+        return Math.max(0, readySeconds) * 1000L + phasesMs;
+    }
+
     private MetadataCascadeBudget()
     {
     }

@@ -13,6 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.Function;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +46,16 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.BmActivityReader;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BoundedProbe;
 import com.ditrix.edt.mcp.server.utils.CleanFamilyPreflight;
@@ -52,6 +66,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
@@ -107,6 +122,33 @@ public class CleanProjectTool implements IMcpTool
     /** Largest accepted clean-build bound, in seconds. */
     private static final int MAX_CLEAN_TIMEOUT_SECONDS = 3600;
 
+    /** Input key: how long this call waits for the clean before answering with a job id. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    static final int DEFAULT_WAIT_SECONDS = 20;
+
+    static final int MAX_WAIT_SECONDS = 45;
+
+    /** Null: the shared registry. */
+    private final BackgroundJobs jobs;
+
+    private final CleanRunner runner;
+
+    private final BooleanSupplier onUiThread;
+
+    public CleanProjectTool()
+    {
+        this(null, CleanProjectTool::cleanProjectImpl, ProjectLifecycle::onUiThread);
+    }
+
+    /** Test seam: an isolated registry, the clean replaced by a controllable runner, the caller's thread stated. */
+    CleanProjectTool(BackgroundJobs jobs, CleanRunner runner, BooleanSupplier onUiThread)
+    {
+        this.jobs = jobs;
+        this.runner = runner;
+        this.onUiThread = onUiThread;
+    }
+
     @Override
     public String getName()
     {
@@ -119,7 +161,9 @@ public class CleanProjectTool implements IMcpTool
         return "Rebuild an EDT project from the on-disk src/ files and revalidate everything. Direction DISK " //$NON-NLS-1$
             + "-> MODEL; slow, and it DISCARDS unsaved in-memory model edits - save first. For one " //$NON-NLS-1$
             + "externally-edited object prefer revalidate_objects; for the opposite direction see " //$NON-NLS-1$
-            + "resync_to_disk. Parameters and examples: get_tool_guide('clean_project')."; //$NON-NLS-1$
+            + "resync_to_disk. Runs in background: an unfinished call returns a jobId - poll get_job_status, " //$NON-NLS-1$
+            + "do not call clean_project again while it runs. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('clean_project')."; //$NON-NLS-1$
     }
     
     @Override
@@ -130,10 +174,12 @@ public class CleanProjectTool implements IMcpTool
             .integerProperty(KEY_TIMEOUT, "How long to wait for the clean build itself, per project, " //$NON-NLS-1$
                 + "in seconds (default " //$NON-NLS-1$
                 + DEFAULT_CLEAN_TIMEOUT_SECONDS + ", clamped to " + MIN_CLEAN_TIMEOUT_SECONDS + ".." //$NON-NLS-1$ //$NON-NLS-2$
-                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the call fails with a timeout error instead of " //$NON-NLS-1$
-                + "waiting forever; the clean may still be running in EDT afterwards. Does not cover the " //$NON-NLS-1$
+                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the job reports a timeout error (it is not a wait " //$NON-NLS-1$
+                + "that ends the call early); the clean may still be running in EDT afterwards. Does not cover the " //$NON-NLS-1$
                 + "subsequent revalidation wait. All phases share a call budget of this timeout " //$NON-NLS-1$
-                + "plus 180 seconds.") //$NON-NLS-1$
+                + "plus 180 seconds, counted from the call.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS, "Per-call wait, default " + DEFAULT_WAIT_SECONDS //$NON-NLS-1$
+                + ", integer 0.." + MAX_WAIT_SECONDS + "; expiry does not cancel the clean") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
@@ -141,7 +187,13 @@ public class CleanProjectTool implements IMcpTool
     public String getOutputSchema()
     {
         return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("success", "Whether the operation succeeded. On a pending answer (status running, " //$NON-NLS-1$ //$NON-NLS-2$
+                + "jobId) true means only that the clean was accepted.", true) //$NON-NLS-1$
+            .stringProperty(CleanProjectJobs.KEY_JOB_ID, "Background clean job id when the clean is pending, or the " //$NON-NLS-1$
+                + "running clean of the same scope on a duplicate; poll get_job_status.") //$NON-NLS-1$
+            .stringProperty(CleanProjectJobs.KEY_STATUS, "running on a pending answer") //$NON-NLS-1$
+            .stringProperty(CleanProjectJobs.KEY_BLOCKING_JOB_ID, "On a refusal: the job that holds the project or " //$NON-NLS-1$
+                + "the clean slot; its result is not this call's answer.") //$NON-NLS-1$
             .integerProperty("projectsCleaned", "Number of projects that were cleaned") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("projects", "Names of the projects that were cleaned") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("notRestarted", //$NON-NLS-1$
@@ -181,9 +233,86 @@ public class CleanProjectTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_WAIT_SECONDS,
+            MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        }
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        
-        return cleanProjectImpl(projectName, resolveCleanTimeoutMs(params));
+        if (onUiThread.getAsBoolean())
+        {
+            // The SWT thread never waits for a clean: the job is started and the pending answer returned at once.
+            waitSeconds = 0;
+        }
+        return submit(jobs == null ? BackgroundJobs.shared() : jobs, runner, projectName, resolveCleanTimeoutMs(params),
+            waitSeconds * 1000L);
+    }
+
+    /**
+     * Admits one clean (a project, or all projects) into the registry, waits up to {@code waitMs} and answers: the
+     * clean's own JSON when it ended in time, the pending branch, or the refusal of a second clean.
+     */
+    private static String submit(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
+        long waitMs)
+    {
+        long budgetMs = cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS;
+        BackgroundJobAdmission admission = CleanProjectJobs.admission(registry, projectName, budgetMs);
+        try
+        {
+            BackgroundJobAdmission.Submission submission = admission.startExclusive(projectName,
+                CleanProjectJobs.isAll(projectName),
+                progress -> runJob(runner, projectName, cleanTimeoutMs, progress));
+            if (!submission.admitted())
+            {
+                return CleanProjectJobs.refusal(submission, projectName);
+            }
+            String id = submission.job().getId();
+            return CleanProjectJobs.answer(waitMs == 0 ? registry.get(id) : registry.await(id, waitMs), id);
+        }
+        catch (RejectedExecutionException e)
+        {
+            return ToolResult.error(CleanProjectJobs.noRun("the clean build", PlatformFailures.describe(e)) //$NON-NLS-1$
+                + " Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The background owner. Whatever escapes {@link CleanRunner#run} is published as a failure whose marker tells what
+     * is known: before the commit point nothing was cleaned, after it the outcome is unknown.
+     */
+    private static Object runJob(CleanRunner runner, String projectName, long cleanTimeoutMs,
+        ProgressReporter progress) throws MarkedFailure
+    {
+        AtomicBoolean committed = new AtomicBoolean();
+        long remainingMs = Math.min(progress.remainingMillis(), cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS);
+        CleanJobHooks hooks = new CleanJobHooks(() -> {
+            boolean won = progress.tryCommit();
+            if (won)
+            {
+                committed.set(true);
+            }
+            return won;
+        }, progress::retainSlot, progress::add,
+            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, remainingMs)));
+        try
+        {
+            return runner.run(projectName, cleanTimeoutMs, hooks);
+        }
+        catch (VirtualMachineError e)
+        {
+            throw e;
+        }
+        catch (Exception | Error e)
+        {
+            Activator.logError("Error during project clean", e); //$NON-NLS-1$
+            if (!committed.get())
+            {
+                throw new MarkedFailure(cleanBuildNotStarted(PlatformFailures.describe(e)).toJson(), null);
+            }
+            throw CleanProjectJobs.failedAfterCommit(PlatformFailures.describe(e));
+        }
     }
 
     /**
@@ -242,7 +371,64 @@ public class CleanProjectTool implements IMcpTool
      */
     public static String cleanProject(String projectName, long cleanTimeoutMs)
     {
-        return cleanProjectImpl(projectName, cleanTimeoutMs);
+        // The internal clean of resync_to_disk takes the same reservation as the tool, so it cannot run on top of a
+        // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning.
+        return cleanProject(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
+            cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS + 5_000L);
+    }
+
+    /**
+     * The synchronous caller's answer: the clean's own JSON, a refusal, or - when the job outlived the wait - an error
+     * envelope naming the job. The pending answer of the tool is a success shape; a caller that reads only
+     * {@code success} would take a clean that is still running for a finished one.
+     */
+    static String cleanProject(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
+        long waitMs)
+    {
+        String answer = submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
+        try
+        {
+            JsonObject obj = JsonParser.parseString(answer).getAsJsonObject();
+            JsonElement success = obj.get("success"); //$NON-NLS-1$
+            JsonElement status = obj.get(CleanProjectJobs.KEY_STATUS);
+            JsonElement id = obj.get(CleanProjectJobs.KEY_JOB_ID);
+            if (success != null && success.isJsonPrimitive() && success.getAsBoolean() && status != null
+                && status.isJsonPrimitive() && "running".equals(status.getAsString()) && id != null //$NON-NLS-1$
+                && id.isJsonPrimitive())
+            {
+                return ToolResult.error("The revalidation clean is still running as job " + id.getAsString() //$NON-NLS-1$
+                    + "; its result is not known yet. Poll get_job_status with this jobId.") //$NON-NLS-1$
+                    .put(CleanProjectJobs.KEY_JOB_ID, id.getAsString()).toJson();
+            }
+        }
+        catch (RuntimeException e) // NOSONAR not an envelope: hand the answer on unchanged
+        {
+            return answer;
+        }
+        return answer;
+    }
+
+    /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */
+    @FunctionalInterface
+    interface CleanRunner
+    {
+        String run(String projectName, long cleanTimeoutMs, CleanJobHooks hooks) throws Exception; // NOSONAR test seam
+    }
+
+    /**
+     * What a background job gives the clean: the commit point right before the first CLEAN_BUILD, the retention of
+     * the admission slot by platform jobs that can outlive their bounded wait, a progress line per phase, and the
+     * job's remaining budget as an absolute {@link System#nanoTime()} deadline.
+     */
+    record CleanJobHooks(BooleanSupplier commit, Supplier<Runnable> retainSlot, Consumer<String> progress,
+        long deadlineNanos)
+    {
+        /** The synchronous call: nothing to commit to, retain or report; the budget runs from now. */
+        static CleanJobHooks sync(long cleanTimeoutMs)
+        {
+            return new CleanJobHooks(() -> true, () -> () -> { }, line -> { },
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS));
+        }
     }
 
     private record CleanRequest(CleanCollection collection, RestartSupport support,
@@ -274,7 +460,7 @@ public class CleanProjectTool implements IMcpTool
                 + PlatformFailures.describe(e) + ")").toJson(); //$NON-NLS-1$
         }
         return refusal == null ? null
-            : cleanBuildNotStarted(refusal.why()).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
+            : cleanBuildNotStarted(refusal.why(), true).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
     }
 
     /** The production readings of {@link CleanFamilyPreflight}. */
@@ -343,12 +529,12 @@ public class CleanProjectTool implements IMcpTool
         }
     }
 
-    private static String cleanProjectImpl(String projectName, long cleanTimeoutMs)
+    private static String cleanProjectImpl(String projectName, long cleanTimeoutMs, CleanJobHooks hooks)
     {
-        long deadline = System.nanoTime()
-            + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS);
+        long deadline = hooks.deadlineNanos();
         try
         {
+            hooks.progress().accept("Resolving the projects to clean"); //$NON-NLS-1$
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
                 IDtProjectManager manager = Activator.getDefault().getDtProjectManager();
                 CleanCollection collection = new CleanCollection();
@@ -372,7 +558,7 @@ public class CleanProjectTool implements IMcpTool
             }
             return runCleanLifecycle(request.collection, cleanTimeoutMs,
                 (info, monitor) -> cleanSingleProject(info.project, monitor), request.support, deadline,
-                targets -> familyAdmission(targets, request.family));
+                targets -> familyAdmission(targets, request.family), hooks);
         }
         catch (InterruptedException e)
         {
@@ -407,11 +593,21 @@ public class CleanProjectTool implements IMcpTool
      */
     private static ToolResult cleanBuildNotStarted(String why)
     {
+        return cleanBuildNotStarted(why, false);
+    }
+
+    /**
+     * {@link #cleanBuildNotStarted(String)}; {@code gateHint} adds the BM gate counters while a service operation
+     * waits.
+     */
+    private static ToolResult cleanBuildNotStarted(String why, boolean gateHint)
+    {
         String reason = why.endsWith(".") ? why.substring(0, why.length() - 1) : why; //$NON-NLS-1$
         String notStarted = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
             "the clean build", reason); //$NON-NLS-1$
-        return ToolResult.error(notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
-            + " Wait for EDT to finish first, or restart EDT if it stays stuck."); //$NON-NLS-1$
+        String answer = notStarted + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
+            + " Wait for EDT to finish first, or restart EDT if it stays stuck."; //$NON-NLS-1$
+        return ToolResult.error(gateHint ? BmActivityReader.withGateHint(answer) : answer);
     }
 
     private static long realRemainingMs(long deadline)
@@ -427,12 +623,22 @@ public class CleanProjectTool implements IMcpTool
         return runCleanLifecycle(collection, cleanTimeoutMs, lifecycleTimeoutMs, action, support, targets -> null);
     }
 
+    /** {@link #runCleanLifecycle(CleanCollection, long, long, ICleanAction, RestartSupport)} as a job's owner runs it. */
+    static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs, long lifecycleTimeoutMs,
+        ICleanAction action, RestartSupport support, Function<List<ProjectCleanInfo>, String> familyAdmission,
+        CleanJobHooks hooks)
+    {
+        long deadline = support.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + lifecycleTimeoutMs);
+        return runCleanLifecycle(collection, cleanTimeoutMs, action, support, deadline, familyAdmission, hooks);
+    }
+
     /** {@link #runCleanLifecycle(CleanCollection, long, long, ICleanAction, RestartSupport)} with the admission. */
     static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs, long lifecycleTimeoutMs,
         ICleanAction action, RestartSupport support, Function<List<ProjectCleanInfo>, String> familyAdmission)
     {
         long deadline = support.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cleanTimeoutMs + lifecycleTimeoutMs);
-        return runCleanLifecycle(collection, cleanTimeoutMs, action, support, deadline, familyAdmission);
+        return runCleanLifecycle(collection, cleanTimeoutMs, action, support, deadline, familyAdmission,
+            CleanJobHooks.sync(cleanTimeoutMs));
     }
 
     /**
@@ -443,7 +649,7 @@ public class CleanProjectTool implements IMcpTool
      */
     private static String runCleanLifecycle(CleanCollection collection, long cleanTimeoutMs,
         ICleanAction action, RestartSupport support, long deadline,
-        Function<List<ProjectCleanInfo>, String> familyAdmission)
+        Function<List<ProjectCleanInfo>, String> familyAdmission, CleanJobHooks hooks)
     {
         RestartScope scope = new RestartScope();
         CleanReport report = new CleanReport(collection, scope);
@@ -462,7 +668,6 @@ public class CleanProjectTool implements IMcpTool
             });
             checkInterrupted();
             RestartJobFailureSignal failure = scope.failure;
-            report.cleanBegan = true;
             // A restart of an earlier target can stop and start a later one before its own CLEAN_BUILD: evidence
             // of a restart counts for a project only from the moment the clean that owes it begins.
             String cleanError = runCleanPhase(collection.projectsToClean, cleanTimeoutMs, (info, monitor) -> {
@@ -486,20 +691,46 @@ public class CleanProjectTool implements IMcpTool
                     }
                 }
                 report.cleaned.add(info.name);
-            }, () -> budget.getAsLong(), info -> {
-                boolean drained = restartsDrained(scope, support, budget, !report.cleaned.isEmpty());
+                hooks.progress().accept("CLEAN_BUILD of '" + info.name + "' returned"); //$NON-NLS-1$ //$NON-NLS-2$
+            }, () -> budget.getAsLong(), hooks, info -> {
+                if (!report.committed)
+                {
+                    hooks.progress().accept("Waiting for a pending restart of " + scope.names() //$NON-NLS-1$
+                        + " before the first CLEAN_BUILD"); //$NON-NLS-1$
+                }
+                boolean drained = restartsDrained(scope, support, budget, report.committed);
                 if (Thread.currentThread().isInterrupted())
                 {
-                    return report.interrupted(report.cleaned.isEmpty());
+                    return report.interrupted(!report.committed);
                 }
                 if (drained)
                 {
+                    if (report.committed)
+                    {
+                        // The drain above governs the later targets of a clean-all.
+                        return null;
+                    }
                     // #1106: re-read the family right before the first CLEAN_BUILD. After it, the family is busy by
-                    // this call's own restart, and the drain above governs the later targets of a clean-all.
-                    return report.cleaned.isEmpty() ? probe(budget.getAsLong(),
-                        () -> familyAdmission.apply(collection.projectsToClean), FAMILY_UNREAD) : null;
+                    // this call's own restart.
+                    String refused = probe(budget.getAsLong(),
+                        () -> familyAdmission.apply(collection.projectsToClean), FAMILY_UNREAD);
+                    if (refused != null)
+                    {
+                        return refused;
+                    }
+                    // The commit point: from here a CLEAN_BUILD is handed to EDT and cannot be taken back.
+                    if (!hooks.commit().getAsBoolean())
+                    {
+                        return cleanBuildNotStarted("the job was cancelled or its budget expired before the first " //$NON-NLS-1$
+                            + "CLEAN_BUILD").toJson(); //$NON-NLS-1$
+                    }
+                    report.committed = true;
+                    hooks.progress().accept("Committed: the CLEAN_BUILD of '" + info.name //$NON-NLS-1$
+                        + "' is handed to EDT; unsaved model edits are discarded. cancel_job can no longer stop " //$NON-NLS-1$
+                        + "the clean."); //$NON-NLS-1$
+                    return null;
                 }
-                if (report.cleaned.isEmpty())
+                if (!report.committed)
                 {
                     return cleanBuildNotStarted("a restart of the project services of " + scope.names() //$NON-NLS-1$
                         + " is pending or its state could not be established") //$NON-NLS-1$
@@ -515,6 +746,7 @@ public class CleanProjectTool implements IMcpTool
             }
             report.cleanCompleted = !collection.projectsToClean.isEmpty();
             checkInterrupted();
+            hooks.progress().accept("Waiting for the restart of " + scope.names()); //$NON-NLS-1$
             for (RestartProject project : scope.all())
             {
                 if (project.waiter != null)
@@ -546,8 +778,10 @@ public class CleanProjectTool implements IMcpTool
                     }
                     checkInterrupted();
                 }
+                hooks.progress().accept("Recovery start of " + report.recoveryAttempted.stream() //$NON-NLS-1$
+                    .map(info -> info.name).toList());
                 report.recoveryNote = recover(report,
-                    Math.min(cleanTimeoutMs, budget.getAsLong()), support, scope);
+                    Math.min(cleanTimeoutMs, budget.getAsLong()), support, scope, hooks);
                 checkInterrupted();
                 report.restartJobsFinished = awaitRecordedRestarts(scope, support, budget);
                 checkInterrupted();
@@ -568,6 +802,7 @@ public class CleanProjectTool implements IMcpTool
             Map<RestartProject, DerivedDataState> derived = new LinkedHashMap<>();
             for (int round = 1;; round++)
             {
+                hooks.progress().accept("Waiting for derived data of " + scope.names() + " (round " + round + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 measureDerivedData(scope, support, budget, derivedFor, derived, report);
                 List<RestartSnapshot> decided = snapshotsWithin(scope, support, budget.getAsLong());
                 report.observe(decided);
@@ -591,6 +826,7 @@ public class CleanProjectTool implements IMcpTool
                 {
                     return report.derivedDataError();
                 }
+                hooks.progress().accept("Verifying the final scope"); //$NON-NLS-1$
                 List<RestartSnapshot> fence = snapshotsWithin(scope, support, budget.getAsLong());
                 checkInterrupted();
                 // The graph alone misses a project that opened but has no IDtProject yet. P7's workspace
@@ -624,7 +860,7 @@ public class CleanProjectTool implements IMcpTool
                 return report.interrupted();
             }
             Activator.logError("Error during project clean", e); //$NON-NLS-1$
-            if (!report.cleanBegan)
+            if (!report.committed)
             {
                 return cleanBuildNotStarted(PlatformFailures.describe(e)).toJson();
             }
@@ -923,8 +1159,8 @@ public class CleanProjectTool implements IMcpTool
 
         final CleanCollection collection;
         final RestartScope scope;
-        /** Set before the first CLEAN_BUILD may be issued: until then the call has provably changed nothing. */
-        boolean cleanBegan;
+        /** Set at the commit point right before the first CLEAN_BUILD: until then the call has provably changed nothing. */
+        boolean committed;
         boolean cleanCompleted;
         /** The targets whose CLEAN_BUILD returned, in order; written by the clean job, read by the caller. */
         final List<String> cleaned = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -1013,7 +1249,8 @@ public class CleanProjectTool implements IMcpTool
                     + ", so a started context cannot be told from the one before the clean. ") //$NON-NLS-1$
                 + "Recovery was not attempted for pending or unobservable restarts. " //$NON-NLS-1$
                 + "Do not repeat clean; wait for EDT to finish or restart EDT if it stays stuck. " //$NON-NLS-1$
-                + "Use list_projects for available state; it does not expose the context phase."); //$NON-NLS-1$
+                + BmActivityReader.withGateHint("Use list_projects for available state; it does not expose the " //$NON-NLS-1$
+                    + "context phase.")); //$NON-NLS-1$
         }
 
         /**
@@ -1042,7 +1279,7 @@ public class CleanProjectTool implements IMcpTool
         /** Retain only facts already established; interruption must not trigger another platform read. */
         String interrupted()
         {
-            return interrupted(!cleanBegan);
+            return interrupted(!committed);
         }
 
         private String interrupted(boolean nothingIssued)
@@ -1264,7 +1501,7 @@ public class CleanProjectTool implements IMcpTool
 
     /** ONE bounded recovery pass; a broken sibling must not prevent the others being started. */
     private static String recover(CleanReport report, long timeoutMs, RestartSupport support,
-        RestartScope scope)
+        RestartScope scope, CleanJobHooks hooks)
     {
         List<ProjectCleanInfo> projects = report.recoveryAttempted;
         if (projects.isEmpty())
@@ -1274,7 +1511,8 @@ public class CleanProjectTool implements IMcpTool
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         AtomicReference<String> admissionNote = new AtomicReference<>(""); //$NON-NLS-1$
         BoundedJob.Result result = BoundedJob.run(NAME + ": recover dependent projects", timeoutMs, //$NON-NLS-1$
-            monitor -> admissionNote.set(recoverWithAdmission(projects, deadline, monitor, support, scope)));
+            monitor -> admissionNote.set(recoverWithAdmission(projects, deadline, monitor, support, scope)),
+            hooks.retainSlot().get());
         if (result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null)
         {
             if (!admissionNote.get().isEmpty())
@@ -2550,7 +2788,8 @@ public class CleanProjectTool implements IMcpTool
      */
     static String runCleanPhase(List<ProjectCleanInfo> projectsToClean, long timeoutMs, ICleanAction action)
     {
-        return runCleanPhase(projectsToClean, timeoutMs, action, () -> timeoutMs, info -> null);
+        return runCleanPhase(projectsToClean, timeoutMs, action, () -> timeoutMs, CleanJobHooks.sync(timeoutMs),
+            info -> null);
     }
 
     /**
@@ -2558,7 +2797,7 @@ public class CleanProjectTool implements IMcpTool
      *     phase with that project and the ones behind it not started
      */
     private static String runCleanPhase(List<ProjectCleanInfo> projectsToClean, long timeoutMs, ICleanAction action,
-        java.util.function.LongSupplier remaining, Function<ProjectCleanInfo, String> admit)
+        java.util.function.LongSupplier remaining, CleanJobHooks hooks, Function<ProjectCleanInfo, String> admit)
     {
         // Each build has its own bound, capped by the call's remaining budget. A timed-out build
         // ends the phase immediately; projects behind it must never be started.
@@ -2570,7 +2809,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 return refused;
             }
-            String error = cleanOneBounded(info, Math.min(timeoutMs, remaining.getAsLong()), action);
+            String error = cleanOneBounded(info, Math.min(timeoutMs, remaining.getAsLong()), action, hooks);
             if (error != null)
             {
                 return completedAny ? ToolResult.markErrorWithUnknownMutationOutcome(error) : error;
@@ -2589,14 +2828,15 @@ public class CleanProjectTool implements IMcpTool
      * @param action    the per-project clean action
      * @return {@code null} when the project was cleaned, otherwise the error JSON
      */
-    private static String cleanOneBounded(ProjectCleanInfo info, long timeoutMs, ICleanAction action)
+    private static String cleanOneBounded(ProjectCleanInfo info, long timeoutMs, ICleanAction action,
+        CleanJobHooks hooks)
     {
         if (timeoutMs <= 0)
         {
             return notStartedError(info.name, timeoutMs);
         }
         BoundedJob.Result result = BoundedJob.run(NAME + ": clean build " + info.name, timeoutMs, //$NON-NLS-1$
-            monitor -> action.clean(info, monitor));
+            monitor -> action.clean(info, monitor), hooks.retainSlot().get());
 
         switch (result.getOutcome())
         {
@@ -2682,7 +2922,7 @@ public class CleanProjectTool implements IMcpTool
             + (seconds == 1 ? " second" : " seconds") + onProject(projectName) //$NON-NLS-1$ //$NON-NLS-2$
             + ". Cancellation was requested, but EDT may still be working on it, so the model can be " //$NON-NLS-1$
             + "mid-rebuild: check list_projects until the project reports 'ready' before relying on " //$NON-NLS-1$
-            + "the model. " + lever).toJson(); //$NON-NLS-1$
+            + "the model. " + BmActivityReader.withGateHint(lever)).toJson(); //$NON-NLS-1$
     }
 
     /**

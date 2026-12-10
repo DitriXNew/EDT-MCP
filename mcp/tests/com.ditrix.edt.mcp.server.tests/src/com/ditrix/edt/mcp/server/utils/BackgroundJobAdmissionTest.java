@@ -167,4 +167,89 @@ public class BackgroundJobAdmissionTest
             }
         }
     }
+
+    /** A job that blocks until released, so its reservation stays held while the test probes it. */
+    private static BackgroundJobs.JobWork blocked(CountDownLatch release)
+    {
+        return p -> { assertTrue(release.await(10, TimeUnit.SECONDS)); return "done"; }; //$NON-NLS-1$
+    }
+
+    @Test
+    public void allProjectsConflictsWithEveryProjectTargetBothWays() throws Exception
+    {
+        for (boolean allFirst : List.of(false, true))
+        {
+            try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+            {
+                var clean = new BackgroundJobAdmission(jobs, "clean", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+                var revalidate = new ProjectRevalidationJobs(jobs);
+                var export = new BackgroundJobAdmission(jobs, "export", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+                CountDownLatch release = new CountDownLatch(1);
+                try
+                {
+                    String id = allFirst ? clean.startExclusive(null, true, blocked(release)).job().getId()
+                        : revalidate.start("A", blocked(release)).job().getId(); //$NON-NLS-1$
+                    if (allFirst)
+                    {
+                        var other = revalidate.start("A", p -> null); //$NON-NLS-1$
+                        assertFalse(other.admitted());
+                        assertEquals(id, other.job().getId());
+                    }
+                    else
+                    {
+                        var other = clean.startExclusive(null, true, p -> null);
+                        assertFalse(other.admitted());
+                        assertEquals(id, other.job().getId());
+                    }
+                    if (allFirst)
+                    {
+                        assertFalse(export.startProject("Z", Path.of("out"), p -> null).admitted()); //$NON-NLS-1$ //$NON-NLS-2$
+                        assertFalse(clean.startExclusive(null, true, p -> null).admitted());
+                    }
+                }
+                finally { release.countDown(); }
+            }
+        }
+    }
+
+    @Test
+    public void exclusiveKeySerializesCleansOnly() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            var clean = new BackgroundJobAdmission(jobs, "clean", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            var revalidate = new ProjectRevalidationJobs(jobs);
+            CountDownLatch release = new CountDownLatch(1);
+            try
+            {
+                var cleanX = clean.startExclusive("X", false, blocked(release)); //$NON-NLS-1$
+                assertTrue(cleanX.admitted());
+                assertTrue(revalidate.start("Y", blocked(release)).admitted()); //$NON-NLS-1$
+                // Z is held by nothing, yet the second clean is refused by the tool-wide key alone.
+                var cleanZ = clean.startExclusive("Z", false, p -> null); //$NON-NLS-1$
+                assertFalse(cleanZ.admitted());
+                assertEquals(cleanX.job().getId(), cleanZ.job().getId());
+                assertFalse(revalidate.start("X", p -> null).admitted()); //$NON-NLS-1$
+            }
+            finally { release.countDown(); }
+        }
+    }
+
+    @Test
+    public void exclusiveReservationLivesUntilTheRetainedSlotIsReleased() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            var clean = new BackgroundJobAdmission(jobs, "clean", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            AtomicReference<Runnable> release = new AtomicReference<>();
+            String id = clean.startExclusive("X", false, p -> { release.set(p.retainSlot()); return "done"; }) //$NON-NLS-1$ //$NON-NLS-2$
+                .job().getId();
+            jobs.await(id, 5000);
+            assertTrue(jobs.get(id).isSlotHeld());
+            assertFalse(clean.startExclusive("Y", false, p -> null).admitted()); //$NON-NLS-1$
+            assertFalse(clean.startExclusive(null, true, p -> null).admitted());
+            release.get().run();
+            assertTrue(clean.startExclusive(null, true, p -> null).admitted());
+        }
+    }
 }

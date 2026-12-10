@@ -944,6 +944,7 @@ _JOB_ID_RE = re.compile(r"^\| jobId \| ([^|]+) \|\s*$", re.MULTILINE)
 _JOB_FRONT_MATTER_ID_RE = re.compile(r"^jobId: ([^\r\n]+)$", re.MULTILINE)
 _JOB_STATUS_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
 _JOB_RESULT_MARKER = "\n## Result\n\n"
+_JOB_MARKER_RE = re.compile(r"^\| (mutationCommitted|mutationOutcomeUnknown) \| true \|\s*$", re.MULTILINE)
 _JOB_ERROR_MARKER = "\n## Error\n\n"
 _JOB_POLL_WAIT_SECONDS = 45
 
@@ -959,16 +960,23 @@ def _text_result(text, is_error=False):
 def follow_pending(result, ctx=""):
     """Return what the call would have answered had it not continued as a background job.
 
-    A Pending or running FrontMatter answer names a jobId; this polls until terminal
+    A Pending or running FrontMatter answer, or a JSON answer {success: true, status: "running",
+    jobId} (clean_project, update_database), names a jobId; this polls until terminal
     (bounded by MCP_CALL_TIMEOUT overall) and returns its Result as an ordinary success, or its
     Error as an ordinary error. Any other answer - an inline preview, a confirm report, a refusal -
     is returned unchanged, so a caller can route every call of a job-capable tool through here."""
     front_matter = result.text.split("---", 2)[1] if result.text.startswith("---\n") else ""
-    owner_pending = "\nstatus: running\n" in "\n" + front_matter
+    json_pending = (not result.is_error and isinstance(result.structured, dict)
+                    and result.structured.get("status") == "running"
+                    and bool(result.structured.get("jobId")))
+    owner_pending = json_pending or "\nstatus: running\n" in "\n" + front_matter
     if result.is_error or not (result.text.startswith(PENDING_PREFIX) or owner_pending):
         return result
-    match = (_JOB_FRONT_MATTER_ID_RE.search(front_matter) if owner_pending
-             else _JOB_ID_RE.search(result.text))
+    if json_pending:
+        match = re.match(r"(.+)", str(result.structured["jobId"]))
+    else:
+        match = (_JOB_FRONT_MATTER_ID_RE.search(front_matter) if owner_pending
+                 else _JOB_ID_RE.search(result.text))
     if not match:
         _fail("%s: a Pending answer must name its jobId:\n%s" % (ctx or "follow_pending", result.text))
     job_id = match.group(1).strip()
@@ -998,11 +1006,35 @@ def follow_pending(result, ctx=""):
                 payload = json.loads(domain)
             except ValueError:
                 payload = None
-            return _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
+            finished = _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
+            if json_pending and isinstance(payload, dict):
+                finished.structured = payload  # a JSON tool's answer is its structuredContent
+            return finished
         if state == "failed" and _JOB_ERROR_MARKER in status.text:
-            return _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
+            failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
+            if json_pending:
+                try:
+                    parsed = json.loads(failed.text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    failed.structured = parsed
+            # The mutation markers live in the job's summary table, not in its Error text.
+            failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
+            return failed
         _fail("%s: background job %s ended without a Result or an Error:\n%s"
               % (ctx or "follow_pending", job_id, status.text))
+
+
+def clean_call(arguments, ctx=""):
+    """clean_project, followed to its end. A clean that outlives its per-call wait (waitSeconds,
+    default 20 s) answers {success: true, status: "running", jobId}; the caller must see the finished
+    clean's own JSON, never the acceptance, or the next step runs on a model that is still
+    restarting. A tool test that needs the pending answer itself (waitSeconds: 0) calls
+    call("clean_project", ...) directly and is listed in
+    runner_tests/test_clean_project_calls.py. A mutationOutcomeUnknown result stays an ordinary
+    error result here: the reset loop already counts it as a failed attempt."""
+    return follow_pending(call("clean_project", arguments), ctx or "clean_project")
 
 
 # Preserve output directories if a test must abort with an unobserved export outcome.
@@ -1033,6 +1065,25 @@ def export_call(arguments):
     return result
 
 
+def import_xml_call(arguments):
+    """call("import_configuration_from_xml", arguments), followed to its domain answer.
+
+    An import that outlives waitSeconds answers Pending with a jobId; every e2e that imports XML
+    goes through here, so a slow runner is a longer wait, not a red test - and an import whose
+    outcome is unknown stops the run instead of letting the next test start on a dirty EDT."""
+    result = follow_pending(call("import_configuration_from_xml", arguments), "import_configuration_from_xml")
+    if result.is_error:
+        try:
+            payload = json.loads(result.text)
+        except ValueError:
+            payload = None
+        unknown = isinstance(payload, dict) and payload.get("mutationOutcomeUnknown") is True
+        if unknown or "mutationOutcomeUnknown" in getattr(result, "job_error_markers", ()):
+            raise E2ECallTimeout("Import owner ended with an unknown outcome; the workspace may hold "
+                                 "a half-imported project: " + result.text)
+    return result
+
+
 def rename_call(arguments):
     """call("rename_metadata_object", arguments), following a Pending preview to its Result.
 
@@ -1057,7 +1108,7 @@ def rename_call(arguments):
 # broadly enough (cascades, cross-object rewrites, whole-configuration import) that an
 # unchanged inventory is not evidence of an unchanged model.
 DEEP_MUTATION_TOOLS = frozenset({
-    "rename_metadata_object", "delete_metadata", "adopt_metadata_object",
+    "rename_metadata_object", "delete_metadata", "adopt_metadata_object", "apply_metadata_changes",
     "update_database", "import_configuration_from_xml", "resync_to_disk",
     "clean_project", "create_project", "delete_project",
     # Creates a NEW project from a 1C file; a failed import is rolled back by the tool.
@@ -1112,6 +1163,8 @@ MODEL_MUTATION_TOOLS = frozenset({
     # A conflict-dialog Import press can rewrite project sources through EDT.
     "edt_dialog",
     "sort_metadata", "create_metadata", "modify_metadata", "template_content", "write_module_source",
+    # A batch of create/modify/delete steps; a delete step previews first and never writes without the hash.
+    "apply_metadata_changes",
     "apply_quick_fix", "build_external_objects",
     # The preview never writes; a confirmed clone writes only after validation and the hash check.
     "clone_metadata_object",
@@ -3051,7 +3104,7 @@ def _revert_and_clean(project, revert, ignore_projects=()):
         # budget - otherwise a repeatable transport failure loops here forever.
         clean_attempts += 1
         try:
-            if not call("clean_project", {"projectName": project}).is_error:
+            if not clean_call({"projectName": project}).is_error:
                 return (True, clean_attempts, settle_failures, last_settle_failure)
         except E2ECallTimeout:
             # The one failure a best-effort catch must NOT swallow: the server is still running
@@ -3404,7 +3457,7 @@ def restore_extension_fixture(ctx):
 
     @param ctx what is being undone, for the failure message (e.g. "a nested-subsystem adoption")"""
     reset_all_fixtures()
-    assert_ok(call("clean_project", {"projectName": TESTS_PROJECT}),
+    assert_ok(clean_call({"projectName": TESTS_PROJECT}),
               "clean_project of the extension %s after %s - without it EDT's model keeps what the test "
               "wrote" % (TESTS_PROJECT, ctx))
     settle_or_fail("whatever reads the extension after %s" % ctx)

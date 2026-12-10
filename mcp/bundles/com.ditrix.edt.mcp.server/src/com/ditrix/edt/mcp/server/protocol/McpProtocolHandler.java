@@ -10,7 +10,6 @@ import com.ditrix.edt.mcp.server.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1219,33 +1218,7 @@ public class McpProtocolHandler
      */
     private Map<String, String> extractToolParams(JsonRpcRequest request)
     {
-        Map<String, String> params = new HashMap<>();
-        
-        Map<String, Object> arguments = request != null ? request.getArguments() : null;
-        if (arguments == null)
-        {
-            return params;
-        }
-        
-        // Convert all arguments to strings
-        for (Map.Entry<String, Object> entry : arguments.entrySet())
-        {
-            Object value = entry.getValue();
-            if (value != null)
-            {
-                if (value instanceof List || value instanceof Map)
-                {
-                    // Serialize complex types back to JSON
-                    params.put(entry.getKey(), GsonProvider.toJson(value));
-                }
-                else
-                {
-                    params.put(entry.getKey(), value.toString());
-                }
-            }
-        }
-        
-        return params;
+        return ToolCallArguments.toParams(request != null ? request.getArguments() : null);
     }
     
     /**

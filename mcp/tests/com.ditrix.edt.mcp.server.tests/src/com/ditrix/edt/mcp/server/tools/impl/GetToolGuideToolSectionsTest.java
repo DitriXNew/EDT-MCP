@@ -126,11 +126,21 @@ public class GetToolGuideToolSectionsTest
         for (IMcpTool target : McpToolRegistry.getInstance().getAllTools())
         {
             byte[] expected = GuideRenderer.render(target).getBytes(StandardCharsets.UTF_8);
+            byte[] expectedDefault = GuideRenderer.renderDefault(target).getBytes(StandardCharsets.UTF_8);
             Map<String, String> params = new HashMap<>();
             params.put("toolName", target.getName());
-            assertArrayEquals(target.getName(), expected, tool.execute(params).getBytes(StandardCharsets.UTF_8));
+            assertArrayEquals(target.getName(), expectedDefault, tool.execute(params).getBytes(StandardCharsets.UTF_8));
             params.put("mode", "full");
-            assertArrayEquals(target.getName(), expected, tool.execute(params).getBytes(StandardCharsets.UTF_8));
+            // A guide over the cap is cut by mode=full (the whole guide is the resource); the rest is verbatim.
+            String full = tool.execute(params);
+            if (GuideRenderer.render(target).length() <= 100_000)
+            {
+                assertArrayEquals(target.getName(), expected, full.getBytes(StandardCharsets.UTF_8));
+            }
+            else
+            {
+                assertTrue(target.getName(), full.length() <= 100_000 && full.contains("[OUTPUT TRUNCATED]"));
+            }
         }
     }
 

@@ -28,6 +28,7 @@ import os
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -1231,7 +1232,7 @@ def _seed_xdto_details_members(large=False, wide=False):
     with open(os.path.join(PROJECT_DIR, rel), "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     assert_contains(read_disk(rel), '<objectType name="%s"' % name, "dotted Name exists on disk")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "re-import seeded XDTO content")
+    assert_ok(clean_call({"projectName": PROJECT}), "re-import seeded XDTO content")
     wait_for_project_ready()
     return fqn, name, rel
 

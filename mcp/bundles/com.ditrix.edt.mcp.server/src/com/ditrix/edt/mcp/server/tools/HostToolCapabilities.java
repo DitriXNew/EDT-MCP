@@ -43,6 +43,7 @@ public final class HostToolCapabilities
         define("get_tech_log", Capability.HEADLESS, "Pure local JSON file analysis/reference; unit fixtures cover parser, groups and correlation; live wire acceptance remains separate");
         define("manage_tech_log", Capability.HEADLESS, "Local capture/CSV file writes reuse the existing consent and preset policy; unit temporary-file round trips do not prove platform pickup");
         define("get_mcp_history", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
+        define("get_bm_activity", Capability.HEADLESS, "Reads BM gate fields and thread dumps only; the UI thread is looked up only on a windowed host and is absent headless");
         define("list_git_branches", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("switch_git_branch", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("set_branch_infobase", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
@@ -118,6 +119,7 @@ public final class HostToolCapabilities
         define("delete_metadata", Capability.HEADLESS, "EDT 2026.2.2 real headless probe confirmed mutation and object-file changes; root export is checked separately by stdio_headless");
         define("create_metadata", Capability.HEADLESS, "EDT 2026.2.2 real headless probe returned content on the caller thread; stdio_headless exercises this path");
         define("modify_metadata", Capability.HEADLESS, "EDT 2026.2.2 real headless probe returned content on the caller thread; stdio_headless exercises this path");
+        define("apply_metadata_changes", Capability.HEADLESS, "Delegates every step to create/modify/delete_metadata, which are headless-capable; the batch adds no host-bound work");
         define("template_content", Capability.HEADLESS, "Template content writes reuse the metadata caller-thread BM and export boundaries");
         define("set_extension_object_mapping", Capability.HEADLESS_DEGRADED, //$NON-NLS-1$
             "Core BM mapping path; live headless acceptance is pending"); //$NON-NLS-1$

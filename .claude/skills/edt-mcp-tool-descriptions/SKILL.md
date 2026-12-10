@@ -54,11 +54,15 @@ Consequences, all of them counter-intuitive enough to be worth stating:
 - **Do not answer a behaviour problem by enlarging the guide.** 87 guides already cost
   ~111K tokens; in a wide session they, not the catalog, dominate. Growing them makes the
   payload worse and the behaviour the same.
-- **A large guide has a hard cap, and every PR shares it.** `get_tool_guide` truncates past
-  its output cap, and `GuideOutputSizeTest` / `ModifyMetadataGuideHeadroomTest` keep a small
-  merge headroom. When a guide sits near the cap, a PR that adds to it must stay NET-NEUTRAL:
-  condense existing wording (never a rule, a refusal condition or a parameter contract) by at
-  least as much as it adds — otherwise parallel PRs each pass alone and break after merging.
+- **The default guide answer has a budget; the full guide does not.** The default `get_tool_guide`
+  answer of every tool must stay within 80,000 characters (`GuideOutputSizeTest`; the cap itself is
+  100,000). A guide that outgrows it declares a level-two `## Topics on request` heading: the text
+  above it is the core served by default, each `##` below it is a topic fetched with `section=`
+  (the default answer lists them in a generated table). In such a guide every `##` section stays
+  within 12,000 characters. New capability text for `modify_metadata` goes BELOW the heading; a
+  section added to the core must keep the default answer within budget. Topics are still reference,
+  not control: a rule, a refusal condition or a parameter contract stays in the description, the
+  schema or the core. Never delete text to make room; move whole sections across the heading.
 - **A protocol that must not be skipped should not live in prose at all.** Even today's
   full description only gets preview→confirm 54% of the time. Text raises that to 98%;
   only server-side enforcement gets 100%.

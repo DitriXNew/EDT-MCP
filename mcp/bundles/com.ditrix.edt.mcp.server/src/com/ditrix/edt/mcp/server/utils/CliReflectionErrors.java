@@ -63,6 +63,20 @@ public final class CliReflectionErrors
      */
     public static String toErrorJson(Exception e, String actionLabel, String apiLabel)
     {
+        return ToolResult.error(toErrorMessage(e, actionLabel, apiLabel)).toJson();
+    }
+
+    /**
+     * Logs the failure like {@link #toErrorJson} and returns its message alone, for a caller that
+     * publishes the failure by another route (a background job's marked failure).
+     *
+     * @param e the exception caught around the reflective CLI-API call
+     * @param actionLabel human action name used in the "failed" message
+     * @param apiLabel the CLI API family used in the "API mismatch" message
+     * @return the error message
+     */
+    public static String toErrorMessage(Exception e, String actionLabel, String apiLabel)
+    {
         if (e instanceof InvocationTargetException)
         {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
@@ -75,15 +89,15 @@ public final class CliReflectionErrors
             {
                 Activator.logError(actionLabel + " failed", cause); //$NON-NLS-1$
             }
-            return ToolResult.error(actionLabel + " failed: " + description).toJson(); //$NON-NLS-1$
+            return actionLabel + " failed: " + description; //$NON-NLS-1$
         }
         if (e instanceof NoSuchMethodException || e instanceof IllegalAccessException)
         {
             Activator.logError(apiLabel + " API mismatch", e); //$NON-NLS-1$
-            return ToolResult.error(apiLabel + " API mismatch: " + e.getMessage()).toJson(); //$NON-NLS-1$
+            return apiLabel + " API mismatch: " + e.getMessage(); //$NON-NLS-1$
         }
         Activator.logError("Unexpected error: " + actionLabel, e); //$NON-NLS-1$
-        return ToolResult.error(PlatformFailures.describe(e)).toJson();
+        return PlatformFailures.describe(e);
     }
 
     /**

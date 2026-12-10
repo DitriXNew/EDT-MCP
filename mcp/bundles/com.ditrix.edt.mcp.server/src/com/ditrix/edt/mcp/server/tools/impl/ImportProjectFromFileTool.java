@@ -53,7 +53,6 @@ import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImpo
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartOutcome;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartPhase;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
@@ -64,6 +63,7 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.IThickClient;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.IThickClientProvider;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.SourceKind;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.ImportJobAnswers;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -105,8 +105,8 @@ public class ImportProjectFromFileTool implements IMcpTool
     private static final long COMMIT_MARGIN_MS = TimeUnit.MINUTES.toMillis(10);
 
     /** The error-contract markers, as {@link ToolResult} spells them. */
-    private static final String MARKER_COMMITTED = "mutationCommitted"; //$NON-NLS-1$
-    private static final String MARKER_UNKNOWN = "mutationOutcomeUnknown"; //$NON-NLS-1$
+    private static final String MARKER_COMMITTED = ImportJobAnswers.MARKER_COMMITTED;
+    private static final String MARKER_UNKNOWN = ImportJobAnswers.MARKER_UNKNOWN;
 
     /** The preflight advice after an existing-project refusal, exact name or case variant. */
     private static final String NEW_PROJECT_ADVICE = "The import creates a NEW project: pass a new project " //$NON-NLS-1$
@@ -804,31 +804,7 @@ public class ImportProjectFromFileTool implements IMcpTool
      */
     static String renderStart(JobSnapshot job)
     {
-        if (job.getStatus() == BackgroundJobs.Status.DONE)
-        {
-            return String.valueOf(job.getResult());
-        }
-        if (job.getStatus() == BackgroundJobs.Status.FAILED)
-        {
-            String message = job.getErrorMessage();
-            if (MARKER_COMMITTED.equals(job.getErrorMarker()))
-            {
-                return ToolResult.errorAfterMutation(message).toJson();
-            }
-            if (MARKER_UNKNOWN.equals(job.getErrorMarker()))
-            {
-                return ToolResult.errorWithUnknownMutationOutcome(message).toJson();
-            }
-            return ToolResult.error(message).toJson();
-        }
-        if (job.getStatus() == BackgroundJobs.Status.CANCELLED)
-        {
-            return BackgroundJobRenderer.render(job);
-        }
-        return "**Pending:** the import continues in background job `" + job.getId() //$NON-NLS-1$
-            + "`. Poll it with `get_job_status` using `jobId=\"" + job.getId() //$NON-NLS-1$
-            + "\"`; do not call " + NAME + " again for this project.\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-            + BackgroundJobRenderer.render(job);
+        return ImportJobAnswers.renderStart(NAME, job);
     }
 
     /** What a job did to the workspace, for the markers of an error answer. */

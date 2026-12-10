@@ -229,6 +229,36 @@ def test_eds_nested_form_element_and_command():
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
+def test_eds_nested_form_button_command_full_fqn():
+    """#1161: a Button's `command` given as the full FQN of the nested form's OWN command binds like
+    Form.Command.C; the full FQN of another form is refused and writes nothing."""
+    _seed(TF)
+    cmd = TF + ".Command.E2ECmd"
+    assert_ok(_create(cmd), "create a form command")
+    own = _create(TF + ".Button.E2EOwn", [{"name": "command", "value": cmd}])
+    assert_ok(own, "a button bound by the full FQN of the form's own command")
+    xml = poll_disk_contains_all(TF_FILE, ["<name>E2EOwn</name>"], ctx="the button is in Form.form")
+    assert "<commandName>Form.Command.E2ECmd</commandName>" in xml, \
+        "the full FQN is stored exactly like Form.Command.E2ECmd"
+    ru = RU_EDS + "." + SOURCE + "." + RU_TABLE + ".T." + RU_FORM + ".TF.Command.E2ECmd"
+    assert_ok(_create(TF + ".Button.E2ERu", [{"name": "command", "value": ru}]),
+              "a button bound by the Russian-token FQN of the form's own command")
+    xml = poll_disk_contains_all(TF_FILE, ["<name>E2ERu</name>"], ctx="the Russian-token button is in Form.form")
+    ru_btn = xml.split("<name>E2ERu</name>", 1)[1].split("</items>", 1)[0]
+    assert "<commandName>Form.Command.E2ECmd</commandName>" in ru_btn, \
+        "the Russian-token FQN is stored as Form.Command.E2ECmd: %r" % ru_btn[:400]
+    before = _tree_hash()
+    for foreign in (TABLE + ".Form.Other.Command.E2ECmd",
+                    EDS + ".Table.T2.Form.TF.Command.E2ECmd",
+                    CUBE + ".Form.TF.Command.E2ECmd"):
+        e = assert_error(_create(TF + ".Button.E2EForeign", [{"name": "command", "value": foreign}]),
+                         "the command FQN of another form %s must be refused" % foreign)
+        assert_error_quality(e, names=[foreign[:-len(".Command.E2ECmd")], "not the form being edited"],
+                             ctx="foreign command FQN " + foreign)
+        assert_tree_unchanged(before, ctx="the refused %s must write nothing" % foreign)
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
 def test_eds_nested_form_handler_writes_module():
     """As on a top-level form, a handler binds the procedure name in Form.form and writes no BSL; the
     procedure is then written into the nested form's module, which the module tools read back."""

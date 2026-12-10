@@ -33,6 +33,7 @@ from harness import (
     EXT_OBJECTS_PROJECT,
     EXT_OBJECTS_REL,
     PROJECT,
+    PROJECT_REL,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
     _fail,
@@ -51,6 +52,9 @@ from harness import (
     restore_extension_fixture,
 )
 
+# "Rol'" - the Russian type token of a Role.
+RU_ROLE = "\u0420\u043e\u043b\u044c"
+
 # "Konfiguraciya" - the Russian token of the root.
 RU_CONFIGURATION = "\u041a\u043e\u043d\u0444\u0438\u0433\u0443\u0440\u0430\u0446\u0438\u044f"
 
@@ -65,7 +69,7 @@ LOCALIZED = {"synonym", "copyright", "briefInformation", "detailedInformation",
 
 # Properties of the root that must never be offered or written through MCP.
 CLOSED_ROWS = ["| compatibilityMode |", "| catalogs |", "| scriptVariant |", "| name |", "| uuid |",
-               "| defaultLanguage |", "| defaultRoles |"]
+               "| defaultLanguage |", "| standaloneConfigurationRestrictionRoles |"]
 EXTENSION_ONLY_ROWS = ["| keepMappingToExtendedConfigurationObjectsByIDs |", "| namePrefix |",
                        "| configurationExtensionPurpose |", "| configurationExtensionCompatibilityMode |"]
 
@@ -320,6 +324,179 @@ def test_configuration_root_data_lock_control_mode_refuses_a_bad_value_and_an_ex
     assert_error_quality(err, names=["dataLockControlMode"], suggests=["is a setting of a configuration", "extension"],
                          ctx="an extension's root does not take the data lock mode")
     assert_no_diff_rel(TESTS_PROJECT_REL, "the refused extension write changed nothing")
+
+
+def _default_roles_row(text):
+    """The one `| defaultRoles | ... |` row of an assignable view, as its cells."""
+    rows = [line for line in (text or "").splitlines() if line.startswith("| defaultRoles |")]
+    if len(rows) != 1:
+        _fail("the assignable view lists defaultRoles exactly once: %r" % (text or "")[:900])
+    return [c.strip() for c in rows[0].strip().strip("|").split("|")]
+
+
+def _default_roles_on_disk():
+    """The role references of the root's own <defaultRoles> elements (not the extension block's state)."""
+    text = read_fixture_file(PROJECT_REL, ROOT_MDO)
+    return re.findall(r"<defaultRoles>(Role\.[^<]+)</defaultRoles>", text)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_default_roles_are_listed_and_settable():
+    """Issue #1169: the root's defaultRoles is a list of Role references of a native root - listed by the
+    assignable view with the current roles, replaced as a whole (a name twice counts once, the Russian type
+    token works, [] clears), exported with the 'Configuration' top object."""
+    for role in ("E2EDefRole1", "E2EDefRole2"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Role." + role}), "seed " + role)
+
+    view = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["Configuration"],
+                                         "assignable": True})
+    assert_ok(view, "the root's assignable view")
+    cells = _default_roles_row(view.text)
+    if cells[1] != "MANY_REFERENCE" or "Role" in cells[2]:
+        _fail("defaultRoles is a MANY_REFERENCE row, empty in the fixture: %r" % (cells,))
+
+    r = call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
+        {"name": "defaultRoles", "value": ["Role.E2EDefRole1", "Role.E2EDefRole2", "Role.E2EDefRole1"]}]})
+    assert_ok(r, "set the root's default roles")
+    s = r.structured if isinstance(r.structured, dict) else {}
+    if s.get("fqn") != "Configuration" or s.get("applied") != ["defaultRoles"] or s.get("persisted") is not True:
+        _fail("the root is echoed as 'Configuration', applies defaultRoles and is persisted: %r" % (s,))
+    poll_disk_contains_all(ROOT_MDO, ["<defaultRoles>Role.E2EDefRole1</defaultRoles>",
+                                      "<defaultRoles>Role.E2EDefRole2</defaultRoles>"],
+                           ctx="both roles must land in the root's .mdo")
+    if sorted(_default_roles_on_disk()) != ["Role.E2EDefRole1", "Role.E2EDefRole2"]:
+        _fail("a role named twice is written once: %r" % (_default_roles_on_disk(),))
+    back = _default_roles_row(call("get_metadata_details", {"projectName": PROJECT,
+                                                            "objectFqns": ["Configuration"],
+                                                            "assignable": True}).text)
+    if back[2] != "E2EDefRole1, E2EDefRole2":
+        _fail("the assignable view reads the new roles back: %r" % (back,))
+
+    # a full replace, addressed by the Russian type token
+    r = call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
+        {"name": "defaultRoles", "value": [RU_ROLE + ".E2EDefRole2"]}]})
+    assert_ok(r, "replace the default roles by a Russian-token reference")
+    poll_disk_contains_all(ROOT_MDO, ["<defaultRoles>Role.E2EDefRole2</defaultRoles>"],
+                           ctx="the replaced list must land in the root's .mdo")
+    if _default_roles_on_disk() != ["Role.E2EDefRole2"]:
+        _fail("the write replaces the whole list: %r" % (_default_roles_on_disk(),))
+
+    # an empty array clears the list
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
+                                       "properties": [{"name": "defaultRoles", "value": []}]}),
+              "clear the default roles")
+    poll_disk_contains_all(ROOT_MDO, ["<name>"], ctx="the root's .mdo is written",
+                           check=lambda text: "<defaultRoles>" not in text)
+    props = call("get_configuration_properties", {"projectName": PROJECT})
+    assert_ok(props, "read the root back")
+    assert_not_contains(props.text, "E2EDefRole", "the model holds no default role after the clear")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_default_roles_refuses_an_unknown_role_and_a_non_role():
+    before = _default_roles_on_disk()
+    err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
+        {"name": "defaultRoles", "value": ["Role.NoSuchRole1169"]}]}), "an unknown role")
+    assert_error_quality(err, names=["Role.NoSuchRole1169", "defaultRoles"], suggests=["not found"],
+                         ctx="an unknown role is refused by name")
+    err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
+        {"name": "defaultRoles", "value": "Role.NoSuchRole1169"}]}), "a list property given a scalar")
+    assert_error_quality(err, names=["defaultRoles"], suggests=["array"],
+                         ctx="the list property wants an array")
+    err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
+        {"name": "standaloneConfigurationRestrictionRoles", "value": []}]}), "the sibling role list")
+    assert_error_quality(err, names=["standaloneConfigurationRestrictionRoles"], suggests=["defaultRoles"],
+                         ctx="the sibling role list stays closed and the refusal lists defaultRoles")
+    assert_no_diff("every refusal comes before anything is written")
+    if _default_roles_on_disk() != before:
+        _fail("a refused call must leave the root's default roles as they were")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_default_roles_of_an_extension_replace_its_own_list():
+    """Issue #1169, the extension: the fixture marks the root's defaultRoles Extended (so EDT's writer keeps
+    the list) and holds its own role. The assignable view lists the role; clearing and setting it again lands
+    in the extension's .mdo and leaves the root's property states exactly as they were."""
+    before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
+    block_before = _EXTENSION_BLOCK.search(before)
+    if not block_before or "<defaultRoles>Extended</defaultRoles>" not in block_before.group(1):
+        _fail("the extension fixture's root must hold defaultRoles in the Extended state: %r" % before[:600])
+    try:
+        view = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": ["Configuration"],
+                                             "assignable": True})
+        assert_ok(view, "the extension root's assignable view")
+        cells = _default_roles_row(view.text)
+        if cells[1] != "MANY_REFERENCE" or cells[2] != "tests_DefaultRole":
+            _fail("the extension root lists its own default role: %r" % (cells,))
+
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                           "properties": [{"name": "defaultRoles", "value": []}]}),
+                  "clear the extension's default roles")
+        poll_disk_contains_all(ROOT_MDO, ["<defaultRoles>Extended</defaultRoles>"],
+                               ctx="the cleared list must reach the extension root's .mdo",
+                               fixture_rel=TESTS_PROJECT_REL,
+                               check=lambda text: "<defaultRoles>Role." not in text)
+
+        r = call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration", "properties": [
+            {"name": "defaultRoles", "value": ["Role.tests_DefaultRole"]}]})
+        assert_ok(r, "set the extension's own role as its default role")
+        s = r.structured if isinstance(r.structured, dict) else {}
+        if s.get("applied") != ["defaultRoles"] or s.get("persisted") is not True:
+            _fail("defaultRoles is applied and persisted on the extension root: %r" % (s,))
+        text = poll_disk_contains_all(ROOT_MDO, ["<defaultRoles>Role.tests_DefaultRole</defaultRoles>"],
+                                      ctx="the role must land in the extension root's .mdo",
+                                      fixture_rel=TESTS_PROJECT_REL)
+        block_after = _EXTENSION_BLOCK.search(text)
+        if not block_after or [l.strip() for l in block_after.group(1).splitlines() if l.strip()] != [
+                l.strip() for l in block_before.group(1).splitlines() if l.strip()]:
+            _fail("the write must leave the root's property states as they were:\n%s" % text[:900])
+
+        err = assert_error(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                                    "properties": [{"name": "defaultRoles",
+                                                                    "value": ["Role.NoSuchRole1169"]}]}),
+                           "an unknown role on an extension root")
+        assert_error_quality(err, names=["Role.NoSuchRole1169"], suggests=["not found"],
+                             ctx="an unknown role is refused on an extension root as well")
+        assert_no_diff("the base configuration is never touched by a write to the extension's root")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("a write to the extension root's default roles")
+        raise
+    else:
+        restore_extension_fixture("a write to the extension root's default roles")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_default_roles_of_an_extension_refuses_an_adopted_role():
+    """Issue #1169: an extension's defaultRoles takes only the extension's own roles - EDT's editor offers just
+    those and its check configuration-extension-default-roles reports an adopted role. A base role adopted into
+    the extension resolves there, but the write is refused, naming the role, and the extension's .mdo is as it was."""
+    try:
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
+                  "seed a base role")
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Role.E2EAdopted1169"}),
+                  "adopt the base role into the extension")
+        poll_disk_contains_all(ROOT_MDO, ["E2EAdopted1169"], fixture_rel=TESTS_PROJECT_REL,
+                               ctx="the adopted role reaches the extension root's .mdo")
+        # Adopting registers the role in the extension root's .mdo: compare against the state after that.
+        before = read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO)
+        err = assert_error(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
+                                                    "properties": [{"name": "defaultRoles",
+                                                                    "value": ["Role.tests_DefaultRole",
+                                                                              "Role.E2EAdopted1169"]}]}),
+                           "an adopted role as a default role of the extension")
+        assert_error_quality(err, names=["Role.E2EAdopted1169", "defaultRoles"], suggests=["adopted", "own roles"],
+                             ctx="the adopted role is named and the refusal says only own roles are taken")
+        if read_fixture_file(TESTS_PROJECT_REL, ROOT_MDO) != before:
+            _fail("a refused call must leave the extension root's .mdo as it was")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("an adopted role refused as a default role")
+        raise
+    else:
+        restore_extension_fixture("an adopted role refused as a default role")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

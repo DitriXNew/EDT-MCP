@@ -27,7 +27,7 @@ public enum ToolGroup
         "export_configuration_to_xml", "import_configuration_from_xml", //$NON-NLS-1$ //$NON-NLS-2$
         "import_project_from_file", "import_existing_project", //$NON-NLS-1$ //$NON-NLS-2$
         "delete_project", "create_project", "set_extension_base_project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "get_event_log", "get_mcp_history"), //$NON-NLS-1$ //$NON-NLS-2$
+        "get_event_log", "get_mcp_history", "get_bm_activity"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     PROBLEMS("problems", "Errors & Problems", //$NON-NLS-1$ //$NON-NLS-2$
         "Error reporting, validation, and workspace markers (bookmarks, tasks)", //$NON-NLS-1$
@@ -74,7 +74,7 @@ public enum ToolGroup
 
     REFACTORING("refactoring", "Refactoring", //$NON-NLS-1$ //$NON-NLS-2$
         "Metadata and DCS create, inspect, rename, adopt, delete, and property management", //$NON-NLS-1$
-        "rename_metadata_object", "delete_metadata", "create_metadata", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "rename_metadata_object", "delete_metadata", "create_metadata", "apply_metadata_changes", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "set_extension_object_mapping", //$NON-NLS-1$
         "sort_metadata", "modify_metadata", "template_content", "clone_metadata_object", "clone_metadata_set", "adopt_metadata_object", "dcs", "business_process_route_map"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 

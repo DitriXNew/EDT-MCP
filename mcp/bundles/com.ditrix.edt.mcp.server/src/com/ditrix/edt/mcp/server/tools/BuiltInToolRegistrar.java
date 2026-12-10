@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.tools.impl.DebugStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.DebugYaxunitTestsTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteLaunchConfigTool;
+import com.ditrix.edt.mcp.server.tools.impl.ApplyMetadataChangesTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.DcsTool;
@@ -54,6 +55,7 @@ import com.ditrix.edt.mcp.server.tools.impl.GetTechLogTool;
 import com.ditrix.edt.mcp.server.tools.impl.ManageTechLogTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetFormLayoutSnapshotTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetFormScreenshotTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetBmActivityTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetJobStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMarkersTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
@@ -160,6 +162,7 @@ public final class BuiltInToolRegistrar
         // Built-in tools
         catalogue.add(new GetEdtVersionTool());
         catalogue.add(new GetServerStatusTool());
+        catalogue.add(new GetBmActivityTool());
         catalogue.add(new GetToolGuideTool());
         // Progressive tool disclosure meta-tools (core toolset)
         catalogue.add(new ListToolsetsTool());
@@ -275,6 +278,7 @@ public final class BuiltInToolRegistrar
         catalogue.add(new CreateMetadataTool());
         catalogue.add(new SortMetadataTool());
         catalogue.add(new ModifyMetadataTool());
+        catalogue.add(new ApplyMetadataChangesTool());
         catalogue.add(new TemplateContentTool());
         catalogue.add(new AdoptMetadataObjectTool());
         catalogue.add(new SetExtensionObjectMappingTool());

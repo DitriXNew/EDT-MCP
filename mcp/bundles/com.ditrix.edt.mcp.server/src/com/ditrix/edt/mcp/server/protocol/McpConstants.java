@@ -248,6 +248,9 @@ public final class McpConstants
     /** The tool that lists the calls an EDT ran and how they ended. */
     public static final String TOOL_GET_MCP_HISTORY = "get_mcp_history"; //$NON-NLS-1$
 
+    /** The tool that tells busy work from a jammed BM gate; named in the hint of a refusal made while it waits. */
+    public static final String TOOL_GET_BM_ACTIVITY = "get_bm_activity"; //$NON-NLS-1$
+
     /** Where to look after {@link #OUTCOME_UNKNOWN}; the proxy adds which EDT to ask. */
     public static final String SEE_HISTORY = TOOL_GET_MCP_HISTORY + " shows this call and how it ended if history recorded it."; //$NON-NLS-1$
 

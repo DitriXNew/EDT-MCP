@@ -53,4 +53,20 @@ public class ValidateQueryToolProjectScopeTest
             plugin.set(null, previous);
         }
     }
+
+    @Test
+    public void toolPassesIncludeFieldsThroughToTheVerdict()
+    {
+        IProject project = mock(IProject.class);
+        QueryValidationService service = mock(QueryValidationService.class);
+        var valid = com.ditrix.edt.mcp.server.utils.QueryValidationFixture.withField(false);
+        when(service.validate(project, "SELECT 1", false, CancelIndicator.NullImpl)).thenReturn(valid);
+        var tool = new ValidateQueryTool(service);
+        assertFalse(tool.doValidateQuery(project, "SELECT 1", false, CancelIndicator.NullImpl, null)
+            .contains("availableFields"));
+        assertTrue(tool.doValidateQuery(project, "SELECT 1", false, CancelIndicator.NullImpl, Boolean.TRUE)
+            .contains("availableFields"));
+        assertFalse(tool.doValidateQuery(project, "SELECT 1", false, CancelIndicator.NullImpl, Boolean.FALSE)
+            .contains("availableFields"));
+    }
 }

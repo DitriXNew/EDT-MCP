@@ -143,6 +143,27 @@ public final class ConfigurationRoot
         }
     }
 
+    /**
+     * What a root of EITHER kind takes in addition to the nine (issue #1169): the default roles, a plain
+     * non-containment list of {@code Role} references. EDT's {@code ConfigurationRule} neither hides nor
+     * disables it on a native root. On an extension root {@code AdoptedConfigurationRule} enables it
+     * through the adopted-property rule (its property type is {@code EXTENSIBLE}) only while the extension
+     * block's {@code defaultRoles} state is Extended, Checked or Notify - exactly when EDT's
+     * {@code .mdo} writer keeps the value, so the generic adopted-property route refuses a write while the
+     * state is None (and {@code {name:'defaultRoles', state:'Extended'}} sets it). A holder, like
+     * {@link Settable}.
+     */
+    private static final class RolesSettable
+    {
+        static final List<String> NAMES = List.of(
+            MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES.getName());
+
+        private RolesSettable()
+        {
+            // Holder
+        }
+    }
+
     /** What a root address resolved to: the root's node, or why it cannot be addressed here. */
     public static final class Resolution
     {
@@ -290,14 +311,15 @@ public final class ConfigurationRoot
     /**
      * The properties of an EXTENSION's root {@code modify_metadata} sets: the nine, then the extension's own
      * settings {@code keepMappingToExtendedConfigurationObjectsByIDs}, {@code namePrefix} and
-     * {@code configurationExtensionCompatibilityMode}.
+     * {@code configurationExtensionCompatibilityMode}, then the default roles (issue #1169).
      *
-     * @return the twelve property names (unmodifiable)
+     * @return the thirteen property names (unmodifiable)
      */
     public static List<String> extensionSettableProperties()
     {
         List<String> all = new java.util.ArrayList<>(Settable.NAMES);
         all.addAll(ExtensionSettable.NAMES);
+        all.addAll(RolesSettable.NAMES);
         return List.copyOf(all);
     }
 
@@ -326,15 +348,46 @@ public final class ConfigurationRoot
 
     /**
      * The properties of a NATIVE configuration's root {@code modify_metadata} sets: the nine, then the
-     * data lock control mode (issue #1152).
+     * data lock control mode (issue #1152) and the default roles (issue #1169).
      *
-     * @return the ten property names (unmodifiable)
+     * @return the eleven property names (unmodifiable)
      */
     public static List<String> nativeSettableProperties()
     {
         List<String> all = new java.util.ArrayList<>(Settable.NAMES);
         all.addAll(NativeSettable.NAMES);
+        all.addAll(RolesSettable.NAMES);
         return List.copyOf(all);
+    }
+
+    /** What a native root used only on mobile devices still takes: the native list without the native-only setting. */
+    private static List<String> mobileOnlySettableProperties()
+    {
+        List<String> all = new java.util.ArrayList<>(nativeSettableProperties());
+        all.removeAll(NativeSettable.NAMES);
+        return all;
+    }
+
+    /**
+     * Whether {@code name} is the default roles, which a root of either kind takes, in any case.
+     *
+     * @param name the property name, may be {@code null}
+     * @return {@code true} for {@code defaultRoles}
+     */
+    public static boolean isRolesSetting(String name)
+    {
+        if (name == null)
+        {
+            return false;
+        }
+        for (String own : RolesSettable.NAMES)
+        {
+            if (own.equalsIgnoreCase(name))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -362,7 +415,7 @@ public final class ConfigurationRoot
     /**
      * Whether {@code name} is settable on the root of a project of the given kind: the nine on any root, the
      * extension's own settings on an extension's root only, the data lock control mode on a native
-     * configuration's root only.
+     * configuration's root only, the default roles on either.
      *
      * @param name the property name, may be {@code null}
      * @param extension whether the project is an extension
@@ -370,7 +423,8 @@ public final class ConfigurationRoot
      */
     public static boolean isSettable(String name, boolean extension)
     {
-        return isSettable(name) || extension && isExtensionOnly(name) || !extension && isNativeOnly(name);
+        return isSettable(name) || isRolesSetting(name) || extension && isExtensionOnly(name)
+            || !extension && isNativeOnly(name);
     }
 
     /**
@@ -414,14 +468,14 @@ public final class ConfigurationRoot
         {
             return "'" + name + "' is not settable on this configuration root: EDT disables this property for a " //$NON-NLS-1$ //$NON-NLS-2$
                 + "configuration used only on mobile devices (usePurposes). Settable there: " //$NON-NLS-1$
-                + String.join(", ", settableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+                + String.join(", ", mobileOnlySettableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return notSettableMessage(name, extension);
     }
 
     /**
      * The refusal of a property the root of a project of the given kind does not take: for an extension the
-     * twelve it takes, for another project the reason an extension-only setting is not there.
+     * thirteen it takes, for another project the reason an extension-only setting is not there.
      *
      * @param name the refused property name
      * @param extension whether the project is an extension
@@ -463,7 +517,7 @@ public final class ConfigurationRoot
         return "'" + name + "' is not settable on the configuration root ('" + FQN + "') through " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "modify_metadata. Settable there: " + String.join(", ", nativeSettableProperties()) + ". The root's " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "name, the properties that change how the configuration behaves (compatibility mode, " //$NON-NLS-1$
-            + "script variant, default language, default roles, run and interface modes, ...), its " //$NON-NLS-1$
+            + "script variant, default language, run and interface modes, ...), its " //$NON-NLS-1$
             + "object collections and an extension's own settings " //$NON-NLS-1$
             + "(keepMappingToExtendedConfigurationObjectsByIDs, namePrefix, configurationExtensionPurpose, " //$NON-NLS-1$
             + "configurationExtensionCompatibilityMode) are changed in EDT."; //$NON-NLS-1$
