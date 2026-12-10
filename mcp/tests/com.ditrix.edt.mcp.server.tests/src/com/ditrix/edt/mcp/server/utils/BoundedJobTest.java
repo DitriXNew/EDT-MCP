@@ -534,6 +534,45 @@ public class BoundedJobTest
         assertEquals(1, cleanups.get());
     }
 
+    /**
+     * Both orders of a conclusive wait: a notification alone never releases, the caller does, and nothing releases
+     * twice. After an inconclusive wait the notification releases, whether it came before or after.
+     */
+    @Test
+    public void untilJobFinishedReleasesOnceInEitherOrder()
+    {
+        AtomicInteger releases = new AtomicInteger();
+        BoundedJob.DeferredCleanup notifiedFirst = BoundedJob.DeferredCleanup.untilJobFinished(releases::incrementAndGet);
+        notifiedFirst.jobFinished();
+        assertEquals("a notification alone does not release a conclusive hold", 0, releases.get()); //$NON-NLS-1$
+        notifiedFirst.afterBoundedWait(true);
+        assertEquals(1, releases.get());
+        notifiedFirst.jobFinished();
+        assertEquals(1, releases.get());
+
+        releases.set(0);
+        BoundedJob.DeferredCleanup callerFirst = BoundedJob.DeferredCleanup.untilJobFinished(releases::incrementAndGet);
+        callerFirst.afterBoundedWait(true);
+        assertEquals(1, releases.get());
+        callerFirst.jobFinished();
+        assertEquals("a later notification does not release again", 1, releases.get()); //$NON-NLS-1$
+
+        releases.set(0);
+        BoundedJob.DeferredCleanup deferred = BoundedJob.DeferredCleanup.untilJobFinished(releases::incrementAndGet);
+        deferred.afterBoundedWait(false);
+        assertEquals("work that may still run keeps its hold", 0, releases.get()); //$NON-NLS-1$
+        deferred.jobFinished();
+        assertEquals(1, releases.get());
+        deferred.jobFinished();
+        assertEquals(1, releases.get());
+
+        releases.set(0);
+        BoundedJob.DeferredCleanup endedBeforeDeferring = BoundedJob.DeferredCleanup.untilJobFinished(releases::incrementAndGet);
+        endedBeforeDeferring.jobFinished();
+        endedBeforeDeferring.afterBoundedWait(false);
+        assertEquals(1, releases.get());
+    }
+
     private static final class CountingCompletionListener extends BoundedJob.CompletionListener
     {
         private final AtomicInteger doneCalls = new AtomicInteger();

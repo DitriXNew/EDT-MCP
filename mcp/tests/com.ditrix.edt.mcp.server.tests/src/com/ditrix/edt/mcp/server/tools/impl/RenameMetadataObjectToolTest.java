@@ -629,18 +629,28 @@ public class RenameMetadataObjectToolTest
     {
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch started = new CountDownLatch(1);
+        // The budget's clock stands still until the action has started, so the deadline cannot pass first.
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        var budget = new ConsentOperationBudget(SHORT_TIMEOUT_MS, HostKind.HEADLESS, nanos::get);
+        java.util.concurrent.atomic.AtomicReference<Thread> caller = new java.util.concurrent.atomic.AtomicReference<>();
         Hold hold = new Hold();
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
-                true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
-                    progress.enter(RenameProgress.Phase.PREPARING);
-                    started.countDown();
-                    awaitQuietly(release);
-                    return WEDGED_PAYLOAD;
-                }, hold);
+            var answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                caller.set(Thread.currentThread());
+                return RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+                    true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
+                        progress.enter(RenameProgress.Phase.PREPARING);
+                        started.countDown();
+                        awaitQuietly(release);
+                        return WEDGED_PAYLOAD;
+                    }, hold, budget);
+            });
             assertTrue("the action must have started", //$NON-NLS-1$
                 started.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(SHORT_TIMEOUT_MS) + 1L);
+            assertEquals(0L, budget.deadline().remainingMs()); // observing expiry wakes the waiting caller
+            String error = answer.get(SANE_RETURN_MS, TimeUnit.MILLISECONDS);
             assertTrue(error, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(error));
             assertEquals("the rename still runs, so its hold is kept", 0, hold.runs.get()); //$NON-NLS-1$
         }
@@ -651,7 +661,7 @@ public class RenameMetadataObjectToolTest
         assertTrue("the Job's terminal notification releases the hold", //$NON-NLS-1$
             hold.released.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS));
         assertEquals(1, hold.runs.get());
-        assertNotSame(Thread.currentThread(), hold.on);
+        assertNotSame(caller.get(), hold.on);
     }
 
     @Test
