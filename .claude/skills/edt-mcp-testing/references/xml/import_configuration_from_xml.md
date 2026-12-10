@@ -42,12 +42,13 @@ get_project_errors(projectName="TC_ImportProbe")  # optional: no unexpected impo
 #    workspace project folder D:\WS\EDT\TC_ImportProbe while EDT is down), and
 #    remove the temp export dir D:\WS\tmp\tc_xml_export.
 #    If you instead re-imported ON TOP of a tracked repo path, revert with:
-#      git checkout HEAD -- TestConfiguration
-#      git clean -fd -- TestConfiguration
+#      git reset -q -- tests/TestConfiguration
+#      git checkout HEAD -- tests/TestConfiguration
+#      git clean -fd -- tests/TestConfiguration
 ```
 
 Mutation-safety notes (critical):
-- Mutating tools run **only** against disposable artifacts — here a throwaway project name (`TC_ImportProbe`) and a temp dir under `D:\WS\tmp`. Never import over the live `IRP` config or onto the tracked `TestConfiguration/src` path.
+- Mutating tools run **only** against disposable artifacts — here a throwaway project name (`TC_ImportProbe`) and a temp dir under `D:\WS\tmp`. Never import over the live `IRP` config or onto the tracked `tests/TestConfiguration/src` path.
 - Mutate **through MCP** so the EDT model and disk stay in sync. A subsequent `-clean` redeploy (`pwsh D:\Soft\edt-redeploy.ps1`) drops unsaved in-memory edits; an MCP-driven import is persisted to the workspace by the close/open/refresh step, so it survives.
 - This tool has **no preview/confirm** parameter (unlike `rename_metadata_object` / `delete_metadata`, which return a preview without `confirm` and only apply with `confirm=true`). Every successful `import_configuration_from_xml` call mutates immediately — there is no dry-run.
 
@@ -85,7 +86,7 @@ Exact validation/error messages emitted by `execute()`:
 
 **Gotchas.**
 - **It always mutates — no preview.** There is no `confirm`/dry-run param. A successful call creates a real workspace project. Treat as you would `clean_project`/`update_database`: only on an explicit request, only against disposable targets.
-- **Revert = delete the NEW project, not git.** Because the tool *creates* a project (it refuses to overwrite an existing one), the revert is removing that fresh project + temp XML dir. The `git checkout HEAD -- TestConfiguration && git clean -fd -- TestConfiguration` reset only applies if you (incorrectly) targeted the tracked repo path; the canonical safe test never does.
+- **Revert = delete the NEW project, not git.** Because the tool *creates* a project (it refuses to overwrite an existing one), the revert is removing that fresh project + temp XML dir. The `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration` reset only applies if you (incorrectly) targeted the tracked repo path; the canonical safe test never does.
 - **"New project only" is enforced.** A pre-existing `projectName` is rejected before the API is even called. If you re-run the same probe you must delete the prior project first, or it errors with the collision message.
 - **Post-import refresh is essential.** The CLI API hardcodes `setRefreshProject(false)`, leaving `IDtProjectManager.getDtProject(p)` returning null. The tool compensates with close → open → `refreshLocal(DEPTH_INFINITE)`. If immediately after a *successful* import another tool reports the project as not-ready, re-poll `list_projects` until `State=ready` rather than assuming the import failed — a large config can still be indexing.
 - **Path is normalized and validated up front.** Relative paths are resolved to absolute; a missing path or a file (not directory) is rejected deterministically with a clear message instead of an opaque API exception. The `importPath` in the result is the normalized form.

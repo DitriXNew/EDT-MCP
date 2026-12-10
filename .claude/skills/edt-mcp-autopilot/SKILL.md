@@ -1,6 +1,6 @@
 ---
 name: edt-mcp-autopilot
-description: Autonomous, spec-driven, multi-agent pipeline that takes an EDT-MCP task or issue end-to-end — research → critics → architect → parallel development → review loop → tests → live-stand check → Russian issue comment + PR. Use when asked to take a whole task/issue to completion autonomously (not for a single quick edit or a pure question).
+description: Autonomous, spec-driven, multi-agent pipeline that takes an EDT-MCP task or issue end-to-end — research → critics → architect → parallel development → review loop → tests → live-stand check → Russian issue comment + English draft PR. Use when asked to take a whole task/issue to completion autonomously (not for a single quick edit or a pure question).
 ---
 
 # EDT-MCP Autopilot
@@ -19,8 +19,8 @@ until answered (Phase 4 gate). Everything else proceeds on its own.
 - **Spec-Driven (SDD).** Write the spec before the code; keep the spec as the contract every
   agent works against. Persist artifacts to `.claude/work/<task-slug>/` (this path is
   git-ignored — safe for internal notes, issue numbers, stand details).
-- **Language.** Code, comments, commits → **English**. Issue comments + PR title + PR body →
-  **Russian**.
+- **Language.** Code, comments, commits, PR title + PR body → **English** (a squash title becomes
+  master history; the repo surface is English-only). Issue comments to the owner → **Russian**.
 - **Safety.** Never touch the live EDT — stand work runs only on a throwaway copy. The concrete
   stand path/port are environment-specific (the build/test sibling skills know how to reach
   them); never hardcode them in this skill.
@@ -50,15 +50,15 @@ until answered (Phase 4 gate). Everything else proceeds on its own.
 4. Phase 5–6 — Build (run `build.workflow.js`)
 5. Phase 7 — Build + unit tests (the real safety net)
 6. Phase 8 — Live stand scenarios + operator confirmation
-7. Phase 9 — Ship (issue comment + PR, Russian)
+7. Phase 9 — Ship (Russian issue comment + English draft PR)
 
 ## Phase 0 — Intake & stand prep
 
 - Read and **study the task** (the issue / tracker item / user prompt). Restate it in your own
   words and capture the acceptance criteria.
-- **Sync the fork and branch from fresh master** (per the project git flow): sync upstream →
-  `master` → `git pull` → `git checkout -b feature/<slug>` (or `fix/<slug>`). Use a worktree
-  to keep the main clone clean.
+- **Branch from fresh master in a worktree**: `git fetch origin`, then
+  `git worktree add -b feature/<slug> <path> origin/master` (or `fix/<slug>`). Update the branch
+  later by rebase onto `origin/master`, never by merging master in.
 - **Prepare the test stand now**, at the very start, so it is healthy by verification time
   (delegate to `edt-mcp-build-test`). If a fresh build is needed for the stand, kick it off.
 - Create `.claude/work/<slug>/` and write `spec.md` from `references/sdd-templates.md`.
@@ -105,7 +105,7 @@ Workflow({
     devPartition: <devPartition from discover>,
     reviewChecklist: "<contents of references/review-checklist.md>",
     maxRounds: 4,
-    buildCommand: "<the project build + unit-test command, WITH the machine's JDK17/maven — e.g.
+    buildCommand: "<the project build + unit-test command, WITH the machine's JDK 25 + Maven 3.9.x — e.g.
                     bash source/compile.sh --java-home <..> --maven-home <..>>"
   }
 })
@@ -134,7 +134,9 @@ set, the review loop already compiled + tested each round, so when it returned `
 is a fast confirmation on your own deterministic build (it should pass first try). It is still the
 real safety net — it catches missing `throws`, ratchet failures (unit `XxxToolTest`, schema/execute
 parity) and golden drift. **Red → back to Phase 5/6** with the failures as the brief. Green →
-continue. If a tool's wire surface changed, regenerate the golden and review the diff.
+continue. If a tool's wire surface changed, regenerate the golden AND the changed
+`docs/tools/<tool>.md` pages, and review both diffs. The full ratchet list is in
+`edt-mcp-ready-to-deploy` step 3.
 
 > If the loop hit `maxRounds` still red (or you did NOT pass `buildCommand`), do NOT keep spawning
 > review rounds — **stop the workflow and run the build yourself**; the compiler settles what the
@@ -165,8 +167,11 @@ On all-green and operator OK:
 - Record the key facts and lessons for future work.
 - Commit (English message; include the standard AI `Co-Authored-By` trailer), push the branch.
 - Comment the issue **in Russian** (what was done, how it was verified).
-- Open the PR to upstream **in Russian** (title + body), body ending with
-  `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- Open the PR against `origin/master` as a **DRAFT** (`gh pr create --draft`), title + body **in
+  English**, body ending with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- From there follow CLAUDE.md "For agents": tag `@codex review` with a focus list of this PR's
+  risks, keep a watch on the PR, answer and resolve every review thread, and once the merge gate
+  passes flip it to ready and squash-merge.
 
 ## Files in this skill
 

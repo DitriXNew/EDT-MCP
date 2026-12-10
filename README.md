@@ -295,7 +295,7 @@ Preview/confirm steps and tool preconditions still apply. See the [security and 
 | [Autopilot](docs/autopilot.md) | Whole-task development skill, workflow and token costs |
 
 For business projects, start with the [agent skills pack](agent/README.md) and [rules pack](rules/README.md).
-Contributors should read [CLAUDE.md](CLAUDE.md).
+Contributors should read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLAUDE.md](CLAUDE.md); see also the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Building from source
 

@@ -52,7 +52,7 @@ Use `JsonUtils.parseIntegralInt` for exact integer validation and render whole t
 
 A tool returns JSON only when its result carries:
 
-- **(a)** round-trip IDs another tool consumes;
+- **(a)** round-trip IDs another tool consumes (a background-job `jobId` alone does not count — it goes in the `FrontMatter` header);
 - **(b)** machine-structured positions (e.g. error line/column);
 - **(c)** a declared `outputSchema`;
 - **(d)** UI-rendered data.
@@ -62,12 +62,12 @@ Action/confirmation/status results with none of these return MARKDOWN. `write_mo
 Tool families that stay JSON, and why:
 
 - metadata-writes (`create_metadata`, `sort_metadata`, `modify_metadata`, `delete_metadata`) → addressed by **FQN** *(a)*;
-- debug / profiling tools → launch / application / breakpoint **IDs** + live session state *(a)*;
+- debugger tools (breakpoints, stepping, variables, `debug_status`) and `start_profiling` / `stop_profiling` → launch / application / breakpoint **IDs** + live session state *(a)*; `get_profiling_results` / `manage_profiling_results` return MARKDOWN;
 - `validate_query` → error **line/col** *(b)*;
 - `list_configurations` → config **identities** *(a)*;
 - `clean_project`, `update_database` → destructive status whose JSON shape is consumed by e2e *(d-like)*.
 
-Markdown action tools (`revalidate_objects`, `export_configuration_to_xml`, `import_configuration_from_xml`, `write_module_source`) emit status + paths/counts only — no round-trip data. Build the body with `FrontMatter` + a markdown summary; any table goes through `MarkdownUtils` (escapes every cell); errors still via `ToolResult.error(...)`.
+Markdown action tools (`revalidate_objects`, `export_configuration_to_xml`, `import_configuration_from_xml`, `write_module_source`) emit status + paths/counts; a background-job `jobId` (polled via `get_job_status`) goes in the `FrontMatter` header and does not by itself require JSON. Build the body with `FrontMatter` + a markdown summary; any table goes through `MarkdownUtils` (escapes every cell); errors still via `ToolResult.error(...)`.
 
 ## Pagination
 

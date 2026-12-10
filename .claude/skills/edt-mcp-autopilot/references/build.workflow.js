@@ -15,7 +15,7 @@ export const meta = {
 //   workdir         - ABSOLUTE path of the git worktree the devs must edit (keeps other branches safe)
 //   maxRounds       - review-loop cap before escalating (default 4)
 //   buildCommand    - the machine-specific build + unit-test command the BUILD GATE runs each round
-//                     (e.g. `bash source/compile.sh --java-home <JDK17> --maven-home <maven>`). The
+//                     (e.g. `bash source/compile.sh --java-home <JDK25> --maven-home <maven 3.9.x>`). The
 //                     conductor supplies it (kept out of this release-clean script). When omitted, the
 //                     build gate is skipped and the loop falls back to reviewers-only (old behaviour).
 const A = (() => {
@@ -137,7 +137,7 @@ for (round = 1; round <= MAX_ROUNDS; round++) {
   const gateThunk = () => buildGate(round)
   const reviewerThunks = Array.from({ length: REVIEWERS }, (_, r) => () =>
     retryAgent(
-      `You are REVIEWER #${r + 1} (round ${round}) of an EDT-MCP change. Read the working-tree diff (run: ${GITDIFF}) and the changed files.\n\n${checklist}\n\nTask under review: ${task}${WD}\n\nHunt for REAL defects and rule violations (correctness, unattended-safety, bilingual language-CODE keys, schema/execute parity, reflective-form rules, transaction/state-flag timing, error-shape sentinels, English-only / no internal traces, missing ratchet tests). A separate BUILD GATE already runs the compiler + unit tests, so do NOT speculate about whether it compiles — focus on defects a compiler cannot catch. Report only problems you can substantiate, each with a concrete fix. If the change is clean, return an empty problems list.`,
+      `You are REVIEWER #${r + 1} (round ${round}) of an EDT-MCP change. Read the working-tree diff (run: ${GITDIFF}) and the changed files.\n\n${checklist}\n\nTask under review: ${task}${WD}\n\nHunt for REAL defects and rule violations (correctness, unattended-safety, bilingual language-CODE keys, schema/execute parity, form rules, transaction/state-flag timing, error-shape sentinels, English-only / no internal traces, missing ratchet tests). A separate BUILD GATE already runs the compiler + unit tests, so do NOT speculate about whether it compiles — focus on defects a compiler cannot catch. Report only problems you can substantiate, each with a concrete fix. If the change is clean, return an empty problems list.`,
       { phase: 'Review', label: `review:r${round}#${r + 1}`, schema: REVIEW_SCHEMA }))
   const results = await parallel([gateThunk, ...reviewerThunks])
   const build = results[0] || { ok: true, failures: [] }

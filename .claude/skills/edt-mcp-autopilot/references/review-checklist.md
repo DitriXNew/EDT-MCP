@@ -40,10 +40,7 @@ plugin; a violation is a review problem. Pass the whole file to the build workfl
   through the shared error result, actionable (name the bad value + the fix / sibling tool).
 - Escape markdown table cells with the shared builder.
 
-## Forms — strictly reflective
-- No compile dependency on the form model package; resolve the `EPackage` from the global registry.
-- Resolve enums by literal (not name) via the shared enum helpers.
-- No bare `Class.forName()` for non-imported packages; get types from already-resolved `Method`s.
+## Forms
 - Fill only unset features; mirror the designer defaults by platform `Version`.
 - Form auto-element names come from the project's script variant, never hardcoded.
 - Screenshot/snapshot: open + wait for the specific form editor + verify FQN; never the global
@@ -59,7 +56,23 @@ plugin; a violation is a review problem. Pass the whole file to the build workfl
 
 ## Ratchets (the build/e2e will fail otherwise)
 - Every advertised tool has a unit `XxxToolTest` and an e2e `test_<tool>.py`.
-- The `tools_list` golden matches; regenerate + review the diff when a tool's wire surface changes.
+- The `tools_list` golden matches; when a tool's wire surface changes, regenerate the golden AND
+  the changed `docs/tools/<tool>.md` pages, and review both diffs.
+- The full ratchet list is in the `edt-mcp-ready-to-deploy` skill, step 3.
+
+## Reuse, concurrency, tests (see `edt-mcp-code-review`)
+- No second owner of an existing helper, validator, regex, "once" guard or deadline formula — name
+  the owner in the finding.
+- Two completion paths releasing one guard go through `BoundedJob.DeferredCleanup`; no outcome
+  return value is ignored.
+- No field of a shared or cached object is reset per request.
+- Classify by exception type, `Refusals.Marker` or a `PlatformFailures` predicate — never by
+  message text.
+- A tool reading a caller-named file never echoes its content in errors.
+- Parse untrusted input once into a typed value; validate fields that are written together, together.
+- A regression test fails on the unfixed code, uses no `Thread.sleep` ordering and no wall-clock
+  deadline started before the work runs, and asserts values, not key presence.
+- An e2e test fails on a tool that does nothing.
 
 ---
 

@@ -20,7 +20,7 @@ git revert is needed.
   `get_edt_version`, not the exit code.
 - Target project **indexed and `ready`** (check `list_projects` → `State: ready`, not `building`).
   Test base: **`TestConfiguration`**, which ships a form at
-  `TestConfiguration/src/Catalogs/Catalog/Forms/ItemForm/Form.form` → FQN
+  `tests/TestConfiguration/src/Catalogs/Catalog/Forms/ItemForm/Form.form` → FQN
   `Catalog.Catalog.Forms.ItemForm`.
 - Runs on the **SWT UI thread** (`display.syncExec`). It opens/activates an editor and pumps the
   event loop with sleeps (it waits up to ~15 retries × 500ms for the WYSIWYG page, plus refresh

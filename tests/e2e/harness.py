@@ -4205,7 +4205,7 @@ REGISTRY = []
 
 
 def e2e_test(tool, kind="read", last=False, first=False):
-    """Register a test function. kind: 'read' | 'write' | 'action'.
+    """Register a test function. kind: 'read' | 'write' | 'write-metadata' | 'action'.
 
     first=True runs before ordinary tests within the selected shard. Use it only for a test
     whose exact pin needs an EDT that no earlier test has changed.

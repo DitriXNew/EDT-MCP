@@ -15,7 +15,7 @@ The plugin is a Maven/Tycho project under [mcp/](../mcp/). CI builds it via [.gi
 ## Prerequisites
 
 - JDK 25 (e.g. Temurin) - Tycho 5 needs JDK 21+ to run and reads the platform's Java 25 class files; the plugin itself is still compiled to Java 17
-- Apache Maven 3.9+ (no `mvnw` wrapper is committed — install Maven manually or via a package manager: `winget`, Homebrew, `apt`, SDKMAN, etc.)
+- Apache Maven 3.9.x — Maven 3.10 breaks the Tycho build (see `.github/actions/setup-maven/action.yml`) (no `mvnw` wrapper is committed — install Maven manually or via a package manager: `winget`, Homebrew, `apt`, SDKMAN, etc.)
 - `bash` (Git Bash on Windows works) and either `zip` or the `jar` binary that ships with the JDK
 - Network access to `https://edt.1c.ru/`, `https://download.eclipse.org/` and Maven Central — Tycho downloads the EDT p2 repository and Eclipse SDK on the first run (hundreds of MB, cached afterwards under `~/.m2/`)
 
@@ -84,7 +84,7 @@ bash source/compile.sh
 
 ## Notes
 
-- A full first build pulls the EDT 2026.2 p2 repository (`mcp/targets/default/default.target`) and the Eclipse 2025-12 release — expect several minutes. Subsequent builds run in ~1 minute thanks to the local p2 cache.
+- A full first build pulls the EDT 2026.2 p2 repository (`mcp/targets/default/default.target`) and the Eclipse 2025-12 release — expect several minutes. Subsequent `--skip-tests` builds run in ~1 minute thanks to the local p2 cache; the full unit suite takes much longer (tens of minutes).
 - `bash source/verify-oldest-platform.sh <edt-install-dir>` is an optional local check, not a release requirement: it compiles the same sources against an installed older EDT and so finds calls to APIs that release does not have. It takes the defaults for 2026.1, and `--ee JavaSE-25 --keep-svg` for 2026.2.0.
 - The output zip uses forward-slash entries (produced by `jar` when `zip` is unavailable) so it installs cleanly on both Windows and Linux EDT instances.
 - `source/dist/` is gitignored; only the script itself is tracked.
