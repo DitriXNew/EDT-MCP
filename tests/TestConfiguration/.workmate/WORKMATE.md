@@ -10,7 +10,7 @@ answering from general 1C knowledge or asking the user to paste sources.
 It publishes its entry point as an ordinary OSGi service under the JDK type
 `java.util.function.BiFunction<String, String, String>` with the service property
 `edt.mcp.bridge=v1`: `apply(toolName, argumentsJson)` returns the MCP `tools/call` response.
-`Supplier<String>` with the same property lists every tool. Nothing here is improvised
+`Supplier<String>` with the same property lists the tools you can call. Nothing here is improvised
 Java API - every type is JDK or standard OSGi, and the contract is fixed by
 `mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/bridge/IEdtMcpBridge.java`
 in this workspace.

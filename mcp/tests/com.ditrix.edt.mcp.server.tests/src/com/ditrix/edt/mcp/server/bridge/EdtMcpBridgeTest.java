@@ -32,6 +32,7 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.HostKind;
 import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
@@ -53,6 +54,8 @@ public class EdtMcpBridgeTest
         "com.ditrix.edt.mcp.server.bridge.EdtMcpBridge"; //$NON-NLS-1$
     private static final String PROBE_TOOL_NAME = "bridge_echo_probe"; //$NON-NLS-1$
     private static final String DISABLED_PROBE_NAME = "bridge_disabled_probe"; //$NON-NLS-1$
+    private static final String WINDOWED_ONLY_TOOL_NAME = "edt_dialog"; //$NON-NLS-1$
+    private static final String HEADLESS_TOOL_NAME = "get_edt_version"; //$NON-NLS-1$
 
     private final AtomicReference<String> receivedValue = new AtomicReference<>();
 
@@ -111,6 +114,31 @@ public class EdtMcpBridgeTest
         finally
         {
             plugin.set(null, previousPlugin);
+        }
+    }
+
+    /** On the headless host only tools classified as running there are offered: the others' calls are refused. */
+    @Test
+    public void testListToolsOmitsAWindowedOnlyToolOnTheHeadlessHost() throws Exception
+    {
+        McpToolRegistry.getInstance().register(new EchoProbeTool(receivedValue, WINDOWED_ONLY_TOOL_NAME));
+        McpToolRegistry.getInstance().register(new EchoProbeTool(receivedValue, HEADLESS_TOOL_NAME));
+        String previous = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
+        try
+        {
+            Object service = newReflectiveService();
+            String json = (String)service.getClass().getMethod("listTools").invoke(service); //$NON-NLS-1$
+            JsonArray tools = JsonParser.parseString(json).getAsJsonArray();
+            assertEquals(tools.toString(), 1, tools.size());
+            assertEquals(HEADLESS_TOOL_NAME, tools.get(0).getAsJsonObject().get("name").getAsString()); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (previous == null)
+                System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            else
+                System.setProperty("eclipse.application", previous); //$NON-NLS-1$
         }
     }
 
