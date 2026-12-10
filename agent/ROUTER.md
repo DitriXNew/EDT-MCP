@@ -16,7 +16,6 @@ overrides the other.
 |---|---|
 | Establish the current project, server surface, or multi-EDT route | `edt-mcp-project-session` |
 | Investigate BSL, dependencies, impact, or compare implementations | `edt-mcp-project-code-research` |
-| Find existing methods, documentation, or tests by meaning before writing code | `edt-mcp-project-semantic-search` |
 | Apply one bounded BSL correction | `edt-mcp-project-local-fix` |
 | Inspect or change metadata, roles, rights, or RLS | `edt-mcp-project-metadata` |
 | Research or change a managed form | `edt-mcp-project-forms` |

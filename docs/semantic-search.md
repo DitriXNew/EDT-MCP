@@ -442,8 +442,7 @@ Every hit is a candidate. A KNN score only orders the hits of one query, so comp
 that result and never against a fixed number. A hybrid hit names its rank in the keyword and
 the meaning ranking; agreement of both is the strongest evidence the search gives. Read a
 method before reusing it. Before concluding that nothing exists, rephrase in the code language,
-retry with `hybrid` and a larger `top`, and check likely names with `search_in_code`. The
-business-project skill `agent/skills/edt-mcp-project-semantic-search` walks an agent through this.
+retry with `hybrid` and a larger `top`, and check likely names with `search_in_code`.
 
 The [write_module_source](tools/write_module_source.md) tool reminds agents:
 “If semantic_search is available, search for an existing implementation
