@@ -97,6 +97,21 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         idleExecutor.scheduleWithFixedDelay(this::unloadIdle, 1, 1, TimeUnit.SECONDS);
     }
 
+    /** The one-time download an explicit start performs before indexing. */
+    record DownloadPlan(long modelBytes, long sidecarBytes, List<Path> folders, List<String> sources) {
+        static final DownloadPlan NONE = new DownloadPlan(0, 0, List.of(), List.of());
+        boolean empty() { return modelBytes + sidecarBytes == 0; }
+    }
+    DownloadPlan downloadPlan() {
+        long model = store.missing().stream().mapToLong(ModelStore.Asset::size).sum();
+        var archive = sidecarStore == null ? null : sidecarStore.pendingDownload();
+        var folders = new ArrayList<Path>();
+        var sources = new LinkedHashSet<String>();
+        if (model > 0) { folders.add(store.directory); sources.add(store.source()); }
+        if (archive != null) { folders.add(sidecarStore.directory()); sources.add(sidecarStore.source()); }
+        return new DownloadPlan(model, archive == null ? 0 : archive.size(), List.copyOf(folders), List.copyOf(sources));
+    }
+
     @Override public ProviderDescriptor descriptor() { return descriptor; }
     @Override public long queryGeneration() {
         var child = query.process;

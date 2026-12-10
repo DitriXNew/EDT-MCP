@@ -125,6 +125,18 @@ final class UiState {
         if (!reason.isEmpty()) { lines.add(reason.substring(3)); }
         return String.join("\n", lines);
     }
+    static String downloadMessage(SidecarEmbeddingProvider.DownloadPlan plan) {
+        var lines = new java.util.ArrayList<String>();
+        lines.add(text("downloadIntro"));
+        if (plan.modelBytes() > 0) { lines.add(text("downloadModel", plan.modelBytes() / 1048576.0)); }
+        if (plan.sidecarBytes() > 0) { lines.add(text("downloadSidecar", plan.sidecarBytes() / 1048576.0)); }
+        lines.add(text("downloadSource", String.join(", ", plan.sources())));
+        lines.add(text("downloadFolders"));
+        plan.folders().forEach(folder -> lines.add(folder.toString()));
+        lines.add("");
+        lines.add(text("downloadAfter"));
+        return String.join("\n", lines);
+    }
     static String clearMessage(CacheStatus status) {
         return text("clearConfirm", status.vectorBytes() / 1048576.0, status.registeredWorkspaces());
     }

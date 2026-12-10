@@ -39,6 +39,22 @@ public class SemanticUiModelsTest {
         String confirm = UiState.clearMessage(new CacheStatus(48234496L, 3));
         assertTrue(confirm, confirm.contains("46.0 MiB") && confirm.contains("3"));
     }
+    @Test public void theDownloadQuestionNamesSizesSourceAndFolders() {
+        var models = java.nio.file.Path.of("C:/Users/dev/.edt-mcp/models/user2-1c-onnx/rev");
+        var sidecar = java.nio.file.Path.of("C:/Users/dev/.edt-mcp/sidecar/0.1.0/win32-x86_64");
+        String both = UiState.downloadMessage(new SidecarEmbeddingProvider.DownloadPlan(150616329L + 4753520L, 18028871L,
+            List.of(models, sidecar), List.of("github.com")));
+        assertTrue(both, both.contains("USER2-1C-code: 148.2 MiB"));
+        assertTrue(both, both.contains("(sidecar): 17.2 MiB"));
+        assertTrue(both, both.contains("Source: github.com."));
+        assertTrue(both, both.contains(models.toString()) && both.contains(sidecar.toString()));
+        assertTrue(both, both.contains(UiMessages.text("none")));
+        String modelOnly = UiState.downloadMessage(new SidecarEmbeddingProvider.DownloadPlan(4753520L, 0,
+            List.of(models), List.of("github.com")));
+        assertFalse("Only what is missing is announced", modelOnly.contains("(sidecar)"));
+        assertFalse(modelOnly.contains(sidecar.toString()));
+        assertTrue(SidecarEmbeddingProvider.DownloadPlan.NONE.empty());
+    }
     @Test public void thePreviewPaletteFollowsTheBackground() {
         var white = new org.eclipse.swt.graphics.RGB(255, 255, 255);
         var black = new org.eclipse.swt.graphics.RGB(30, 30, 30);

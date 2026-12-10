@@ -65,6 +65,21 @@ final class SemanticUi {
             }
         });
     }
+    /** Starts indexing from the UI, asking first when the built-in engine must be downloaded. Off the UI thread. */
+    static void confirmedStart(KeywordSearchService service, boolean rebuild) {
+        var plan = service.downloadPlan();
+        if (!plan.empty() && !acceptDownload(plan)) { return; }
+        if (rebuild) { service.reindex(); } else { service.start(); }
+    }
+    private static boolean acceptDownload(SidecarEmbeddingProvider.DownloadPlan plan) {
+        if (!PlatformUI.isWorkbenchRunning()) { return true; }
+        var display = PlatformUI.getWorkbench().getDisplay();
+        boolean[] accepted = {false};
+        display.syncExec(() -> accepted[0] = new MessageDialog(display.getActiveShell(), text("downloadTitle"), null,
+            UiState.downloadMessage(plan), MessageDialog.QUESTION, 0, text("downloadAccept"),
+            org.eclipse.jface.dialogs.IDialogConstants.CANCEL_LABEL).open() == 0);
+        return accepted[0];
+    }
     static void clearCache(Control owner, Runnable refreshed) {
         var service = service();
         if (service == null) { return; }

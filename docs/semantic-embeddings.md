@@ -161,7 +161,8 @@ The first explicit indexing request downloads the sidecar archive and missing mo
 cross-process lock; partial files ending in `.part` are resumed via HTTP
 Range, verified and atomically renamed. The indexing job and status vector-progress
 line report bytes and, during transfer, rate and ETA for both downloads; status
-reports the failure reason. No implicit download occurs on incremental indexing
+reports the failure reason. A start from the IDE asks first, naming the sizes, source
+host and target folders; `semantic_index action=start` does not ask. No implicit download occurs on incremental indexing
 or search. Eclipse proxy settings and the JVM truststore apply; an HTTPS proxy
 requiring Basic authentication needs
 `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.

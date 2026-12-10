@@ -64,6 +64,21 @@ final class ModelStore {
         return assets.stream().allMatch(a -> Files.isRegularFile(directory.resolve(a.name())));
     }
 
+    /** Pinned files a start would still download; none for a self-provided folder. */
+    List<Asset> missing() {
+        if (supplied) { return List.of(); }
+        return assets.stream().filter(a -> !Files.isRegularFile(directory.resolve(a.name()))).toList();
+    }
+
+    String source() { return host(mirror); }
+
+    static String host(String url) {
+        try {
+            String host = java.net.URI.create(url).getHost();
+            return host == null ? url : host;
+        } catch (IllegalArgumentException e) { return url; }
+    }
+
     Map<String, String> expectedHashes() {
         var hashes = new TreeMap<String, String>();
         assets.forEach(a -> hashes.put(a.name(), a.sha256()));

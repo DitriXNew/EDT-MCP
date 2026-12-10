@@ -304,6 +304,9 @@ Start indexing explicitly using the status indicator, the indexing status
 on the preferences page, or `semantic_index action=start`. With a missing managed sidecar or model,
 the keyword generation is published before the potentially long downloads.
 Both downloads report bytes and, during transfer, rate and ETA.
+A start from the IDE first asks before downloading: the dialog names the model and sidecar
+sizes, the source host and the target folders, and Cancel starts nothing. `semantic_index
+action=start` does not ask.
 
 Indexing runs as a background job. Inspect progress and the job ID
 with `semantic_index action=status`, poll with `get_job_status`, or

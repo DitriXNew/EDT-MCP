@@ -220,6 +220,30 @@ public class SidecarStoreTest {
         assertFalse(Files.exists(root.resolve("link")));
     }
 
+    @Test public void aStartAnnouncesOnlyTheDownloadsItWouldReallyMake() throws Exception {
+        var archive = new ModelStore.Asset("rcore-sidecar-windows-x86_64.zip", 18028871, "a".repeat(64));
+        var published = new SidecarStore(temp.newFolder().toPath(), false, true, "test", archive,
+            "https://mirror.example/releases/download/test", HttpClient.newHttpClient());
+        assertSame(archive, published.pendingDownload());
+        assertEquals("mirror.example", published.source());
+        var unpublished = new SidecarStore(temp.newFolder().toPath(), false, true, SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG,
+            archive, "https://mirror.example", HttpClient.newHttpClient());
+        assertNull("Nothing to download while the release is unpublished", unpublished.pendingDownload());
+        var supplied = new SidecarStore(temp.newFolder().toPath(), true, true, "test", archive,
+            "https://mirror.example", HttpClient.newHttpClient());
+        assertNull("A self-provided folder is never downloaded", supplied.pendingDownload());
+
+        Path models = temp.newFolder().toPath();
+        var store = new ModelStore(models, false, "https://github.com/DitriXNew/EDT-MCP/releases/download/x",
+            HttpClient.newHttpClient(), ModelStore.ASSETS);
+        assertEquals(ModelStore.ASSETS, store.missing());
+        assertEquals("github.com", store.source());
+        Files.writeString(models.resolve("config.json"), "{}");
+        assertFalse(store.missing().stream().anyMatch(a -> a.name().equals("config.json")));
+        assertEquals(ModelStore.ASSETS.size() - 1, store.missing().size());
+        assertEquals(List.of(), new ModelStore(models, true, "https://github.com", HttpClient.newHttpClient(), ModelStore.ASSETS).missing());
+    }
+
     @Test public void unpublishedOrSuppliedPrecedence() throws Exception {
         var absent = new SidecarStore(temp.newFolder().toPath(), false, true, SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG,
             null, "http://127.0.0.1:1", HttpClient.newHttpClient());

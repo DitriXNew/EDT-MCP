@@ -194,6 +194,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
 
+    /** What a start downloads before indexing; empty unless the built-in engine still lacks files. */
+    SidecarEmbeddingProvider.DownloadPlan downloadPlan() {
+        return vectors != null && vectors.provider instanceof SidecarEmbeddingProvider sidecar
+            ? sidecar.downloadPlan() : SidecarEmbeddingProvider.DownloadPlan.NONE;
+    }
+
     @Override public String start() { return request(false, false).jobId(); }
     @Override public String reindex() { return request(false, true).jobId(); }
     @Override public String clearIndex() { return request(true, false).jobId(); }

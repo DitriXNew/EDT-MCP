@@ -69,7 +69,7 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
             if (hit != null) { SemanticUi.open(window, hit); }
             else {
                 var service = SemanticUi.service();
-                if (service != null) { SemanticUi.async(window.getShell(), () -> service.start()); }
+                if (service != null) { SemanticUi.async(window.getShell(), () -> SemanticUi.confirmedStart(service, false)); }
             }
         }
     }

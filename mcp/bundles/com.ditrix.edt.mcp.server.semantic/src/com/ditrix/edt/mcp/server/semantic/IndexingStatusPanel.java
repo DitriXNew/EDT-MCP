@@ -19,9 +19,9 @@ final class IndexingStatusPanel {
     static Actions of(java.util.function.Supplier<KeywordSearchService> service) {
         return new Actions() {
             @Override public boolean available() { return service.get() != null; }
-            @Override public void start() { service.get().start(); }
+            @Override public void start() { SemanticUi.confirmedStart(service.get(), false); }
             @Override public void stop() { service.get().stop(); }
-            @Override public void reindex() { service.get().reindex(); }
+            @Override public void reindex() { SemanticUi.confirmedStart(service.get(), true); }
         };
     }
 

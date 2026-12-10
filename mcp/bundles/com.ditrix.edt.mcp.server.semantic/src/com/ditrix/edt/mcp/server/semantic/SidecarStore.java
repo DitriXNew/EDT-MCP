@@ -23,7 +23,7 @@ final class SidecarStore {
         new ModelStore.Asset("rcore-sidecar-linux-x86_64.tar.gz", 17705134, "e6b957fd148163499d77875805febc93bd37f50b5a11a69d6752bf338eb10f20"));
     private final Path directory;
     private final boolean supplied, windows;
-    private final String tag;
+    private final String tag, mirror;
     private final ModelStore.Asset asset;
     private final PinnedDownload downloader;
     private volatile String failure;
@@ -143,7 +143,7 @@ final class SidecarStore {
 
     SidecarStore(Path directory, boolean supplied, boolean windows, String tag, ModelStore.Asset asset, String mirror, HttpClient http) {
         this.directory = directory.toAbsolutePath(); this.supplied = supplied; this.windows = windows;
-        this.tag = tag; this.asset = asset;
+        this.tag = tag; this.asset = asset; this.mirror = mirror;
         downloader = new PinnedDownload(mirror, http, "Sidecar", "EDT_MCP_SEMANTIC_SIDECAR_DIR or EDT_MCP_SEMANTIC_SIDECAR_MIRROR");
     }
 
@@ -210,6 +210,10 @@ final class SidecarStore {
         return !UNPUBLISHED_SIDECAR_RELEASE_TAG.equals(tag) && asset != null && asset.size() > 0
             && asset.sha256().matches("[0-9a-f]{64}");
     }
+    /** The archive a start would download first, or null when there is nothing to download. */
+    ModelStore.Asset pendingDownload() { return supplied || !published() || present() ? null : asset; }
+    Path directory() { return directory; }
+    String source() { return ModelStore.host(mirror); }
     boolean present() {
         if (!Files.isRegularFile(executable(), LinkOption.NOFOLLOW_LINKS) || (!windows && !Files.isExecutable(executable()))) { return false; }
         if (supplied) { return true; }

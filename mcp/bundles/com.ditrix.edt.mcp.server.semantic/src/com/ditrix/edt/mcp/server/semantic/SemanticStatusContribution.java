@@ -143,9 +143,9 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             var actions = new Menu(menu);
             entry.setMenu(actions);
             boolean running = row.status() != null && row.status().jobId() != null;
-            add(actions, "start", !running && service != null, () -> SemanticUi.async(owner, () -> service.start()));
+            add(actions, "start", !running && service != null, () -> SemanticUi.async(owner, () -> SemanticUi.confirmedStart(service, false)));
             add(actions, "stop", running && service != null, () -> SemanticUi.async(owner, () -> service.stop()));
-            add(actions, "reindex", !running && service != null, () -> SemanticUi.async(owner, () -> service.reindex()));
+            add(actions, "reindex", !running && service != null, () -> SemanticUi.async(owner, () -> SemanticUi.confirmedStart(service, true)));
             add(actions, "clearIndex", !running && service != null, () -> confirmClear(owner, () -> service.clearIndex()));
         }
         new MenuItem(menu, SWT.SEPARATOR);
