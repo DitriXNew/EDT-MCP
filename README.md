@@ -64,8 +64,8 @@ For a one-shot Windows install, close EDT and run this with your actual executab
 (`com.ditrix.edt.mcp.server.semantic.feature.feature.group`). The main feature works without it.
 Start indexing with `semantic_index action=start`; `semantic_search` then finds BSL methods by meaning,
 plus Markdown documentation and Gherkin tests from the folders you configure. The built-in embeddings
-engine runs locally (DirectML GPU on Windows, CPU on Linux x86_64); without it the search falls back to
-keywords and says so. See [how semantic search works](docs/semantic-search.md),
+engine runs locally (DirectML GPU on Windows, CPU on Linux x86_64); an OpenAI-compatible embeddings server
+can be used instead. With no usable embedding provider the search falls back to keywords and says so. See [how semantic search works](docs/semantic-search.md),
 [built-in embeddings setup](docs/semantic-embeddings.md) and [all settings](docs/semantic-embeddings.md#all-settings).
 
 **Form screenshots:** before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
