@@ -31,6 +31,11 @@ public class SemanticUiModelsTest {
             assertFalse(live + " is read live", UiState.restartNeeded(base, SemanticSettings.from(Map.of(), next), null, false));
         }
         assertFalse("an unchanged save", UiState.restartNeeded(base, base, null, false));
+        var unset = SemanticSettings.from(Map.of(), Map.of());
+        assertFalse("the default set explicitly is the same device",
+            UiState.restartNeeded(unset, SemanticSettings.from(Map.of(), Map.of("device", "auto")), null, false));
+        assertFalse("so is the default GPU batch",
+            UiState.restartNeeded(unset, SemanticSettings.from(Map.of(), Map.of("gpuBatch", "16")), null, false));
         assertFalse("a secure key is not used by the built-in engine", UiState.restartNeeded(base, base, null, true));
         var openai = SemanticSettings.from(Map.of(), Map.of("provider", "openai"));
         assertTrue("an endpoint key is read at startup", UiState.restartNeeded(openai, openai, null, true));

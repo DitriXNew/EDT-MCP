@@ -32,6 +32,20 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             String value = environment.get(PREFIX + name);
             if (value != null && !LIVE.contains(name)) { bound.put(name, value); }
         }
+        // Resolved, so an explicit default equals the unset one.
+        bound.put("PROVIDER", providerKind());
+        bound.put("DEVICE", device());
+        bound.put("ENABLED", Boolean.toString(enabled));
+        bound.put("CACHE_DIR", cachePath().toString());
+        try {
+            bound.put("GPU_BATCH", Integer.toString(gpuBatch()));
+            bound.put("BULK_SESSIONS", Integer.toString(bulkSessions()));
+            bound.put("INTRA_THREADS", Integer.toString(intraThreads()));
+            bound.put("IDLE_MINUTES", Long.toString(idleTimeout().toMinutes()));
+            bound.put("BATCH_SIZE", Integer.toString(embeddingBatchSize()));
+            bound.put("QUERY_TIMEOUT_SECONDS", Long.toString(queryTimeout().toSeconds()));
+            bound.put("REMOTE_DIRTY_CAP", Integer.toString(remoteDirtyCap()));
+        } catch (NumberFormatException e) { /* An invalid value stays raw; validation reports it. */ }
         return bound;
     }
     List<String> problems() { return issues.stream().map(Problem::message).toList(); }
