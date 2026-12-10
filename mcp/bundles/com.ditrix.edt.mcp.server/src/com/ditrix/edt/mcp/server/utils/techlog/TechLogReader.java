@@ -254,7 +254,7 @@ public final class TechLogReader
     }
 
     /**
-     * Drops the cached indexes that read {@code file} (as {@link #read} spells it, normalised) and keeps a scan
+     * Drops the cached indexes that read {@code file} (as {@link #read} spells it, its real path) and keeps a scan
      * already running from caching its index: the file's size and time no longer tell that it changed.
      */
     static void forget(Path file)
@@ -268,7 +268,8 @@ public final class TechLogReader
 
     public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
-        Path path = named.toAbsolutePath().normalize();
+        // The real path: one spelling per file for the cache, with links resolved as the OS resolves them.
+        Path path = named.isAbsolute() && Files.exists(named) ? named.toRealPath() : named;
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
         List<Source> sources = sources(path, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);

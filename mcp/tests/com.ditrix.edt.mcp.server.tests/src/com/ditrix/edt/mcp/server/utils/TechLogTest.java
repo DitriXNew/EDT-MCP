@@ -306,13 +306,53 @@ public class TechLogTest
     }
 
     /** Two spellings of one file share its cached scan, so forgetting the file reaches both. */
+    /** A link followed by {@code ..} is read where the OS resolves it, not where its text points. */
+    @Test public void aLinkFollowedByParentIsReadWhereTheSystemResolvesIt() throws Exception
+    {
+        // Windows removes .. from the text before it follows links, so there both spellings name one file.
+        org.junit.Assume.assumeFalse(System.getProperty("os.name", "").startsWith("Windows"));
+        Path root = temporary.newFolder().toPath();
+        Path target = Files.createDirectories(root.resolve("other").resolve("child"));
+        Path base = Files.createDirectories(root.resolve("base"));
+        Path link = base.resolve("link");
+        try
+        {
+            Files.createSymbolicLink(link, target);
+        }
+        catch (UnsupportedOperationException | IOException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        Files.writeString(root.resolve("other").resolve("x.log"), event("EXCP", "1") + "\n" + event("CALL", "1") + "\n",
+            StandardCharsets.UTF_8);
+        Files.writeString(base.resolve("x.log"), event("CALL", "1") + "\n", StandardCharsets.UTF_8);
+        var index = TechLogReader.read(link.resolve("..").resolve("x.log"), 1, 10, null, null);
+        assertEquals(2, index.events.size());
+        assertEquals(root.resolve("other").resolve("x.log").toRealPath(), index.sources.get(0).file());
+    }
+
+    @Test public void aRelativePathIsRefused() throws Exception
+    {
+        Path log = file(event("EXCP", "1") + "\n");
+        Path relative = Path.of("").toAbsolutePath().relativize(log);
+        try
+        {
+            TechLogReader.read(relative, 1, 10, null, null);
+            fail(relative.toString());
+        }
+        catch (IOException e)
+        {
+            assertTrue(e.getMessage(), e.getMessage().contains("must be an existing absolute file or directory"));
+        }
+    }
+
     @Test public void aFileReadUnderAnotherSpellingSharesItsCachedScan() throws Exception
     {
         Path log = file(event("EXCP", "1") + "\n");
         Path detour = log.getParent().resolve("..").resolve(log.getParent().getFileName()).resolve(log.getFileName());
         var direct = TechLogReader.read(log, 1, 10, null, null);
         assertSame(direct.sources, TechLogReader.read(detour, 1, 10, null, null).sources);
-        assertEquals(log.toAbsolutePath().normalize(), direct.sources.get(0).file());
+        assertEquals(log.toRealPath(), direct.sources.get(0).file());
     }
 
     @Test public void completeLastLineWithoutNewlineIsAccepted() throws Exception
