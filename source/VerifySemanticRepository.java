@@ -54,10 +54,14 @@ class VerifySemanticRepository {
                 "Optional feature does not require the exact built core feature");
             require(hasRequirement(units.get(SEARCH), "org.apache.lucene.core", "[10.3.0,10.4.0)"),
                 "Semantic search does not require Lucene 10.3");
-            require(units.entrySet().stream().anyMatch(e -> e.getKey().endsWith(".edt-mcp-semantic") &&
+            require(units.entrySet().stream().anyMatch(e -> isCategory(e.getKey(), "edt-mcp-semantic") &&
                 hasRequirement(e.getValue(), FEATURE, null)), "Optional semantic category missing");
         }
         System.out.println("Validated " + args[1] + " p2 repository: " + units.size() + " IUs");
+    }
+    /** p2 prefixes a category id with the build qualifier; a release version has none, so the id is bare. */
+    private static boolean isCategory(String id, String name) {
+        return id.equals(name) || id.endsWith("." + name);
     }
     private static boolean hasRequirement(Element unit, String name, String range) {
         var children = unit.getElementsByTagName("required");
