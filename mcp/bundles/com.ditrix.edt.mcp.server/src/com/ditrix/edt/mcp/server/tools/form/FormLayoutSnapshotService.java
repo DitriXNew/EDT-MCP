@@ -4,7 +4,6 @@
 package com.ditrix.edt.mcp.server.tools.form;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -27,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
 
 /**
@@ -40,8 +40,6 @@ public class FormLayoutSnapshotService
     private static final String MODEL_PROJECTION_FIELD = "modelProjection"; //$NON-NLS-1$
     private static final String LAYOUT_PROJECTION_FIELD = "layoutProjection"; //$NON-NLS-1$
     private static final String VIEW_PROJECTION_FIELD = "viewProjection"; //$NON-NLS-1$
-    private static final String BM_GARBAGE_DELEGATE =
-        "com._1c.g5.v8.bm.core.internal.transaction.GarbageObjectDelegate"; //$NON-NLS-1$
     private static final String MODE_COMPACT = "compact"; //$NON-NLS-1$
     private static final String MODE_FULL = "full"; //$NON-NLS-1$
     /** Bounds map key for element height. */
@@ -943,7 +941,10 @@ public class FormLayoutSnapshotService
         }
         catch (Exception e)
         {
-            if (optional && e instanceof NoSuchMethodException || readsARolledBackObject(e)) return null;
+            if ((optional && e instanceof NoSuchMethodException) || PlatformFailures.isRolledBackObjectAccess(e))
+            {
+                return null;
+            }
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {
@@ -980,7 +981,10 @@ public class FormLayoutSnapshotService
         }
         catch (Exception e)
         {
-            if (readsARolledBackObject(e)) return null;
+            if (PlatformFailures.isRolledBackObjectAccess(e))
+            {
+                return null;
+            }
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {
@@ -988,22 +992,6 @@ public class FormLayoutSnapshotService
             }
             return null;
         }
-    }
-
-    /**
-     * Whether the read hit a BM object whose transaction was rolled back: BM raises an
-     * {@code IllegalStateException} from its garbage delegate for every access, so the object has no state to read
-     * and the member is not a reflection failure.
-     */
-    private static boolean readsARolledBackObject(Exception e)
-    {
-        Throwable cause = e instanceof InvocationTargetException ? e.getCause() : null;
-        if (!(cause instanceof IllegalStateException))
-        {
-            return false;
-        }
-        StackTraceElement[] trace = cause.getStackTrace();
-        return trace != null && trace.length > 0 && BM_GARBAGE_DELEGATE.equals(trace[0].getClassName());
     }
 
     /**

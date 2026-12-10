@@ -817,6 +817,35 @@ public class PlatformFailuresTest
         return failure;
     }
 
+    private static final String BM_GARBAGE_DELEGATE =
+        "com._1c.g5.v8.bm.core.internal.transaction.GarbageObjectDelegate"; //$NON-NLS-1$
+
+    @Test
+    public void testRolledBackObjectAccessRecognisesTheGarbageDelegateThroughWrappers()
+    {
+        IllegalStateException access = withTopFrame(new IllegalStateException("rolled back"), //$NON-NLS-1$
+            BM_GARBAGE_DELEGATE, "createGarbageObjectAccessException"); //$NON-NLS-1$
+        Throwable[] failures = { access, new java.lang.reflect.InvocationTargetException(access),
+            new RuntimeException(access), new org.eclipse.emf.common.util.WrappedException("EMF", access) }; //$NON-NLS-1$
+        for (Throwable failure : failures)
+        {
+            assertTrue(failure.toString(), PlatformFailures.isRolledBackObjectAccess(failure));
+        }
+    }
+
+    @Test
+    public void testRolledBackObjectAccessRejectsOtherFramesTypesAndMeaningfulWrappers()
+    {
+        assertFalse(PlatformFailures.isRolledBackObjectAccess(null));
+        assertFalse(PlatformFailures.isRolledBackObjectAccess(new IllegalStateException()));
+        assertFalse(PlatformFailures.isRolledBackObjectAccess(
+            withTopFrame(new IllegalStateException(), "com.example.Other", "get"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(PlatformFailures.isRolledBackObjectAccess(
+            withTopFrame(new IllegalArgumentException(), BM_GARBAGE_DELEGATE, "get"))); //$NON-NLS-1$
+        assertFalse(PlatformFailures.isRolledBackObjectAccess(new RuntimeException("own", //$NON-NLS-1$
+            withTopFrame(new IllegalStateException(), BM_GARBAGE_DELEGATE, "get")))); //$NON-NLS-1$
+    }
+
     private static NullPointerException xtextDelegateNpe()
     {
         return withTopFrame(new NullPointerException(), XTEXT_FRAME_CLASS, "getExportedObjects");
