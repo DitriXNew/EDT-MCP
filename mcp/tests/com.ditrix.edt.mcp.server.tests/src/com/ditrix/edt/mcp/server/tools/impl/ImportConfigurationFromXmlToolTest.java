@@ -57,7 +57,7 @@ import com.ditrix.edt.mcp.server.utils.BoundedJob;
  * {@code java.nio.file}.
  * <p>
  * The second is the whole import contract, driven through the
- * {@code executeWith(params, runner, lifecycle, budget)} seam: the import itself and EDT's project
+ * {@code executeWith(params, runner, lifecycle, budget, jobs)} seam: the import itself and EDT's project
  * lifecycle are injected, so the concurrency guard, the ORDER of the post-import steps and both
  * verdicts the answer can carry ({@code state: ready} / {@code state: importing}) are exercised
  * without an EDT CLI API and without importing anything. The real import is covered by the E2E
@@ -1324,7 +1324,7 @@ public class ImportConfigurationFromXmlToolTest
             assertTrue("the first import must have entered the CLI call", //$NON-NLS-1$
                 runner.entered.await(SANE_WAIT_MS, TimeUnit.MILLISECONDS));
 
-            String second = ImportConfigurationFromXmlTool.executeWith(
+            String second = ImportXmlTestJobs.run(
                 params(source, name), new BlockingRunner(), new RecordingLifecycle(),
                 SHORT_START_BUDGET_MS);
             assertTrue("a concurrent import of the same name must be refused: " + second, //$NON-NLS-1$
@@ -1354,7 +1354,7 @@ public class ImportConfigurationFromXmlToolTest
 
             RecordingLifecycle lifecycle = new RecordingLifecycle();
             lifecycle.startsOnRequest = true;
-            String other = ImportConfigurationFromXmlTool.executeWith(
+            String other = ImportXmlTestJobs.run(
                 params(source, uniqueProjectName()), new ImmediateRunner(), lifecycle,
                 AMPLE_START_BUDGET_MS);
             assertFalse("an import of a DIFFERENT project must not be refused: " + other, //$NON-NLS-1$
@@ -1387,7 +1387,7 @@ public class ImportConfigurationFromXmlToolTest
 
         RecordingLifecycle lifecycle = new RecordingLifecycle();
         lifecycle.startsOnRequest = true;
-        String again = ImportConfigurationFromXmlTool.executeWith(params(source, name),
+        String again = ImportXmlTestJobs.run(params(source, name),
             new ImmediateRunner(), lifecycle, AMPLE_START_BUDGET_MS);
         assertFalse("the name must be importable again once the first import finished: " + again, //$NON-NLS-1$
             again.contains("is already in progress")); //$NON-NLS-1$
@@ -1522,7 +1522,7 @@ public class ImportConfigurationFromXmlToolTest
      */
     private static String runImport(IImportLifecycle lifecycle, long budgetMs) throws IOException
     {
-        return ImportConfigurationFromXmlTool.executeWith(
+        return ImportXmlTestJobs.run(
             params(temporaryDirectory(), uniqueProjectName()), new ImmediateRunner(), lifecycle,
             budgetMs);
     }
@@ -1632,7 +1632,7 @@ public class ImportConfigurationFromXmlToolTest
     private static Thread startImportThread(IImportRunner runner, Path source, String projectName,
         AtomicReference<String> answer)
     {
-        Thread thread = new Thread(() -> answer.set(ImportConfigurationFromXmlTool.executeWith(
+        Thread thread = new Thread(() -> answer.set(ImportXmlTestJobs.run(
             params(source, projectName), runner, new RecordingLifecycle(), SHORT_START_BUDGET_MS)),
             "import-647-first"); //$NON-NLS-1$
         thread.setDaemon(true);

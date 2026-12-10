@@ -130,7 +130,7 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         String name = name();
         createProject(name);
         RecordingRunner runner = new RecordingRunner();
-        String result = ImportConfigurationFromXmlTool.executeWith(Map.of("importPath", dump.toString(),
+        String result = ImportXmlTestJobs.run(Map.of("importPath", dump.toString(),
             "projectName", variant(name), "projectNature", "unknown.nature"), runner,
             new ReadyLifecycle(), 5_000);
         if (caseSensitive())
@@ -178,7 +178,7 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         try
         {
             plugin.set(null, activator);
-            String result = ImportConfigurationFromXmlTool.executeWith(Map.of("importPath", dump.toString(),
+            String result = ImportXmlTestJobs.run(Map.of("importPath", dump.toString(),
                 "projectName", variant(name), "baseProjectName", base.getName()), runner,
                 new ReadyLifecycle(), 5_000);
             verify(manager, atLeastOnce()).getProject(base);

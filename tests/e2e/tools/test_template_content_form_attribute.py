@@ -8,6 +8,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from harness import (
+    clean_call,
     call, assert_ok, assert_error, assert_error_quality, assert_no_diff,
     read_disk, read_fixture_file, tree_snapshot, assert_tree_unchanged,
     wait_for_project_ready, restore_extension_fixture, E2ECallTimeout,
@@ -110,7 +111,7 @@ def _roundtrip(form, directory, project=PROJECT, fixture=None, create=True):
     _assert_number_on_disk(changed, 1, 0, "Nonnegative", "true")
     assert "Control1092" in changed, changed
     assert len(ET.fromstring(changed).findall(S + "merge")) == 1, changed
-    assert_ok(call("clean_project", {"projectName": project}), "reload authored spreadsheet from disk")
+    assert_ok(clean_call({"projectName": project}), "reload authored spreadsheet from disk")
     wait_for_project_ready()
     before = tree_snapshot(fixture_rel=fixture)
     result = _read(attr, project)
@@ -149,7 +150,7 @@ def test_form_spreadsheet_is_created_without_a_preliminary_read_or_editor():
     assert file.is_file(), "the first write must create SpreadsheetData.mxlx before returning"
     xml = read_disk(path)
     _assert_number_on_disk(xml, 0, 2, "Any", "false")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload directly created spreadsheet")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload directly created spreadsheet")
     wait_for_project_ready()
     before = tree_snapshot()
     cell = _read(attr)["cells"][0]
@@ -234,7 +235,7 @@ def test_reader_loads_independent_resource_and_writer_copies_its_shared_format()
     file = Path(PROJECT_DIR, path)
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(xml, encoding="utf-8")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "load independent SpreadsheetData")
+    assert_ok(clean_call({"projectName": PROJECT}), "load independent SpreadsheetData")
     wait_for_project_ready()
     before = tree_snapshot()
     cells = _read(attr)["cells"]
@@ -244,7 +245,7 @@ def test_reader_loads_independent_resource_and_writer_copies_its_shared_format()
     changed = read_disk(path)
     _assert_number_on_disk(changed, 0, 2, "Any", "false")
     _assert_number_on_disk(changed, 1, 0, "Nonnegative", "true")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload independent edited spreadsheet")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload independent edited spreadsheet")
     wait_for_project_ready()
     cells = _read(attr)["cells"]
     assert [cell["valueType"] for cell in cells] == [FIXED, NUMBER], cells
@@ -259,7 +260,7 @@ def test_template_value_keys_use_the_same_contract():
                              "format": "N=2", "protection": False}]})
     path = "src/Catalogs/Catalog/Templates/E2EValues1092/Template.mxlx"
     _assert_number_on_disk(read_disk(path), 0, 2, "Any", "false")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload template values")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload template values")
     wait_for_project_ready()
     cell = _read(fqn)["cells"][0]
     assert cell["valueType"] == FIXED and cell["format"] == {"en": "N=2"}, cell
@@ -385,7 +386,7 @@ def test_inherited_format_patch_keeps_other_translations_on_both_targets():
             file = Path(PROJECT_DIR, path)
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(_inherited_format_xml(source), encoding="utf-8")
-            assert_ok(call("clean_project", {"projectName": PROJECT}), "load inherited " + source + " format")
+            assert_ok(clean_call({"projectName": PROJECT}), "load inherited " + source + " format")
             wait_for_project_ready()
             initial_cells = _read(fqn)["cells"]
             initial = initial_cells[0]
@@ -406,7 +407,7 @@ def test_inherited_format_patch_keeps_other_translations_on_both_targets():
             assert inherited.findtext(S + "containsValue") == "true", ET.tostring(inherited)
             assert inherited.findtext(S + "protection") == "true", ET.tostring(inherited)
             assert inherited.findtext(S + "valueType/" + V + "NumberQualifiers/" + V + "FractionDigits") == "2"
-            assert_ok(call("clean_project", {"projectName": PROJECT}), "reload inherited format patch")
+            assert_ok(clean_call({"projectName": PROJECT}), "reload inherited format patch")
             wait_for_project_ready()
             before = tree_snapshot()
             cells = _read(fqn)["cells"]
@@ -444,7 +445,7 @@ def test_covered_value_patches_refuse_then_anchor_and_unmerge_roundtrip_on_both_
         xml = read_disk(path)
         _assert_number_on_disk(xml, 0, 2, "Any", "false")
         assert _format_translations(_disk_format(xml, 0, 0)) == {"en": "N=2"}, xml
-        assert_ok(call("clean_project", {"projectName": PROJECT}), "reload anchor patch")
+        assert_ok(clean_call({"projectName": PROJECT}), "reload anchor patch")
         wait_for_project_ready()
         cells = _read(fqn)["cells"]
         assert len(cells) == 2, cells
@@ -459,7 +460,7 @@ def test_covered_value_patches_refuse_then_anchor_and_unmerge_roundtrip_on_both_
         assert ET.fromstring(xml).findall(S + "merge") == [], xml
         _assert_number_on_disk(xml, 0, 2, "Any", "false")
         _assert_number_on_disk(xml, 1, 0, "Nonnegative", "true")
-        assert_ok(call("clean_project", {"projectName": PROJECT}), "reload freed coordinate patch")
+        assert_ok(clean_call({"projectName": PROJECT}), "reload freed coordinate patch")
         wait_for_project_ready()
         before = tree_snapshot()
         cells = _read(fqn)["cells"]

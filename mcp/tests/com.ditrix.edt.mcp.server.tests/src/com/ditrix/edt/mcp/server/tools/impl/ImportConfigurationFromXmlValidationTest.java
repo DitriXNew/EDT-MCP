@@ -348,7 +348,7 @@ public class ImportConfigurationFromXmlValidationTest
 
     private String execute()
     {
-        return ImportConfigurationFromXmlTool.executeWith(params, runner, new ReadyLifecycle(), 30_000L);
+        return ImportXmlTestJobs.run(params, runner, new ReadyLifecycle(), 30_000L);
     }
 
     private void assertImported(String version, String base)

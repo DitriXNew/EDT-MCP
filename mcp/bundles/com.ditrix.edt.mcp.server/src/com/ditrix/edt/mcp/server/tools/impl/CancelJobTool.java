@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
+import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -30,26 +31,35 @@ public class CancelJobTool implements IMcpTool
 
     private final BackgroundJobs jobs;
     private final Supplier<QueryValidationJobs> queryJobs;
+    private final Supplier<BackgroundJobs> searchJobs;
 
     public CancelJobTool()
     {
-        this(BackgroundJobs.shared(), QueryValidationJobs::shared);
+        this(BackgroundJobs.shared(), QueryValidationJobs::shared, SearchInCodeJobs::shared);
     }
 
     CancelJobTool(BackgroundJobs jobs)
     {
-        this(jobs, () -> null);
+        this(jobs, () -> null, () -> null);
     }
 
     CancelJobTool(BackgroundJobs jobs, QueryValidationJobs queryJobs)
     {
-        this(jobs, () -> queryJobs);
+        this(jobs, () -> queryJobs, () -> null);
     }
 
-    private CancelJobTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs)
+    /** search_in_code keeps its jobs in a registry of its own; cancellation must find them too. */
+    CancelJobTool(BackgroundJobs jobs, QueryValidationJobs queryJobs, BackgroundJobs searchJobs)
+    {
+        this(jobs, () -> queryJobs, () -> searchJobs);
+    }
+
+    private CancelJobTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs,
+        Supplier<BackgroundJobs> searchJobs)
     {
         this.jobs = jobs;
         this.queryJobs = queryJobs;
+        this.searchJobs = searchJobs;
     }
 
     @Override
@@ -104,6 +114,7 @@ public class CancelJobTool implements IMcpTool
         }
 
         var validations = queryJobs.get();
+        BackgroundJobs searches = searchJobs.get();
         boolean confirm = JsonUtils.extractBooleanArgument(params, KEY_CONFIRM, false);
         if (!confirm)
         {
@@ -111,6 +122,10 @@ public class CancelJobTool implements IMcpTool
             if (snapshot == null && validations != null)
             {
                 snapshot = validations.await(jobId, 0);
+            }
+            if (snapshot == null && searches != null)
+            {
+                snapshot = searches.get(jobId);
             }
             if (snapshot == null)
             {
@@ -133,6 +148,10 @@ public class CancelJobTool implements IMcpTool
         if (cancellation == null && validations != null)
         {
             cancellation = validations.cancel(jobId);
+        }
+        if (cancellation == null && searches != null)
+        {
+            cancellation = searches.cancel(jobId);
         }
         if (cancellation == null)
         {

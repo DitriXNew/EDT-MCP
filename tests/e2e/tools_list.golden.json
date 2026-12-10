@@ -133,6 +133,150 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Run a sequence of create_metadata / modify_metadata / delete_metadata calls on one project in one request. Each step is {action, ...that tool's own arguments without projectName}. The whole batch is checked first. Steps then run in order and the batch STOPS at the first failed step: earlier steps stay applied, each step is atomic on its own, the batch is not. With a delete step, call WITHOUT confirm to preview, then again with confirm=true and expectedHash. A jobId may be returned: poll get_job_status. Before any retry check that job and send only retry.remainingOperations, never completed steps. Parameters and examples: get_tool_guide('apply_metadata_changes').",
+    "inputSchema": {
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedHash": {
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "action": {
+                "enum": [
+                  "create",
+                  "modify",
+                  "delete"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "waitForReadySeconds": {
+          "type": "integer"
+        },
+        "waitSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectName",
+        "operations"
+      ],
+      "type": "object"
+    },
+    "name": "apply_metadata_changes",
+    "outputSchema": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "appliedNotPersistedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "blockingJobId": {
+          "type": "string"
+        },
+        "completedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "contentHash": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "errors": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "failedStep": {
+          "type": "object"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "notExecutedSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "outcomeUnknownSteps": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "persistenceState": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "retry": {
+          "type": "object"
+        },
+        "status": {
+          "type": "string"
+        },
+        "stepCount": {
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "writtenProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "openWorldHint": false,
       "readOnlyHint": false
@@ -465,7 +609,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Rebuild an EDT project from the on-disk src/ files and revalidate everything. Direction DISK -> MODEL; slow, and it DISCARDS unsaved in-memory model edits - save first. For one externally-edited object prefer revalidate_objects; for the opposite direction see resync_to_disk. Parameters and examples: get_tool_guide('clean_project').",
+    "description": "Rebuild an EDT project from the on-disk src/ files and revalidate everything. Direction DISK -> MODEL; slow, and it DISCARDS unsaved in-memory model edits - save first. For one externally-edited object prefer revalidate_objects; for the opposite direction see resync_to_disk. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call clean_project again while it runs. Parameters and examples: get_tool_guide('clean_project').",
     "inputSchema": {
       "properties": {
         "projectName": {
@@ -473,7 +617,10 @@
           "type": "string"
         },
         "timeout": {
-          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the call fails with a timeout error instead of waiting forever; the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds.",
+          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the job reports a timeout error (it is not a wait that ends the call early); the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds, counted from the call.",
+          "type": "integer"
+        },
+        "waitSeconds": {
           "type": "integer"
         }
       },
@@ -483,6 +630,9 @@
     "name": "clean_project",
     "outputSchema": {
       "properties": {
+        "blockingJobId": {
+          "type": "string"
+        },
         "busyProjects": {
           "items": {
             "type": "string"
@@ -500,6 +650,9 @@
         },
         "derivedData": {
           "type": "object"
+        },
+        "jobId": {
+          "type": "string"
         },
         "lifecycleWaits": {
           "type": "object"
@@ -545,6 +698,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "status": {
+          "type": "string"
         },
         "success": {
           "type": "boolean"
@@ -2011,7 +2167,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the md-refactoring path EDT cleans the REFERENCES to the deleted object across BSL, forms and metadata - the referring objects themselves are NOT deleted. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring objects; an EDT platform prohibition is listed separately and also blocks. force=true overrides either block and leaves only genuine incoming references dangling, but never vendor support: a delete touching an object whose support rule forbids changes is refused. EXCEPTION - an owned FORM object, a FORM member or an XDTO package member is removed straight from its container: nothing else blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a button's command, an XDTO type) are left broken - re-check with get_metadata_details (find_references takes TOP-level FQNs only, not these members). Pass exactly one of fqn or operations: operations deletes members of one form atomically; preview the complete batch before confirming. Parameters and examples: get_tool_guide('delete_metadata').",
+    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the md-refactoring path EDT cleans the REFERENCES to the deleted object across BSL, forms and metadata - the referring objects themselves are NOT deleted. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring objects; an EDT platform prohibition is listed separately and also blocks. force=true overrides either block and leaves only genuine incoming references dangling, but never vendor support: a delete touching an object whose support rule forbids changes is refused. EXCEPTION - an owned FORM object, a FORM member or an XDTO package member is removed straight from its container: nothing else blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a button's command, an XDTO type) are left broken - re-check with get_metadata_details (find_references takes TOP-level FQNs only, not these members). Pass exactly one of fqn or operations: operations deletes members of one form atomically; preview the complete batch before confirming. With waitForReadySeconds the call may return a jobId: poll get_job_status and do not repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
     "inputSchema": {
       "properties": {
         "atomic": {
@@ -2059,6 +2215,12 @@
         },
         "timeout": {
           "type": "integer"
+        },
+        "waitForReadySeconds": {
+          "type": "integer"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -2093,6 +2255,9 @@
         "blocking": {
           "type": "boolean"
         },
+        "blockingJobId": {
+          "type": "string"
+        },
         "blockingReferences": {
           "items": {
             "type": "object"
@@ -2117,6 +2282,9 @@
         "exportSubmitted": {
           "type": "boolean"
         },
+        "failedOperation": {
+          "type": "object"
+        },
         "failedOperationIndex": {
           "type": "integer"
         },
@@ -2131,6 +2299,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "jobId": {
+          "type": "string"
         },
         "markerCount": {
           "type": "integer"
@@ -2190,6 +2361,9 @@
         "remainingState": {
           "type": "string"
         },
+        "retry": {
+          "type": "object"
+        },
         "rollbackPerformed": {
           "type": "boolean"
         },
@@ -2197,6 +2371,9 @@
           "type": "string"
         },
         "safeRetry": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -4299,7 +4476,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create an EDT project from exported 1C configuration XML files. Use platformVersion for the new project's runtime, derived from the dump by default (xmlVersion is a deprecated alias; conflicting values are refused). projectNature checks the dump kind and refuses mismatches. For extensions, pass baseProjectName; omit it for main configurations; optional for external objects. With a base, omit platformVersion and xmlVersion: the runtime is inherited. Parameters and examples: get_tool_guide('import_configuration_from_xml').",
+    "description": "Create an EDT project from exported 1C configuration XML files. Use platformVersion for the new project's runtime, derived from the dump by default (xmlVersion is a deprecated alias; conflicting values are refused). projectNature checks the dump kind and refuses mismatches. For extensions, pass baseProjectName; omit it for main configurations; optional for external objects. With a base, omit platformVersion and xmlVersion: the runtime is inherited. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('import_configuration_from_xml').",
     "inputSchema": {
       "properties": {
         "baseProjectName": {
@@ -4320,6 +4497,9 @@
         },
         "projectNature": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         },
         "xmlVersion": {
           "type": "string"
@@ -6160,6 +6340,9 @@
         },
         "query": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "type": "integer"
         }
       },
       "required": [
@@ -7683,6 +7866,9 @@
     "inputSchema": {
       "properties": {
         "dcsMode": {
+          "type": "boolean"
+        },
+        "includeFields": {
           "type": "boolean"
         },
         "method": {

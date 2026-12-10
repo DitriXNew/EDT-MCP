@@ -36,6 +36,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from harness import (
+    clean_call,
     E2ECallTimeout,
     E2ESkip,
     assert_marker_contract,
@@ -3681,7 +3682,7 @@ def test_create_external_data_source_nested_members_survive_refresh_825():
     invalid = call("create_metadata", {"projectName": PROJECT, "fqn": cube + ".Field.Invalid"})
     assert_error_quality(assert_error(invalid), names=["Field"], suggests=["DimensionTable", "Resource"])
     assert read_disk(base + "/Cubes/C/C.mdo") == before, "invalid member kind must preserve the Cube"
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "reload only after checking exported bytes")
+    assert_ok(clean_call({"projectName": PROJECT}), "reload only after checking exported bytes")
     assert wait_for_project_ready(), "reload the created metadata from disk"
     details = call("get_metadata_details", {
         "projectName": PROJECT, "objectFqns": [case[0] for case in cases], "assignable": True,

@@ -284,6 +284,14 @@ public class ImportConfigurationFromXmlPreflightTest
         assertRefused(execute(), "Project already exists in workspace", projectName, "new project name");
     }
 
+    @Test
+    public void testExistingProjectUnderLiveClaimNamesTheRunningJob() throws Exception
+    {
+        // A running import creates its project early: the duplicate sees the project AND the claim.
+        createProject(projectName);
+        assertRefusedWithCompetingClaim("is already in progress", projectName, "do not retry the import");
+    }
+
     private void assertRefusedWithCompetingClaim(String... fragments)
     {
         assertNull("the test owns a separate import claim", ImportConfigurationFromXmlTool.tryClaimImport(projectName));
@@ -323,7 +331,7 @@ public class ImportConfigurationFromXmlPreflightTest
 
     private String execute()
     {
-        return ImportConfigurationFromXmlTool.executeWith(params, runner, new ReadyLifecycle(), 30_000L);
+        return ImportXmlTestJobs.run(params, runner, new ReadyLifecycle(), 30_000L);
     }
 
     private IProject createProject(String name) throws Exception

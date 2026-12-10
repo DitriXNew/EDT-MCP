@@ -40,12 +40,11 @@ happens BEFORE the CLI API is invoked, so every test below is non-destructive):
   4. workspace project already exists -> "Project already exists in workspace:
        <name>. Import requires a new project name."
   5. an import of the SAME projectName is already running -> "An import into
-       project `<name>` is already in progress (started N seconds ago)..."
-       (claimed BEFORE guard 4, which cannot see a project the other call has
-       not created yet)
-  6. api == null                      -> "IImportConfigurationFilesApi is not
-       available. Required EDT plugin com._1c.g5.v8.dt.cli.api is not installed."
-  (only AFTER all of the above does it call importProject(...).)
+       project `<name>` is already in progress (started N seconds ago)..." and
+       the running job's id (the claim is taken together with the job)
+  Everything after that runs in the background job, which re-checks that the
+  project has not appeared, resolves the CLI API ("IImportConfigurationFilesApi
+  is not available...") and only then calls importProject(...).
 
 Every test asserts assert_no_diff() on TestConfiguration: a rejected/validating
 call must never touch the committed fixture on disk.
@@ -57,7 +56,8 @@ import tempfile
 import uuid
 
 from harness import (
-    export_call, export_output_settled,
+    export_call, export_output_settled, import_xml_call,
+    follow_pending, E2ECallTimeout, _JOB_ID_RE,
     call,
     assert_ok,
     assert_error,
@@ -86,6 +86,9 @@ _EXISTING_FILE = os.path.join(REPO_ROOT, "CLAUDE.md")
 _MISSING_PATH = os.path.join(REPO_ROOT, "no_such_import_dir_e2e_zzz")
 # The throwaway project the round-trip imports into (never the committed fixture).
 _ROUND_TRIP_PROJECT = "ZZImportRoundTrip"
+_ZERO_WAIT_PROJECT = "ZZImportZeroWait"
+_WAIT_PROJECT = "ZZImportBadWait"
+_DUPLICATE_PROJECT = "ZZImportDuplicate"
 
 
 def _ensure_absent(project_name):
@@ -121,7 +124,7 @@ def test_xml_import_into_an_external_location():
             assert_ok(export_call({"projectName": PROJECT, "outputPath": dump}),
                       "export the fixture to XML")
             assert os.path.isfile(os.path.join(dump, "Configuration.xml"))
-            result = call("import_configuration_from_xml", {"importPath": dump, "projectName": name,
+            result = import_xml_call({"importPath": dump, "projectName": name,
                                                              "location": folder})
             assert_ok(result, "import the fixture XML at an explicit location")
             assert_contains(result.text, "- Path: " + folder)
@@ -153,8 +156,7 @@ def test_xml_import_rejects_a_location_name_mismatch():
     with tempfile.TemporaryDirectory(prefix="edt_xml_mismatch_") as root:
         folder = os.path.join(root, other)
         try:
-            error = assert_error(call("import_configuration_from_xml",
-                                      {"importPath": _EXISTING_DIR, "projectName": name,
+            error = assert_error(import_xml_call({"importPath": _EXISTING_DIR, "projectName": name,
                                        "location": folder}), "XML import project name mismatch")
             assert_error_quality(error, names=[name, other, folder],
                                  suggests=["Make projectName and the last folder equal"])
@@ -202,8 +204,7 @@ def test_import_round_trip_leaves_a_project_edt_has_started():
         assert_ok(ex, "export the fixture configuration to XML")
         assert os.listdir(dump_dir), "export must produce the XML dump the import reads"
 
-        im = call("import_configuration_from_xml",
-                  {"importPath": dump_dir, "projectName": _ROUND_TRIP_PROJECT})
+        im = import_xml_call({"importPath": dump_dir, "projectName": _ROUND_TRIP_PROJECT})
         assert_ok(im, "import the dumped XML into a new project")
         assert_contains(im.text, "project: " + _ROUND_TRIP_PROJECT,
                         "front matter must echo the created project")
@@ -256,7 +257,7 @@ def test_existing_project_name_is_refused_before_any_import():
     The on-disk fixture must be untouched (assert_no_diff): this rejected call
     creates nothing.
     """
-    r = call("import_configuration_from_xml", {
+    r = import_xml_call({
         "importPath": _EXISTING_DIR,
         "projectName": PROJECT,
     })
@@ -283,7 +284,7 @@ def test_missing_both_required_params_errors_on_importpath_first():
     """No args at all. requireArguments checks importPath FIRST, so the error
     must name importPath (a broken guard that checked the wrong param, or none,
     would name projectName / fail generically)."""
-    r = call("import_configuration_from_xml", {})
+    r = import_xml_call({})
     e = assert_error(r, "no required params supplied")
     # AUDIT: "importPath is required" names the param but offers no next step
     # (no pointer to export_configuration_to_xml as the source of a dump dir) ->
@@ -298,7 +299,7 @@ def test_missing_projectname_errors_clearly():
     """importPath present, projectName omitted -> the SECOND required-arg guard
     fires and names projectName specifically (proves both required params are
     enforced, not just the first)."""
-    r = call("import_configuration_from_xml", {
+    r = import_xml_call({
         "importPath": _EXISTING_DIR,
     })
     e = assert_error(r, "missing projectName with importPath present")
@@ -314,7 +315,7 @@ def test_nonexistent_importpath_errors_and_names_path():
     """Both required params present, but importPath points at a path that does
     not exist -> Files.exists()==false branch. The error must echo the resolved
     (absolute) path so the caller can see exactly what was looked up."""
-    r = call("import_configuration_from_xml", {
+    r = import_xml_call({
         "importPath": _MISSING_PATH,
         "projectName": "ImportTargetProject_e2e_zzz",
     })
@@ -338,7 +339,7 @@ def test_importpath_is_a_file_not_directory_errors_clearly():
     branch (distinct from the existence branch above). Confirms the tool
     distinguishes "missing" from "present-but-wrong-kind" (a real, committed
     file is used so the existence check passes and we reach this branch)."""
-    r = call("import_configuration_from_xml", {
+    r = import_xml_call({
         "importPath": _EXISTING_FILE,
         "projectName": "ImportTargetProject_e2e_zzz",
     })
@@ -360,7 +361,7 @@ def test_existence_check_precedes_directory_check():
     Files.isDirectory(), so a missing path can only ever produce "does not
     exist". This pins the validation order (a refactor that reordered the two
     checks would regress here)."""
-    r = call("import_configuration_from_xml", {
+    r = import_xml_call({
         "importPath": _MISSING_PATH,
         "projectName": "ImportTargetProject_e2e_zzz",
     })
@@ -419,7 +420,7 @@ def _assert_runtime_reaches_manifest(version_key):
         assert os.path.isfile(os.path.join(dump_dir, "Configuration.xml")), \
             "export must produce the root XML file"
 
-        im = call("import_configuration_from_xml", {
+        im = import_xml_call({
             "importPath": dump_dir,
             "projectName": _VERSION_PROJECT,
             version_key: runtime,
@@ -468,7 +469,7 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
     try:
         ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
         assert_ok(ex, "export the fixture for the nature check")
-        result = call("import_configuration_from_xml", {
+        result = import_xml_call({
             "importPath": dump_dir,
             "projectName": _NATURE_PROJECT,
             "projectNature": _EXTENSION_NATURE,
@@ -490,7 +491,7 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
 
 @e2e_test(tool="import_configuration_from_xml", kind="action")
 def test_conflicting_platform_version_and_deprecated_alias_are_refused():
-    result = call("import_configuration_from_xml", {
+    result = import_xml_call({
         "importPath": _EXISTING_DIR,
         "projectName": _VERSION_PROJECT,
         "platformVersion": "8.3.27",
@@ -500,3 +501,97 @@ def test_conflicting_platform_version_and_deprecated_alias_are_refused():
     assert_error_quality(error, names=["8.3.27", "8.3.24"], suggests=["Pass platformVersion only"],
                          ctx="conflicting aliases identify both values and the canonical argument")
     assert_no_diff("a refused version conflict must not touch the fixture")
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="write-metadata")
+def test_import_configuration_from_xml_zero_wait_returns_a_job_that_ends_ready():
+    """waitSeconds 0 must answer Pending with a jobId while the import really runs, then the job
+    ends done and list_projects - independent of the job's own answer - reports the project ready."""
+    from harness import PENDING_PREFIX
+    dump_dir = tempfile.mkdtemp(prefix="edt_import_job_e2e_")
+    try:
+        settle_or_fail("the export of the fixture for the zero-wait import")
+        assert_ok(export_call({"projectName": PROJECT, "outputPath": dump_dir}),
+                  "export the fixture configuration to XML")
+        for attempt in range(1, 6):
+            _ensure_absent(_ZERO_WAIT_PROJECT)
+            initial = call("import_configuration_from_xml", {
+                "importPath": dump_dir, "projectName": _ZERO_WAIT_PROJECT, "waitSeconds": 0})
+            observed_running = (initial.text.startswith(PENDING_PREFIX)
+                                and "# Background job: running" in initial.text)
+            print("zero-wait import attempt=%d/5 observed=%s" % (
+                attempt, "pending, running" if observed_running else "finished inline (retry required)"))
+            terminal = follow_pending(initial, "zero-wait import")
+            if "mutationOutcomeUnknown" in getattr(terminal, "job_error_markers", ()):
+                raise E2ECallTimeout("Import outcome is unknown: " + terminal.text)
+            assert_ok(terminal, "the zero-wait import must end in success")
+            assert_contains(terminal.text, "status: success", "terminal domain success")
+            assert_contains(terminal.text, "project: " + _ZERO_WAIT_PROJECT, "terminal project identity")
+            settle_or_fail("the list_projects ground-truth check of the zero-wait import")
+            state = _project_state(call("list_projects", {}).text, _ZERO_WAIT_PROJECT)
+            assert state == "ready", "a finished job is not proof, list_projects must say ready, got %r" % state
+            if observed_running:
+                assert_contains(initial.text, "get_job_status", "polling hint")
+                assert_contains(initial.text, "import_configuration_from_xml", "owner and no-repeat advice")
+                assert_no_diff("the import only READS the fixture")
+                return
+        raise AssertionError("the import finished inline on all 5 attempts; no running job was observed")
+    finally:
+        if not calls_aborted():
+            _ensure_absent(_ZERO_WAIT_PROJECT)
+            if export_output_settled(dump_dir):
+                shutil.rmtree(dump_dir, ignore_errors=True)
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_import_configuration_from_xml_invalid_wait_seconds_is_refused_before_any_import():
+    for bad in (-1, 46, 0.5, True, "invalid"):
+        error = assert_error(import_xml_call({
+            "importPath": _EXISTING_DIR, "projectName": _WAIT_PROJECT, "waitSeconds": bad}),
+            "invalid import waitSeconds")
+        if isinstance(bad, int) and not isinstance(bad, bool):
+            assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])
+        else:
+            assert_error_quality(error, names=["waitSeconds"],
+                                 ctx="a wrongly typed wait names the parameter")
+        projects = call("list_projects", {})
+        assert_ok(projects, "verify the refused import created no project")
+        assert _project_state(projects.text, _WAIT_PROJECT) is None, projects.text
+    assert_no_diff("a refused import must not touch the fixture")
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="write-metadata")
+def test_import_configuration_from_xml_second_import_of_the_same_name_names_the_running_job():
+    from harness import PENDING_PREFIX
+    dump_dir = tempfile.mkdtemp(prefix="edt_import_dup_e2e_")
+    try:
+        settle_or_fail("the export of the fixture for the duplicate-import test")
+        assert_ok(export_call({"projectName": PROJECT, "outputPath": dump_dir}),
+                  "export the fixture configuration to XML")
+        for attempt in range(1, 4):
+            _ensure_absent(_DUPLICATE_PROJECT)
+            arguments = {"importPath": dump_dir, "projectName": _DUPLICATE_PROJECT, "waitSeconds": 0}
+            first = call("import_configuration_from_xml", arguments)
+            if not first.text.startswith(PENDING_PREFIX):
+                follow_pending(first, "duplicate-import test, first call")
+                continue
+            job_id = _JOB_ID_RE.search(first.text).group(1).strip()
+            second = call("import_configuration_from_xml", arguments)
+            terminal = follow_pending(first, "duplicate-import test, first call")
+            if "mutationOutcomeUnknown" in getattr(terminal, "job_error_markers", ()):
+                raise E2ECallTimeout("Import outcome is unknown: " + terminal.text)
+            assert_ok(terminal, "the first import must still end in success")
+            error = assert_error(second, "the second import of the same name")
+            if "is already in progress" not in error:
+                print("duplicate-import attempt=%d/3: the second call was refused without 'is already in progress': %s"
+                      % (attempt, error))
+                continue
+            assert_error_quality(error, names=[_DUPLICATE_PROJECT, job_id],
+                                 suggests=["get_job_status", "do not retry the import"])
+            return
+        raise AssertionError("the second import never met a running first import in 3 attempts")
+    finally:
+        if not calls_aborted():
+            _ensure_absent(_DUPLICATE_PROJECT)
+            if export_output_settled(dump_dir):
+                shutil.rmtree(dump_dir, ignore_errors=True)

@@ -68,15 +68,41 @@ public final class BackgroundJobAdmission
     /** Tool-local keys retain the existing admission contract for other users of this helper. */
     public Submission start(Object target, JobWork work)
     {
-        return startResources(List.of(new ToolTarget(owningTool, target)), work);
+        return startResources(List.of(new ToolTarget(owningTool, target)), null, work);
     }
 
     /** Project exclusion is shared across tools; destination exclusion is independent of project. */
     public Submission startProject(String projectName, Path outputPath, JobWork work)
     {
+        return startProject(projectName, outputPath, null, work);
+    }
+
+    /**
+     * {@link #startProject(String, Path, JobWork)} for an owner that declares a committed-work cancellation
+     * capability (#582: a metadata batch stops before its next step).
+     *
+     * @param projectName the project held
+     * @param outputPath a destination held too, or {@code null}
+     * @param cancellation the owner's capability, or {@code null} for none
+     * @param work the work
+     * @return the submission
+     */
+    public Submission startProject(String projectName, Path outputPath, BackgroundJobs.CancellationCapability cancellation,
+        JobWork work)
+    {
         List<Object> targets = outputPath == null ? List.of(new ProjectTarget(projectName))
             : List.of(new ProjectTarget(projectName), new Destination(realDestination(outputPath)));
-        return startResources(targets, work);
+        return startResources(targets, cancellation, work);
+    }
+
+    /**
+     * One job of this tool at a time, over one project or, when {@code allProjects}, over every project. The
+     * all-projects key conflicts with every project key (of any tool), so it is refused while they run and it refuses them while it runs.
+     */
+    public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
+    {
+        return startResources(List.of(new ToolTarget(owningTool, EXCLUSIVE),
+            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), null, work);
     }
 
     /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
@@ -108,10 +134,16 @@ public final class BackgroundJobAdmission
         {
             return a.outputPath().startsWith(b.outputPath()) || b.outputPath().startsWith(a.outputPath());
         }
+        if (requested instanceof AllProjects && (held instanceof ProjectTarget || held instanceof AllProjects)
+            || held instanceof AllProjects && requested instanceof ProjectTarget)
+        {
+            return true;
+        }
         return requested.equals(held);
     }
 
-    private Submission startResources(List<Object> targets, JobWork work)
+    private Submission startResources(List<Object> targets, BackgroundJobs.CancellationCapability cancellation,
+        JobWork work)
     {
         synchronized (running)
         {
@@ -133,7 +165,8 @@ public final class BackgroundJobAdmission
             {
                 return new Submission(existing, false);
             }
-            JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, messages, work);
+            JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, cancellation,
+                messages, work);
             for (Object target : targets)
             {
                 running.put(target, started.getId());
@@ -145,6 +178,8 @@ public final class BackgroundJobAdmission
     private record ToolTarget(String tool, Object target) { }
     private record ProjectTarget(String projectName) { }
     private record Destination(Path outputPath) { }
+    private enum AllProjects { INSTANCE }
+    private static final Object EXCLUSIVE = new Object();
 
     public JobSnapshot await(String jobId, int waitSeconds)
     {

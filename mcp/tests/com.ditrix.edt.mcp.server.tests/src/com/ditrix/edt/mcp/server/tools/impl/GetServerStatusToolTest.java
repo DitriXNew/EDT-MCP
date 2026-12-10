@@ -197,6 +197,30 @@ public class GetServerStatusToolTest
     }
 
     @Test
+    public void testRunningJobsListSearchInCodeJobs() throws Exception
+    {
+        java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+        var searches = com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.shared();
+        var job = searches.start(com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.TOOL, 60_000L, "scan", //$NON-NLS-1$
+            progress -> {
+                hold.await();
+                return "x"; //$NON-NLS-1$
+            });
+        try
+        {
+            String json = new GetServerStatusTool().execute(java.util.Collections.emptyMap());
+            assertTrue(json, json.contains(job.getId()));
+            assertTrue(json, json.contains("search_in_code")); //$NON-NLS-1$
+        }
+        finally
+        {
+            hold.countDown();
+            searches.await(job.getId(), 10_000L);
+            searches.discard(job.getId());
+        }
+    }
+
+    @Test
     public void testFormRenderFlagsContainEffectiveModesWithoutRequestedProperties()
     {
         String bufferedKey = "nativeFormBufferedLayoutRender"; //$NON-NLS-1$

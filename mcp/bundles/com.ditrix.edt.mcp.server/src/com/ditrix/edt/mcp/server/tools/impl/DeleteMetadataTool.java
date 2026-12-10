@@ -115,6 +115,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
@@ -447,6 +448,12 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     /** Input key: caller-side bound on the UI-thread delete work, in seconds. */
     static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
 
+    /** Input key: optional bounded wait for the project to become ready (#582); {@link WriteReadinessWait#KEY}. */
+    static final String KEY_WAIT_FOR_READY = "waitForReadySeconds"; //$NON-NLS-1$
+
+    /** Input key: how long a waitForReadySeconds call waits for its job (#582); {@link WriteReadinessWait#KEY_WAIT_SECONDS}. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     /**
      * Default bound on UI-thread delete work. Clear the measured 301s legitimate refactoring,
      * while reserving preflight and both possible post-delete export waits. Work already started
@@ -522,7 +529,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             + "button's command, an XDTO type) are left broken - re-check with " //$NON-NLS-1$
             + "get_metadata_details (find_references takes TOP-level FQNs only, not these members). " //$NON-NLS-1$
             + "Pass exactly one of fqn or operations: operations deletes members of one form atomically; " //$NON-NLS-1$
-            + "preview the complete batch before confirming. Parameters and examples: " //$NON-NLS-1$
+            + "preview the complete batch before confirming. With waitForReadySeconds the call may return a " //$NON-NLS-1$
+            + "jobId: poll get_job_status and do not repeat the delete while it runs. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('delete_metadata')."; //$NON-NLS-1$
     }
 
@@ -552,6 +560,15 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + "overrides a vendor-support lock. Default " //$NON-NLS-1$
                 + "false = on confirm=true either condition BLOCKS deletion and is listed under its " //$NON-NLS-1$
                 + "own output fields (independent of 'confirm', which is the preview gate).") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_FOR_READY,
+                "Optional: wait up to this many seconds (0.." + MetadataCascadeBudget.MAX_READY_WAIT_SECONDS //$NON-NLS-1$
+                + ") for the project to stop restarting/building before the delete, instead of refusing at once. " //$NON-NLS-1$
+                + "Positive runs the call as a background job (see waitSeconds); still not ready then: refused, " //$NON-NLS-1$
+                + "nothing changed. Default 0 = synchronous.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Only with waitForReadySeconds > 0: how long this call waits for the job (0.." //$NON-NLS-1$
+                + WriteReadinessWait.MAX_WAIT_SECONDS + ", default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
+                + "). Finished in time: the final answer; otherwise jobId to poll with get_job_status.") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT,
                 "How long to wait for the UI-thread delete work, in seconds (default " //$NON-NLS-1$
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$
@@ -580,6 +597,15 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params);
             return batch.errors.isEmpty() ? null : batch.refusal();
         }
+        String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        if (waitError == null && params.containsKey(KEY_WAIT_SECONDS))
+        {
+            waitError = WriteReadinessWait.waitSecondsInvalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        }
+        if (waitError != null)
+        {
+            return ToolResult.error(waitError).toJson();
+        }
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         if (fqn == null || fqn.isBlank())
         {
@@ -595,6 +621,48 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
     {
         return params.containsKey(MetadataDeleteBatch.OPERATIONS);
+    }
+
+    @Override
+    protected long waitForReadyMs(Map<String, String> params)
+    {
+        return readyWaitSeconds(params) * 1000L;
+    }
+
+    /** A preview never writes: its job never commits and stays abandonable throughout. */
+    @Override
+    protected boolean mutatingCall(Map<String, String> params)
+    {
+        return JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+    }
+
+    /** The delete's target for a job's accepted message: the fqn, or the batch size. */
+    @Override
+    protected String jobTarget(Map<String, String> params)
+    {
+        String what = params.containsKey(MetadataDeleteBatch.OPERATIONS) ? "an operations batch" //$NON-NLS-1$
+            : params.get("fqn"); //$NON-NLS-1$
+        return what == null ? null
+            : what + (JsonUtils.extractBooleanArgument(params, "confirm", false) ? ", confirm" : ", preview"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** The readiness deadline plus every phase a synchronous delete with this bound may take (#582). */
+    @Override
+    protected long jobBudgetMs(Map<String, String> params)
+    {
+        return MetadataCascadeBudget.jobBudgetMs(readyWaitSeconds(params),
+            (int)(resolveDeleteTimeoutMs(params) / 1000L));
+    }
+
+    /** The validated {@code waitForReadySeconds}, {@code 0} when omitted (or invalid, which validation refused). */
+    static int readyWaitSeconds(Map<String, String> params)
+    {
+        if (JsonUtils.extractStringArgument(params, KEY_WAIT_FOR_READY) == null)
+        {
+            return 0;
+        }
+        Integer seconds = WriteReadinessWait.requestedSeconds(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+        return seconds == null ? 0 : seconds.intValue();
     }
 
     @Override
@@ -634,9 +702,23 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     protected String uiThreadBoundError(Map<String, String> params, long timeoutMs,
         BoundedJob.Outcome outcome)
     {
-        String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
+        {
+            return batchBoundedOutcomeError(confirm, timeoutMs, outcome);
+        }
+        String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         return boundedOutcomeError(fqn, confirm, timeoutMs, outcome);
+    }
+
+    /**
+     * Every answer of an {@code operations} batch passes here last (#582): the failure facts
+     * {@code failedOperation} and {@code retry} are computed once, from the final answer's mutation evidence.
+     */
+    @Override
+    protected String finishAnswer(Map<String, String> params, String answer)
+    {
+        return params.containsKey(MetadataDeleteBatch.OPERATIONS) ? MetadataDeleteBatch.finishFailure(answer) : answer;
     }
 
     /**
@@ -686,37 +768,51 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         BoundedJob.Outcome outcome)
     {
         String target = fqn == null || fqn.isEmpty() ? "<missing fqn>" : fqn; //$NON-NLS-1$
+        return boundedOutcomeError("'" + target + "'", "call get_metadata_details on '" + target //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "'; for a top-level target, also call get_metadata_objects for its metadata type.", //$NON-NLS-1$
+            confirm, timeoutMs, outcome);
+    }
+
+    /** {@link #boundedOutcomeError(String, boolean, long, BoundedJob.Outcome)} of an {@code operations} batch. */
+    static String batchBoundedOutcomeError(boolean confirm, long timeoutMs, BoundedJob.Outcome outcome)
+    {
+        return boundedOutcomeError("the operations batch", "read back every target of the batch with " //$NON-NLS-1$ //$NON-NLS-2$
+            + "get_metadata_details and inspect Form.form.", confirm, timeoutMs, outcome); //$NON-NLS-1$
+    }
+
+    private static String boundedOutcomeError(String subject, String inspect, boolean confirm, long timeoutMs,
+        BoundedJob.Outcome outcome)
+    {
         long seconds = Math.max(1L, Math.round(timeoutMs / 1000.0));
         switch (outcome)
         {
         case TIMED_OUT:
-            return inFlightBoundError("Deleting '" + target + "' did not finish within " + seconds //$NON-NLS-1$ //$NON-NLS-2$
-                + secondsSuffix(seconds) + ".", target, confirm, seconds); //$NON-NLS-1$
+            return inFlightBoundError("Deleting " + subject + " did not finish within " + seconds //$NON-NLS-1$ //$NON-NLS-2$
+                + secondsSuffix(seconds) + ".", inspect, confirm, seconds); //$NON-NLS-1$
         case TIMED_OUT_BEFORE_START:
-            return ToolResult.error("Deleting '" + target + "' did not START within " + seconds //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error("Deleting " + subject + " did not START within " + seconds //$NON-NLS-1$ //$NON-NLS-2$
                 + secondsSuffix(seconds) + ": the deadline elapsed while its UI-thread work was " //$NON-NLS-1$
                 + "still queued, and cancelling it kept it from starting. NOTHING was deleted and " //$NON-NLS-1$
                 + "the model is untouched - no check or cleanup is needed. Retry when EDT's job " //$NON-NLS-1$
                 + "scheduler is less busy, or " + largerTimeoutAdvice(seconds)).toJson(); //$NON-NLS-1$
         case INTERRUPTED:
-            return inFlightBoundError("Waiting for the deletion of '" + target //$NON-NLS-1$
-                + "' was interrupted after " + seconds + secondsSuffix(seconds) + ".", //$NON-NLS-1$ //$NON-NLS-2$
-                target, confirm, seconds);
+            return inFlightBoundError("Waiting for the deletion of " + subject //$NON-NLS-1$
+                + " was interrupted after " + seconds + secondsSuffix(seconds) + ".", //$NON-NLS-1$ //$NON-NLS-2$
+                inspect, confirm, seconds);
         case NOT_RUN:
-            return ToolResult.error("The delete request for '" + target + "' was cancelled before " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error("The delete request for " + subject + " was cancelled before " //$NON-NLS-1$ //$NON-NLS-2$
                 + "its UI-thread work started, so NOTHING was deleted and the model is untouched - " //$NON-NLS-1$
                 + "no check or cleanup is needed. Retry; if it keeps happening, EDT is shutting " //$NON-NLS-1$
                 + "down or another operation is cancelling background jobs.").toJson(); //$NON-NLS-1$
         case COMPLETED:
         default:
-            return ToolResult.error("The deletion of '" + target + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
-                + "bounded state (" + outcome + "). Call " //$NON-NLS-1$ //$NON-NLS-2$
-                + "get_metadata_details on '" + target + "' before retrying.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error("The deletion of " + subject + " ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
+                + "bounded state (" + outcome + "). Before retrying, " + inspect).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
     /** A running preview is harmless; a running confirmed delete must be treated as possibly applied. */
-    private static String inFlightBoundError(String prefix, String fqn, boolean confirm, long seconds)
+    private static String inFlightBoundError(String prefix, String inspect, boolean confirm, long seconds)
     {
         if (!confirm)
         {
@@ -726,8 +822,7 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 + largerTimeoutAdvice(seconds)).toJson();
         }
         // The caller adds uncertainty only from its admission record; this formatter supplies recovery advice.
-        return ToolResult.error(prefix + " Before retrying, call get_metadata_details on '" + fqn //$NON-NLS-1$
-            + "'; for a top-level target, also call get_metadata_objects for its metadata type. " //$NON-NLS-1$
+        return ToolResult.error(prefix + " Before retrying, " + inspect + " " //$NON-NLS-1$ //$NON-NLS-2$
             + largerTimeoutAdvice(seconds)).toJson();
     }
 
@@ -755,6 +850,11 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
     {
         return WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the request succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("jobId", "Background job of a waitForReadySeconds call; poll get_job_status") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("status", "Job status when the call returned before the job ended ('running'): " //$NON-NLS-1$ //$NON-NLS-2$
+                + "accepted, nothing reported changed yet") //$NON-NLS-1$
+            .stringProperty("blockingJobId", "A refused waitForReadySeconds call: the other job that holds the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "project (not this call's job; repeat this call after it ends)") //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview', 'executed' or 'blocked'") //$NON-NLS-1$
             .stringProperty("fqn", "FQN of the node targeted for deletion") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("contentHash", "Form-attribute/column preview token; pass as expectedHash on confirm") //$NON-NLS-1$ //$NON-NLS-2$
@@ -792,6 +892,9 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
             .integerArrayProperty("possibleApplied", "Indexes with an unknown outcome; inspect before retrying")
             .objectArrayProperty("errors", "All independent preflight errors with operationIndex, reason and error")
             .integerProperty("failedOperationIndex", "First failed operation, zero-based")
+            .objectProperty("failedOperation", "Batch failure: {index (zero-based, -1 = not one operation), "
+                + "action, fqn, reason, message}")
+            .objectProperty("retry", "Batch failure: {safe, instruction}; safe only when nothing may be applied")
             .booleanProperty("committed", "Whether the complete batch committed to the model")
             .booleanProperty("rollbackPerformed", "Whether a failing task rolled back the batch")
             .stringProperty("rollbackState", "unknown for an opaque transaction failure; notPerformed for a known commit")
@@ -2350,6 +2453,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                     + ". Do not blindly repeat operations; inspect the form and disk first.")
                 .put("possibleApplied", batch.indexes()).put("rollbackState", "unknown")
                 .put("persistenceState", "unknown").put("reason", "batchOutcomeUnknown")
+                .put("failedOperation", MetadataDeleteBatch.failedOperation(-1, null, "batchOutcomeUnknown",
+                    unwrapCauseMessage(e)))
                 .put("safeRetry", "Read back every target with get_metadata_details and inspect Form.form before retrying.")
                 .toJson());
             JsonObject result = JsonParser.parseString(error).getAsJsonObject();
@@ -2359,6 +2464,17 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 result.addProperty("rollbackPerformed", false);
                 result.addProperty("rollbackState", "notPerformed");
                 result.add("applied", GsonProvider.get().toJsonTree(batch.indexes()));
+                // The commit is recorded: the answer says so in its reason and text, not "outcome unknown".
+                result.addProperty("reason", "failedAfterCommit");
+                result.addProperty("error", "The batch committed to the model, then failed: " + unwrapCauseMessage(e)
+                    + ". Do not repeat applied operations; read back the form and check its disk export.");
+                result.addProperty("persistenceState", "unconfirmed");
+                result.addProperty("remainingState",
+                    "All listed targets and contained descendants removed in the model; disk export unconfirmed.");
+                result.addProperty("safeRetry",
+                    "Do not repeat applied operations. Read back the form and check its markers and disk export.");
+                result.add("failedOperation", GsonProvider.get().toJsonTree(MetadataDeleteBatch.failedOperation(-1, null,
+                    "failedAfterCommit", unwrapCauseMessage(e))));
                 result.remove("possibleApplied");
             }
             return GsonProvider.toJson(result);
@@ -2380,6 +2496,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 throw new FormValidationException(ToolResult.error("Operation " + op.index + " ('" + op.fqn
                     + "') failed: " + unwrapCauseMessage(e) + ". The model transaction was rolled back; preview again.")
                     .put("reason", "batchOperationFailed").put("failedOperationIndex", op.index)
+                    .put("failedOperation", MetadataDeleteBatch.failedOperation(op.index,
+                        MetadataDeleteBatch.canonicalFqn(op.fqn), "batchOperationFailed", unwrapCauseMessage(e)))
                     .put("applied", Collections.emptyList()).put("committed", false).put("rollbackPerformed", true)
                     .put("persistenceState", "unchanged").put("remainingState", "Project unchanged by this batch.")
                     .put("safeRetry", "Correct the cause, preview the complete batch again, then confirm.").toJson());
@@ -2396,6 +2514,8 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
         result.addProperty("persistenceState", "unchanged");
         result.addProperty("remainingState", "Project unchanged by this request.");
         result.addProperty("safeRetry", "Resolve the refusal, then preview the complete batch again.");
+        // failedOperation and retry are added at the final answer boundary (finishAnswer), with the mutation
+        // evidence the write base may still add to this answer.
         return GsonProvider.toJson(result);
     }
 
@@ -2415,6 +2535,13 @@ public class DeleteMetadataTool extends AbstractMetadataWriteTool
                 }
             }
             error.addProperty("persistenceState", "unconfirmed");
+            if (!error.has("failedOperation"))
+            {
+                String reason = error.has("reason") ? error.get("reason").getAsString() : "exportNotConfirmed";
+                String message = error.has("error") ? error.get("error").getAsString() : "";
+                error.add("failedOperation", GsonProvider.get().toJsonTree(
+                    MetadataDeleteBatch.failedOperation(-1, null, reason, message)));
+            }
             return GsonProvider.toJson(error);
         }
         return completed;

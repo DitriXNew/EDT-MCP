@@ -40,10 +40,12 @@ Real execute() error paths targeted by the negative matrix (SearchInCodeTool.jav
 """
 
 import re
+import time
 
 from pathlib import Path
 
 from harness import (
+    clean_call,
     call,
     assert_ok,
     assert_error,
@@ -59,6 +61,8 @@ from harness import (
     assert_tree_unchanged,
     poll_disk_path_gone,
     wait_for_project_ready,
+    CALL_TIMEOUT,
+    E2ECallTimeout,
 )
 
 
@@ -489,7 +493,7 @@ def test_text_templates_require_current_text_document_metadata_before_reading():
         disk = Path(PROJECT_DIR, root, "Templates", name, "Template.txt")
         disk.parent.mkdir(parents=True, exist_ok=True)
         disk.write_text("MetadataNeedle1023", encoding="utf-8")
-    assert_ok(call("clean_project", {"projectName": PROJECT}), "refresh independently seeded resources")
+    assert_ok(clean_call({"projectName": PROJECT}), "refresh independently seeded resources")
     wait_for_project_ready()
     before = tree_snapshot()
     for mode in ("full", "lines", "count", "files"):
@@ -696,4 +700,80 @@ def test_invalid_regex_pattern_errors_with_detail():
     # group") which IS a usable hint, but it does not suggest setting isRegex=false to
     # search literally -> suggests=[]. Fix-card: add that next-step hint.
     assert_error_quality(e, names=[bad], suggests=[])
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# BACKGROUND JOB MODE (#1138): waitSeconds -> jobId -> get_job_status
+# ──────────────────────────────────────────────────────────────────────────────
+_JOB_STATE_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
+_JOB_ID_RE = re.compile(r"background job `([0-9a-f-]{36})`")
+_JOB_RESULT_MARKER = "\n## Result\n\n"
+
+
+def _poll_search_job(job_id, ctx):
+    """Poll get_job_status until the job is terminal (bounded by CALL_TIMEOUT)."""
+    deadline = time.monotonic() + CALL_TIMEOUT
+    while True:
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 20})
+        assert_ok(status, ctx + ": poll the search job")
+        state = _JOB_STATE_RE.search(status.text)
+        if not state or state.group(1) != "running":
+            return status
+        if time.monotonic() >= deadline:
+            raise E2ECallTimeout("%s: search job %s still running: %s" % (ctx, job_id, status.text))
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_search_in_code_wait_zero_returns_job_then_same_result():
+    """waitSeconds=0 returns at once: the scan runs as a background job and the answer carries a
+    jobId. The terminal job's Result is byte-identical to a normal inline call of the same query,
+    in count and files modes. The round trip must really see the pending answer (a retry loop
+    absorbs a scan that wins the race), otherwise the test would prove nothing."""
+    for mode in ("count", "files"):
+        args = {"projectName": PROJECT, "query": "e", "outputMode": mode}
+        pending = None
+        for _ in range(20):
+            r = call("search_in_code", dict(args, waitSeconds=0))
+            assert_ok(r, "waitSeconds=0 in %s mode" % mode)
+            if r.text.startswith("**Pending:**"):
+                pending = r
+                break
+        assert pending is not None, \
+            "no pending answer in 20 zero-wait calls (%s mode); the job path was never observed" % mode
+        found = _JOB_ID_RE.search(pending.text)
+        assert found, "a pending answer must name its jobId: %s" % pending.text
+        assert_contains(pending.text, "get_job_status", "polling hint (%s)" % mode)
+        status = _poll_search_job(found.group(1), mode)
+        state = _JOB_STATE_RE.search(status.text)
+        assert state and state.group(1) == "done" and _JOB_RESULT_MARKER in status.text, \
+            "the search job must end done with a Result: %s" % status.text
+        via_job = status.text.split(_JOB_RESULT_MARKER, 1)[1]
+        inline = call("search_in_code", args)
+        assert_ok(inline, "inline %s call" % mode)
+        assert via_job == inline.text, \
+            "job Result differs from the inline answer (%s mode):\n%s\n---\n%s" % (mode, via_job, inline.text)
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_search_in_code_default_wait_small_project_is_inline():
+    """Without waitSeconds a scan of the small fixture finishes inside the default wait: the
+    answer is the ordinary markdown, with no pending text and no job."""
+    r = call("search_in_code", {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "count"})
+    assert_ok(r, "default wait")
+    assert_contains(r.text, "**Total matches:** 2 in **1** files", "the inline count answer")
+    assert_not_contains(r.text, "Pending", "a quick search must not return a job")
+    assert_not_contains(r.text, "jobId", "a quick search must not return a job")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_search_in_code_invalid_wait_seconds_errors_actionably():
+    """waitSeconds outside 0..25 is an input error returned at once: it names the parameter and
+    the bad value and states the range."""
+    for bad in (26, -1):
+        r = call("search_in_code", {"projectName": PROJECT, "query": "Error", "waitSeconds": bad})
+        e = assert_error(r, "waitSeconds=%s" % bad)
+        assert_error_quality(e, names=["waitSeconds", str(bad)], suggests=["0 to 25"])
     assert_no_diff("an invalid call must not touch the project on disk")
