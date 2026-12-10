@@ -204,44 +204,53 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             ? sidecar.downloadPlan() : SidecarEmbeddingProvider.DownloadPlan.NONE;
     }
 
-    @Override public String start() { return request(false, false).jobId(); }
-    @Override public String reindex() { return request(false, true).jobId(); }
-    @Override public String clearIndex() { return request(true, false).jobId(); }
-    @Override public Submission submit(boolean fullRebuild) { return request(false, fullRebuild); }
+    // Agent and API starts never download the built-in engine: only a start the user confirmed in the IDE may.
+    @Override public String start() { return request(false, false, false).jobId(); }
+    @Override public String reindex() { return request(false, true, false).jobId(); }
+    @Override public String clearIndex() { return request(true, false, false).jobId(); }
+    @Override public Submission submit(boolean fullRebuild) { return request(false, fullRebuild, false); }
 
-    private Submission request(boolean clear, boolean force)
+    /** An IDE start; {@code download} is true only when the user accepted the download question. */
+    String start(boolean rebuild, boolean download) { return request(false, rebuild, download).jobId(); }
+
+    private Submission request(boolean clear, boolean force, boolean download)
     {
         if (!settings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
         List<String> projectNames = clear ? List.of() : host.workspaceProjects();
         synchronized (this) {
             paused.remove(WORKSPACE);
-            return place(projectNames, clear, false, force);
+            return place(projectNames, clear, false, force, download);
         }
     }
 
     private synchronized String enqueue(List<String> projectNames, boolean clear, boolean automatic, boolean force)
     {
-        return place(projectNames, clear, automatic, force).jobId();
+        return place(projectNames, clear, automatic, force, false).jobId();
     }
 
-    private synchronized Submission place(List<String> projectNames, boolean clear, boolean automatic, boolean force)
+    private synchronized Submission place(List<String> projectNames, boolean clear, boolean automatic, boolean force,
+        boolean download)
     {
         if (draining) { throw new IllegalStateException("Semantic indexing is stopping"); }
         String base = WORKSPACE;
         Job previous = active.get(base);
         if (previous != null) {
             if (!clear && !previous.clear) {
-                if (!automatic && previous.automatic) {
+                // A confirmed download must not be lost by joining a pass that may not download.
+                if (!automatic && previous.automatic || download && !previous.download) {
                     // The running pass may already have made its no-download
                     // and resume decisions. Queue an explicit pass instead of
                     // mutating those decisions underneath the worker.
                     // A cancelled follow-up still drains from the executor; a new request needs its own job.
                     if (previous.followUp == null || previous.followUp.stopping()) {
-                        previous.followUp = new Job(base, projectNames, false, unavailable, false, force);
+                        previous.followUp = new Job(base, projectNames, false, unavailable, false, force, download);
                         register(previous.followUp);
                         previous.progress("Explicit indexing queued: " + previous.followUp.id);
                         fireChanged();
-                    } else if (force) { previous.followUp.force = true; }
+                    } else {
+                        if (force) { previous.followUp.force = true; }
+                        if (download) { previous.followUp.download = true; }
+                    }
                     return new Submission(previous.followUp.id, Placement.queued, previous.id, true);
                 }
                 return new Submission(previous.id, Placement.joined, previous.id, previous.automatic);
@@ -250,7 +259,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             throw new IllegalStateException("An index job is running (" + previous.id + queued
                 + "); cancel it and wait before retrying.");
         }
-        Job job = new Job(base, projectNames, clear, unavailable, automatic, force);
+        Job job = new Job(base, projectNames, clear, unavailable, automatic, force, download);
         active.put(base, job);
         register(job);
         fireChanged();
@@ -291,10 +300,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             queryProblems.remove(job.base);
                             cleared = true;
                         } else {
-                            var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping, !job.automatic);
+                            var release = vectors == null ? (Runnable) () -> {} : vectors.provider.beginRun(job::stopping, job.download);
                             try {
                                 if (vectors != null && vectors.provider instanceof SidecarEmbeddingProvider sidecar
-                                    && !job.automatic && sidecar.needsModelPreparation()) {
+                                    && job.download && sidecar.needsModelPreparation()) {
                                     // Publish the keyword generation before any potentially long download.
                                     job.vectorError = "Sidecar/model preparation pending";
                                     rebuild(job);
@@ -353,7 +362,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 if (job.followUp != null) { active.replace(job.base, job, job.followUp); }
                 else { active.remove(job.base, job); }
                 // Scheduled only now: a refresh while this job is still active would merge into it and be lost.
-                if (job.recheckMembership) { changed(Set.of(WORKSPACE)); }
+                // Files saved during the run joined it after its snapshot; they still need their own pass.
+                boolean savedDuringRun = result == State.DONE && !job.clear && !changedFolderFiles.isEmpty();
+                if (job.recheckMembership || savedDuringRun) { changed(Set.of(WORKSPACE)); }
             }
             settingsSnapshot.remove();
             fireChanged();
@@ -1556,7 +1567,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return reason != null && List.of("Built-in sidecar not installed", "Built-in engine not downloaded yet",
             "Sidecar release not yet published", "Model missing", "Model bundle missing",
             "Self-provided sidecar missing", "Sidecar/model preparation pending",
-            "Managed model corrupt; start indexing to repair", "Managed model missing or corrupt; start indexing to repair")
+            "Managed model corrupt", "Managed model missing or corrupt")
             .stream().anyMatch(reason::startsWith);
     }
 
@@ -1681,12 +1692,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
         }
         boolean runningVectorJob = running && !job.clear && vectors != null;
-        // Missing assets and a previous failed download are expected while an
-        // explicit job prepares the built-in engine; don't tell users to start it again.
-        boolean explicitQueued = runningVectorJob && job.followUp != null && !job.followUp.stopping();
+        // Missing assets and a previous failed download are expected while a
+        // confirmed job prepares the built-in engine; don't tell users to start it again.
+        Job next = runningVectorJob ? job.followUp : null;
+        boolean downloadQueued = next != null && !next.stopping() && next.download;
         boolean preparingBuiltin = runningVectorJob
             && vectors.provider instanceof SidecarEmbeddingProvider sidecar
-            && (explicitQueued || !job.automatic
+            && (downloadQueued || job.download
                 && (sidecar.preparingModel() || "Sidecar/model preparation pending".equals(jobVectorError)));
         String providerUnavailable = vectors == null || route != null || preparingBuiltin
             ? null : vectors.provider.unavailableReason();
@@ -1829,7 +1841,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return new Cancellation(changed ? Outcome.TERMINATION_REQUESTED : publishing ? Outcome.ALREADY_COMMITTED : Outcome.ALREADY_TERMINAL,
             job.snapshot(), changed ? (job.clear ? "Clear cancellation requested; a completed clear is not undone."
                 : "Stopping after the current module and checkpointing.")
-                : publishing ? "Generation publication can no longer be cancelled." : "Job already finished.");
+                : publishing ? "Generation publication can no longer be cancelled; the job stops right after it."
+                : "Job already finished.");
     }
 
     private synchronized void drain()
@@ -1878,6 +1891,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         final boolean automatic;
         Set<Path> changedFolderFiles = Set.of();
         volatile boolean force;
+        // Set only by an IDE start the user confirmed; nothing else may download the built-in engine.
+        volatile boolean download;
         volatile Job followUp;
         final long started = System.currentTimeMillis();
         final CountDownLatch finished = new CountDownLatch(1);
@@ -1885,6 +1900,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile State state = State.RUNNING;
         volatile boolean modified;
         volatile boolean publicationIrrevocable;
+        private String deferredStop;
         // The scope and folder settings this pass indexes, captured when it enumerates.
         volatile String appliedSettings;
         volatile boolean recheckMembership;
@@ -1912,9 +1928,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         long completed;
         String error;
 
-        Job(String base, List<String> projectNames, boolean clear, PhaseProgress unavailable, boolean automatic, boolean force)
+        Job(String base, List<String> projectNames, boolean clear, PhaseProgress unavailable, boolean automatic, boolean force,
+            boolean download)
         {
             this.base = base; this.projectNames = List.copyOf(projectNames); this.clear = clear; this.unavailable = unavailable; this.automatic = automatic; this.force = force;
+            this.download = download;
             progress("Queued: workspace");
         }
 
@@ -1983,10 +2001,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
 
         // The preliminary keyword checkpoint is followed by cancellable model preparation.
-        synchronized void allowCancellation() { publicationIrrevocable = false; }
+        // A stop refused during that checkpoint applies now, so the download never starts.
+        synchronized void allowCancellation() {
+            publicationIrrevocable = false;
+            if (deferredStop != null && stopReason == null) { stopReason = deferredStop; progress(deferredStop); }
+            deferredStop = null;
+        }
 
         synchronized boolean stop(String reason)
         {
+            if (state == State.RUNNING && publicationIrrevocable && deferredStop == null) { deferredStop = reason; }
             if (state != State.RUNNING || publicationIrrevocable) { return false; }
             if (stopReason == null) { stopReason = reason; progress(reason); }
             return true;

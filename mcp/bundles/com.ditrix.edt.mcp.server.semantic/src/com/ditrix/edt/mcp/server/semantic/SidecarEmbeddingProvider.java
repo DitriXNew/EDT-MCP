@@ -124,7 +124,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (identityProblem != null) { return identityProblem; }
         if (sidecarStore != null && !sidecarStore.present()) { return sidecarStore.missingReason(); }
         if (!store.present()) { return store.missingReason(); }
-        if (!store.supplied && needsModelPreparation()) { return "Managed model corrupt; start indexing to repair"; }
+        if (!store.supplied && needsModelPreparation()) { return "Managed model corrupt; start indexing in EDT and confirm the repair download"; }
         return null;
     }
 
@@ -375,8 +375,9 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             } catch (IOException e) {
                 if (!store.supplied) {
                     verified = false;
-                    if (!preparing) { state = "Managed model missing or corrupt; start indexing to repair"; }
-                    throw new ModelStore.ModelUnavailable("Managed model missing or corrupt; start indexing to repair", e);
+                    if (!preparing) { state = "Managed model missing or corrupt; start indexing in EDT and confirm the repair download"; }
+                    throw new ModelStore.ModelUnavailable(
+                        "Managed model missing or corrupt; start indexing in EDT and confirm the repair download", e);
                 }
                 identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
                 state = identityProblem;

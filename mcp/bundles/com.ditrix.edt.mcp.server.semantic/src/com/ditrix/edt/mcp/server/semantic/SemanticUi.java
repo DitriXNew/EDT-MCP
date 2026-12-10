@@ -65,20 +65,64 @@ final class SemanticUi {
             }
         });
     }
-    /** Starts indexing from the UI, asking first when the built-in engine must be downloaded. Off the UI thread. */
+    /**
+     * Starts indexing from the UI. When the built-in engine still lacks files, the user chooses: download them,
+     * point at folders that already hold them, or index without the engine. Off the UI thread.
+     */
     static void confirmedStart(KeywordSearchService service, boolean rebuild) {
         var plan = service.downloadPlan();
-        if (!plan.empty() && !acceptDownload(plan)) { return; }
-        if (rebuild) { service.reindex(); } else { service.start(); }
-    }
-    private static boolean acceptDownload(SidecarEmbeddingProvider.DownloadPlan plan) {
-        if (!PlatformUI.isWorkbenchRunning()) { return true; }
+        if (plan.empty() || !PlatformUI.isWorkbenchRunning()) { service.start(rebuild, false); return; }
         var display = PlatformUI.getWorkbench().getDisplay();
-        boolean[] accepted = {false};
-        display.syncExec(() -> accepted[0] = new MessageDialog(display.getActiveShell(), text("downloadTitle"), null,
-            UiState.downloadMessage(plan), MessageDialog.QUESTION, 0, text("downloadAccept"),
-            org.eclipse.jface.dialogs.IDialogConstants.CANCEL_LABEL).open() == 0);
-        return accepted[0];
+        int[] choice = {org.eclipse.swt.SWT.DEFAULT};
+        display.syncExec(() -> choice[0] = new MessageDialog(display.getActiveShell(), text("downloadTitle"), null,
+            UiState.downloadMessage(plan), MessageDialog.QUESTION, 0, text("downloadAccept"), text("downloadChoose"),
+            text("downloadSkip")).open());
+        switch (choice[0]) {
+            case 0 -> service.start(rebuild, true);
+            case 1 -> display.syncExec(() -> chooseFolders(display.getActiveShell(), service, plan));
+            case 2 -> service.start(rebuild, false);
+            default -> { /* Closed: start nothing. */ }
+        }
+    }
+    // Each missing part gets a folder the user already has; both are checked before anything is saved.
+    private static void chooseFolders(Shell shell, KeywordSearchService service, SidecarEmbeddingProvider.DownloadPlan plan) {
+        String model = null, sidecar = null;
+        if (plan.modelBytes() > 0) {
+            model = chooseFolder(shell, text("chooseModelFolder"), UiState::modelFolderProblem);
+            if (model == null) { return; }
+        }
+        if (plan.sidecarBytes() > 0) {
+            boolean windows = "win32".equals(Platform.getOS());
+            sidecar = chooseFolder(shell, text("chooseSidecarFolder", SidecarStore.executableName(windows)),
+                folder -> UiState.sidecarFolderProblem(folder, windows));
+            if (sidecar == null) { return; }
+        }
+        // Only these keys change; SemanticPreferences.save would drop every key it is not given.
+        var prefs = SemanticPreferences.node();
+        if (model != null) { prefs.put("MODEL_DIR", model); }
+        if (sidecar != null) { prefs.put("SIDECAR_DIR", sidecar); }
+        try { prefs.flush(); }
+        catch (org.osgi.service.prefs.BackingStoreException e) {
+            MessageDialog.openError(shell, text("downloadTitle"), String.valueOf(e.getMessage()));
+            return;
+        }
+        service.fireChanged();
+        if (new MessageDialog(shell, text("downloadTitle"), null, text("foldersSaved"), MessageDialog.QUESTION, 0,
+            text("restartNow"), text("restartLater")).open() == 0) {
+            PlatformUI.getWorkbench().restart();
+        }
+    }
+    private static String chooseFolder(Shell shell, String message, Function<Path, String> problem) {
+        while (true) {
+            var dialog = new DirectoryDialog(shell);
+            dialog.setText(text("downloadTitle"));
+            dialog.setMessage(message);
+            String chosen = dialog.open();
+            if (chosen == null) { return null; }
+            String why = problem.apply(Path.of(chosen));
+            if (why == null) { return chosen; }
+            if (!MessageDialog.openQuestion(shell, text("downloadTitle"), text("folderUnfit", chosen, why))) { return null; }
+        }
     }
     static void clearCache(Control owner, Runnable refreshed) {
         var service = service();
@@ -396,7 +440,10 @@ final class SemanticUi {
             } else {
                 // This is an explicit GUI action, not a tool-supplied filesystem path.
                 Path path = Path.of(hit.location().path());
-                var entry = FolderCorpus.checkedFile(hit.source(), path);
+                FolderCorpus.FileEntry entry;
+                // A moved or deleted file must not surface as a bare path in the error.
+                try { entry = FolderCorpus.checkedFile(hit.source(), path); }
+                catch (java.io.IOException gone) { throw new java.io.IOException(text("previewUnavailable"), gone); }
                 if (entry == null) {
                     throw new java.io.IOException(text("previewUnavailable"));
                 }

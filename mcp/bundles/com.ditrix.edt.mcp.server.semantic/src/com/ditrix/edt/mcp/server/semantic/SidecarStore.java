@@ -204,14 +204,24 @@ final class SidecarStore {
         };
     }
 
-    Path executable() { return directory.resolve(windows ? "rcore-sidecar.exe" : "rcore-sidecar"); }
+    static String executableName(boolean windows) { return windows ? "rcore-sidecar.exe" : "rcore-sidecar"; }
+    Path executable() { return directory.resolve(executableName(windows)); }
     Path archives() { return directory.resolveSibling(directory.getFileName() + ".download"); }
     boolean published() {
         return !UNPUBLISHED_SIDECAR_RELEASE_TAG.equals(tag) && asset != null && asset.size() > 0
             && asset.sha256().matches("[0-9a-f]{64}");
     }
     /** The archive a start would download first, or null when there is nothing to download. */
-    ModelStore.Asset pendingDownload() { return supplied || !published() || present() ? null : asset; }
+    ModelStore.Asset pendingDownload() {
+        if (supplied || !published() || present()) { return null; }
+        // A verified cached archive is extracted, not downloaded again.
+        Path cached = archives().resolve(asset.name());
+        try {
+            if (Files.isRegularFile(cached, LinkOption.NOFOLLOW_LINKS) && Files.size(cached) == asset.size()
+                && asset.sha256().equals(ModelStore.sha256(cached))) { return null; }
+        } catch (IOException | RuntimeException e) { /* Unreadable cache: the start downloads it. */ }
+        return asset;
+    }
     Path directory() { return directory; }
     String source() { return ModelStore.host(mirror); }
     boolean present() {
@@ -227,7 +237,7 @@ final class SidecarStore {
         if (supplied) { return "Self-provided sidecar missing or not executable; correct EDT_MCP_SEMANTIC_SIDECAR_DIR"; }
         if (!published()) { return "Sidecar release not yet published; set EDT_MCP_SEMANTIC_SIDECAR_DIR"; }
         if (failure != null) { return "Sidecar download failed: " + failure; }
-        return "Built-in engine not downloaded yet: start indexing to download it";
+        return "Built-in engine not downloaded yet: start indexing in EDT and confirm the download";
     }
 
     void ensure(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {

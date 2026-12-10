@@ -258,6 +258,16 @@ public class SidecarStoreTest {
             "https://mirror.example/releases/download/test", HttpClient.newHttpClient());
         assertSame(archive, published.pendingDownload());
         assertEquals("mirror.example", published.source());
+        // A verified cached archive is extracted, not downloaded: nothing to announce.
+        Files.createDirectories(published.archives());
+        Path cached = published.archives().resolve("cached.zip");
+        Files.writeString(cached, "zip");
+        var cachedAsset = new ModelStore.Asset("cached.zip", Files.size(cached), ModelStore.sha256(cached));
+        var withCache = new SidecarStore(published.directory(), false, true, "test", cachedAsset,
+            "https://mirror.example", HttpClient.newHttpClient());
+        assertNull(withCache.pendingDownload());
+        Files.writeString(cached, "bad");
+        assertSame("A cached archive with other bytes is downloaded again", cachedAsset, withCache.pendingDownload());
         var unpublished = new SidecarStore(temp.newFolder().toPath(), false, true, SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG,
             archive, "https://mirror.example", HttpClient.newHttpClient());
         assertNull("Nothing to download while the release is unpublished", unpublished.pendingDownload());
@@ -270,9 +280,14 @@ public class SidecarStoreTest {
             HttpClient.newHttpClient(), ModelStore.ASSETS);
         assertEquals(ModelStore.ASSETS, store.missing());
         assertEquals("github.com", store.source());
+        // A present file with the wrong bytes is downloaded again, so the question announces it.
         Files.writeString(models.resolve("config.json"), "{}");
-        assertFalse(store.missing().stream().anyMatch(a -> a.name().equals("config.json")));
-        assertEquals(ModelStore.ASSETS.size() - 1, store.missing().size());
+        assertEquals(ModelStore.ASSETS, store.missing());
+        Path good = models.resolve("good.json");
+        Files.writeString(good, "{}");
+        var pinned = List.of(new ModelStore.Asset("good.json", Files.size(good), ModelStore.sha256(good)),
+            new ModelStore.Asset("absent.json", 2, "b".repeat(64)));
+        assertEquals(List.of(pinned.get(1)), new ModelStore(models, false, "https://github.com", HttpClient.newHttpClient(), pinned).missing());
         assertEquals(List.of(), new ModelStore(models, true, "https://github.com", HttpClient.newHttpClient(), ModelStore.ASSETS).missing());
     }
 

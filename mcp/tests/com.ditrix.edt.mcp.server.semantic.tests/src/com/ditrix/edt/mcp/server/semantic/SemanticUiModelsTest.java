@@ -48,12 +48,40 @@ public class SemanticUiModelsTest {
         assertTrue(both, both.contains("(sidecar): 17.2 MiB"));
         assertTrue(both, both.contains("Source: github.com."));
         assertTrue(both, both.contains(models.toString()) && both.contains(sidecar.toString()));
-        assertTrue(both, both.contains(UiMessages.text("none")));
+        assertTrue("The question explains the folder and skip choices: " + both,
+            both.contains("Choose folders") && both.contains("Skip indexes without the engine"));
         String modelOnly = UiState.downloadMessage(new SidecarEmbeddingProvider.DownloadPlan(4753520L, 0,
             List.of(models), List.of("github.com")));
         assertFalse("Only what is missing is announced", modelOnly.contains("(sidecar)"));
         assertFalse(modelOnly.contains(sidecar.toString()));
         assertTrue(SidecarEmbeddingProvider.DownloadPlan.NONE.empty());
+    }
+    @Test public void chosenFoldersAreCheckedBeforeTheyAreSaved() throws Exception {
+        var empty = java.nio.file.Files.createTempDirectory("semantic-choose");
+        try {
+            String model = UiState.modelFolderProblem(empty);
+            assertNotNull("An empty folder is no model bundle", model);
+            assertTrue(model, model.contains("Model bundle missing"));
+            assertEquals(UiMessages.text("sidecarMissing", "rcore-sidecar.exe"), UiState.sidecarFolderProblem(empty, true));
+            java.nio.file.Files.writeString(empty.resolve("rcore-sidecar.exe"), "");
+            assertNull(UiState.sidecarFolderProblem(empty, true));
+            java.nio.file.Files.createDirectory(empty.resolve("rcore-sidecar"));
+            assertNotNull("A directory is not the executable", UiState.sidecarFolderProblem(empty, false));
+            for (var asset : ModelStore.ASSETS) {
+                var file = empty.resolve(asset.name());
+                java.nio.file.Files.createDirectories(file.getParent());
+                java.nio.file.Files.writeString(file, switch (asset.name()) {
+                    case "tokenizer_config.json" -> "{\"pad_token\":\"pad\",\"model_max_length\":512}";
+                    case "1_Pooling/config.json" -> "{\"pooling_mode\":\"mean\",\"include_prompt\":true}";
+                    default -> "{}";
+                });
+            }
+            assertNull("A complete bundle is accepted", UiState.modelFolderProblem(empty));
+        } finally {
+            try (var walk = java.nio.file.Files.walk(empty)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
     }
     @Test public void thePreviewPaletteFollowsTheBackground() {
         var white = new org.eclipse.swt.graphics.RGB(255, 255, 255);

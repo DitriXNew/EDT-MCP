@@ -325,6 +325,37 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void folderChangeObservedDuringARunGetsItsOwnPass() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        host.projectRoot = temp.newFolder().toPath();
+        var docs = java.nio.file.Files.createDirectories(host.projectRoot.resolve("base/docs"));
+        var doc = java.nio.file.Files.writeString(docs.resolve("a.md"), "originalneedle");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", "docs", "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings)) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            host.blockEnumeration = true;
+            String running = service.start();
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                var stamp = java.nio.file.Files.getLastModifiedTime(doc);
+                java.nio.file.Files.writeString(doc, "replacedneedle");
+                java.nio.file.Files.setLastModifiedTime(doc, stamp);
+                service.changed(Set.of("base"), Set.of(doc));
+                Thread.sleep(2500); // The debounced refresh joins the running pass.
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(running, 30000).state());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (service.search(folderRequest("replacedneedle")).total() == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertEquals("A save during a run must not leave the old text searchable", 0,
+                service.search(folderRequest("originalneedle")).total());
+            assertEquals(1, service.search(folderRequest("replacedneedle")).total());
+        }
+    }
+
     @Test public void observedFolderChangeRehashesPreservedStamp() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
@@ -1259,6 +1290,24 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void confirmedStartIsNotLostByJoiningANoDownloadPass() throws Exception {
+        var host = new Host(false);
+        host.blockEnumeration = true;
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {
+            String agent = service.start();
+            String confirmed;
+            try {
+                assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
+                confirmed = service.start(false, true);
+                assertNotEquals("A confirmed download queues behind a pass that may not download", agent, confirmed);
+                assertEquals("A second confirmation joins the queued pass", confirmed, service.start(false, true));
+                assertEquals("An agent start still joins the running pass", agent, service.start());
+            } finally { host.resume.countDown(); }
+            assertEquals(State.DONE, service.await(agent, 30000).state());
+            assertEquals(State.DONE, service.await(confirmed, 30000).state());
+        }
+    }
+
     @Test public void retryingIncompleteDownloadsNeverOpensSidecarBreaker() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         var requests = new AtomicInteger();
@@ -1279,7 +1328,7 @@ public class KeywordSearchServiceTest
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             for (int i = 0; i < 3; i++) {
-                assertEquals(State.DONE, service.await(service.start(), 30000).state());
+                assertEquals(State.DONE, service.await(service.start(false, true), 30000).state());
                 assertEquals(1, service.search(request()).total());
             }
             assertEquals(3, requests.get());
@@ -1325,7 +1374,10 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             java.nio.file.Files.writeString(modelFile, "corrupt");
             assertThrows(java.io.IOException.class, provider::validateIdentity);
+            // An agent start never repairs by downloading; only a start the user confirmed does.
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(0, requests.get());
+            assertEquals(State.DONE, service.await(service.start(false, true), 30000).state());
             assertEquals(1, requests.get());
             assertEquals(store.expectedHashes(), store.hashes());
             provider.validateIdentity();
@@ -1356,7 +1408,7 @@ public class KeywordSearchServiceTest
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
-            var id = service.start();
+            var id = service.start(false, true);
             try {
                 assertTrue("Model request did not arrive", entered.await(20, TimeUnit.SECONDS));
                 assertEquals("Keyword generation must already be published", 1, service.search(request()).total());
@@ -1378,7 +1430,11 @@ public class KeywordSearchServiceTest
     }
 
     @Test public void defaultBuiltinAutomaticRefreshAndSearchDoNotDownload() throws Exception {
-        defaultBuiltinUsesLocalMirror(false);
+        defaultBuiltinUsesLocalMirror("auto", false);
+    }
+
+    @Test public void agentStartNeverDownloadsAndPointsToTheIdeConfirmation() throws Exception {
+        defaultBuiltinUsesLocalMirror("agent", false);
     }
 
     @Test public void downloadEtaBecomesThePhaseEta() {
@@ -1392,25 +1448,23 @@ public class KeywordSearchServiceTest
         assertNull(other.etaSeconds());
     }
 
-    @Test public void defaultBuiltinExplicitStartRequestsPinnedArchiveAndRejectsWrongSha() throws Exception {
-        defaultBuiltinUsesLocalMirror(true);
+    @Test public void defaultBuiltinConfirmedStartRequestsPinnedArchiveAndRejectsWrongSha() throws Exception {
+        defaultBuiltinUsesLocalMirror("confirmed", false);
     }
 
     @Test public void stoppingDuringModelDownloadIsNoProblem() throws Exception {
-        defaultBuiltinUsesLocalMirror(true, true);
+        defaultBuiltinUsesLocalMirror("confirmed", true);
     }
 
-    private void defaultBuiltinUsesLocalMirror(boolean explicit) throws Exception {
-        defaultBuiltinUsesLocalMirror(explicit, false);
-    }
-
-    private void defaultBuiltinUsesLocalMirror(boolean explicit, boolean stopDuringDownload) throws Exception {
+    /** {@code mode}: auto = automatic refresh, agent = API start, confirmed = IDE start with the download accepted. */
+    private void defaultBuiltinUsesLocalMirror(String mode, boolean stopDuringDownload) throws Exception {
+        boolean explicit = "confirmed".equals(mode);
         testJvmUsesIsolatedHome();
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
         var root = temp.newFolder().toPath();
-        if (!explicit) {
+        if ("auto".equals(mode)) {
             // Automatic refresh is intentionally limited to already indexed projects.
             try (var initial = new KeywordSearchService(host, root, keywordSettings())) {
                 assertEquals(State.DONE, initial.await(initial.start(), 30000).state());
@@ -1459,7 +1513,7 @@ public class KeywordSearchServiceTest
             } finally { System.setProperty("user.home", home); }
             try (var service = builtin) {
                 if (stopDuringDownload) {
-                    String id = service.start();
+                    String id = service.start(false, true);
                     long deadline = System.currentTimeMillis() + 30000;
                     while (service.await(id, 100).progress().stream().noneMatch(p -> p.message().contains("Model preparation: downloading"))) {
                         assertTrue("download never started", System.currentTimeMillis() < deadline);
@@ -1471,7 +1525,8 @@ public class KeywordSearchServiceTest
                     assertNull(service.status().coverage().problem());
                     return;
                 }
-                var job = service.await(explicit ? service.start() : service.autoRefresh(), 30000);
+                var job = service.await(explicit ? service.start(false, true)
+                    : "agent".equals(mode) ? service.start() : service.autoRefresh(), 30000);
                 assertEquals(job.errorMessage(), State.DONE, job.state());
                 var result = service.search(request());
                 assertEquals(1, result.total());
@@ -1486,8 +1541,9 @@ public class KeywordSearchServiceTest
                     assertEquals(job.progress().toString(), 1, job.progress().stream()
                         .filter(p -> p.message().contains("Model preparation: downloading " + assetName)).count());
                 } else {
-                    assertTrue(message, message.contains("Built-in engine not downloaded yet: start indexing to download it"));
-                    assertTrue("Automatic refresh and search must not contact either mirror: " + requests, requests.isEmpty());
+                    assertTrue(message, message.contains(
+                        "Built-in engine not downloaded yet: start indexing in EDT and confirm the download"));
+                    assertTrue(mode + " start and search must not contact either mirror: " + requests, requests.isEmpty());
                 }
             }
         } finally { server.stop(0); }
@@ -2418,22 +2474,22 @@ public class KeywordSearchServiceTest
         host.onLoad = n -> clock.addAndGet(31_000);
         var modes = new java.util.concurrent.CopyOnWriteArrayList<Boolean>();
         var provider = new VectorLayerTest.Provider() {
-            @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean explicit) {
-                modes.add(explicit);
+            @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean download) {
+                modes.add(download);
                 return () -> {};
             }
         };
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             clock::get, new ProviderFactory.Selection(provider, ""))) {
-            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(State.DONE, service.await(service.start(false, true), 30000).state());
             int before = host.modules.get();
             host.blockAt = before + 2;
             String automatic = service.autoRefresh();
             String explicit;
             try {
                 assertTrue(host.blocked.await(30, TimeUnit.SECONDS));
-                explicit = service.start();
+                explicit = service.start(false, true);
                 assertNotEquals("Explicit request needs a follow-up job", automatic, explicit);
                 assertEquals(explicit, service.reindex());
                 assertEquals(Readiness.indexing, service.status().coverage().readiness());
@@ -3269,6 +3325,8 @@ public class KeywordSearchServiceTest
             "Model missing; start indexing to download", "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR",
             "Self-provided sidecar missing or not executable", "Sidecar/model preparation pending",
             "Managed model corrupt; start indexing to repair", "Managed model missing or corrupt; start indexing to repair",
+            "Managed model corrupt; start indexing in EDT and confirm the repair download",
+            "Built-in engine not downloaded yet: start indexing in EDT and confirm the download",
             "Sidecar download failed: HTTP 503", "Offline: actual failure")) {
             var root = temp.newFolder().toPath();
             // Construct pre-marker Lucene commit data directly, not via today's service.
@@ -3291,6 +3349,25 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void aStopRefusedDuringThePreliminaryCheckpointAppliesBeforeTheDownload() throws Exception {
+        var type = Class.forName(KeywordSearchService.class.getName() + "$Job");
+        var ctor = type.getDeclaredConstructor(String.class, List.class, boolean.class, PhaseProgress.class,
+            boolean.class, boolean.class, boolean.class);
+        ctor.setAccessible(true);
+        var job = ctor.newInstance(KeywordSearchService.WORKSPACE, List.of("base"), false,
+            new PhaseProgress("Unavailable", null, null, null), false, false, true);
+        var begin = type.getDeclaredMethod("beginPublication");
+        var allow = type.getDeclaredMethod("allowCancellation");
+        var stop = type.getDeclaredMethod("stop", String.class);
+        var stopping = type.getDeclaredMethod("stopping");
+        for (var m : List.of(begin, allow, stop, stopping)) { m.setAccessible(true); }
+        assertTrue((Boolean) begin.invoke(job));
+        assertFalse("The commit itself cannot be stopped", (Boolean) stop.invoke(job, "Cancelled by user"));
+        assertFalse((Boolean) stopping.invoke(job));
+        allow.invoke(job);
+        assertTrue("The refused stop is applied once the checkpoint is published", (Boolean) stopping.invoke(job));
+    }
+
     @Test public void runningCoverageNeverRendersNullErrorAcrossPreparationTransition() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
@@ -3301,9 +3378,9 @@ public class KeywordSearchServiceTest
             // tight writer models preparation clearing the error without disk IO.
             var type = Class.forName(KeywordSearchService.class.getName() + "$Job");
             var ctor = type.getDeclaredConstructor(String.class, List.class, boolean.class, PhaseProgress.class,
-                boolean.class, boolean.class);
+                boolean.class, boolean.class, boolean.class);
             ctor.setAccessible(true);
-            var job = ctor.newInstance(KeywordSearchService.WORKSPACE, host.family, false, new PhaseProgress("Unavailable", null, null, null), false, false);
+            var job = ctor.newInstance(KeywordSearchService.WORKSPACE, host.family, false, new PhaseProgress("Unavailable", null, null, null), false, false, false);
             var error = type.getDeclaredField("vectorError");
             error.setAccessible(true);
             var coverage = KeywordSearchService.class.getDeclaredMethod("coverage", KeywordIndex.Manifest.class, type,
@@ -3637,10 +3714,10 @@ public class KeywordSearchServiceTest
         try (var s = new KeywordSearchService(host, temp.newFolder().toPath(), settings, System::currentTimeMillis,
             new ProviderFactory.Selection(provider, ""))) {
             if (retry) {
-                assertEquals(State.DONE, s.await(s.start(), 30000).state());
+                assertEquals(State.DONE, s.await(s.start(false, true), 30000).state());
                 assertTrue(sidecar.missingReason(), sidecar.missingReason().startsWith("Sidecar download failed:"));
             }
-            String id = s.start();
+            String id = s.start(false, true);
             try {
                 assertTrue(sidecarEntered.await(20, TimeUnit.SECONDS));
                 String sidePhase;

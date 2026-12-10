@@ -1341,7 +1341,7 @@ public class SidecarProviderTest {
             HttpClient.newHttpClient(), ModelStore.ASSETS);
         try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
             Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
-            assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("start indexing to download"));
+            assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("start indexing in EDT and confirm the download"));
         }
     }
 

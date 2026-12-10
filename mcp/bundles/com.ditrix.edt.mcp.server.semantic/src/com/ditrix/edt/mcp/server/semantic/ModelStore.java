@@ -38,7 +38,7 @@ final class ModelStore {
 
     String missingReason() {
         if (supplied) { return "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR"; }
-        return "Model missing; start indexing to download or set EDT_MCP_SEMANTIC_MODEL_DIR";
+        return "Model missing; start indexing in EDT and confirm the download, or set EDT_MCP_SEMANTIC_MODEL_DIR";
     }
 
     private synchronized String fingerprint(Path file) throws IOException {
@@ -67,7 +67,15 @@ final class ModelStore {
     /** Pinned files a start would still download; none for a self-provided folder. */
     List<Asset> missing() {
         if (supplied) { return List.of(); }
-        return assets.stream().filter(a -> !Files.isRegularFile(directory.resolve(a.name()))).toList();
+        return assets.stream().filter(a -> !intact(a)).toList();
+    }
+
+    // The same rule ensureFiles uses to skip a file, so the question names exactly what will be fetched.
+    private boolean intact(Asset asset) {
+        Path file = directory.resolve(asset.name());
+        try {
+            return Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256());
+        } catch (IOException | RuntimeException e) { return false; }
     }
 
     String source() { return host(mirror); }
@@ -118,7 +126,7 @@ final class ModelStore {
     }
 
     private void readBundle() throws IOException {
-        if (!present()) { throw new IOException("Model bundle missing; configure EDT_MCP_SEMANTIC_MODEL_DIR or start indexing to download"); }
+        if (!present()) { throw new IOException("Model bundle missing; configure EDT_MCP_SEMANTIC_MODEL_DIR or start indexing in EDT and confirm the download"); }
         try {
             var config = JsonParser.parseString(Files.readString(directory.resolve("tokenizer_config.json"))).getAsJsonObject();
             if (!config.has("pad_token") || config.get("pad_token").isJsonNull()
@@ -153,7 +161,7 @@ final class ModelStore {
             for (Asset asset : assets) {
                 checkCancelled(cancelled);
                 Path file = directory.resolve(asset.name());
-                if (Files.isRegularFile(file) && Files.size(file) == asset.size() && fingerprint(file).equals(asset.sha256())) { continue; }
+                if (intact(asset)) { continue; }
                 downloader.download(asset, file, cancelled, progress);
                 synchronized (this) { fingerprints.remove(file); }
             }

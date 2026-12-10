@@ -133,9 +133,9 @@ searched, read **Coverage** in the MCP response (or the IDE status):
 Open **Preferences > MCP Server > Semantic search**:
 
 - **Built-in** (default): local USER2-1C-code engine on Windows or Linux
-  x86_64. The first explicit indexing request downloads the missing
+  x86_64. A start from the IDE asks before it downloads the missing
   sidecar (one archive per platform from a pinned release) and model files
-  from the pinned model release. Until the sidecar release is published and pinned,
+  from the pinned model release; nothing else downloads them. Until the sidecar release is published and pinned,
   status reports that fact. A self-provided `EDT_MCP_SEMANTIC_SIDECAR_DIR`
   takes precedence over the managed sidecar. A self-provided model folder
   is also supported; the plugin does not download into or modify it.
@@ -188,7 +188,7 @@ The page has the **General** tab and, while **Built-in** or
 
 | Control | What it sets and why |
 | --- | --- |
-| Embedding provider | Where vectors come from. **Built-in** runs a local engine: the first explicit indexing downloads the pinned sidecar and model once, and nothing leaves the machine. **OpenAI-compatible** sends method signatures and descriptions, documentation and test text, and search queries to an embeddings server. **Keyword only** builds no vectors; search uses the keyword (BM25) index. A provider change applies after an EDT restart. |
+| Embedding provider | Where vectors come from. **Built-in** runs a local engine: once you confirm it, the first indexing from the IDE downloads the pinned sidecar and model, and nothing leaves the machine. **OpenAI-compatible** sends method signatures and descriptions, documentation and test text, and search queries to an embeddings server. **Keyword only** builds no vectors; search uses the keyword (BM25) index. A provider change applies after an EDT restart. |
 | Scope | Which BSL methods are indexed: **Exported methods except forms** (default), **All exported methods**, or **All methods** including non-exported ones. A wider scope finds more and takes longer to index. |
 | Documentation folders | Folders with Markdown documentation (`.md`, `.markdown`), one per line. A relative path (`docs`) is looked up under the root of every workspace project; a project without it is listed in the status as a missing entry. An absolute path (`D:\wiki`) is scanned once; its hits carry the project that contains it, or none. Empty: the folders set by `EDT_MCP_SEMANTIC_DOC_DIRS` (environment or JVM property) apply, and with none documentation is not indexed. |
 | Test folders | Folders with Gherkin scenarios (`.feature`), one per line, resolved the same way. Empty: `EDT_MCP_SEMANTIC_TEST_DIRS` applies, and with none tests are not indexed. |
@@ -304,9 +304,13 @@ Start indexing explicitly using the status indicator, the indexing status
 on the preferences page, or `semantic_index action=start`. With a missing managed sidecar or model,
 the keyword generation is published before the potentially long downloads.
 Both downloads report bytes and, during transfer, rate and ETA.
-A start from the IDE first asks before downloading: the dialog names the model and sidecar
-sizes, the source host and the target folders, and Cancel starts nothing. `semantic_index
-action=start` does not ask.
+Only the user starts a download. A start from the IDE asks first: the dialog names the model and
+sidecar sizes, the source host and the target folders, and offers three choices. **Download and
+index** downloads, then indexes. **Choose folders…** picks folders that already hold the model and
+the sidecar, checks them, saves them as the self-provided folders and offers to restart EDT.
+**Skip** indexes without the engine, so search matches keywords only. Closing the dialog starts
+nothing. `semantic_index action=start`, automatic refresh and headless EDT never download: they
+index keywords and report that the engine is missing.
 
 Indexing runs as a background job. Inspect progress and the job ID
 with `semantic_index action=status`, poll with `get_job_status`, or
@@ -453,7 +457,7 @@ Configure only trusted folders and endpoints.
 | Status or message | What to do |
 | --- | --- |
 | Semantic search is not installed | Install the optional semantic-search feature in EDT 2026.2+. |
-| Built-in engine not downloaded yet | Start indexing explicitly to download the sidecar and model if missing. |
+| Built-in engine not downloaded yet | Start indexing in EDT and confirm the download, or choose folders that already hold the sidecar and model. |
 | Sidecar release not yet published | Set a self-provided `EDT_MCP_SEMANTIC_SIDECAR_DIR` or choose another provider. |
 | Sidecar download failed | Check the Eclipse proxy, JVM truststore and release availability; retry or supply a local sidecar directory. |
 | Built-in engine not available on ... | Use OpenAI-compatible or Keyword only. |

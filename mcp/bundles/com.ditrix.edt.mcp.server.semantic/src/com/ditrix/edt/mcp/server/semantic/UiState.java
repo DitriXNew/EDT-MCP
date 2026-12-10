@@ -137,6 +137,20 @@ final class UiState {
         lines.add(text("downloadAfter"));
         return String.join("\n", lines);
     }
+    /** Null when the folder holds a model bundle the built-in engine loads, else why it does not. */
+    static String modelFolderProblem(java.nio.file.Path folder) {
+        try {
+            new ModelStore(folder, true, ModelStore.MIRROR, null, ModelStore.ASSETS).checkBundle();
+            return null;
+        } catch (java.io.IOException e) { return String.valueOf(e.getMessage()); }
+    }
+    /** Null when the folder holds the sidecar executable, else why it does not. */
+    static String sidecarFolderProblem(java.nio.file.Path folder, boolean windows) {
+        String name = SidecarStore.executableName(windows);
+        var file = folder.resolve(name);
+        boolean usable = java.nio.file.Files.isRegularFile(file) && (windows || java.nio.file.Files.isExecutable(file));
+        return usable ? null : text("sidecarMissing", name);
+    }
     static String clearMessage(CacheStatus status) {
         return text("clearConfirm", status.vectorBytes() / 1048576.0, status.registeredWorkspaces());
     }

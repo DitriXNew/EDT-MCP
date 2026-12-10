@@ -157,13 +157,14 @@ base URLs without credentials, query strings or fragments; the JVM properties
 `-Dedt.mcp.semantic.modelMirror` and `-Dedt.mcp.semantic.sidecarMirror` override
 the corresponding environment variables. Neither has an IDE preference.
 Each managed asset has a pinned size and SHA-256, unchanged by the mirror.
-The first explicit indexing request downloads the sidecar archive and missing model files under a
+Only a start from the IDE that the user confirms downloads the sidecar archive and missing model files, under a
 cross-process lock; partial files ending in `.part` are resumed via HTTP
 Range, verified and atomically renamed. The indexing job and status vector-progress
 line report bytes and, during transfer, rate and ETA for both downloads; status
-reports the failure reason. A start from the IDE asks first, naming the sizes, source
-host and target folders; `semantic_index action=start` does not ask. No implicit download occurs on incremental indexing
-or search. Eclipse proxy settings and the JVM truststore apply; an HTTPS proxy
+reports the failure reason. The IDE question names the sizes, source host and target folders,
+and offers to download, to choose folders that already hold the files, or to skip and index
+without the engine. `semantic_index action=start`, automatic refresh, search and headless EDT
+never download; they report that the engine is missing. Eclipse proxy settings and the JVM truststore apply; an HTTPS proxy
 requiring Basic authentication needs
 `-Djdk.http.auth.tunneling.disabledSchemes=` at JVM startup.
 
