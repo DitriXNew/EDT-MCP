@@ -193,8 +193,6 @@ public class GenerateTranslationStringsTool implements IMcpTool
         {
             String error = CliReflectionErrors.toErrorJson(e,
                 "Generate translation strings", "LanguageTool"); //$NON-NLS-1$ //$NON-NLS-2$
-            // LanguageTool exposes no transaction/rollback outcome: once invoke() was entered an exception
-            // can follow a partial dictionary/model write, unless it is one of its pre-write refusals.
             return CliReflectionErrors.withLanguageToolOutcome(error, e, mutationApiEntered, mutationApiReturned);
         }
     }

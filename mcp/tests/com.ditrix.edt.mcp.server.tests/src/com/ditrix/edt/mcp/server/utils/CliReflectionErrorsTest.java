@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.langtool.v8.dt.cli.api.TranslationCliApiException;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * Tests {@link CliReflectionErrors#toErrorJson} — the shared error mapper used by the
@@ -284,7 +285,7 @@ public class CliReflectionErrorsTest
             JsonObject obj = JsonParser.parseString(CliReflectionErrors.withLanguageToolOutcome(
                 CliReflectionErrors.toErrorJson(e, "Translate configuration", "LanguageTool"), //$NON-NLS-1$ //$NON-NLS-2$
                 e, entered, returned)).getAsJsonObject();
-            assertFalse(obj.toString(), obj.get(ToolResult.KEY_SUCCESS).getAsBoolean());
+            assertEquals(obj.toString(), new JsonPrimitive(false), obj.get(ToolResult.KEY_SUCCESS));
             boolean unknown = obj.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
             boolean committed = obj.has(ToolResult.KEY_MUTATION_COMMITTED);
             assertFalse("both marks: " + obj, unknown && committed); //$NON-NLS-1$
@@ -293,7 +294,7 @@ public class CliReflectionErrorsTest
                 return "none"; //$NON-NLS-1$
             }
             String mark = unknown ? ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN : ToolResult.KEY_MUTATION_COMMITTED;
-            assertTrue(obj.toString(), obj.get(mark).getAsBoolean());
+            assertEquals(obj.toString(), new JsonPrimitive(true), obj.get(mark));
             return unknown ? "unknown" : "committed"; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
