@@ -87,6 +87,12 @@ public class ToolsetsTest
     }
 
     @Test
+    public void semanticToolsShareTheCodeToolset()
+    {
+        assertTrue(Toolsets.toolNamesOf(Toolsets.CODE).containsAll(List.of("semantic_search", "semantic_index")));
+    }
+
+    @Test
     public void unknownToolsetIdDoesNotExist()
     {
         assertFalse(Toolsets.exists("no_such_toolset_zzz")); //$NON-NLS-1$

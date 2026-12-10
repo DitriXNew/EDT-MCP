@@ -1,0 +1,11 @@
+USER2-1C-code model, published by PruhaNLP:
+https://huggingface.co/PruhaNLP/USER2-1C-code
+
+Based on deepvk/USER2-base. The source model is distributed under
+Apache License, Version 2.0. EDT-MCP modifies the model by exporting its
+transformer to ONNX and applying rowwise int8 quantization. The tokenizer
+and module configuration are retained. See the release notes and the
+export manifest for the exact source revision and recipe.
+
+This model distribution is separate from the AGPL-licensed EDT-MCP
+application and conversion tools. See LICENSE for the model license.

@@ -34,6 +34,16 @@ source/dist/MCP-EDT.v<VERSION>.zip
 
 This is a valid p2 update site — install via EDT → *Help → Install New Software → Add → Archive…*.
 
+The default reactor builds and tests the main feature (core + semantic API) and the separate
+optional semantic-search feature. To build and test only the core and API:
+
+```bash
+bash source/compile.sh --core-only
+```
+
+The core-only archive is named `MCP-EDT-core-only.v<VERSION>.zip` and has no Lucene 10 dependency. The optional feature requires EDT's
+Lucene core and analysis-common bundles in the range `[10.3,11)`.
+
 ## Script options
 
 `source/compile.sh` accepts every path as a flag (with matching environment-variable fallback) so it can be driven from CI or run against an out-of-tree checkout:
@@ -41,6 +51,7 @@ This is a valid p2 update site — install via EDT → *Help → Install New Sof
 | Flag | ENV fallback | Default | Meaning |
 |---|---|---|---|
 | `--skip-tests` | — | off | Skip Maven Surefire tests |
+| `--core-only` | — | off | Build core + API without the optional semantic-search feature |
 | `--version X.Y.Z` | — | parsed from `README.md`, falls back to `dev` | Version label used in the output zip name |
 | `--archive-prefix PREFIX` | — | `MCP-EDT.v` | Archive name prefix (final name: `<prefix><version>.zip`) |
 | `--project-root PATH` | `EDT_MCP_PROJECT_ROOT` | parent of script dir | Repo root containing `mcp/` |

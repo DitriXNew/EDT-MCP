@@ -1,0 +1,853 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+
+final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable {
+    private static final Duration MIN_QUERY_BUDGET = Duration.ofMillis(500);
+    private static final Duration MIN_QUERY_STALL = Duration.ofSeconds(30);
+    private static final int QUERY_STALL_BUDGET_MULTIPLIER = 3;
+    private static final Duration STARTUP_POLL = Duration.ofMillis(200);
+    private static final long BREAKER_WINDOW = Duration.ofMinutes(5).toMillis();
+    private final List<String> command;
+    private final SidecarStore sidecarStore;
+    private final String device;
+    private final int gpuBatch;
+    private volatile String bulkDevice = "", queryDevice = "CPU";
+    private volatile String runtimeFallback = "", bulkRefusal = "";
+    private final boolean windows;
+    private final ModelStore store;
+    private final Map<String, String> hashes;
+    private final ProviderDescriptor descriptor;
+    private final int sessions, intraThreads;
+    private final Duration idle, bulkRequestTimeout;
+    private final ScheduledExecutorService spawner = Executors.newSingleThreadScheduledExecutor(
+        r -> SidecarProcess.daemon(r, "EDT sidecar parent"));
+    private final ExecutorService queryStarter = Executors.newSingleThreadExecutor(
+        r -> SidecarProcess.daemon(r, "EDT query sidecar startup"));
+    private record QueryLease(long deadline, Duration budget, BooleanSupplier superseded) {}
+    private final ThreadLocal<QueryLease> queryLease = new ThreadLocal<>();
+    // Guarded by the query slot lock. The startup owns its own cancellation/timeout.
+    private volatile CompletableFuture<Void> queryStartup;
+    private final Slot bulk = new Slot(), query = new Slot();
+    private final ThreadLocal<BooleanSupplier> cancellation = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> download = new ThreadLocal<>();
+    private final Consumer<String> log, launchLog;
+    private final LongSupplier clock, nanoClock;
+    private volatile String querySlow = "";
+    private final ArrayDeque<Long> failures = new ArrayDeque<>();
+    private long breakerOpened;
+    private volatile String breaker, identityProblem, state = "model missing", notice = "";
+    private volatile boolean verified, preparing;
+    private volatile boolean closed;
+    private static final class CpuCanaryFailure extends IOException {
+        CpuCanaryFailure(IOException cause) { super("Cannot validate DirectML against CPU: " + cause.getMessage(), cause); }
+    }
+    private static final class BulkRefused extends IOException {
+        BulkRefused(String reason) { super(reason); }
+    }
+    private static final class BreakerOpen extends IOException {
+        BreakerOpen(String reason) { super("Sidecar breaker open: " + reason); }
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock) throws IOException {
+        this(command, windows, store, dim, sessions, intraThreads, idle, log, clock, System::nanoTime);
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock, LongSupplier nanoClock) throws IOException {
+        this(command, windows, store, dim, sessions, intraThreads, idle, log, clock, nanoClock, null, "cpu", 1);
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock, LongSupplier nanoClock,
+        SidecarStore sidecarStore, String device, int gpuBatch) throws IOException {
+        this(command, windows, store, dim, sessions, intraThreads, idle, log, log, clock, nanoClock,
+            sidecarStore, device, gpuBatch);
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
+        LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch) throws IOException {
+        this(command, windows, store, dim, sessions, intraThreads, idle, log, launchLog, clock, nanoClock,
+            sidecarStore, device, gpuBatch, Duration.ofSeconds(120));
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
+        int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
+        LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch, Duration bulkRequestTimeout) throws IOException {
+        this.bulkRequestTimeout = bulkRequestTimeout;
+        this.sidecarStore = sidecarStore; this.device = device; this.gpuBatch = gpuBatch;
+        this.nanoClock = nanoClock;
+        this.command = List.copyOf(command); this.windows = windows; this.store = store;
+        this.sessions = sessions; this.intraThreads = intraThreads; this.idle = idle; this.log = log; this.launchLog = launchLog; this.clock = clock;
+        hashes = store.supplied ? store.hashes() : store.expectedHashes();
+        var base = ProviderDescriptor.USER2;
+        descriptor = new ProviderDescriptor(base.model(), base.queryTemplate(), base.documentTemplate(),
+            "mean+normalize;max_length=512;micro_batch=1", dim, dim, ModelStore.REVISION,
+            SemanticHash.text(new TreeMap<>(hashes).toString()));
+        if (sidecarStore != null && !sidecarStore.present()) { state = sidecarStore.missingReason(); }
+        else if (store.present()) { state = "idle-unloaded"; }
+        idleExecutor.scheduleWithFixedDelay(this::unloadIdle, 1, 1, TimeUnit.SECONDS);
+    }
+
+    /** The one-time download an explicit start performs before indexing. */
+    record DownloadPlan(long modelBytes, long sidecarBytes, List<Path> folders, List<String> sources) {
+        static final DownloadPlan NONE = new DownloadPlan(0, 0, List.of(), List.of());
+        boolean empty() { return modelBytes + sidecarBytes == 0; }
+    }
+    DownloadPlan downloadPlan() {
+        long model = store.missing().stream().mapToLong(ModelStore.Asset::size).sum();
+        var archive = sidecarStore == null ? null : sidecarStore.pendingDownload();
+        var folders = new ArrayList<Path>();
+        var sources = new LinkedHashSet<String>();
+        if (model > 0) { folders.add(store.directory); sources.add(store.source()); }
+        if (archive != null) { folders.add(sidecarStore.directory()); sources.add(sidecarStore.source()); }
+        return new DownloadPlan(model, archive == null ? 0 : archive.size(), List.copyOf(folders), List.copyOf(sources));
+    }
+
+    @Override public ProviderDescriptor descriptor() { return descriptor; }
+    @Override public long queryGeneration() {
+        var child = query.process;
+        long generation = query.generation;
+        return child != null && !child.alive() ? -generation : generation;
+    }
+    @Override public String unavailableReason() {
+        refreshBreaker();
+        if (breaker != null) { return "Sidecar breaker open: " + breaker; }
+        if (identityProblem != null) { return identityProblem; }
+        if (sidecarStore != null && !sidecarStore.present()) { return sidecarStore.missingReason(); }
+        if (!store.present()) { return store.missingReason(); }
+        if (!store.supplied && needsModelPreparation()) { return "Managed model corrupt; start indexing in EDT and confirm the repair download"; }
+        return null;
+    }
+
+    @Override public String status() {
+        refreshBreaker();
+        var startup = queryStartup;
+        return "builtin; model " + descriptor.model() + "; revision " + descriptor.revision()
+            + "; fingerprint " + hashes.get(ModelStore.MODEL) + (verified ? " (verified)" : " (expected)")
+            + "; sidecar " + (breaker == null ? state : "breaker open: " + breaker)
+            + "; bulk " + bulk.phase() + "; query " + (startup != null && !startup.isDone() ? "starting" : query.phase())
+            + (bulkDevice.isEmpty() ? "" : "; bulk device " + bulkDevice)
+            + "; query device " + queryDevice
+            + (runtimeFallback.isEmpty() ? "" : "; bulk fallback to CPU for this EDT session: " + runtimeFallback)
+            + (bulkRefusal.isEmpty() ? "" : "; bulk refused for this EDT session: " + bulkRefusal)
+            + (notice.isEmpty() ? "" : "; " + notice)
+            + (querySlow.isEmpty() ? "" : "; " + querySlow);
+    }
+
+    @Override public Runnable beginRun(BooleanSupplier cancelled) { return beginRun(cancelled, true); }
+
+    @Override public Runnable beginRun(BooleanSupplier cancelled, boolean mayDownload) {
+        cancellation.set(cancelled); download.set(mayDownload);
+        return () -> { cancellation.remove(); download.remove(); };
+    }
+
+    private BooleanSupplier cancelled() {
+        var current = cancellation.get();
+        return () -> closed || (current != null && current.getAsBoolean());
+    }
+
+    @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
+        return prepared(texts, Role.DOCUMENT, false, false);
+    }
+
+    @Override public List<float[]> embed(List<String> texts, Role role) throws IOException {
+        return embedOn(texts, role, role == Role.QUERY, true);
+    }
+
+    boolean preparingModel() { return preparing; }
+
+    boolean needsModelPreparation() {
+        if (sidecarStore != null && !sidecarStore.present()) { return true; }
+        if (store.supplied) { return false; }
+        try { store.hashes(); return false; }
+        catch (ModelStore.ModelUnavailable e) { return true; }
+    }
+
+    /** True when every missing part can be installed from verified local files, without the network. */
+    boolean canPrepareLocally() {
+        if (sidecarStore != null && !sidecarStore.present() && !sidecarStore.cachedArchive()) { return false; }
+        if (store.supplied) { return true; }
+        try { store.hashes(); return true; }
+        catch (ModelStore.ModelUnavailable e) { return false; }
+    }
+
+    /** Installs missing parts from verified local files; fetches them only in a run that may download. */
+    void prepareModel(Consumer<String> progress) throws ModelStore.ModelUnavailable {
+        boolean fetch = Boolean.TRUE.equals(download.get());
+        preparing = true;
+        BooleanSupplier stop = cancelled();
+        try {
+            // Do not keep residents configured against a bundle being repaired.
+            for (Slot slot : List.of(bulk, query)) {
+                ModelStore.checkCancelled(stop);
+                while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
+                try { slot.close(); } finally { slot.lock.unlock(); }
+            }
+            Consumer<String> update = s -> { state = s; progress.accept(s); };
+            if (sidecarStore != null) { sidecarStore.ensure(fetch, true, stop, update); }
+            store.ensure(fetch, stop, update);
+            state = "idle-unloaded";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ModelStore.ModelUnavailable("Model preparation stopped", e);
+        } catch (IOException e) {
+            state = String.valueOf(e.getMessage());
+            throw e instanceof ModelStore.ModelUnavailable failure ? failure
+                : new ModelStore.ModelUnavailable(e.getMessage(), e);
+        } finally { preparing = false; }
+    }
+
+    @Override public boolean queryLifecycleLease() { return true; }
+
+    @Override public Runnable beginQuery(Duration timeout) throws IOException {
+        return beginQuery(timeout, () -> false);
+    }
+
+    @Override public Runnable beginQuery(Duration timeout, BooleanSupplier superseded) throws IOException {
+        long deadline = nanoClock.getAsLong() + timeout.toNanos();
+        // Waiting for startup is never part of a leased inference budget.
+        var startup = queryStartup;
+        if (startup != null && !startup.isDone()) {
+            throw startupOutcome(startup, deadline);
+        }
+        lockQuery(deadline, superseded);
+        boolean leased = false;
+        try {
+            if (closed) { throw new QueryNotReady("Embedding stopped"); }
+            refreshBreaker();
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+            if (identityProblem != null) { throw new ModelStore.ModelUnavailable(identityProblem); }
+            if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
+            if (query.process != null && query.process.alive() && (queryStartup == null || queryStartup.isDone())) {
+                requireQueryBudget(deadline);
+                queryLease.set(new QueryLease(deadline, timeout, superseded));
+                leased = true;
+                return () -> {
+                    queryLease.remove();
+                    query.last = clock.getAsLong();
+                    query.lock.unlock();
+                };
+            }
+            startup = startQueryIfNeeded("query", true);
+        } finally { if (!leased) { query.lock.unlock(); } }
+        throw startupOutcome(startup, deadline);
+    }
+
+    private QueryNotReady startupOutcome(CompletableFuture<Void> startup, long deadline) throws IOException {
+        try {
+            startup.get(Math.min(remaining(deadline), STARTUP_POLL.toNanos()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw QueryNotReady.starting("Query sidecar is still starting; retry later");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new QueryNotReady("Embedding stopped");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) { throw io; }
+            if (e.getCause() instanceof Error fatal) {
+                throw new QueryNotReady("Query startup aborted; retry later", fatal);
+            }
+            throw new IOException("Query sidecar startup failed", e.getCause());
+        }
+        return QueryNotReady.starting("Query sidecar ready; retry with a fresh budget");
+    }
+
+    private long requireQueryBudget(long deadline) throws QueryNotReady {
+        long nanos = remaining(deadline);
+        if (nanos < MIN_QUERY_BUDGET.toNanos()) {
+            throw new QueryNotReady("Insufficient query budget; retry later");
+        }
+        return nanos;
+    }
+
+    private long remaining(long deadline) throws QueryNotReady {
+        long nanos = deadline - nanoClock.getAsLong();
+        if (nanos <= 0) { throw new QueryNotReady("Embedding query budget exhausted"); }
+        return nanos;
+    }
+
+    private void lockQuery(long deadline, BooleanSupplier superseded) throws IOException {
+        try {
+            while (!query.lock.tryLock(Math.min(remaining(deadline), STARTUP_POLL.toNanos()), TimeUnit.NANOSECONDS)) {
+                if (superseded.getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
+                var startup = queryStartup;
+                if (startup != null && !startup.isDone()) { throw startupOutcome(startup, deadline); }
+                if (deadline - nanoClock.getAsLong() <= 0) { throw new QueryNotReady("Query sidecar busy; retry later"); }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new QueryNotReady("Embedding stopped");
+        }
+    }
+
+    @Override public boolean awaitQueryReady(Duration wait, BooleanSupplier superseded) {
+        long end = nanoClock.getAsLong() + wait.toNanos();
+        var startup = queryStartup;
+        if (startup == null) { return false; }
+        while (!startup.isDone()) {
+            if (closed || superseded.getAsBoolean() || nanoClock.getAsLong() >= end) { return false; }
+            try { startup.get(200, TimeUnit.MILLISECONDS); }
+            catch (TimeoutException | ExecutionException e) { /* Polled again or reported below. */ }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return !startup.isCompletedExceptionally() && !closed;
+    }
+
+    // Both paths share the same guarded future and slot. A speculative startup
+    // must never compete with an admitted query or count its own launch failure.
+    @Override public void prewarmQuery() {
+        if (closed || preparing) { return; }
+        var startup = queryStartup;
+        if (startup != null && !startup.isDone()) { return; }
+        if (query.lock.tryLock()) {
+            try { prewarmLocked(); } finally { query.lock.unlock(); }
+        } else {
+            // Idle unload or an admitted query may briefly own the lock.
+            // Never block the indexing worker; retry the guarded check off-thread.
+            queryStarter.execute(() -> {
+                query.lock.lock();
+                try { prewarmLocked(); } finally { query.lock.unlock(); }
+            });
+        }
+    }
+
+    private void prewarmLocked() {
+        refreshBreaker();
+        if (closed || preparing || breaker != null || identityProblem != null) { return; }
+        if (query.process != null && query.process.alive()) {
+            // A completed explicit bulk run is a new opportunity to use this resident.
+            query.last = clock.getAsLong();
+            return;
+        }
+        startQueryIfNeeded("prewarm", false);
+    }
+
+    private CompletableFuture<Void> startQueryIfNeeded(String trigger, boolean countFailures) {
+        if (queryStartup == null || queryStartup.isDone()) {
+            var pending = new CompletableFuture<Void>();
+            queryStartup = pending;
+            queryStarter.execute(() -> startQuery(pending, trigger, countFailures));
+        }
+        return queryStartup;
+    }
+
+    private void startQuery(CompletableFuture<Void> startup, String trigger, boolean countFailures) {
+        query.lock.lock();
+        try {
+            BooleanSupplier stop = () -> closed;
+            ModelStore.checkCancelled(stop);
+            refreshBreaker();
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+            if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
+            connect(query, true, stop, trigger);
+            state = "ready";
+            startup.complete(null);
+        } catch (IOException e) {
+            processFailure(query, () -> closed, e, countFailures);
+            if (closed) { state = "idle-unloaded"; }
+            startup.completeExceptionally(e);
+        } catch (Throwable e) {
+            try {
+                processFailure(query, () -> closed, new IOException("Query startup failed: " + e, e), countFailures);
+                if (closed) { state = "idle-unloaded"; }
+            }
+            finally { startup.completeExceptionally(e); }
+            if (e instanceof Error fatal) { throw fatal; }
+        } finally {
+            try {
+                if (!startup.isDone()) { startup.completeExceptionally(new IOException("Query startup aborted")); }
+                query.last = clock.getAsLong();
+            } finally { query.lock.unlock(); }
+        }
+    }
+
+    @Override public List<float[]> embedDocumentQuery(List<String> texts) throws IOException {
+        return embedOn(texts, Role.DOCUMENT, true, true);
+    }
+
+    @Override public void validateIdentity() throws IOException {
+        // The leased process was configured against pinned hashes before publication.
+        // Do not perform potentially blocking model I/O on the query thread.
+        if (queryLease.get() != null) { return; }
+        if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
+        if (identityProblem != null) { throw new IOException(identityProblem); }
+        if (verified || store.present()) {
+            try {
+                if (!hashes.equals(store.hashes())) { throw new IOException("Model hash changed"); }
+            } catch (IOException e) {
+                if (!store.supplied) {
+                    verified = false;
+                    if (!preparing) { state = "Managed model missing or corrupt; start indexing in EDT and confirm the repair download"; }
+                    throw new ModelStore.ModelUnavailable(
+                        "Managed model missing or corrupt; start indexing in EDT and confirm the repair download", e);
+                }
+                identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
+                state = identityProblem;
+                throw new ModelStore.ModelUnavailable(identityProblem, e);
+            }
+        }
+    }
+
+    @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
+        var input = prefixed(texts, role);
+        var actual = preparedBatch(input, role, forQuery, false);
+        // The generation is queried on CPU. Keep its reference vectors on
+        // that same path, even when documents are generated on DirectML.
+        if (!forQuery && actual.directML()) {
+            return prepared(input, role, true, false);
+        }
+        return actual.vectors();
+    }
+
+    private List<String> prefixed(List<String> texts, Role role) {
+        String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+        return texts.stream().map(t -> prefix + t).toList();
+    }
+
+    private List<float[]> embedOn(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
+        return prepared(prefixed(texts, role), role, forQuery, finalEmbedding);
+    }
+
+    private record PreparedBatch(List<float[]> vectors, boolean directML) {}
+
+    private List<float[]> prepared(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
+        return preparedBatch(texts, role, forQuery, finalEmbedding).vectors();
+    }
+
+    private PreparedBatch preparedBatch(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
+        QueryLease lease = forQuery ? queryLease.get() : null;
+        Long deadline = lease == null ? null : lease.deadline();
+        refreshBreaker();
+        if (breaker != null) { throw new BreakerOpen(breaker); }
+        if (identityProblem != null) { throw new IOException(identityProblem); }
+        if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
+        var slot = forQuery ? query : bulk;
+        if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
+        BooleanSupplier stop = cancelled();
+        try {
+            while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (deadline != null) { throw new QueryNotReady("Embedding stopped"); }
+            throw new Stopped("Embedding stopped", e);
+        }
+        try {
+            // The query slot never takes the bulk lock, including during canary checks.
+            ModelStore.checkCancelled(stop);
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+            if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
+            if (preparing) { throw new ModelStore.ModelUnavailable("Sidecar/model download in progress"); }
+            try {
+                if (deadline != null && (slot.process == null || !slot.process.alive())) {
+                    throw new IOException("Query sidecar exited during the request");
+                }
+                String trigger = finalEmbedding ? (forQuery ? "query" : "embedding") : "canary";
+                Boolean explicit = download.get();
+                if (explicit != null && !forQuery) { trigger += explicit ? " (explicit indexing)" : " (automatic refresh)"; }
+                var process = deadline == null ? connect(slot, forQuery, stop, trigger) : slot.process;
+                notice = "";
+                var result = new ArrayList<float[]>();
+                for (var chunk : SidecarProtocol.chunks(texts, 32, s -> notice = s)) {
+                    ModelStore.checkCancelled(stop);
+                    var params = Map.of("texts", chunk, "role", role.name().toLowerCase(Locale.ROOT));
+                    if (slot.pending != null) {
+                        // Never send a second request before validating/discarding the old id.
+                        try { drain(slot, deadline == null ? nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos() : deadline, stop); }
+                        catch (SidecarProtocol.RemoteError e) {
+                            if (!"tokenize_failed".equals(e.code())) { throw e; }
+                            // This rejected text belonged to a previous caller.
+                        }
+                    }
+                    com.google.gson.JsonObject reply;
+                    if (lease == null) {
+                        reply = process.call("embed", params, bulkRequestTimeout, stop);
+                    } else {
+                        requireQueryBudget(deadline);
+                        // A leftover was drained above; a superseded caller sends nothing new.
+                        if (lease.superseded().getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
+                        Duration stall = lease.budget().multipliedBy(QUERY_STALL_BUDGET_MULTIPLIER);
+                        if (stall.compareTo(MIN_QUERY_STALL) < 0) { stall = MIN_QUERY_STALL; }
+                        slot.pending = process.send("embed", params, stall, nanoClock);
+                        reply = drain(slot, deadline, stop);
+                    }
+                    result.addAll(SidecarProtocol.decode(reply, descriptor.outputDim(), chunk.size()));
+                }
+                if (forQuery && finalEmbedding) { querySlow = ""; }
+                state = "ready";
+                return new PreparedBatch(result, slot.directML);
+            } catch (IOException e) {
+                if (deadline != null && (e instanceof QueryNotReady || Thread.currentThread().isInterrupted())) {
+                    if (!Thread.currentThread().isInterrupted() && !stop.getAsBoolean()) {
+                        querySlow = "Query embedding slower than the " + lease.budget().toSeconds()
+                            + " s budget; raise EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS / -Dedt.mcp.semantic.queryTimeoutSeconds";
+                    }
+                    throw e instanceof QueryNotReady ? e : new QueryNotReady("Embedding stopped");
+                }
+                if (!(e instanceof QueryNotReady)) { throw processFailure(slot, stop, e); }
+                throw e;
+            } finally { slot.last = clock.getAsLong(); }
+        } finally { slot.lock.unlock(); }
+    }
+
+    private static com.google.gson.JsonObject drain(Slot slot, long deadline, BooleanSupplier stop) throws IOException {
+        try {
+            var reply = slot.pending.await(deadline, stop);
+            slot.pending = null;
+            return reply;
+        } catch (SidecarProtocol.RemoteError e) {
+            // The matching response was consumed, including a rejected input.
+            slot.pending = null;
+            throw e;
+        }
+    }
+
+    private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e) {
+        return processFailure(slot, stop, e, true);
+    }
+
+    private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e, boolean countFailures) {
+        if (e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code())) {
+            return e;
+        }
+        boolean fallback = slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(device)
+            && (e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
+                || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code()));
+        slot.close();
+        if (slot == query) { querySlow = ""; }
+        if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
+            String reason = String.valueOf(e.getMessage());
+            if (!preparing) { state = reason; }
+            if (fallback) {
+                // Do not publish partial vectors. The caller may retry the whole
+                // batch; the next bulk launch must use CPU even after idle unload.
+                armFallback(reason);
+                return new EmbeddingProvider.FallbackArmed(reason, e);
+            } else if (countFailures && !(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)
+                && !(e instanceof CpuCanaryFailure) && !(e instanceof BulkRefused)) {
+                failure(reason);
+            }
+        }
+        return e;
+    }
+
+    private void armFallback(String reason) {
+        runtimeFallback = reason;
+        bulkDevice = "CPU (next launch)";
+    }
+
+    private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop, String trigger) throws IOException {
+        if (slot.process != null && slot.process.alive()) { return slot.process; }
+        if (slot.process != null) {
+            boolean fallback = slot == bulk && slot.directML && "auto".equals(device);
+            slot.close();
+            // Speculation exempts its own launch failure, not the crash of
+            // an already resident process discovered by that launch.
+            if (fallback) { armFallback("Sidecar crashed"); }
+            else { failure("Sidecar crashed"); }
+            if (breaker != null) { throw new BreakerOpen(breaker); }
+        }
+        if (sidecarStore != null) {
+            try { sidecarStore.ensure(false, stop, s -> state = s); }
+            catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+        }
+        store.ensure(false, stop, s -> state = s);
+        if (!hashes.equals(store.hashes())) { throw new ModelStore.ModelUnavailable("Local model files changed; restart EDT and rebuild"); }
+        state = "starting " + (forQuery ? "query" : "bulk");
+        slot.process = spawn(stop, forQuery ? "query" : "bulk", trigger);
+        int pool = forQuery ? 1 : sessions;
+        int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
+        String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : device;
+        int batch = "cpu".equals(requested) ? 1 : gpuBatch;
+        // Until validated, auto may be running DirectML: its crash or timeout is a fallback, not a strike.
+        slot.autoConfiguring = slot == bulk && windows && "auto".equals(requested);
+        var info = slot.process.call("configure", Map.ofEntries(
+            Map.entry("model_path", store.directory.toString()), Map.entry("model_file", ModelStore.MODEL),
+            Map.entry("max_length", 512), Map.entry("truncate_dim", descriptor.truncateDim()),
+            Map.entry("sessions", pool), Map.entry("intra_threads", threads), Map.entry("micro_batch", batch),
+            Map.entry("query_prefix", ""), Map.entry("document_prefix", ""), Map.entry("device", requested)),
+            Duration.ofMinutes(3), stop);
+        try {
+            if (!info.get("configured").getAsBoolean()
+                || !hashes.get(ModelStore.MODEL).equals(info.get("model_fingerprint").getAsString())
+                || info.get("model_dim").getAsInt() != ProviderDescriptor.USER2.outputDim()
+                || info.get("dim").getAsInt() != descriptor.outputDim() || info.get("max_length").getAsInt() != 512
+                || !info.get("query_prefix").getAsString().isEmpty()
+                || !info.get("module_chain").toString().equals("[\"mean_pooling\",\"l2_normalize\"]")
+                || !info.get("document_prefix").getAsString().isEmpty()) {
+                throw new IOException("Sidecar configuration or model fingerprint mismatch");
+            }
+            String effective = validateDevice(info, requested, pool, threads, batch);
+            if (!windows && "dml".equals(info.get("device").getAsString())) { throw new IOException("DirectML response on non-Windows sidecar"); }
+            var actual = info.getAsJsonObject("file_sha256");
+            if (!actual.keySet().equals(hashes.keySet())) { throw new IOException("Unexpected sidecar model files"); }
+            for (var entry : hashes.entrySet()) {
+                if (!entry.getValue().equals(actual.get(entry.getKey()).getAsString())) {
+                    throw new IOException("Sidecar model bundle fingerprint mismatch");
+                }
+            }
+            slot.directML = "dml".equals(info.get("device").getAsString());
+            slot.autoConfiguring = false;
+            if (forQuery) { queryDevice = effective; } else { bulkDevice = effective; }
+        } catch (RuntimeException e) { throw new IOException("Invalid sidecar configure response", e); }
+        if (slot.directML) {
+            double min;
+            try { min = crossDeviceCanaries(slot, stop); }
+            catch (SidecarProtocol.RemoteError e) {
+                if ("tokenize_failed".equals(e.code())) {
+                    throw new CpuCanaryFailure(e);
+                }
+                throw e;
+            }
+            launchLog.accept(String.format(Locale.ROOT, "DirectML/CPU canary min cosine %.9f", min));
+            if (min < EmbeddingProvider.CANARY_COSINE) {
+                String reason = String.format(Locale.ROOT, "DirectML vectors deviate from CPU (cosine %.9f)", min);
+                if (!"auto".equals(device)) {
+                    bulkRefusal = reason + "; set device=auto or cpu";
+                    throw new BulkRefused(bulkRefusal);
+                }
+                slot.close();
+                armFallback(reason);
+                return connect(slot, false, stop, trigger);
+            }
+        }
+        verified = true;
+        slot.generation++;
+        return slot.process;
+    }
+
+    // The bulk lock owns this unpublished process. The query slot never
+    // takes the bulk lock; CPU calibration uses its normal serialized path.
+    private double crossDeviceCanaries(Slot slot, BooleanSupplier stop) throws IOException {
+        double min = 1;
+        for (int i = 0; i < VectorSession.CANARIES.size(); i++) {
+            Role role = i == 0 ? Role.QUERY : Role.DOCUMENT;
+            String text = VectorSession.CANARIES.get(i);
+            String prefix = role == Role.QUERY ? descriptor.queryTemplate() : descriptor.documentTemplate();
+            var texts = new ArrayList<String>();
+            texts.add(prefix + text);
+            if (role == Role.DOCUMENT) {
+                var fillers = List.of("Short.", "Procedure CalculateTotal() Export\nEndProcedure",
+                    "Calculate the total of the selected items, including the applicable taxes and discounts. ".repeat(8));
+                for (int j = 1; j < gpuBatch; j++) { texts.add(prefix + fillers.get((j - 1) % fillers.size())); }
+            }
+            float[] gpu = SidecarProtocol.decode(slot.process.call("embed",
+                Map.of("texts", texts, "role", role.name().toLowerCase(Locale.ROOT)),
+                Duration.ofSeconds(120), stop), descriptor.outputDim(), texts.size()).get(0);
+            float[] cpu;
+            try { cpu = cpuCanary(text, role, stop); }
+            catch (IOException e) { throw new CpuCanaryFailure(e); }
+            min = Math.min(min, EmbeddingProvider.cosine(gpu, cpu));
+        }
+        return min;
+    }
+
+    // Publish the same startup future as beginQuery before the CPU slot
+    // starts configuring. Its owner has an independent cancellation budget.
+    private float[] cpuCanary(String text, Role role, BooleanSupplier stop) throws IOException {
+        try {
+            while (true) {
+                ModelStore.checkCancelled(stop);
+                var startup = queryStartup;
+                if (startup == null || startup.isDone()) {
+                    if (!query.lock.tryLock(100, TimeUnit.MILLISECONDS)) { continue; }
+                    try {
+                        startup = queryStartup;
+                        if (startup == null || startup.isDone()) {
+                            if (query.process != null && query.process.alive()) {
+                                return embedOn(List.of(text), role, true, false).get(0);
+                            }
+                            startup = startQueryIfNeeded("canary", true);
+                        }
+                    } finally { query.lock.unlock(); }
+                }
+                while (true) {
+                    ModelStore.checkCancelled(stop);
+                    try { startup.get(100, TimeUnit.MILLISECONDS); break; }
+                    catch (TimeoutException e) { /* Wait without holding the query lock. */ }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Stopped("Embedding stopped", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) { throw io; }
+            throw new IOException("CPU canary startup failed", e.getCause());
+        }
+    }
+
+    static String validateDevice(com.google.gson.JsonObject info, String requested, int pool, int threads, int batch) throws IOException {
+        String actual = info.get("device").getAsString();
+        boolean gpu = "dml".equals(actual);
+        String fallback = optionalString(info, "fallback_reason");
+        if (!(gpu || "cpu".equals(actual)) || (!"auto".equals(requested) && !requested.equals(actual))
+            || ((!"auto".equals(requested) || gpu) && !fallback.isEmpty()) || ("auto".equals(requested) && !gpu && fallback.isBlank())
+            || info.get("sessions").getAsInt() != (gpu ? 1 : pool)
+            || info.get("intra_threads").getAsInt() != threads
+            || info.get("inference_batch_size").getAsInt() != (gpu ? batch : 1)
+            || info.get("query_batch_size").getAsInt() != 1) {
+            throw new IOException("Sidecar device configuration mismatch");
+        }
+        String result;
+        if (gpu) {
+            String name = optionalString(info, "adapter_name");
+            long vram = info.get("dedicated_vram").getAsLong();
+            if (name.isBlank() || vram < 0) { throw new IOException("Invalid DirectML adapter details"); }
+            result = String.format(Locale.ROOT, "GPU (DirectML): %s, %.1f GB", name, vram / 1073741824.0);
+        } else { result = "CPU, " + threads + " threads"; }
+        String clamp = optionalString(info, "sessions_reason");
+        if (gpu && pool > 1 && clamp.isBlank()) { throw new IOException("Missing DirectML session clamp reason"); }
+        return result + (fallback.isEmpty() ? "" : "; fallback: " + fallback)
+            + (clamp.isEmpty() ? "" : "; " + clamp);
+    }
+    private static String optionalString(com.google.gson.JsonObject info, String key) {
+        var value = info.get(key);
+        return value == null || value.isJsonNull() ? "" : value.getAsString();
+    }
+
+    private SidecarProcess spawn(BooleanSupplier stop, String slot, String trigger) throws IOException {
+        var future = new CompletableFuture<SidecarProcess>();
+        boolean handedOff = false;
+        try {
+            spawner.execute(() -> {
+                try {
+                    ModelStore.checkCancelled(stop);
+                    launchLog.accept("Launching sidecar slot=" + slot + " trigger=" + trigger);
+                    // Acquire before checking the installed executable and
+                    // keep the lease until the actual process exits (also on
+                    // cancelled/late spawn, close or idle eviction).
+                    Runnable release;
+                    try { release = sidecarStore == null ? () -> {} : sidecarStore.acquireUse(); }
+                    catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+                    try {
+                        if (sidecarStore != null) {
+                            try { sidecarStore.ensure(false, stop, s -> state = s); }
+                            catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+                        }
+                        var executable = sidecarStore == null ? command : List.of(sidecarStore.executable().toString());
+                        Runnable processLease = release;
+                        release = null; // The constructor owns this lease, including launch failure.
+                        var child = new SidecarProcess(executable, windows, log, processLease);
+                        if (!future.complete(child)) { child.close(); }
+                    } finally { if (release != null) { release.run(); } }
+                } catch (Throwable e) {
+                    future.completeExceptionally(e);
+                    if (e instanceof Error fatal) { throw fatal; }
+                }
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (true) {
+                ModelStore.checkCancelled(stop);
+                if (System.nanoTime() >= deadline) { throw new TimeoutException(); }
+                try {
+                    SidecarProcess result = future.get(100, TimeUnit.MILLISECONDS);
+                    handedOff = true;
+                    return result;
+                }
+                catch (TimeoutException e) { /* Check stop and the deadline. */ }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new Stopped("Embedding stopped", e);
+        } catch (ExecutionException | RejectedExecutionException | TimeoutException e) {
+            if (e.getCause() instanceof Error fatal) { throw fatal; }
+            if (e.getCause() instanceof ModelStore.ModelUnavailable unavailable) { throw unavailable; }
+            throw new IOException("Cannot launch sidecar; check app-local runtime DLLs, antivirus quarantine, AppLocker/WDAC, or glibc >= 2.28", e);
+        } finally {
+            if (!handedOff) {
+                future.thenAccept(SidecarProcess::close);
+                future.cancel(false);
+            }
+        }
+    }
+
+    private synchronized void refreshBreaker() {
+        long now = clock.getAsLong();
+        if (breaker != null && now - breakerOpened >= BREAKER_WINDOW) {
+            breaker = null;
+            failures.clear();
+        }
+        while (!failures.isEmpty() && now - failures.peek() > BREAKER_WINDOW) { failures.remove(); }
+    }
+
+    synchronized int recentFailureCount() {
+        refreshBreaker();
+        return failures.size();
+    }
+
+    synchronized void failure(String reason) {
+        refreshBreaker();
+        failures.add(clock.getAsLong());
+        if (failures.size() >= 3 && breaker == null) {
+            breakerOpened = clock.getAsLong();
+            breaker = reason;
+        }
+    }
+
+    private final ScheduledExecutorService idleExecutor = Executors.newSingleThreadScheduledExecutor(
+        r -> SidecarProcess.daemon(r, "EDT sidecar idle unload"));
+
+    void unloadIdle() {
+        for (Slot slot : List.of(bulk, query)) {
+            if (!slot.lock.tryLock()) { continue; }
+            try {
+                if (slot.pending != null) {
+                    try {
+                        // Poll even without a new query. A timeout only counts if the send-time
+                        // bound elapsed, not because the caller left or the idle TTL expired.
+                        if (slot.pending.stalled()) { throw new SidecarProcess.RequestTimeout(); }
+                        if (slot.pending.reply.isDone()) {
+                            drain(slot, nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos(), () -> closed);
+                            slot.last = clock.getAsLong();
+                        }
+                    } catch (IOException e) { processFailure(slot, () -> closed, e); }
+                }
+                if (slot.pending == null && slot.process != null && clock.getAsLong() - slot.last >= idle.toMillis()) {
+                    slot.unload();
+                    if (slot == query) { querySlow = ""; }
+                }
+            } finally { slot.lock.unlock(); }
+        }
+        if (bulk.process == null && query.process == null && "ready".equals(state)) { state = "idle-unloaded"; }
+    }
+
+    @Override public void close() {
+        closed = true;
+        idleExecutor.shutdownNow();
+        for (Slot slot : List.of(bulk, query)) {
+            slot.lock.lock();
+            try { slot.close(); } finally { slot.lock.unlock(); }
+        }
+        queryStarter.shutdown();
+        spawner.shutdown();
+    }
+    private static final class Slot {
+        volatile SidecarProcess process;
+        SidecarProcess.Request pending; // guarded by lock
+        boolean directML; // guarded by lock, set only after configure validation
+        boolean autoConfiguring; // guarded by lock, auto bulk configure not yet validated
+        volatile long last;
+        volatile long generation = 1;
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        String phase() {
+            var child = process;
+            return child == null ? "not resident" : child.alive() ? "resident" : "exited";
+        }
+        void close() {
+            pending = null;
+            directML = autoConfiguring = false;
+            var child = process;
+            if (child != null) { process = null; generation++; child.close(); }
+        }
+        void unload() {
+            directML = autoConfiguring = false;
+            if (process != null) { process.idleClose(); process = null; generation++; }
+        }
+    }
+}
+

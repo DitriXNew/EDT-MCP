@@ -1,0 +1,305 @@
+# Pilot intents for 1C:Jet (English code, contains the English SSL). split: dev.
+# These are a harness pilot: written by Claude with the corpus open, so they are NOT a blind set.
+# The locked set is drafted blind and reviewed by the owner (card #1129, Phase 0A step 2).
+# Grades: 3 = the method to call; 2 = an equally valid variant (client/server-call twin);
+# 1 = acceptable (deprecated twin, a lower-level or related method).
+
+- id: attr-value-by-ref
+  split: dev
+  ru: получить значение реквизита объекта по ссылке, не читая весь объект
+  en: read one field of a catalog item from the database by its reference without loading the whole object
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ObjectAttributeValue, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::ObjectAttributesValues, grade: 2}
+
+- id: attrs-values-many-objects
+  split: dev
+  ru: прочитать реквизиты сразу у списка ссылок одним запросом
+  en: fetch attribute values for an array of references in a single query
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ObjectsAttributesValues, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::ObjectsAttributeValue, grade: 3}
+
+- id: user-has-role
+  split: dev
+  ru: проверить, есть ли у пользователя одна из ролей
+  en: check whether the user has any of the given roles
+  targets:
+    jet:
+      - {key: CommonModules/Users/Module.bsl::RolesAvailable, grade: 3}
+      - {key: CommonModules/AccessManagement/Module.bsl::HasRole, grade: 2}
+
+- id: full-access-user
+  split: dev
+  ru: является ли текущий пользователь администратором с полными правами
+  en: is the current user an administrator with full rights
+  targets:
+    jet:
+      - {key: CommonModules/Users/Module.bsl::IsFullUser, grade: 3}
+      - {key: CommonModules/UsersClient/Module.bsl::IsFullUser, grade: 2}
+
+- id: message-to-user
+  split: dev
+  ru: вывести пользователю сообщение об ошибке и подсветить поле формы
+  en: show an error message to the user and highlight the form field
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::MessageToUser, grade: 3}
+      - {key: CommonModules/CommonClient/Module.bsl::MessageToUser, grade: 3}
+      - {key: CommonModules/CommonClientServer/Module.bsl::MessageToUser, grade: 1}
+
+- id: substitute-params
+  split: dev
+  ru: подставить значения в шаблон строки с %1 %2
+  en: insert values into a string template with %1 %2 placeholders
+  targets:
+    jet:
+      - {key: CommonModules/StringFunctionsClientServer/Module.bsl::SubstituteParametersToString, grade: 3}
+
+- id: split-string
+  split: dev
+  ru: разбить строку на массив по разделителю
+  en: split text into an array of parts by a delimiter
+  targets:
+    jet:
+      - {key: CommonModules/StringFunctionsClientServer/Module.bsl::SplitStringIntoSubstringsArray, grade: 3}
+
+- id: ref-exists
+  split: dev
+  ru: проверить, что ссылка не битая и объект существует в базе
+  en: make sure a reference is not broken and the record is still in the infobase
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::RefExists, grade: 3}
+
+- id: current-user
+  split: dev
+  ru: получить текущего пользователя
+  en: get the user who is currently logged in
+  targets:
+    jet:
+      - {key: CommonModules/Users/Module.bsl::CurrentUser, grade: 3}
+      - {key: CommonModules/Users/Module.bsl::AuthorizedUser, grade: 3}
+      - {key: CommonModules/UsersClient/Module.bsl::CurrentUser, grade: 2}
+      - {key: CommonModules/UsersClient/Module.bsl::AuthorizedUser, grade: 2}
+      - {key: CommonModules/UsersClientServer/Module.bsl::CurrentUser, grade: 1}
+      - {key: CommonModules/UsersClientServer/Module.bsl::AuthorizedUser, grade: 1}
+
+- id: event-log
+  split: dev
+  ru: записать событие в журнал регистрации
+  en: write an entry to the event log
+  targets:
+    jet:
+      - {key: CommonModules/EventLogClient/Module.bsl::AddMessageForEventLog, grade: 3}
+      - {key: CommonModules/EventLog/Module.bsl::AddMessageForEventLog, grade: 3}
+      - {key: CommonModules/EventLog/Module.bsl::WriteEventsToEventLog, grade: 2}
+      - {key: CommonModules/EventLogClient/Module.bsl::WriteEventsToEventLog, grade: 2}
+      - {key: CommonModules/EventLogServerCall/Module.bsl::WriteEventsToEventLog, grade: 1}
+      - {key: CommonModules/EventLogOperations/Module.bsl::WriteEventsToEventLog, grade: 1}
+
+- id: deep-copy
+  split: dev
+  ru: сделать полную копию структуры со вложенными массивами и соответствиями
+  en: make a deep copy of a structure with nested arrays and maps
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::CopyRecursive, grade: 3}
+      - {key: CommonModules/CommonClient/Module.bsl::CopyRecursive, grade: 3}
+      - {key: CommonModules/CommonClientServer/Module.bsl::CopyRecursive, grade: 1}
+
+- id: saas-mode
+  split: dev
+  ru: работает ли база в режиме сервиса с разделением данных
+  en: is the infobase running in SaaS mode with data separation
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::DataSeparationEnabled, grade: 3}
+      - {key: CommonModules/CommonClient/Module.bsl::DataSeparationEnabled, grade: 2}
+
+- id: background-job
+  split: dev
+  ru: выполнить долгую функцию в фоновом задании, чтобы не подвешивать интерфейс
+  en: run a slow function in a background job so the UI does not freeze
+  targets:
+    jet:
+      - {key: CommonModules/TimeConsumingOperations/Module.bsl::ExecuteFunction, grade: 3}
+      - {key: CommonModules/TimeConsumingOperations/Module.bsl::ExecuteProcedure, grade: 2}
+      - {key: CommonModules/TimeConsumingOperations/Module.bsl::ExecuteInBackground, grade: 2}
+
+- id: subsystem-exists
+  split: dev
+  ru: проверить, внедрена ли подсистема, перед условным вызовом
+  en: check that an optional subsystem is present before calling it
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::SubsystemExists, grade: 3}
+      - {key: CommonModules/CommonClient/Module.bsl::SubsystemExists, grade: 3}
+
+- id: module-by-name
+  split: dev
+  ru: получить общий модуль по имени строкой
+  en: get a common module by its name given as a string
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::CommonModule, grade: 3}
+      - {key: CommonModules/CommonClient/Module.bsl::CommonModule, grade: 3}
+
+- id: xml-serialize
+  split: dev
+  ru: сериализовать значение в строку XML и обратно
+  en: serialize a value to an XML string and back
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ValueToXMLString, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::ValueFromXMLString, grade: 3}
+
+- id: json
+  split: dev
+  ru: преобразовать значение в JSON
+  en: convert a value to a JSON string
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ValueToJSON, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::JSONValue, grade: 1}
+
+- id: email-valid
+  split: dev
+  ru: проверить корректность адреса электронной почты
+  en: validate an email address
+  targets:
+    jet:
+      - {key: CommonModules/CommonClientServer/Module.bsl::EmailAddressMeetsRequirements, grade: 3}
+
+- id: send-email
+  split: dev
+  ru: отправить письмо по электронной почте
+  en: send an email message
+  targets:
+    jet:
+      - {key: CommonModules/EmailOperations/Module.bsl::SendMail, grade: 3}
+
+- id: amount-in-words
+  split: dev
+  ru: сумма прописью в валюте
+  en: write a money amount out in words
+  targets:
+    jet:
+      - {key: CommonModules/CurrencyRateOperations/Module.bsl::GenerateAmountInWords, grade: 3}
+
+- id: currency-rate
+  split: dev
+  ru: курс валюты на дату
+  en: exchange rate of a currency on a given date
+  targets:
+    jet:
+      - {key: CommonModules/CurrencyRateOperations/Module.bsl::GetCurrencyRate, grade: 3}
+      - {key: CommonModules/CashManagementServerCall/Module.bsl::CurrencyExchangeRateData, grade: 1}
+
+- id: convert-currency
+  split: dev
+  ru: пересчитать сумму из одной валюты в другую
+  en: convert an amount from one currency to another
+  targets:
+    jet:
+      - {key: CommonModules/CurrencyRateOperations/Module.bsl::ConvertToCurrency, grade: 3}
+      - {key: CommonModules/JetClientServer/Module.bsl::CalculateFromCurrencyToCurrency, grade: 3}
+      - {key: CommonModules/CashManagementClient/Module.bsl::RecalculateAmountAtExchangeRate, grade: 2}
+
+- id: settings-storage
+  split: dev
+  ru: сохранить пользовательскую настройку и потом прочитать её
+  en: save a user setting and read it back later
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::CommonSettingsStorageSave, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::CommonSettingsStorageLoad, grade: 3}
+      - {key: CommonModules/CommonServerCall/Module.bsl::CommonSettingsStorageSave, grade: 2}
+      - {key: CommonModules/CommonServerCall/Module.bsl::CommonSettingsStorageLoad, grade: 2}
+
+- id: ask-question
+  split: dev
+  ru: задать пользователю вопрос с кнопками Да/Нет
+  en: ask the user a yes/no question in a dialog
+  targets:
+    jet:
+      - {key: CommonModules/StandardSubsystemsClient/Module.bsl::ShowQuestionToUser, grade: 3}
+
+- id: unique-array
+  split: dev
+  ru: убрать дубли из массива
+  en: remove duplicates from an array
+  targets:
+    jet:
+      - {key: CommonModules/CommonClientServer/Module.bsl::CollapseArray, grade: 3}
+
+- id: array-difference
+  split: dev
+  ru: элементы первого массива, которых нет во втором
+  en: items of the first array that are missing from the second one
+  targets:
+    jet:
+      - {key: CommonModules/CommonClientServer/Module.bsl::ArraysDifference, grade: 3}
+
+- id: table-to-array
+  split: dev
+  ru: превратить таблицу значений в массив структур, чтобы передать на клиент
+  en: turn a value table into an array of structures to pass it to the client
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ValueTableToArray, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::ValueTableRowToStructure, grade: 1}
+
+- id: manager-by-full-name
+  split: dev
+  ru: получить менеджер объекта по полному имени метаданных вида Справочник.Товары
+  en: get the object manager from a full metadata name like Catalog.Products
+  targets:
+    jet:
+      - {key: CommonModules/Common/Module.bsl::ObjectManagerByFullName, grade: 3}
+      - {key: CommonModules/Common/Module.bsl::MetadataObjectByFullName, grade: 1}
+
+- id: product-price
+  split: dev
+  ru: цена товара по виду цен
+  en: price of a product for a given price type
+  targets:
+    jet:
+      - {key: CommonModules/PriceManagementServerCall/Module.bsl::GetProductPriceByPriceType, grade: 3}
+      - {key: CommonModules/PriceManagementServerCall/Module.bsl::GetTabularSectionPricesByPriceType, grade: 2}
+
+- id: vat-amount
+  split: dev
+  ru: рассчитать сумму НДС и итог в строке табличной части товаров
+  en: calculate the VAT amount and the total in a goods line of a document
+  targets:
+    jet:
+      - {key: CommonModules/InventoryTabularSectionClientServer/Module.bsl::CalculateVATAmountAndTotal, grade: 3}
+      - {key: CommonModules/InventoryTabularSectionClientServer/Module.bsl::CalculateAmount, grade: 1}
+
+- id: post-sales
+  split: dev
+  ru: сформировать движения по регистру продаж при проведении документа
+  en: create register records for sales when a document is posted
+  targets:
+    jet:
+      - {key: CommonModules/PostingManagement/Module.bsl::ReflectSales, grade: 3}
+
+- id: write-record-sets
+  split: dev
+  ru: записать наборы записей регистров документа после проведения
+  en: write all register record sets of a document during posting
+  targets:
+    jet:
+      - {key: CommonModules/PostingManagement/Module.bsl::WriteRecordSets, grade: 3}
+      - {key: CommonModules/PostingManagement/Module.bsl::PrepareRecordSetsForWriting, grade: 1}
+
+- id: send-sms
+  split: dev
+  ru: отправить СМС клиенту
+  en: send a text message to a customer's phone
+  targets:
+    jet:
+      - {key: CommonModules/SMS/Module.bsl::SendSMSMessage, grade: 3}

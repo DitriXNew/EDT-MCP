@@ -1,0 +1,7 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.ditrix.edt.mcp</groupId><artifactId>repositories</artifactId><version>1.0.0-SNAPSHOT</version><relativePath>../pom.xml</relativePath></parent>
+  <artifactId>com.ditrix.edt.mcp.server.core.repository</artifactId>
+  <packaging>eclipse-repository</packaging>
+  <name>EDT MCP Server Core-only Repository</name>
+</project>

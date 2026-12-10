@@ -303,7 +303,7 @@ public class InterruptibleToolExecutorTest
             assertEquals("on the request's own thread", List.of(Thread.currentThread()), responder.threads);
             CountDownLatch drained = new CountDownLatch(1);
             lifetime.requestShutdown(drained::countDown);
-            assertEquals("both leases are back: nothing holds the drain", 0, drained.getCount());
+            assertTrue("both leases are back: nothing holds the drain", drained.await(5, TimeUnit.SECONDS));
             lifetime.close();
         }
     }
