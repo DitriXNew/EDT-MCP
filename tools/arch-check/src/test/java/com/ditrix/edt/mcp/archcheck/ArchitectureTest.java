@@ -8,25 +8,56 @@ package com.ditrix.edt.mcp.archcheck;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.AccessTarget.CodeUnitAccessTarget;
+import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.lang.ArchRule;
 
 /**
  * Layering rules of the com.ditrix.edt.mcp.server bundle. Plain rules hold today and must keep
- * holding; frozen rules ({@code freeze(...)}) accept the violations recorded in
+ * holding; frozen rules ({@link #FROZEN}) accept the violations recorded in
  * {@code archunit_store} and fail only on a new one.
  */
 class ArchitectureTest
 {
     private static final String ROOT = "com.ditrix.edt.mcp.server"; //$NON-NLS-1$
+
+    private static final String TAGS_GROUPS_REASON =
+        "tags and groups are sibling features; shared code goes to a common base"; //$NON-NLS-1$
+
+    static final ArchRule PACKAGE_CYCLES = classes().should(PackageCycleEdges.notCloseAPackageCycle(ROOT))
+        .as("package dependencies form no cycle") //$NON-NLS-1$
+        .because("a cycle ties every package on it into one unit that cannot change alone"); //$NON-NLS-1$
+
+    static final ArchRule TAGS_TO_GROUPS = noClasses().that().resideInAPackage(ROOT + ".tags..") //$NON-NLS-1$
+        .should().dependOnClassesThat().resideInAPackage(ROOT + ".groups..") //$NON-NLS-1$
+        .because(TAGS_GROUPS_REASON);
+
+    static final ArchRule GROUPS_TO_TAGS = noClasses().that().resideInAPackage(ROOT + ".groups..") //$NON-NLS-1$
+        .should().dependOnClassesThat().resideInAPackage(ROOT + ".tags..") //$NON-NLS-1$
+        .because(TAGS_GROUPS_REASON);
+
+    /** The store is keyed by rule description: rewording one of these orphans its baseline. */
+    static final List<ArchRule> FROZEN = List.of(PACKAGE_CYCLES, TAGS_TO_GROUPS, GROUPS_TO_TAGS);
 
     private static JavaClasses classes;
 
@@ -44,10 +75,12 @@ class ArchitectureTest
     @Test
     void toolsImplHoldsOnlyTools()
     {
-        classes().that().resideInAPackage(ROOT + ".tools.impl") //$NON-NLS-1$
+        classes().that().resideInAPackage(ROOT + ".tools.impl..") //$NON-NLS-1$
             .and().areTopLevelClasses()
+            .and().doNotHaveSimpleName("package-info") //$NON-NLS-1$
             .should().implement(ROOT + ".tools.IMcpTool") //$NON-NLS-1$
-            .because("tools/impl holds IMcpTool classes only: helpers go to utils/, bases to tools/base/") //$NON-NLS-1$
+            .andShould().notHaveModifier(JavaModifier.ABSTRACT)
+            .because("tools/impl holds concrete IMcpTool classes only: helpers go to utils/, bases to tools/base/") //$NON-NLS-1$
             .check(classes);
     }
 
@@ -80,33 +113,6 @@ class ArchitectureTest
     }
 
     @Test
-    void noNewPackageCycleEdges()
-    {
-        freeze(classes().should(PackageCycleEdges.notCloseAPackageCycle(ROOT))
-            .as("package dependencies form no cycle") //$NON-NLS-1$
-            .because("a cycle ties every package on it into one unit that cannot change alone")) //$NON-NLS-1$
-            .check(classes);
-    }
-
-    @Test
-    void tagsDoNotDependOnGroups()
-    {
-        freeze(noClasses().that().resideInAPackage(ROOT + ".tags..") //$NON-NLS-1$
-            .should().dependOnClassesThat().resideInAPackage(ROOT + ".groups..") //$NON-NLS-1$
-            .because("tags and groups are sibling features; shared code goes to a common base")) //$NON-NLS-1$
-            .check(classes);
-    }
-
-    @Test
-    void groupsDoNotDependOnTags()
-    {
-        freeze(noClasses().that().resideInAPackage(ROOT + ".groups..") //$NON-NLS-1$
-            .should().dependOnClassesThat().resideInAPackage(ROOT + ".tags..") //$NON-NLS-1$
-            .because("tags and groups are sibling features; shared code goes to a common base")) //$NON-NLS-1$
-            .check(classes);
-    }
-
-    @Test
     void projectsResolveThroughProjectContext()
     {
         noClasses().that().doNotHaveFullyQualifiedName(ROOT + ".utils.ProjectContext") //$NON-NLS-1$
@@ -115,9 +121,53 @@ class ArchitectureTest
             .and().doNotHaveFullyQualifiedName(ROOT + ".utils.WorkspacePaths") //$NON-NLS-1$
             .and().doNotHaveFullyQualifiedName(ROOT + ".utils.ProjectLocation") //$NON-NLS-1$
             .and().doNotHaveFullyQualifiedName(ROOT + ".utils.WorkspaceProjectImport") //$NON-NLS-1$
-            .should().callMethod("org.eclipse.core.resources.IWorkspaceRoot", "getProject", //$NON-NLS-1$ //$NON-NLS-2$
-                "java.lang.String") //$NON-NLS-1$
+            .should().accessTargetWhere(workspaceRootGetProject()) // a call or a method reference
             .because("project resolution goes through ProjectContext.of(...), not a hand-rolled lookup") //$NON-NLS-1$
             .check(classes);
+    }
+
+    @Test
+    void noNewPackageCycleEdges()
+    {
+        freeze(PACKAGE_CYCLES).check(classes);
+    }
+
+    @Test
+    void tagsDoNotDependOnGroups()
+    {
+        freeze(TAGS_TO_GROUPS).check(classes);
+    }
+
+    @Test
+    void groupsDoNotDependOnTags()
+    {
+        freeze(GROUPS_TO_TAGS).check(classes);
+    }
+
+    /** A reworded frozen rule gets a fresh baseline that would admit every current violation. */
+    @Test
+    void storeHoldsExactlyTheFrozenRules() throws IOException
+    {
+        Properties stored = new Properties();
+        try (Reader reader = Files.newBufferedReader(Path.of("archunit_store/stored.rules"), //$NON-NLS-1$
+            StandardCharsets.UTF_8))
+        {
+            stored.load(reader);
+        }
+        Set<String> expected = new TreeSet<>();
+        FROZEN.forEach(rule -> expected.add(rule.getDescription()));
+        assertEquals(expected, new TreeSet<>(stored.stringPropertyNames()),
+            "archunit_store/stored.rules must list exactly the frozen rules; a renamed rule keeps its old " //$NON-NLS-1$
+                + "baseline file, it must not get a fresh one"); //$NON-NLS-1$
+    }
+
+    private static DescribedPredicate<JavaAccess<?>> workspaceRootGetProject()
+    {
+        return DescribedPredicate.describe("IWorkspaceRoot.getProject(String)", //$NON-NLS-1$
+            access -> access.getTarget() instanceof CodeUnitAccessTarget target
+                && "org.eclipse.core.resources.IWorkspaceRoot".equals(target.getOwner().getName()) //$NON-NLS-1$
+                && "getProject".equals(target.getName()) //$NON-NLS-1$
+                && target.getRawParameterTypes().size() == 1
+                && "java.lang.String".equals(target.getRawParameterTypes().get(0).getName())); //$NON-NLS-1$
     }
 }

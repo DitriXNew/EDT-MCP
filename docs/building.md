@@ -91,11 +91,12 @@ mvn -f tools/arch-check/pom.xml test      # ArchUnit layering rules
 mvn -f tools/arch-check/pom.xml pmd:pmd   # PMD coupling/complexity report -> tools/arch-check/target/pmd.xml
 ```
 
-- **Strict rules** hold today and fail on any violation: `tools.impl` holds only `IMcpTool` classes; `ipc` has no Eclipse/OSGi/EDT, `tags` or `groups` dependency; `utils` and `protocol` do not depend on `tools.impl`; only `ProjectContext` and the listed create/import helpers call `IWorkspaceRoot.getProject(String)`.
+- **Strict rules** hold today and fail on any violation: `tools.impl` (with subpackages) holds only concrete `IMcpTool` classes; `ipc` has no Eclipse/OSGi/EDT, `tags` or `groups` dependency; `utils` and `protocol` do not depend on `tools.impl`; only `ProjectContext`, the write gate and the create/import helpers call or reference `IWorkspaceRoot.getProject(String)`.
 - **Frozen rules** accept the violations recorded in `tools/arch-check/archunit_store` and fail only on a new one: package dependency cycles (one entry per package edge inside a cycle), `tags` -> `groups` and `groups` -> `tags`.
 - The store only shrinks. When a change removes a frozen violation, CI fails with `Updating frozen violations is disabled` until the store is refreshed and committed:
   `mvn -f tools/arch-check/pom.xml test -Darchunit.freeze.store.default.allowStoreUpdate=true`.
   Never refresh the store to admit a new violation; fix the dependency instead.
+- The store is keyed by the rule's description. Rewording a frozen rule would start a fresh baseline that admits every current violation, so `storeHoldsExactlyTheFrozenRules` fails until the key in `archunit_store/stored.rules` is renamed to the new wording (the baseline file stays).
 - PMD is a report only: CI attaches `pmd.xml` and writes per-rule counts to the job summary, and never fails on it.
 
 ## Notes
