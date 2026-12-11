@@ -1678,14 +1678,16 @@ public final class MetadataPropertyApplier
      * Validates and resolves a contained mcore Picture value. A standard-picture proxy is safe to
      * queue directly; a live CommonPicture crosses the prepare/write boundary only by BM id. The
      * PictureRef itself is created and attached inside the caller's existing write transaction.
+     * The typed request {@code {clear:true}} queues the removal of the assigned PictureRef instead
+     * (issue #1211); an empty value is still refused, never taken as a clear.
      */
     public static String preparePicture(PrepareContext ctx, String name, JsonObject prop,
         PropertyInfo info, List<PreparedChange> out)
     {
         JsonElement raw = prop.get(KEY_VALUE);
-        if (isMissingOrEmptyString(raw))
+        if (isMissingOrEmptyString(raw) || PictureValueBuilder.isClearRequest(raw))
         {
-            return requireValueError(name);
+            return preparePictureClear(name, raw, info.feature, out);
         }
         PicturePreparation prepared = buildPictureValue(name, raw, ctx.scope, ctx.version);
         if (prepared.error != null)
@@ -1694,6 +1696,32 @@ public final class MetadataPropertyApplier
         }
         out.add(PreparedChange.picture(info.feature, prepared.platformPictureProxy,
             prepared.commonPictureBmId));
+        return null;
+    }
+
+    /**
+     * The part of {@link #preparePicture} that needs no model, for an empty value or
+     * {@code {clear:true}}: the empty value is refused with the clear shape named, and the clear
+     * request queues the removal of the assigned picture.
+     * Public so a headless test drives both without a project.
+     *
+     * @param name the property name
+     * @param raw the property value as supplied
+     * @param feature the Picture feature
+     * @param out collects the prepared change
+     * @return a JSON error for an empty value, or {@code null} once the clear is queued
+     */
+    public static String preparePictureClear(String name, JsonElement raw, EStructuralFeature feature,
+        List<PreparedChange> out)
+    {
+        if (isMissingOrEmptyString(raw))
+        {
+            return ToolResult.error("Property '" + name + "' needs a non-empty 'value'. An empty value " //$NON-NLS-1$ //$NON-NLS-2$
+                + "does not remove a picture: pass " + PictureValueBuilder.CLEAR_SHAPE //$NON-NLS-1$
+                + " to remove the assigned picture, or a 'StdPicture.<Name>', 'StdExtPicture.<Name>' " //$NON-NLS-1$
+                + "or 'CommonPicture.<Name>' value to assign one.").toJson(); //$NON-NLS-1$
+        }
+        out.add(PreparedChange.pictureClear(feature));
         return null;
     }
 
@@ -2573,6 +2601,16 @@ public final class MetadataPropertyApplier
                     picture != null ? picture : platformPictureProxy);
                 return pictureRef;
             });
+        }
+
+        /**
+         * The removal of an assigned picture (issue #1211): the PictureRef is unset inside the write
+         * transaction, the way the designer's clear leaves the property, and no picture object is
+         * touched.
+         */
+        public static PreparedChange pictureClear(EStructuralFeature feature)
+        {
+            return contained(feature, null, ignored -> null);
         }
 
         /**

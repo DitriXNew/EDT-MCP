@@ -382,7 +382,34 @@ public class ModifyMetadataToolTest
             + "Use 'StdPicture.<Name>' or 'StdExtPicture.<Name>' for a platform picture, or " //$NON-NLS-1$
             + "'CommonPicture.<Name>' (the type token may also be Russian) for a configuration " //$NON-NLS-1$
             + "picture; use list_common_pictures to " //$NON-NLS-1$
-            + "discover configuration pictures.", errorText(prepared.error)); //$NON-NLS-1$
+            + "discover configuration pictures. To remove the assigned picture, pass {clear:true}.", //$NON-NLS-1$
+            errorText(prepared.error));
+    }
+
+    @Test
+    public void testAnEmptyPictureValueIsRefusedWithTheClearShapeNamed()
+    {
+        List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
+        String error = MetadataPropertyApplier.preparePictureClear("headerPicture", //$NON-NLS-1$
+            new JsonPrimitive(""), null, out); //$NON-NLS-1$
+
+        assertEquals("Property 'headerPicture' needs a non-empty 'value'. An empty value does not remove " //$NON-NLS-1$
+            + "a picture: pass {clear:true} to remove the assigned picture, or a 'StdPicture.<Name>', " //$NON-NLS-1$
+            + "'StdExtPicture.<Name>' or 'CommonPicture.<Name>' value to assign one.", //$NON-NLS-1$
+            errorText(error));
+        assertTrue("an empty value must queue nothing", out.isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAClearRequestThatIsNotExactlyClearTrueIsRefusedAsMalformed()
+    {
+        MetadataPropertyApplier.PicturePreparation prepared = MetadataPropertyApplier.buildPictureValue(
+            "headerPicture", JsonParser.parseString("{\"clear\":false}"), //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataScope.ofConfiguration(null), null);
+
+        String error = errorText(prepared.error);
+        assertTrue(error, error.contains("{\"clear\":false} is invalid")); //$NON-NLS-1$
+        assertTrue(error, error.endsWith("To remove the assigned picture, pass {clear:true}.")); //$NON-NLS-1$
     }
 
     @Test

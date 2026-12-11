@@ -16,6 +16,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 
 /**
  * Resolves the picture target used by picture-valued metadata and form features. Standard pictures
@@ -39,6 +40,12 @@ public final class PictureValueBuilder
 
     /** Canonical FQN prefix of a configuration CommonPicture. */
     public static final String COMMON_PREFIX = "CommonPicture."; //$NON-NLS-1$
+
+    /** The only member of the typed clear request {@code {clear:true}} (issue #1211). */
+    public static final String CLEAR_KEY = "clear"; //$NON-NLS-1$
+
+    /** The typed clear request as the wire spells it, for refusals and the guide. */
+    public static final String CLEAR_SHAPE = "{clear:true}"; //$NON-NLS-1$
 
     /** A resolved picture target, or an actionable error. Exactly one field is non-null. */
     public static final class Result
@@ -69,6 +76,29 @@ public final class PictureValueBuilder
     private PictureValueBuilder()
     {
         // utility class
+    }
+
+    /**
+     * Whether {@code raw} is the typed request to remove the assigned picture: an object whose only
+     * member is {@code clear} set to the boolean {@code true}. Anything else, an empty string and
+     * {@code {clear:false}} included, is not a clear request (issue #1211).
+     *
+     * @param raw the wire value
+     * @return {@code true} only for exactly {@code {clear:true}}
+     */
+    public static boolean isClearRequest(JsonElement raw)
+    {
+        if (raw == null || !raw.isJsonObject())
+        {
+            return false;
+        }
+        JsonObject request = raw.getAsJsonObject();
+        if (request.size() != 1 || !request.has(CLEAR_KEY))
+        {
+            return false;
+        }
+        JsonElement flag = request.get(CLEAR_KEY);
+        return flag.isJsonPrimitive() && flag.getAsJsonPrimitive().isBoolean() && flag.getAsBoolean();
     }
 
     /** Canonical address of a stored CommonPicture, read inside its model's read boundary. */
@@ -216,6 +246,7 @@ public final class PictureValueBuilder
             "Picture value " + value + " is invalid. Use 'StdPicture.<Name>' or " //$NON-NLS-1$ //$NON-NLS-2$
             + "'StdExtPicture.<Name>' for a platform picture, or 'CommonPicture.<Name>' (the type " //$NON-NLS-1$
             + "token may also be Russian) for " //$NON-NLS-1$
-            + "a configuration picture; use list_common_pictures to discover configuration pictures."); //$NON-NLS-1$
+            + "a configuration picture; use list_common_pictures to discover configuration pictures. " //$NON-NLS-1$
+            + "To remove the assigned picture, pass " + CLEAR_SHAPE + "."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }
