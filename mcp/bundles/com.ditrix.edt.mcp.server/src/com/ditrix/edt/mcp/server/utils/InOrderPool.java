@@ -12,6 +12,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -61,6 +63,12 @@ public final class InOrderPool
      * {@code work} and reaches {@code sink} as {@code null}. A failure of {@code work} propagates
      * unchanged. An interrupt of the caller cancels the pool and throws
      * {@link OperationCanceledException}, with the interrupt flag kept.
+     * <p>
+     * However it ends, the call returns only once every pool thread has finished: after a failure or
+     * a cancellation no further item is started, but an item already running is waited for. Work
+     * that ignores interrupts (a runaway regex in {@code Matcher.find()}) therefore keeps holding
+     * its caller, as it did when the caller ran it itself, so a bounded number of callers keeps the
+     * number of such stuck items bounded instead of leaving orphan threads behind each one.
      *
      * @param items the items in visit order
      * @param work the per-item work; runs on pool threads, must be thread-safe and return non-null
@@ -76,11 +84,8 @@ public final class InOrderPool
         {
             return;
         }
-        ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
-            Thread thread = new Thread(task, threadName);
-            thread.setDaemon(true);
-            return thread;
-        });
+        ExecutorService pool = Executors.newFixedThreadPool(threads, DaemonThreads.named(threadName));
+        AtomicBoolean abort = new AtomicBoolean();
         try
         {
             int window = threads * 2;
@@ -97,7 +102,8 @@ public final class InOrderPool
                         Object[] results = new Object[end - first];
                         for (int i = first; i < end; i++)
                         {
-                            results[i - first] = stop.getAsBoolean() ? null : work.apply(items.get(i));
+                            results[i - first] =
+                                abort.get() || stop.getAsBoolean() ? null : work.apply(items.get(i));
                         }
                         return results;
                     }));
@@ -114,12 +120,40 @@ public final class InOrderPool
         }
         finally
         {
+            abort.set(true);
             pool.shutdownNow();
+            awaitTermination(pool);
+        }
+    }
+
+    /** Waits for the pool threads to finish; an interrupt meanwhile is kept for after the wait. */
+    private static void awaitTermination(ExecutorService pool)
+    {
+        boolean interrupted = false;
+        while (!pool.isTerminated())
+        {
+            try
+            {
+                pool.awaitTermination(1, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                interrupted = true;
+            }
+        }
+        if (interrupted)
+        {
+            Thread.currentThread().interrupt();
         }
     }
 
     private static Object[] await(Future<Object[]> batch)
     {
+        // A completed batch is returned by get() without a look at the interrupt flag.
+        if (Thread.currentThread().isInterrupted())
+        {
+            throw new OperationCanceledException();
+        }
         try
         {
             return batch.get();

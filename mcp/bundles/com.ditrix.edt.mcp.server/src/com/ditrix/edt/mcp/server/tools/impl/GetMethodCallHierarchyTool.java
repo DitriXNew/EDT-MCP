@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IFile;
@@ -1741,6 +1742,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
     }
 
+    /** Whether the failure to clear EDT's scope cache has been logged; it is the same for every module. */
+    private static final AtomicBoolean SCOPE_CACHE_FAILURE_LOGGED = new AtomicBoolean();
+
     /** Drops EDT's cached scopes of one module; without the BSL scope provider there is nothing to drop. */
     private static void clearCachedScopes(URI uri, Module module)
     {
@@ -1758,7 +1762,10 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         catch (RuntimeException | LinkageError e)
         {
             // The unload still runs; only the cached scopes of this module stay until EDT reparses it.
-            Activator.logWarning("BSL scope cache cannot be cleared on this EDT: " + e); //$NON-NLS-1$
+            if (SCOPE_CACHE_FAILURE_LOGGED.compareAndSet(false, true))
+            {
+                Activator.logWarning("BSL scope cache cannot be cleared on this EDT: " + e); //$NON-NLS-1$
+            }
         }
     }
 

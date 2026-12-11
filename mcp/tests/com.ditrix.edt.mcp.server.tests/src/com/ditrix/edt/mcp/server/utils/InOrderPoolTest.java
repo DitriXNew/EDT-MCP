@@ -13,7 +13,11 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -98,11 +102,108 @@ public class InOrderPoolTest
     }
 
     @Test
+    public void afterAWorkFailureNoFurtherItemIsStarted() throws InterruptedException
+    {
+        AtomicInteger started = new AtomicInteger();
+        CountDownLatch otherBatchRuns = new CountDownLatch(1);
+        assertThrows(IllegalStateException.class, () -> InOrderPool.forEachInOrder(
+            IntStream.range(0, 2 * InOrderPool.BATCH).boxed().toList(), i -> {
+                started.incrementAndGet();
+                if (i == 0)
+                {
+                    awaitQuietly(otherBatchRuns);
+                    throw new IllegalStateException("reader failed"); //$NON-NLS-1$
+                }
+                otherBatchRuns.countDown();
+                spin(5);
+                return i;
+            }, () -> false, 2, "test-pool", (index, result) -> { })); //$NON-NLS-1$
+        int atReturn = started.get();
+        Thread.sleep(100);
+        assertEquals("no item starts after the call returned", atReturn, started.get()); //$NON-NLS-1$
+        assertTrue("the other batch stops at its next item, started: " + atReturn, //$NON-NLS-1$
+            atReturn < 1 + InOrderPool.BATCH);
+    }
+
+    @Test
+    public void aFailureDoesNotReturnWhileAStartedItemIsStillRunning()
+    {
+        AtomicBoolean finished = new AtomicBoolean();
+        CountDownLatch running = new CountDownLatch(1);
+        assertThrows(IllegalStateException.class, () -> InOrderPool.forEachInOrder(
+            IntStream.range(0, 2 * InOrderPool.BATCH).boxed().toList(), i -> {
+                if (i == 0)
+                {
+                    awaitQuietly(running);
+                    throw new IllegalStateException("reader failed"); //$NON-NLS-1$
+                }
+                if (i == InOrderPool.BATCH)
+                {
+                    running.countDown();
+                    spin(300);
+                    finished.set(true);
+                }
+                return i;
+            }, () -> false, 2, "test-pool", (index, result) -> { })); //$NON-NLS-1$
+        assertTrue("an item that ignores interrupts is waited for", finished.get()); //$NON-NLS-1$
+    }
+
+    @Test
     public void anInterruptedCallerCancelsAndKeepsTheFlag()
     {
         Thread.currentThread().interrupt();
         assertThrows(OperationCanceledException.class, () -> InOrderPool.forEachInOrder(
             List.of(1, 2, 3), i -> i, () -> false, 2, "test-pool", (index, result) -> { })); //$NON-NLS-1$
         assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void aCallerInterruptedWhileTheNextBatchIsAlreadyDoneIsCancelled()
+    {
+        int items = 2 * InOrderPool.BATCH;
+        AtomicInteger done = new AtomicInteger();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        List<Integer> delivered = new ArrayList<>();
+        assertThrows(OperationCanceledException.class, () -> InOrderPool.forEachInOrder(
+            IntStream.range(0, items).boxed().toList(), i -> {
+                worker.set(Thread.currentThread());
+                done.incrementAndGet();
+                return i;
+            }, () -> false, 1, "test-pool", (index, result) -> { //$NON-NLS-1$
+                if (index == 0)
+                {
+                    // One pool thread: once it has run every item and parked, the second batch is complete.
+                    while (done.get() < items || worker.get().getState() != Thread.State.WAITING)
+                    {
+                        Thread.onSpinWait();
+                    }
+                    Thread.currentThread().interrupt();
+                }
+                delivered.add(index);
+            }));
+        assertTrue(Thread.currentThread().isInterrupted());
+        assertEquals("the completed second batch is not delivered", InOrderPool.BATCH, delivered.size()); //$NON-NLS-1$
+    }
+
+    private static void awaitQuietly(CountDownLatch latch)
+    {
+        try
+        {
+            latch.await(10, TimeUnit.SECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Busy work that, like a runaway regex, does not notice an interrupt. */
+    private static void spin(long millis)
+    {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+        while (System.nanoTime() < end)
+        {
+            Thread.onSpinWait();
+        }
     }
 }

@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.BufferedReader;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -67,10 +69,34 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         /**
          * @param file the file to read
-         * @return its lines, without terminators
+         * @return its lines, without terminators, or {@code null} to pass over the file uncounted
          * @throws Exception when the file cannot be read
          */
         List<String> read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileLines
+    }
+
+    /**
+     * Reads a file's whole text for a literal search, which passes over a file without the literal
+     * before splitting it into lines; a seam so a test can see which files are split.
+     */
+    @FunctionalInterface
+    interface TextReader
+    {
+        /**
+         * @param file the file to read
+         * @return its text
+         * @throws Exception when the file cannot be read
+         */
+        String read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileText
+
+        /**
+         * @param text a file's text
+         * @return its lines, split as {@link BslModuleUtils#readFileLines(IFile)} splits a file
+         */
+        default List<String> lines(String text)
+        {
+            return new BufferedReader(new StringReader(text)).lines().toList();
+        }
     }
 
     /** One matched line with context, or a bounded template snippet with a match column. */
@@ -131,6 +157,13 @@ public final class ResourceTextSearch implements IResourceVisitor
     private final boolean collectDetails;
     private final LineReader lineReader;
     private final UnaryOperator<String> matchLineTransform;
+    private final TextReader textReader;
+
+    /** Whether files are read whole through {@link #textReader} and checked for the literal first. */
+    private final boolean literal;
+
+    /** Set once the detailed matches are full: the pool then stops building details nobody keeps. */
+    private volatile boolean detailsFull;
 
     private final Map<String, List<Match>> matchesByFile = new LinkedHashMap<>();
     private final Map<String, Integer> matchCountByFile = new LinkedHashMap<>();
@@ -155,6 +188,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         static final FileHits TEMPLATE = new FileHits(0, List.of(), null);
         static final FileHits LIMIT_SKIP = new FileHits(0, List.of(), null);
+        static final FileHits NONE = new FileHits(0, List.of(), null);
     }
 
     /**
@@ -190,7 +224,15 @@ public final class ResourceTextSearch implements IResourceVisitor
         int maxResults, int contextLines, boolean collectDetails)
     {
         this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails,
-            BslModuleUtils::readFileLines);
+            BslModuleUtils::readFileLines, UnaryOperator.identity(), BslModuleUtils::readFileText);
+    }
+
+    /** A scanner that reads a literal search's files whole through {@code textReader} (the test seam). */
+    static ResourceTextSearch withTextReader(Pattern pattern, String extension, String fileMask,
+        String folderPrefix, int maxResults, int contextLines, boolean collectDetails, TextReader textReader)
+    {
+        return new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, maxResults, contextLines,
+            collectDetails, BslModuleUtils::readFileLines, UnaryOperator.identity(), textReader);
     }
 
     /**
@@ -218,6 +260,14 @@ public final class ResourceTextSearch implements IResourceVisitor
         int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
         UnaryOperator<String> matchLineTransform)
     {
+        this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails, lineReader,
+            matchLineTransform, null);
+    }
+
+    private ResourceTextSearch(Pattern pattern, String extension, String fileMask, String folderPrefix,
+        int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
+        UnaryOperator<String> matchLineTransform, TextReader textReader)
+    {
         this.pattern = pattern;
         this.extension = extension;
         this.fileMask = PathMask.of(fileMask);
@@ -227,6 +277,17 @@ public final class ResourceTextSearch implements IResourceVisitor
         this.collectDetails = collectDetails;
         this.lineReader = lineReader;
         this.matchLineTransform = matchLineTransform;
+        this.textReader = textReader;
+        this.literal = textReader != null && isQuotedLiteral(pattern);
+    }
+
+    /** Whether {@code pattern} is one {@link Pattern#quote(String) quoted} literal with no flag but case ones. */
+    private static boolean isQuotedLiteral(Pattern pattern)
+    {
+        int caseFlags = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
+        String source = pattern.pattern();
+        return (pattern.flags() & ~caseFlags) == 0 && source.startsWith("\\Q") //$NON-NLS-1$
+            && source.indexOf("\\E", 2) == source.length() - 2; //$NON-NLS-1$
     }
 
     /**
@@ -332,7 +393,18 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         try
         {
-            return scan(lineReader.read(file.file()), false);
+            List<String> lines;
+            if (literal)
+            {
+                // A literal match on a line is a match in the whole text, so a file without one has no matching line.
+                String text = textReader.read(file.file());
+                lines = text == null || !pattern.matcher(text).find() ? null : textReader.lines(text);
+            }
+            else
+            {
+                lines = lineReader.read(file.file());
+            }
+            return lines == null ? FileHits.NONE : scan(lines, false);
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
         {
@@ -377,6 +449,7 @@ public final class ResourceTextSearch implements IResourceVisitor
             matchesByFile.computeIfAbsent(file.displayPath(), k -> new ArrayList<>()).add(match);
             collectedMatches++;
         }
+        detailsFull = collectedMatches >= maxResults;
     }
 
     /** Counts the matched lines of one file and keeps up to {@code maxResults} detailed matches. */
@@ -393,7 +466,7 @@ public final class ResourceTextSearch implements IResourceVisitor
             }
             fileMatches++;
             // Collect detailed match info only when asked and within the limit
-            if (!collectDetails || details.size() >= maxResults)
+            if (!collectDetails || detailsFull || details.size() >= maxResults)
             {
                 continue;
             }

@@ -733,16 +733,7 @@ public class GetMethodCallHierarchyToolTest
         assertEquals("123", GetMethodCallHierarchyTool.foldCase("123")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    // ==================== helpers ====================
-
-    /**
-     * Builds the name set the prefilter takes, folded exactly the way the production caller folds
-     * it. Building it with a different folding would test a set the tool never actually passes.
-     *
-     * @param values the identifiers to look for, in any case
-     * @return the folded set
-     */
-    // ==================== #1224: length gate, ordered parallel prefilter, exactTotal ====================
+    // ==================== length gate, ordered parallel prefilter, exactTotal ====================
 
     @Test
     public void testFoldingKeepsTheLengthOfEveryBmpIdentifierCharacter()
@@ -845,6 +836,106 @@ public class GetMethodCallHierarchyToolTest
         assertTrue(schema.contains("at least N")); //$NON-NLS-1$
     }
 
+    /** The fixture module's method, which the other fixture module and a third one call. */
+    private static final String MARKER = "\u041c\u0430\u0440\u043a\u0435\u0440"; //$NON-NLS-1$
+
+    /**
+     * Asks for the callers of {@code CommonModules/EnglishName/Module.bsl :: Marker} with limit 1. The
+     * walk meets the root module, then two modules with two calls each.
+     *
+     * @param exactTotal the value of the parameter
+     * @param listingDepths receives the BM read depth at every listing of the request's resource set
+     * @return the answer
+     */
+    private static String callersWithLimitOne(String exactTotal, java.util.List<Integer> listingDepths)
+        throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var third = fixture.project().getFolder("src/CommonModules/Third"); //$NON-NLS-1$
+            third.create(true, true, null);
+            third.getFile("Module.bsl").create(new java.io.ByteArrayInputStream( //$NON-NLS-1$
+                ("EnglishName." + MARKER + "();\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)), true, null); //$NON-NLS-1$ //$NON-NLS-2$
+            boolean[] armed = { false };
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl()
+            {
+                @Override
+                public org.eclipse.emf.common.util.EList<org.eclipse.emf.ecore.resource.Resource> getResources()
+                {
+                    if (armed[0])
+                    {
+                        listingDepths.add(fixture.depth);
+                    }
+                    return super.getResources();
+                }
+            };
+            var root = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createFunction();
+            method.setName(MARKER);
+            method.setExport(true);
+            root.getMethods().add(method);
+            addModule(resources, fixture.name(), "EnglishName", root); //$NON-NLS-1$
+            for (String caller : java.util.List.of("Third", "\u041a\u043e\u0434")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                var module = com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.moduleWithCall(
+                    com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall("EnglishName", MARKER)); //$NON-NLS-1$
+                var statement = BslFactory.eINSTANCE.createSimpleStatement();
+                statement.setLeft(com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall(
+                    "EnglishName", MARKER)); //$NON-NLS-1$
+                module.getMethods().get(0).getStatements().add(statement);
+                addModule(resources, fixture.name(), caller, module);
+            }
+            var tool = new GetMethodCallHierarchyTool((project, path) -> root,
+                new com.ditrix.edt.mcp.server.utils.BslCallTargetResolver((access, expired) -> java.util.List.of()));
+            armed[0] = true;
+            return fixture.call(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", MARKER, "limit", "1", "exactTotal", exactTotal)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+    }
+
+    private static void addModule(org.eclipse.emf.ecore.resource.ResourceSet resources, String project, String module,
+        com._1c.g5.v8.dt.bsl.model.Module content)
+    {
+        var resource = content.eResource() != null ? content.eResource()
+            : new org.eclipse.emf.ecore.resource.impl.ResourceImpl();
+        resource.setURI(org.eclipse.emf.common.util.URI.createPlatformResourceURI(
+            project + "/src/CommonModules/" + module + "/Module.bsl", true)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (content.eResource() == null)
+        {
+            resource.getContents().add(content);
+        }
+        resources.getResources().add(resource);
+    }
+
+    @Test
+    public void testExactTotalFromTheRequestDecidesWhetherTheCallersWalkStopsAtTheLimit() throws Exception
+    {
+        String stopped = callersWithLimitOne("false", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(stopped, stopped.contains("**Total references found:** at least 2 ")); //$NON-NLS-1$
+        String exact = callersWithLimitOne("true", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(exact, exact.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(exact, exact.contains("at least")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRequestResourceSetIsListedOnlyInsideAModelRead() throws Exception
+    {
+        java.util.List<Integer> depths = new java.util.ArrayList<>();
+        String result = callersWithLimitOne("true", depths); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(depths.isEmpty());
+        assertFalse("listed outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+    }
+
+    // ==================== helpers ====================
+
+    /**
+     * Builds the name set the prefilter takes, folded exactly the way the production caller folds
+     * it. Building it with a different folding would test a set the tool never actually passes.
+     *
+     * @param values the identifiers to look for, in any case
+     * @return the folded set
+     */
     private static java.util.Set<String> names(String... values)
     {
         java.util.Set<String> out = new java.util.HashSet<>();
