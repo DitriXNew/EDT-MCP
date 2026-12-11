@@ -1131,6 +1131,15 @@ def test_create_http_route_in_two_calls_with_its_properties():
     wait_for_project_ready()
 
     before = tree_snapshot()
+    refused = call("create_metadata", {"projectName": PROJECT,
+                                       "fqn": "HTTPService.ProbeService.URLTemplate.Orphan",
+                                       "properties": [{"name": "handler", "value": "ItemsPost"}]})
+    error = assert_error(refused, "a property the URL template does not have is refused")
+    assert_error_quality(error, names=["handler", "URLTemplate"], suggests=["template"],
+                         ctx="the refusal names the property and the kind, and lists what is settable")
+    assert_tree_unchanged(before, "a refused property creates nothing")
+
+    before = tree_snapshot()
     refused = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn + ".Method.Fetch",
                                        "properties": [{"name": "httpMethod", "value": "FETCH"}]})
     error = assert_error(refused, "an HTTP method the platform does not have is refused")
