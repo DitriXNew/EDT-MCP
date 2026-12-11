@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonArray;
@@ -74,7 +75,9 @@ public class EdtMcpBridge implements IEdtMcpBridge, BiFunction<String, String, S
     private String renderToolList()
     {
         JsonArray result = new JsonArray();
-        registry.getAllTools().stream()
+        // The two gates of a call: enabled, and available on this host.
+        registry.getEnabledTools().stream()
+            .filter(tool -> HostToolCapabilities.availableOnCurrentHost(tool.getName()))
             .sorted(Comparator.comparing(IMcpTool::getName))
             .forEach(tool -> {
                 JsonObject item = new JsonObject();

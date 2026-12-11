@@ -370,7 +370,7 @@ public class AskWorkmateTool implements IMcpTool
             + "ordinary OSGi service under the JDK type " //$NON-NLS-1$
             + "java.util.function.BiFunction<String,String,String> with the service property " //$NON-NLS-1$
             + "edt.mcp.bridge=v1. apply(toolName, argumentsJson) returns the MCP tools/call " //$NON-NLS-1$
-            + "response; the Supplier<String> alias with the same property lists every tool. " //$NON-NLS-1$
+            + "response; the Supplier<String> alias with the same property lists the tools you can call. " //$NON-NLS-1$
             + "Its tools read and change this configuration - metadata, BSL modules, forms, " //$NON-NLS-1$
             + "markers, Git, tests - so prefer them over guessing whenever the question is " //$NON-NLS-1$
             + "about what is actually in the project.\n\n" //$NON-NLS-1$
