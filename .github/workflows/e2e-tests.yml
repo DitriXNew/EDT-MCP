@@ -147,8 +147,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=0.8.15
-          sha=5b3f6ddb724e761d25c937d68b0189a3a23f3e220e3282575ee0b53359e8110e
+          version=0.8.16
+          sha=a7b90535b30a7159dab62d8db0b276ed1f7bc73b7c2354d314503cd34b9c00ba
           stage="$RUNNER_TEMP/jacoco-tools"
           archive="$(mktemp "$RUNNER_TEMP/jacoco.XXXXXX.zip")"
           trap 'rm -f "$archive"' EXIT

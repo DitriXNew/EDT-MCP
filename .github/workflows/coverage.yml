@@ -99,7 +99,7 @@ jobs:
         run: |
           set -euxo pipefail
           UNIT=mcp/tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
-          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.15/org.jacoco.cli-0.8.15-nodeps.jar" \
+          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar" \
             -o "$RUNNER_TEMP/jacococli.jar"
           EXECS=$(ls coverage-execs/*.exec 2>/dev/null || true)
           java -jar "$RUNNER_TEMP/jacococli.jar" merge "$UNIT" mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec $EXECS --destfile "$RUNNER_TEMP/merged.exec"

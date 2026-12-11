@@ -102,7 +102,7 @@ jobs:
       - name: Merge unit coverage
         working-directory: mcp
         run: |
-          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.15/org.jacoco.cli-0.8.15-nodeps.jar" -o "$RUNNER_TEMP/jacococli.jar"
+          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar" -o "$RUNNER_TEMP/jacococli.jar"
           java -jar "$RUNNER_TEMP/jacococli.jar" merge tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec --destfile "$RUNNER_TEMP/merged.exec"
           cp "$RUNNER_TEMP/merged.exec" tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
 
