@@ -1104,6 +1104,75 @@ def test_create_http_service_url_template_and_method():
                        ctx="the nested HTTP method must land in the service .mdo on disk")
 
 
+_PROBE_SERVICE_MDO = "src/HTTPServices/ProbeService/ProbeService.mdo"
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_create_http_route_in_two_calls_with_its_properties():
+    # A route in two calls (#1207): the URLTemplate takes 'template' at creation, its Method 'httpMethod'
+    # and 'handler', by modify_metadata's rules; a refused value creates nothing.
+    w = call("write_module_source", {
+        "projectName": PROJECT, "modulePath": "HTTPServices/ProbeService/Module.bsl",
+        "mode": "replace", "overwrite": True,
+        "source": "Function ItemsPost(Request)\n\tReturn New HTTPServiceResponse(200);\nEndFunction\n",
+    })
+    assert_ok(w, "write the service module with the handler function first")
+    assert_contains(read_disk("src/HTTPServices/ProbeService/Module.bsl"), "ItemsPost",
+                    "write_module_source flushes the module before it returns")
+    wait_for_project_ready()
+
+    tmpl_fqn = "HTTPService.ProbeService.URLTemplate.Items"
+    r = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn,
+                                 "properties": [{"name": "template", "value": "/items/{Id}"}]})
+    assert_ok(r, "create the URL template with its template string")
+    assert_contains(r.structured.get("message") or "", "set template", "the create names what it set")
+    assert_contains(read_disk(_PROBE_SERVICE_MDO), "<template>/items/{Id}</template>",
+                    "the create exported the template string itself, before any other call")
+    wait_for_project_ready()
+
+    before = tree_snapshot()
+    refused = call("create_metadata", {"projectName": PROJECT,
+                                       "fqn": "HTTPService.ProbeService.URLTemplate.Orphan",
+                                       "properties": [{"name": "handler", "value": "ItemsPost"}]})
+    error = assert_error(refused, "a property the URL template does not have is refused")
+    assert_error_quality(error, names=["handler", "URLTemplate"], suggests=["template"],
+                         ctx="the refusal names the property and the kind, and lists what is settable")
+    assert_tree_unchanged(before, "a refused property creates nothing")
+
+    before = tree_snapshot()
+    refused = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn + ".Method.Fetch",
+                                       "properties": [{"name": "httpMethod", "value": "FETCH"}]})
+    error = assert_error(refused, "an HTTP method the platform does not have is refused")
+    assert_error_quality(error, names=["FETCH", "httpMethod"], suggests=["Allowed", "POST"],
+                         ctx="the refusal names the value and the property, and lists the allowed values")
+    assert_tree_unchanged(before, "a refused value creates nothing")
+
+    r = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn + ".Method.Post",
+                                 "properties": [{"name": "httpMethod", "value": "POST"},
+                                                {"name": "handler", "value": "ItemsPost"}]})
+    assert_ok(r, "create the method with its HTTP method and handler")
+    assert_contains(r.structured.get("message") or "", "set httpMethod, handler",
+                    "the create names what it set")
+
+    # The create submitted the service's export itself: its bytes are read at once, before any other MCP
+    # round trip (tests/e2e/SKILL.md §4), then the model.
+    text = read_disk(_PROBE_SERVICE_MDO)
+    root = ET.fromstring(text)
+    assert root.findtext("urlTemplates[name='Items']/template") == "/items/{Id}", text
+    assert root.findtext("urlTemplates[name='Items']/methods[name='Post']/httpMethod") == "POST", text
+    assert root.findtext("urlTemplates[name='Items']/methods[name='Post']/handler") == "ItemsPost", text
+    assert root.find("urlTemplates[name='Items']/methods[name='Fetch']") is None, text
+    wait_for_project_ready()
+    details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["HTTPService.ProbeService"],
+                                            "full": True})
+    assert_ok(details)
+    assert_contains(details.text, "| /items/{Id} | HTTPService.ProbeService.UrlTemplate.Items |",
+                    "the model holds the template string")
+    assert_contains(details.text,
+                    "| Items | Post | POST | ItemsPost | HTTPService.ProbeService.UrlTemplate.Items.Method.Post |",
+                    "the model holds the method and its handler")
+
+
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_create_web_service_operation_and_parameter():
     # WebService -> operation (depth-4) -> parameter (depth-6 NESTED). Both inline in the service .mdo.

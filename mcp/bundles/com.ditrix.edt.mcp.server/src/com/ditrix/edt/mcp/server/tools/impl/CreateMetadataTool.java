@@ -243,9 +243,10 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             .property("properties", //$NON-NLS-1$
                 "Properties to apply at creation, as [{name, value, language?}]. Most kinds: only " //$NON-NLS-1$
                 + "'synonym' (with a 'language' code) and 'comment'; other names are rejected (use " //$NON-NLS-1$
-                + "modify_metadata). A Subsystem or a ScheduledJob also takes what modify_metadata sets on it, e.g. " //$NON-NLS-1$
-                + "includeInCommandInterface, or a job's schedule. A Template: 'templateType' = TextDocument / " //$NON-NLS-1$
-                + "SpreadsheetDocument / DataCompositionSchema (English or Russian). A form content member " //$NON-NLS-1$
+                + "modify_metadata). A Subsystem, a ScheduledJob, an HTTPService URLTemplate or its Method also " //$NON-NLS-1$
+                + "takes what modify_metadata sets on it, e.g. includeInCommandInterface, a job's schedule, a " //$NON-NLS-1$
+                + "URLTemplate's 'template', a Method's 'httpMethod' and 'handler'. A Template: 'templateType' = " //$NON-NLS-1$
+                + "TextDocument / SpreadsheetDocument / DataCompositionSchema (English or Russian). A form content member " //$NON-NLS-1$
                 + "('...Form.<F>.<Kind>.<Name>'): 'title' (+ 'language'), 'parent' (the group to nest " //$NON-NLS-1$
                 + "under), 'dataPath' / 'attribute' (a Field's / Table's bound attribute), 'command' (a " //$NON-NLS-1$
                 + "Button's), 'type' (a Group's kind). An XDTO ObjectType: boolean 'open' / 'abstract' / " //$NON-NLS-1$
@@ -590,7 +591,8 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         props.templateTarget = isTemplateFqn(normFqn);
         // A subsystem - top-level or nested, either language - takes modify_metadata's properties at
         // creation (issue #930); every other kind refuses them by name.
-        // A top-level ScheduledJob takes them too (issue #1145).
+        // A top-level ScheduledJob takes them too (issue #1145), and so do an HTTPService URLTemplate and its
+        // Method (issue #1207).
         String propErr = parseProperties(properties, props, normReport, takesWriterProperties(normFqn));
         if (propErr != null)
         {
@@ -612,8 +614,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             // A subsystem's properties beyond synonym / comment are validated by modify_metadata's rules
             // before anything is created, and written in the creating transaction (issue #930).
             String writerErr = prepareWriterChanges(project, ctx.scope, config, projectVersion(project),
-                isScheduledJobFqn(normFqn) ? MdClassPackage.Literals.SCHEDULED_JOB : MdClassPackage.Literals.SUBSYSTEM,
-                props, normReport, ExtensionOriginUtils.isExtensionProject(project));
+                writerClass(normFqn), props, normReport, ExtensionOriginUtils.isExtensionProject(project));
             if (writerErr != null)
             {
                 return () -> writerErr;
@@ -2094,6 +2095,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                             synonymLanguage, feature);
                     MdObject child = createMemberChild(spec);
                     MetadataOrdering.positionCreated(owner, (EReference)feature, child, props.insertPosition);
+                    MetadataPropertyApplier.applyChanges(child, props.writerChanges, tx, normFqn);
                     fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(owner);
                     if ("ExternalDataSource".equals(parts[0])) //$NON-NLS-1$
                     {
@@ -3920,10 +3922,46 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn), project, version);
     }
 
-    /** Whether a create of {@code fqn} takes modify_metadata's properties: a subsystem or a ScheduledJob. */
+    /**
+     * Whether a create of {@code fqn} takes modify_metadata's properties: a subsystem, a ScheduledJob, or an
+     * HTTPService URLTemplate or its Method.
+     */
     static boolean takesWriterProperties(String fqn)
     {
-        return SubsystemUtils.parseSubsystemPath(fqn) != null || isScheduledJobFqn(fqn);
+        return writerClass(fqn) != null;
+    }
+
+    /**
+     * The kind whose modify_metadata rules a create of {@code fqn} takes its properties by, in either language:
+     * a subsystem (top-level or nested), a top-level ScheduledJob, an HTTPService URLTemplate
+     * ({@code HTTPService.S.URLTemplate.T}) or its Method ({@code HTTPService.S.URLTemplate.T.Method.M});
+     * {@code null} for any other address.
+     */
+    static EClass writerClass(String fqn)
+    {
+        if (SubsystemUtils.parseSubsystemPath(fqn) != null)
+        {
+            return MdClassPackage.Literals.SUBSYSTEM;
+        }
+        if (isScheduledJobFqn(fqn))
+        {
+            return MdClassPackage.Literals.SCHEDULED_JOB;
+        }
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
+        if (canonical == null)
+        {
+            return null;
+        }
+        String[] parts = canonical.split("\\."); //$NON-NLS-1$
+        if (parts.length < 4 || !"HTTPService".equals(parts[0]) || !"URLTemplate".equals(parts[2])) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return null;
+        }
+        if (parts.length == 4)
+        {
+            return MdClassPackage.Literals.URL_TEMPLATE;
+        }
+        return parts.length == 6 && "Method".equals(parts[4]) ? MdClassPackage.Literals.METHOD : null; //$NON-NLS-1$
     }
 
     /** Whether {@code fqn} addresses a top-level ScheduledJob, in either language. */
