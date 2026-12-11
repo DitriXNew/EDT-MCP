@@ -1134,7 +1134,8 @@ def test_create_http_route_in_two_calls_with_its_properties():
     refused = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn + ".Method.Fetch",
                                        "properties": [{"name": "httpMethod", "value": "FETCH"}]})
     error = assert_error(refused, "an HTTP method the platform does not have is refused")
-    assert_contains(error, "POST", "the refusal lists the allowed values")
+    assert_error_quality(error, names=["FETCH", "httpMethod"], suggests=["Allowed", "POST"],
+                         ctx="the refusal names the value and the property, and lists the allowed values")
     assert_tree_unchanged(before, "a refused value creates nothing")
 
     r = call("create_metadata", {"projectName": PROJECT, "fqn": tmpl_fqn + ".Method.Post",

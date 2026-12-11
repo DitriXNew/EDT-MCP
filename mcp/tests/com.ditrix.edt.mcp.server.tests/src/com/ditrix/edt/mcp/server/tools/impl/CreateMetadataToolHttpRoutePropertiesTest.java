@@ -105,7 +105,10 @@ public class CreateMetadataToolHttpRoutePropertiesTest
         CreateMetadataTool.Props props = writerProps("{name:'httpMethod', value:'FETCH'}"); //$NON-NLS-1$
         String error = prepare(MdClassPackage.Literals.METHOD, props);
         assertNotNull("never written, never ignored", error);
-        assertTrue("the refusal lists the allowed values: " + error, error.contains("POST")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the refusal names the value and the property: " + error, //$NON-NLS-1$
+            error.contains("'FETCH' is not a valid value for 'httpMethod'")); //$NON-NLS-1$
+        assertTrue("the refusal lists the allowed values: " + error, error.contains("Allowed: ") //$NON-NLS-1$ //$NON-NLS-2$
+            && error.contains("POST")); //$NON-NLS-1$
         assertTrue("nothing is left to write", props.writerChanges.isEmpty());
     }
 
