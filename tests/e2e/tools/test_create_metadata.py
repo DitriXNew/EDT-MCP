@@ -1117,8 +1117,8 @@ def test_create_http_route_in_two_calls_with_its_properties():
         "source": "Function ItemsPost(Request)\n\tReturn New HTTPServiceResponse(200);\nEndFunction\n",
     })
     assert_ok(w, "write the service module with the handler function first")
-    poll_disk_contains("src/HTTPServices/ProbeService/Module.bsl", "ItemsPost", timeout=30,
-                       ctx="the handler function is on disk before the route is created")
+    assert_contains(read_disk("src/HTTPServices/ProbeService/Module.bsl"), "ItemsPost",
+                    "write_module_source flushes the module before it returns")
     wait_for_project_ready()
 
     tmpl_fqn = "HTTPService.ProbeService.URLTemplate.Items"
@@ -1126,8 +1126,8 @@ def test_create_http_route_in_two_calls_with_its_properties():
                                  "properties": [{"name": "template", "value": "/items/{Id}"}]})
     assert_ok(r, "create the URL template with its template string")
     assert_contains(r.structured.get("message") or "", "set template", "the create names what it set")
-    poll_disk_contains(_PROBE_SERVICE_MDO, "<template>/items/{Id}</template>", timeout=30,
-                       ctx="the template string is exported with the new URL template")
+    assert_contains(read_disk(_PROBE_SERVICE_MDO), "<template>/items/{Id}</template>",
+                    "the create exported the template string itself, before any other call")
     wait_for_project_ready()
 
     before = tree_snapshot()
@@ -1144,11 +1144,9 @@ def test_create_http_route_in_two_calls_with_its_properties():
     assert_contains(r.structured.get("message") or "", "set httpMethod, handler",
                     "the create names what it set")
 
-    # On disk first, one read holding all three values; then the model.
-    text = poll_disk_contains_all(_PROBE_SERVICE_MDO, ["<template>/items/{Id}</template>",
-                                                       "<httpMethod>POST</httpMethod>",
-                                                       "<handler>ItemsPost</handler>"],
-                                  timeout=30, ctx="the route is exported whole")
+    # The create submitted the service's export itself: its bytes are read at once, before any other MCP
+    # round trip (tests/e2e/SKILL.md §4), then the model.
+    text = read_disk(_PROBE_SERVICE_MDO)
     root = ET.fromstring(text)
     assert root.findtext("urlTemplates[name='Items']/template") == "/items/{Id}", text
     assert root.findtext("urlTemplates[name='Items']/methods[name='Post']/httpMethod") == "POST", text
