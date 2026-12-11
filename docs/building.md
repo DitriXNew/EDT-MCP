@@ -82,6 +82,22 @@ EDT_MCP_OUTPUT_DIR=/tmp/edt-mcp-builds \
 bash source/compile.sh
 ```
 
+## Architecture checks
+
+`tools/arch-check` is a plain Maven module outside the Tycho reactor. It reads the compiled classes and the sources of `com.ditrix.edt.mcp.server`, so build the plugin first (`--skip-tests` is enough). CI runs it after the main build.
+
+```bash
+mvn -f tools/arch-check/pom.xml test      # ArchUnit layering rules
+mvn -f tools/arch-check/pom.xml pmd:pmd   # PMD coupling/complexity report -> tools/arch-check/target/pmd.xml
+```
+
+- **Strict rules** hold today and fail on any violation: `tools.impl` holds only `IMcpTool` classes; `ipc` has no Eclipse/OSGi/EDT, `tags` or `groups` dependency; `utils` and `protocol` do not depend on `tools.impl`; only `ProjectContext` and the listed create/import helpers call `IWorkspaceRoot.getProject(String)`.
+- **Frozen rules** accept the violations recorded in `tools/arch-check/archunit_store` and fail only on a new one: package dependency cycles (one entry per package edge inside a cycle), `tags` -> `groups` and `groups` -> `tags`.
+- The store only shrinks. When a change removes a frozen violation, CI fails with `Updating frozen violations is disabled` until the store is refreshed and committed:
+  `mvn -f tools/arch-check/pom.xml test -Darchunit.freeze.store.default.allowStoreUpdate=true`.
+  Never refresh the store to admit a new violation; fix the dependency instead.
+- PMD is a report only: CI attaches `pmd.xml` and writes per-rule counts to the job summary, and never fails on it.
+
 ## Notes
 
 - A full first build pulls the EDT 2026.2 p2 repository (`mcp/targets/default/default.target`) and the Eclipse 2025-12 release — expect several minutes. Subsequent `--skip-tests` builds run in ~1 minute thanks to the local p2 cache; the full unit suite takes much longer (tens of minutes).

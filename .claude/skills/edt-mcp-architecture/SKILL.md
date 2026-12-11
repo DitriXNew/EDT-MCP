@@ -57,6 +57,7 @@ Root: `mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server`
 - Don't put utilities or abstract bases in `tools/impl/` — only `IMcpTool` classes.
 - Keep tools thin: domain logic lives in a service package beside the tool (`tools/reference/MetadataReferenceService`, `tools/rename/MetadataRenameService`). `McpServer` is being split (see the `.devtool/features` board).
 - `tags/*` and `groups/*` — don't copy a third such stack; both features should inherit a common association-storage/service/refactoring base (see the `.devtool/features` board).
+- Don't add a package dependency that closes a cycle. `tools/arch-check` (ArchUnit, run in CI) enforces the layering rules above and fails on a new cycle edge or `tags`/`groups` link; see `docs/building.md`, "Architecture checks".
 
 ## Related
 

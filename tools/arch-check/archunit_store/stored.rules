@@ -1,0 +1,5 @@
+#
+#Fri Dec 11 19:18:46 EET 2026
+no\ classes\ that\ reside\ in\ a\ package\ 'com.ditrix.edt.mcp.server.groups..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.ditrix.edt.mcp.server.tags..',\ because\ tags\ and\ groups\ are\ sibling\ features;\ shared\ code\ goes\ to\ a\ common\ base=e80a2628-1f50-4af5-8b34-c9ba709db4ce
+no\ classes\ that\ reside\ in\ a\ package\ 'com.ditrix.edt.mcp.server.tags..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.ditrix.edt.mcp.server.groups..',\ because\ tags\ and\ groups\ are\ sibling\ features;\ shared\ code\ goes\ to\ a\ common\ base=83b23b3f-3598-44f3-bdc8-9773d091b2bb
+package\ dependencies\ form\ no\ cycle,\ because\ a\ cycle\ ties\ every\ package\ on\ it\ into\ one\ unit\ that\ cannot\ change\ alone=f16462a2-dac4-49bd-9023-ea477fa46487
