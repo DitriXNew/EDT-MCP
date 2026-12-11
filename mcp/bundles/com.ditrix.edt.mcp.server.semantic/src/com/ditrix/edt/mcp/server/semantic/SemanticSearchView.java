@@ -392,7 +392,7 @@ public final class SemanticSearchView extends ViewPart {
     // Dense hits below the cutoff share of the best score are hidden until "Show all" is pressed.
     void showHits(java.util.List<Hit> all) {
         showHits(all, all.stream().anyMatch(h -> SemanticUi.knnScore(h) != null)
-            && all.stream().noneMatch(h -> h.text().split("\\R", 2)[0].contains("; RRF score: ")));
+            && all.stream().noneMatch(SemanticUi::hybrid));
     }
     void showHits(java.util.List<Hit> all, boolean appliedDenseRoute) {
         // A pending leaf preview must never land on replaced results.

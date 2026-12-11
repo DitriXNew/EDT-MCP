@@ -34,6 +34,15 @@ def test_invalid_enum_is_actionable():
 
 
 @e2e_test(tool="semantic_search", kind="read")
+def test_invalid_top_is_actionable():
+    for value in (0, 101):
+        result = call("semantic_search", {"query": "q", "top": value})
+        assert result.is_error, result.text
+        assert_error_quality(result.error_text(), names=["top", str(value)], suggests=["1..100"])
+    assert_no_diff()
+
+
+@e2e_test(tool="semantic_search", kind="read")
 def test_invalid_hybrid_flag_is_actionable():
     result = call("semantic_search", {"query": "q", "hybrid": "maybe"})
     assert result.is_error, result.text

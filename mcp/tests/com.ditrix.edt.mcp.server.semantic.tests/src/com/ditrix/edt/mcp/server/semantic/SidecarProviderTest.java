@@ -165,9 +165,14 @@ public class SidecarProviderTest {
     }
 
     private SidecarEmbeddingProvider deviceProvider(ModelStore store, List<String> command, String device, int batch) throws Exception {
+        return deviceProvider(store, command, device, batch, s -> {});
+    }
+
+    private SidecarEmbeddingProvider deviceProvider(ModelStore store, List<String> command, String device, int batch,
+        java.util.function.Consumer<String> log) throws Exception {
         return new SidecarEmbeddingProvider(command, true, store, 2, 1,
             Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
-            s -> {}, System::currentTimeMillis, System::nanoTime, null, device, batch);
+            log, System::currentTimeMillis, System::nanoTime, null, device, batch);
     }
 
     @Test public void deviceIndependentIdentityAndCache() throws Exception {
@@ -204,9 +209,12 @@ public class SidecarProviderTest {
     @Test public void autoRuntimeFailureFallsBackWithoutBreaker() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
-        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+        var log = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4, log::add)) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertThrows(IOException.class, () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT));
+            assertEquals(log.toString(), 1, log.stream().filter(line -> line.startsWith("indexing session failed on DirectML: ")
+                && line.contains("device removed")).count());
             assertEquals(0, provider.recentFailureCount());
             assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
             provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT);
@@ -882,8 +890,9 @@ public class SidecarProviderTest {
                 catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
             });
         var store = new ModelStore(path, true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
+        var log = new java.util.concurrent.ConcurrentLinkedQueue<String>();
         try (var provider = new SidecarEmbeddingProvider(fake(real, temp.getRoot().toPath().resolve("fatal")), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), log::add, System::currentTimeMillis)) {
             explode.set(true);
             for (int i = 1; i <= 3; i++) {
                 assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(10)));
@@ -894,7 +903,33 @@ public class SidecarProviderTest {
             assertTrue(provider.status(), provider.status().contains("breaker open"));
             assertTrue(assertThrows(IOException.class, () -> provider.beginQuery(Duration.ofSeconds(10))).getMessage().contains("breaker open"));
             assertEquals(3, attempts.get());
+            assertEquals(log.toString(), 3, log.stream().filter(line -> line.startsWith("query session failed on CPU: ")
+                && line.contains("deterministic startup fatal")).count());
+            assertEquals(log.toString(), 1, log.stream().filter(line -> line.startsWith("3 failures within 5 minutes")).count());
         }
+    }
+
+    @Test public void stderrKeepsEveryErrorLineAndThrottlesRoutineOnes() {
+        var filter = new SidecarProcess.StderrFilter();
+        long second = TimeUnit.SECONDS.toNanos(1);
+        assertTrue(filter.accept("2026-12-10T10:00:00Z  WARN ort::logging: nodes not assigned", 0));
+        assertFalse(filter.accept("2026-12-10T10:00:01Z  WARN ort::logging: another warning", second));
+        assertTrue(filter.accept("2026-12-10T10:00:01Z ERROR rcore_sidecar: model_load_failed: Wqkv", second));
+        assertFalse("A warning that mentions an error is routine", filter.accept(" WARN ort: error code 3", 2 * second));
+        assertTrue(filter.accept("thread 'main' panicked at src/main.rs:10", 2 * second));
+        assertTrue(filter.accept(" WARN ort::logging: after the quiet period", 6 * second));
+        for (int i = 3; i <= 100; i++) { assertTrue("error " + i, filter.accept("ERROR again " + i, 7 * second)); }
+        assertFalse("Errors are bounded per process", filter.accept("ERROR one too many", 7 * second));
+    }
+
+    @Test public void stderrLinesAreBoundedAndTheRestIsDrained() throws Exception {
+        byte[] big = ("E".repeat(10_000) + "\nnext\r\nlast").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var in = new java.io.ByteArrayInputStream(big);
+        String first = SidecarProcess.stderrLine(in);
+        assertEquals("E".repeat(SidecarProcess.MAX_STDERR_LINE) + " [truncated]", first);
+        assertEquals("next", SidecarProcess.stderrLine(in));
+        assertEquals("last", SidecarProcess.stderrLine(in));
+        assertNull(SidecarProcess.stderrLine(in));
     }
 
     @Test public void closeDuringStartupKillsChildAndCompletesWaiter() throws Exception {

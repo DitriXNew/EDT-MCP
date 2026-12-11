@@ -6460,7 +6460,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Page size (default 10, maximum 50).",
+          "description": "Page size (default top, maximum 50).",
           "type": "integer"
         },
         "moduleKinds": {
@@ -6501,6 +6501,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "top": {
+          "description": "How many best-ranked candidates to return besides exact-name matches (default 20, maximum 100).",
+          "type": "integer"
         },
         "visibility": {
           "description": "Methods only; defaults to exported.",

@@ -20,7 +20,7 @@ import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
 public class SemanticSearchTool implements IMcpTool
 {
     public static final String NAME = "semantic_search";
-    private static final int DEFAULT_LIMIT = 10;
+    private static final int DEFAULT_TOP = 20;
     private static final int MAX_LIMIT = 50;
     private static final String HYBRID_DROPPED = "hybrid requested but not applied: ";
     private static final String OUT_OF_SCOPE = "outside the indexed scope";
@@ -47,7 +47,8 @@ public class SemanticSearchTool implements IMcpTool
             .booleanProperty("includeDeprecated", "Include deprecated methods (default true).")
             .booleanProperty("hybrid", "Also rank by the query's words when it is in the code language (default false: by meaning only).")
             .property("sources", "Defaults to all three sources.", SemanticToolSupport.enumArray(Source.class))
-            .integerProperty(McpKeys.LIMIT, "Page size (default 10, maximum 50).")
+            .integerProperty("top", "How many best-ranked candidates to return besides exact-name matches (default 20, maximum 100).")
+            .integerProperty(McpKeys.LIMIT, "Page size (default top, maximum 50).")
             .integerProperty("offset", "Number of hits to skip (default 0).")
             .build();
     }
@@ -71,9 +72,10 @@ public class SemanticSearchTool implements IMcpTool
             var sources = SemanticToolSupport.enumValues(Source.class, "sources",
                 JsonUtils.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
             if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
+            int top = JsonUtils.extractStrictInt(params, "top", DEFAULT_TOP, 1, SemanticSearchService.MAX_TOP);
             String rawLimit = JsonUtils.extractStringArgument(params, McpKeys.LIMIT);
             Integer requestedLimit = params.containsKey(McpKeys.LIMIT)
-                ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(DEFAULT_LIMIT);
+                ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(Math.min(top, MAX_LIMIT));
             if (requestedLimit == null) {
                 Long integral = JsonUtils.parseIntegralLong(rawLimit);
                 String problem = integral == null ? "is invalid or out of range" : "is out of range";
@@ -85,14 +87,14 @@ public class SemanticSearchTool implements IMcpTool
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
             int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
-            request = new SearchRequest(projects, query, kinds, scope, deprecated, sources, limit, offset, hybrid);
+            request = new SearchRequest(projects, query, kinds, scope, deprecated, sources, limit, offset, hybrid, top);
         } catch (IllegalArgumentException e) {
             return ToolResult.error(e.getMessage()).toJson();
         }
         try {
             var provider = service.get();
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
-            return render(provider.search(request), request.offset());
+            return render(provider.search(request), request.offset(), request.top());
         } catch (RuntimeException e) {
             return ToolResult.error("Semantic search failed: " + SemanticToolSupport.guidance(SemanticToolSupport.failureSentence(e)) + " " + SemanticToolSupport.checkIndex()).toJson();
         }
@@ -122,7 +124,7 @@ public class SemanticSearchTool implements IMcpTool
         }
     }
 
-    private static String render(SearchResult result, int offset)
+    private static String render(SearchResult result, int offset, int top)
     {
         var out = new StringBuilder();
         if (result.coverage().message() != null && result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting")) {
@@ -142,7 +144,8 @@ public class SemanticSearchTool implements IMcpTool
                 .append(source.scope()).append("); ask the user to widen Preferences > MCP Server > Semantic search > General > Indexing > Scope, or find them with search_in_code\n\n"));
         out.append("# Semantic search\n\n");
         out.append(SemanticToolSupport.coverage(result.coverage()));
-        out.append("\n**Found:** ").append(result.total());
+        out.append("\n**Found:** ").append(result.total())
+            .append(" (exact-name matches plus at most top=").append(top).append(" ranked hits)");
         if (result.hits().isEmpty() && offset >= result.total() && offset > 0) {
             out.append(" (offset beyond the last hit)");
         } else {
@@ -166,7 +169,10 @@ public class SemanticSearchTool implements IMcpTool
             }
             Float similarity = hit instanceof DocumentationHit doc ? doc.similarity()
                 : hit instanceof TestHit test ? test.similarity() : null;
-            String text = similarity == null ? hit.text() : "KNN score: " + similarity + "\n" + hit.text();
+            String match = hit instanceof DocumentationHit doc ? doc.match() : hit instanceof TestHit test ? test.match() : null;
+            String evidence = match == null ? "" : match + (similarity == null ? "" : "; ");
+            String text = match == null && similarity == null ? hit.text()
+                : evidence + (similarity == null ? "" : "KNN score: " + similarity) + "\n" + hit.text();
             out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), location.path(),
                 location.startLine() + "-" + location.endLine(), title, text));
         }

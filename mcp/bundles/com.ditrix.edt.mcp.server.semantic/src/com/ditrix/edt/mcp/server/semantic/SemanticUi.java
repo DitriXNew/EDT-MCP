@@ -270,9 +270,15 @@ final class SemanticUi {
     static org.eclipse.swt.graphics.RGB muted(org.eclipse.swt.graphics.RGB text, org.eclipse.swt.graphics.RGB background) {
         return new org.eclipse.swt.graphics.RGB((text.red + background.red) / 2, (text.green + background.green) / 2, (text.blue + background.blue) / 2);
     }
+    // A hit of a hybrid ranking, which also counts the query's words.
+    static boolean hybrid(Hit hit) {
+        if (hit instanceof DocumentationHit documentation) { return documentation.match() != null; }
+        if (hit instanceof TestHit test) { return test.match() != null; }
+        return hit.text().split("\\R", 2)[0].contains("; hybrid: ");
+    }
     // Only a pure dense hit can be weak: a hybrid hit also matched the query's words.
     static boolean weak(Hit hit, Double best, int percent) {
-        if (hit.text().split("\\R", 2)[0].contains("; RRF score: ")) { return false; }
+        if (hybrid(hit)) { return false; }
         Double score = knnScore(hit);
         // Similarities can be negative: a share of a non-positive best means nothing, and 0 hides nothing.
         return percent > 0 && best != null && best > 0 && score != null && score < best * percent / 100.0;
