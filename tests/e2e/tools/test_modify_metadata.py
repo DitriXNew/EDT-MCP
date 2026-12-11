@@ -49,6 +49,7 @@ from harness import (
     wait_for_project_ready,
     diff,
     poll_disk_contains,
+    poll_disk_lacks,
     read_disk,
     read_fixture_file,
     e2e_test,
@@ -731,6 +732,71 @@ def test_malformed_form_field_picture_is_actionable_and_changes_nothing():
                                    "list_common_pictures"],
                          ctx="a malformed picture names all accepted forms and discovery tool")
     assert_no_diff("a rejected picture value must not change the project")
+
+
+def _description_pictures(tag):
+    """Serialized <tag> picture elements inside the Description field of the saved Form.form."""
+    return [ET.tostring(element, encoding="unicode")
+            for element in _description_item().iter() if _local(element) == tag]
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_clear_request_removes_form_field_picture_and_keeps_the_other_picture():
+    # #1211: {clear:true} unsets the PictureRef; the field's other picture and title stay.
+    title_before = _description_item().find("{*}title")
+    title_before = None if title_before is None else ET.tostring(title_before, encoding="unicode")
+    assert_ok(call("modify_metadata", {
+        "projectName": PROJECT,
+        "fqn": _FIELD_FQN,
+        "properties": [{"name": "headerPicture", "value": "StdPicture.Change"},
+                       {"name": "footerPicture", "value": "StdExtPicture.CopyToClipboard"}],
+    }), "seed a header and a footer picture on the form field")
+    poll_disk_contains_all(_ITEM_FORM, ["<headerPicture", "<footerPicture"],
+                           ctx="both seeded pictures must reach Form.form before the clear")
+
+    r = call("modify_metadata", {
+        "projectName": PROJECT,
+        "fqn": _FIELD_FQN,
+        "properties": [{"name": "headerPicture", "value": {"clear": True}}],
+    })
+    assert_ok(r, "remove the header picture with {clear:true}")
+    assert "headerPicture" in (r.structured.get("applied") or []), \
+        "the cleared headerPicture must be reported as applied: %r" % (r.structured,)
+
+    # DISK FIRST: the containment element itself must leave Form.form, not stay as an empty ref.
+    poll_disk_lacks(_ITEM_FORM, "<headerPicture",
+                    ctx="the cleared PictureRef must be removed from Form.form")
+    footers = _description_pictures("footerPicture")
+    assert len(footers) == 1 and "CopyToClipboard" in footers[0], \
+        "the footer picture must stay exactly as seeded: %r" % (footers,)
+    title_after = _description_item().find("{*}title")
+    title_after = None if title_after is None else ET.tostring(title_after, encoding="unicode")
+    assert title_after == title_before, \
+        "the field's title must be untouched by the clear: %r -> %r" % (title_before, title_after)
+
+    # MODEL: the cleared property is still assignable, with an empty Current value.
+    _assert_picture_current_value(_FIELD_FQN, "")
+    footer_row = _assignable_row(_FIELD_FQN, "footerPicture")
+    assert footer_row is not None, "footerPicture must stay listed by assignable:true"
+    assert_contains(footer_row, "StdExtPicture.CopyToClipboard",
+                    "the footer picture must still read back after the header was cleared")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_picture_clear_needs_exactly_clear_true_and_an_empty_value_is_not_a_clear():
+    for bad, names, ctx in (
+            ("", ["headerPicture", "{clear:true}"], "an empty picture value is not a clear"),
+            ({"clear": False}, ["{\"clear\":false}", "{clear:true}"],
+             "{clear:false} is a malformed picture value, not a clear"),
+    ):
+        r = call("modify_metadata", {
+            "projectName": PROJECT,
+            "fqn": _FIELD_FQN,
+            "properties": [{"name": "headerPicture", "value": bad}],
+        })
+        e = assert_error(r, ctx)
+        assert_error_quality(e, names=names, suggests=["StdPicture.<Name>"], ctx=ctx)
+    assert_no_diff("a refused picture clear must not change the project")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

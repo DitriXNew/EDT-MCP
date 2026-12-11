@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -35,6 +36,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyIntrospector.PropertyInfo;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
 /** Headless tests for {@link PictureValueBuilder}. */
@@ -182,6 +185,34 @@ public class PictureValueBuilderTest
         assertTrue(result.error, result.error.contains("StdExtPicture.<Name>")); //$NON-NLS-1$
         assertTrue(result.error, result.error.contains("CommonPicture.<Name>")); //$NON-NLS-1$
         assertTrue(result.error, result.error.contains("list_common_pictures")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testOnlyExactlyClearTrueIsAClearRequest()
+    {
+        assertTrue(PictureValueBuilder.isClearRequest(JsonParser.parseString("{clear:true}"))); //$NON-NLS-1$
+        assertFalse(PictureValueBuilder.isClearRequest(JsonParser.parseString("{clear:false}"))); //$NON-NLS-1$
+        assertFalse("a string flag is not the boolean", //$NON-NLS-1$
+            PictureValueBuilder.isClearRequest(JsonParser.parseString("{clear:'true'}"))); //$NON-NLS-1$
+        assertFalse("an extra member makes it something else", //$NON-NLS-1$
+            PictureValueBuilder.isClearRequest(JsonParser.parseString("{clear:true, picture:'StdPicture.Add'}"))); //$NON-NLS-1$
+        assertFalse(PictureValueBuilder.isClearRequest(JsonParser.parseString("{}"))); //$NON-NLS-1$
+        assertFalse("an empty string is never a clear", //$NON-NLS-1$
+            PictureValueBuilder.isClearRequest(new JsonPrimitive(""))); //$NON-NLS-1$
+        assertFalse(PictureValueBuilder.isClearRequest(new JsonPrimitive("{clear:true}"))); //$NON-NLS-1$
+        assertFalse(PictureValueBuilder.isClearRequest(JsonNull.INSTANCE));
+        assertFalse(PictureValueBuilder.isClearRequest(null));
+    }
+
+    @Test
+    public void testMalformedValueNamesTheClearShape()
+    {
+        PictureValueBuilder.Result result = PictureValueBuilder.buildWithProvider(
+            JsonParser.parseString("{clear:false}"), MetadataScope.ofConfiguration(null), //$NON-NLS-1$
+            (IEObjectProvider)null);
+
+        assertNull(result.picture);
+        assertTrue(result.error, result.error.contains("{clear:true}")); //$NON-NLS-1$
     }
 
     @Test

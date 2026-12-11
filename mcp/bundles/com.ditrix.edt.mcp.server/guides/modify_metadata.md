@@ -203,7 +203,9 @@ A single contained Picture property (for example a form field's `headerPicture` 
 - `StdExtPicture.<Name>` selects a platform extended-standard picture.
 - `CommonPicture.<Name>` selects a configuration CommonPicture; the CommonPicture type token may be English or Russian. Use `list_common_pictures` to discover valid configuration pictures.
 
-For either platform prefix, `<Name>` may use the picture's English or Russian name. Read-back uses the canonical English name and preserves whether the picture belongs to the standard or extended-standard resource. The stored PictureRef is replaced inside the normal metadata write transaction. An empty value is rejected; this tool does not use an empty picture value as a clear operation. `get_metadata_details(assignable:true)` renders the current value back in a feedable symbolic form.
+For either platform prefix, `<Name>` may use the picture's English or Russian name. Read-back uses the canonical English name and preserves whether the picture belongs to the standard or extended-standard resource. The stored PictureRef is replaced inside the normal metadata write transaction. `get_metadata_details(assignable:true)` renders the current value back in a feedable symbolic form.
+
+To remove the assigned picture, pass `{clear:true}`, e.g. `{name:'headerPicture', value:{clear:true}}`: the PictureRef is unset in the same write transaction, the saved `Form.form` (or `.mdo`) no longer carries the property, and the item's other properties and pictures stay as they were. The CommonPicture a cleared reference named is not touched. Clearing a property that has no picture leaves it without one. An empty value is still refused, and any other object (`{clear:false}`, an extra member) is refused as a malformed picture value. After a clear, `get_metadata_details(assignable:true)` shows the property with an empty Current value.
 
 ## Setting an XDTO QName value
 

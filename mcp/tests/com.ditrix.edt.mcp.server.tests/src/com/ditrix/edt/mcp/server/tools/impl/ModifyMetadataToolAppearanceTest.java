@@ -276,6 +276,45 @@ public class ModifyMetadataToolAppearanceTest
     }
 
     @Test
+    public void testAClearRequestRemovesTheAssignedPictureAndLeavesTheItemsOtherValues()
+    {
+        Button button = FormFactory.eINSTANCE.createButton();
+        button.setName("Print"); //$NON-NLS-1$
+        EStructuralFeature feature = button.eClass().getEStructuralFeature("picture"); //$NON-NLS-1$
+        EObject proxy = MdClassFactory.eINSTANCE.createCommonPicture();
+        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("v8:/Pictures/v8.3.27#/StdPicture.Add")); //$NON-NLS-1$
+        MetadataPropertyApplier.PreparedChange.picture(feature, proxy, null).applyTo(button, null);
+        assertTrue("precondition: the button has a picture", button.eIsSet(feature)); //$NON-NLS-1$
+
+        List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
+        assertNull(MetadataPropertyApplier.preparePictureClear("picture", //$NON-NLS-1$
+            JsonParser.parseString("{clear:true}"), feature, out)); //$NON-NLS-1$
+        assertEquals("a clear queues exactly one change", 1, out.size()); //$NON-NLS-1$
+        out.get(0).applyTo(button, null);
+
+        assertFalse("the PictureRef must be gone, not replaced by an empty one", //$NON-NLS-1$
+            button.eIsSet(feature));
+        assertNull(button.eGet(feature));
+        assertEquals("the item's other values must stay as they were", "Print", button.getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        PropertyInfo readBack = MetadataPropertyIntrospector.find(button, "picture"); //$NON-NLS-1$
+        assertNotNull("the cleared picture stays assignable", readBack); //$NON-NLS-1$
+        assertEquals(ValueKind.PICTURE, readBack.valueKind);
+        assertNull("the cleared property must read back with no current value", readBack.currentValue); //$NON-NLS-1$
+        assertFalse(readBack.readFailed);
+    }
+
+    @Test
+    public void testClearingAnItemWithoutAPictureLeavesItWithout()
+    {
+        Button button = FormFactory.eINSTANCE.createButton();
+        EStructuralFeature feature = button.eClass().getEStructuralFeature("picture"); //$NON-NLS-1$
+
+        MetadataPropertyApplier.PreparedChange.pictureClear(feature).applyTo(button, null);
+
+        assertFalse(button.eIsSet(feature));
+    }
+
+    @Test
     public void testAFontReferenceWithOverridesIsWritten()
     {
         FormField field = FormFactory.eINSTANCE.createFormField();
