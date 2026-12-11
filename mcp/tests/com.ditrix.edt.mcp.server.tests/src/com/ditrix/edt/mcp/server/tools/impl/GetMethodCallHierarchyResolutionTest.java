@@ -57,6 +57,11 @@ public class GetMethodCallHierarchyResolutionTest
         var field = object.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(object);
     }
 
+    private static void setField(Object object, String name, Object value) throws Exception
+    {
+        var field = object.getClass().getDeclaredField(name); field.setAccessible(true); field.set(object, value);
+    }
+
     private static Object invoke(GetMethodCallHierarchyTool tool, String name, Object... args) throws Exception
     {
         var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
@@ -70,6 +75,11 @@ public class GetMethodCallHierarchyResolutionTest
         if ("matchChunk".equals(name) && args.length == 6) //$NON-NLS-1$
         {
             args = java.util.Arrays.copyOf(args, args.length + 1);
+        }
+        if ("formatCallersOutput".equals(name) && args.length == 5) //$NON-NLS-1$
+        {
+            args = java.util.Arrays.copyOf(args, args.length + 1);
+            args[args.length - 1] = false;
         }
         method.setAccessible(true); return method.invoke(tool, args);
     }
@@ -268,6 +278,7 @@ public class GetMethodCallHierarchyResolutionTest
             else
             {
                 var search = construct("CallerSearch", identity(OBJECT), 1, (BooleanSupplier)() -> false); //$NON-NLS-1$
+                setField(search, "exactTotal", true); //$NON-NLS-1$
                 List<Object> found = new ArrayList<>();
                 invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, diag); //$NON-NLS-1$
                 assertEquals(1, found.size()); assertEquals(3, field(search, "totalReferences")); //$NON-NLS-1$
@@ -723,6 +734,7 @@ public class GetMethodCallHierarchyResolutionTest
             resources, readHost, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 1,
             (BooleanSupplier)() -> false);
+        setField(search, "exactTotal", true); //$NON-NLS-1$
         var tool = tool(resolver);
         List<Object> found = new ArrayList<>();
         invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, new CallGraphTraversal.Diagnostics());
@@ -776,4 +788,115 @@ public class GetMethodCallHierarchyResolutionTest
         assertEquals(0, diag.getUnloadableModules());
     }
 
+    /** Modules each with two manager calls of the target, preloaded like the other single-hop tests. */
+    private static List<org.eclipse.core.resources.IFile> twoCallModules(
+        org.eclipse.emf.ecore.resource.ResourceSet resources, int count)
+    {
+        List<org.eclipse.core.resources.IFile> files = new ArrayList<>();
+        for (int i = 0; i < count; i++)
+        {
+            String path = "CommonModules/M" + i + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            Module module = moduleWithCall(managerCall("Documents", "QueryOrder", NAME)); //$NON-NLS-1$ //$NON-NLS-2$
+            var statement = BslFactory.eINSTANCE.createSimpleStatement();
+            statement.setLeft(managerCall("Документы", "QueryOrder", NAME)); //$NON-NLS-1$ //$NON-NLS-2$
+            module.getMethods().get(0).getStatements().add(statement);
+            module.eResource().setURI(uri(path));
+            if (resources != null)
+            {
+                resources.getResources().add(module.eResource());
+            }
+            var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+            org.mockito.Mockito.when(file.getProjectRelativePath()).thenReturn(new org.eclipse.core.runtime.Path(
+                "src/" + path)); //$NON-NLS-1$
+            files.add(file);
+        }
+        return files;
+    }
+
+    @Test
+    public void singleHopStopsAtTheModuleWhereTheRowLimitIsReachedAndSaysTheTotalIsALowerBound() throws Exception
+    {
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+        var files = twoCallModules(resources, 26);
+        AtomicInteger slices = new AtomicInteger();
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+            (Consumer<Runnable>)work -> { slices.incrementAndGet(); work.run(); }, resolver);
+        var tool = tool(resolver);
+        var search = construct("CallerSearch", identity(MANAGER), 3, (BooleanSupplier)() -> false); //$NON-NLS-1$
+        List<Object> found = new ArrayList<>();
+        invoke(tool, "scanSingleHopCandidates", ctx, files, search, found, new CallGraphTraversal.Diagnostics()); //$NON-NLS-1$
+        // Two sites per module: the limit of 3 is reached in the second module, the other 24 are not read.
+        assertEquals(1, slices.get());
+        assertEquals(4, field(search, "totalReferences")); //$NON-NLS-1$
+        assertEquals(3, found.size());
+        assertEquals(true, field(search, "stoppedAtLimit")); //$NON-NLS-1$
+        assertEquals(false, field(search, "cutShort")); //$NON-NLS-1$
+        String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 4, "", true); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(output, output.contains("**Total references found:** at least 4")); //$NON-NLS-1$
+        assertTrue(output, output.contains("exactTotal=true")); //$NON-NLS-1$
+        assertFalse(output, output.contains("showing")); //$NON-NLS-1$
+        assertFalse(output, output.contains("**Complete:** no")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void singleHopReachingTheLimitOnTheLastCandidateReportsAnExactTotal() throws Exception
+    {
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+        var files = twoCallModules(resources, 2);
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+            (Consumer<Runnable>)Runnable::run, resolver);
+        var search = construct("CallerSearch", identity(MANAGER), 3, (BooleanSupplier)() -> false); //$NON-NLS-1$
+        List<Object> found = new ArrayList<>();
+        invoke(tool(resolver), "scanSingleHopCandidates", ctx, files, search, found, //$NON-NLS-1$
+            new CallGraphTraversal.Diagnostics());
+        assertEquals(4, field(search, "totalReferences")); //$NON-NLS-1$
+        assertEquals(3, found.size());
+        assertEquals(false, field(search, "stoppedAtLimit")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void candidatesTheWalkLoadedAreUnloadedAndThePreexistingResourcesKept() throws Exception
+    {
+        Module root = moduleWithCall(managerCall("Documents", "QueryOrder", "Other")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        root.eResource().setURI(uri(MANAGER));
+        List<org.eclipse.emf.ecore.resource.Resource> created = new ArrayList<>();
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl()
+        {
+            @Override
+            public org.eclipse.emf.ecore.resource.Resource getResource(URI uri, boolean load)
+            {
+                var existing = super.getResource(uri, false);
+                if (existing != null || !load)
+                {
+                    return existing;
+                }
+                // Stands for EDT parsing the module into this set on demand.
+                Module module = moduleWithCall(managerCall("Documents", "QueryOrder", NAME)); //$NON-NLS-1$ //$NON-NLS-2$
+                var resource = module.eResource();
+                resource.setURI(uri);
+                getResources().add(resource);
+                created.add(resource);
+                return resource;
+            }
+        };
+        resources.getResources().add(root.eResource());
+        var files = twoCallModules(null, 3);
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+            (Consumer<Runnable>)Runnable::run, resolver);
+        var search = construct("CallerSearch", identity(MANAGER), 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
+        List<Object> found = new ArrayList<>();
+        invoke(tool(resolver), "scanSingleHopCandidates", ctx, files, search, found, //$NON-NLS-1$
+            new CallGraphTraversal.Diagnostics());
+        assertEquals(3, created.size());
+        assertEquals(3, found.size());
+        assertEquals(List.of(root.eResource()), resources.getResources());
+        assertFalse(root.eResource().getContents().isEmpty());
+        for (var resource : created)
+        {
+            assertTrue(resource.getContents().isEmpty());
+        }
+    }
 }

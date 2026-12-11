@@ -742,6 +742,109 @@ public class GetMethodCallHierarchyToolTest
      * @param values the identifiers to look for, in any case
      * @return the folded set
      */
+    // ==================== #1224: length gate, ordered parallel prefilter, exactTotal ====================
+
+    @Test
+    public void testFoldingKeepsTheLengthOfEveryBmpIdentifierCharacter()
+    {
+        // The prefilter skips a token whose length no searched name has; that is only sound while
+        // folding never changes the length of an identifier character.
+        for (char c = 0; c < Character.MAX_VALUE; c++)
+        {
+            if (Character.isLetterOrDigit(c) || c == '_')
+            {
+                assertEquals("U+" + Integer.toHexString(c), 1, //$NON-NLS-1$
+                    GetMethodCallHierarchyTool.foldCase(String.valueOf(c)).length());
+            }
+        }
+    }
+
+    @Test
+    public void testLengthGateFindsNamesOfDifferentLengths()
+    {
+        String text = "A = Foo(1); B = LongerName(); C = Mid_1();"; //$NON-NLS-1$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("longername", "zz"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("qqqqqqqqqqqq", "foo"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("mid_1"))); //$NON-NLS-1$
+        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("longname", "fo", "mid_12"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testPrefilterKeepsInputOrderOnAPool()
+    {
+        java.util.List<Integer> files = new java.util.ArrayList<>();
+        for (int i = 0; i < 1000; i++)
+        {
+            files.add(i);
+        }
+        byte[] verdicts = GetMethodCallHierarchyTool.prefilterInOrder(files,
+            i -> i % 7 == 0 ? null : (i % 3 == 0 ? "Call(" + i + ");" : "Other();"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            text -> text.startsWith("Call"), () -> false, 4); //$NON-NLS-1$
+        assertEquals(files.size(), verdicts.length);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            byte expected = i % 7 == 0 ? GetMethodCallHierarchyTool.PREFILTER_UNREADABLE
+                : i % 3 == 0 ? GetMethodCallHierarchyTool.PREFILTER_MENTIONS
+                : GetMethodCallHierarchyTool.PREFILTER_NO_MENTION;
+            assertEquals("file " + i, expected, verdicts[i]); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testPrefilterMarksFilesTheBudgetReachedFirst()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 200).boxed().toList();
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+        byte[] verdicts = GetMethodCallHierarchyTool.prefilterInOrder(files, i -> "Call();", //$NON-NLS-1$
+            text -> true, () -> checks.incrementAndGet() > 50, 1);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            assertEquals("file " + i, i < 50 ? GetMethodCallHierarchyTool.PREFILTER_MENTIONS //$NON-NLS-1$
+                : GetMethodCallHierarchyTool.PREFILTER_NOT_EXAMINED, verdicts[i]);
+        }
+    }
+
+    @Test
+    public void testPrefilterPropagatesAReaderFailure()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 300).boxed().toList();
+        IllegalStateException failure = new IllegalStateException("context restart"); //$NON-NLS-1$
+        IllegalStateException thrown = org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> GetMethodCallHierarchyTool.prefilterInOrder(files, i -> {
+                if (i == 150)
+                {
+                    throw failure;
+                }
+                return "x"; //$NON-NLS-1$
+            }, text -> false, () -> false, 3));
+        org.junit.Assert.assertSame(failure, thrown);
+    }
+
+    @Test
+    public void testExactTotalIsRefusedWhereNoExactTotalExists()
+    {
+        for (String[] args : new String[][] { { "callers", "2" }, { "callees", "1" }, { "outgoing", "1" } }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("direction", args[0]); //$NON-NLS-1$
+            params.put("depth", args[1]); //$NON-NLS-1$
+            params.put("exactTotal", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new GetMethodCallHierarchyTool().execute(params);
+            assertTrue(args[0] + ": " + result, result.contains("exactTotal=true applies to direction 'callers'")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testSchemaDeclaresExactTotal()
+    {
+        String schema = new GetMethodCallHierarchyTool().getInputSchema();
+        assertTrue(schema.contains("\"exactTotal\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("at least N")); //$NON-NLS-1$
+    }
+
     private static java.util.Set<String> names(String... values)
     {
         java.util.Set<String> out = new java.util.HashSet<>();
