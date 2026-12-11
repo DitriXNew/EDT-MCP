@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.HostKind;
 
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
 
@@ -266,38 +267,13 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         {
             return ToolResult.error("V8 project manager not available").toJson(); //$NON-NLS-1$
         }
-        List<IExtensionProject> candidates = v8pm.getProjects(IExtensionProject.class).stream()
-            .filter(c -> ctx.project.equals(c.getParentProject()))
-            .collect(Collectors.toList());
-
-        IExtensionProject target;
-        if (isNonEmpty(extensionProjectName))
+        TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), ctx.project, projectName,
+            extensionProjectName);
+        if (choice.error() != null)
         {
-            target = candidates.stream()
-                .filter(c -> extensionProjectName.equals(c.getProject().getName()))
-                .findFirst()
-                .orElse(null);
-            if (target == null)
-            {
-                return ToolResult.error("'" + extensionProjectName + "' is not a configuration extension of '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + projectName + "'. Available extensions: " + candidateNames(candidates) + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-            }
+            return ToolResult.error(choice.error()).toJson();
         }
-        else if (candidates.isEmpty())
-        {
-            return ToolResult.error("No configuration extension found for '" + projectName //$NON-NLS-1$
-                + "'. Open/create an extension project (V8ExtensionNature) that extends it first " //$NON-NLS-1$
-                + "(and pass the BASE configuration as projectName, not an extension).").toJson(); //$NON-NLS-1$
-        }
-        else if (candidates.size() > 1)
-        {
-            return ToolResult.error("Several extensions extend '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                + candidateNames(candidates) + ". Pass extensionProjectName to choose which to adopt into.").toJson(); //$NON-NLS-1$
-        }
-        else
-        {
-            target = candidates.get(0);
-        }
+        IExtensionProject target = choice.target();
 
         IModelObjectAdopter adopter = ServiceAccess.get(IModelObjectAdopter.class);
         if (adopter == null)
@@ -1452,6 +1428,45 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
     private static boolean isNonEmpty(String value)
     {
         return value != null && !value.isEmpty();
+    }
+
+    /** The extension to adopt into, or the refusal to return instead. */
+    record TargetChoice(IExtensionProject target, String error)
+    {
+    }
+
+    /**
+     * Chooses the target among the open extension projects of {@code configuration}: the one
+     * {@code extensionProjectName} names, or the only one when no name is given.
+     */
+    static TargetChoice chooseTarget(Collection<IExtensionProject> extensions, IProject configuration,
+        String projectName, String extensionProjectName)
+    {
+        List<IExtensionProject> candidates = extensions.stream()
+            .filter(c -> LaunchLifecycleUtils.matchingOpenExtensionProject(c, configuration) != null)
+            .collect(Collectors.toList());
+        if (isNonEmpty(extensionProjectName))
+        {
+            return candidates.stream()
+                .filter(c -> extensionProjectName.equals(c.getProject().getName()))
+                .findFirst()
+                .map(c -> new TargetChoice(c, null))
+                .orElseGet(() -> new TargetChoice(null, "'" + extensionProjectName //$NON-NLS-1$
+                    + "' is not an open configuration extension of '" + projectName //$NON-NLS-1$
+                    + "'. Available extensions: " + candidateNames(candidates) + ".")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (candidates.isEmpty())
+        {
+            return new TargetChoice(null, "No configuration extension found for '" + projectName //$NON-NLS-1$
+                + "'. Open/create an extension project (V8ExtensionNature) that extends it first " //$NON-NLS-1$
+                + "(and pass the BASE configuration as projectName, not an extension)."); //$NON-NLS-1$
+        }
+        if (candidates.size() > 1)
+        {
+            return new TargetChoice(null, "Several extensions extend '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                + candidateNames(candidates) + ". Pass extensionProjectName to choose which to adopt into."); //$NON-NLS-1$
+        }
+        return new TargetChoice(candidates.get(0), null);
     }
 
     private static String candidateNames(List<IExtensionProject> candidates)

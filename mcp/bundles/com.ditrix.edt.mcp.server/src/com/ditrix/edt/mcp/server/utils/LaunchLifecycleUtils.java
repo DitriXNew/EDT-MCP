@@ -1652,11 +1652,10 @@ public final class LaunchLifecycleUtils
      * Returns {@code extension}'s underlying project when it is a non-{@code null}
      * extension whose {@link IExtensionProject#getParentProject() parent} is
      * {@code launchProject} and whose project exists and is open; otherwise
-     * {@code null} (the extension is skipped). Pure helper for the discovery loop in
-     * {@link #collectLaunchAndExtensionProjects(IProject)} — same skip/keep decision
-     * the inline {@code continue}/guard chain made.
+     * {@code null} (the extension is skipped): a stale record whose project is gone or closed
+     * is not an extension of anything.
      */
-    private static IProject matchingOpenExtensionProject(IExtensionProject extension,
+    public static IProject matchingOpenExtensionProject(IExtensionProject extension,
             IProject launchProject)
     {
         if (extension == null)
