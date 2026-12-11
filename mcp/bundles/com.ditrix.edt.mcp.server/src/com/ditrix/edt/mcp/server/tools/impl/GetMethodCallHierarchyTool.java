@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -47,6 +48,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.InOrderPool;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
@@ -621,6 +623,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 search.stoppedAtLimit = from + chunk.indexOf(search.limitReachedAt) < candidates.size() - 1;
                 break;
             }
+            // Revisited modules may fill the limit only once final; the next slice is then not read.
+            if (!search.exactTotal && callers.size() >= search.limit)
+            {
+                search.stoppedAtLimit = from + chunk.size() < candidates.size();
+                break;
+            }
         }
     }
 
@@ -649,7 +657,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             int count = scanCandidateInvocations(module, local,
                 path.equalsIgnoreCase(search.target.modulePath()), path, matches);
             results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
-            if (!local.cutShort && deferred != null && ctx.preparation.hasPending(module))
+            boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
+            if (provisional)
             {
                 deferred.add(file);
             }
@@ -657,6 +666,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 search.cutShort = true;
                 break;
+            }
+            // A module queued for preparation is provisional: its revisit may turn a shape match into
+            // a semantic negative, so only final module results count towards the row limit.
+            if (provisional)
+            {
+                continue;
             }
             rows += matches.size();
             // Only the first pass stops: a deferred revisit re-reads modules already counted here.
@@ -1097,7 +1112,8 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // Capture the host-aware slice executor only after the root has passed validation.
             var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
-                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver);
+                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver,
+                    root.initialResources);
             long deadline = transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
@@ -1171,6 +1187,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         // heading should show the method as its module writes it.
         out.methodName = method.getName() != null ? method.getName() : methodName;
         out.resourceSet = method.eResource().getResourceSet();
+        out.initialResources = List.copyOf(out.resourceSet.getResources());
     }
 
     /** Holder for the UI-thread resolution of the method the walk starts from. */
@@ -1181,6 +1198,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         URI methodUri;
         String methodName;
         ResourceSet resourceSet;
+        List<Resource> initialResources = List.of();
     }
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)
@@ -1216,18 +1234,22 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         /** Invocation URIs already counted as semantic gaps across levels and targets. */
         final Set<URI> unresolved = new HashSet<>();
 
-        /** What the resource set held before the walk; {@link #unloadWalkResources} keeps these. */
+        /**
+         * What the resource set held before the walk; {@link #unloadWalkResources} keeps these. The
+         * caller lists them inside the root's model read: the live set is never enumerated here.
+         */
         final Set<Resource> initialResources = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
-            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver)
+            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver,
+            Collection<Resource> initialResources)
         {
             this.project = project;
             this.projectName = projectName;
             this.resourceSet = resourceSet;
             this.readExecutor = readExecutor;
             this.preparation = new BslCallPreparation(resolver);
-            this.initialResources.addAll(resourceSet.getResources());
+            this.initialResources.addAll(initialResources);
         }
     }
 
@@ -1484,32 +1506,16 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     /** Prefilter verdict: the time budget ran out before the file was examined. */
     static final byte PREFILTER_NOT_EXAMINED = 3;
 
-    /**
-     * Upper bound on prefilter threads. Reading the sources dominates the prefilter (a single thread
-     * reads 30 000 modules in about 40 s on a developer machine), and the read scales with threads.
-     * The bound keeps one search from taking every core of the IDE.
-     */
-    private static final int PREFILTER_MAX_THREADS = 8;
-
-    /** Files per prefilter task: large enough that scheduling is noise, small enough to balance. */
-    private static final int PREFILTER_BATCH = 64;
-
-    private static final java.util.concurrent.ThreadFactory PREFILTER_THREAD_FACTORY = work -> {
-        Thread thread = new Thread(work, "MCP-callers-prefilter"); //$NON-NLS-1$
-        thread.setDaemon(true);
-        return thread;
-    };
-
     static int prefilterThreads()
     {
-        return Math.max(1, Math.min(PREFILTER_MAX_THREADS, Runtime.getRuntime().availableProcessors() - 1));
+        return InOrderPool.defaultThreads();
     }
 
     /**
-     * Reads and tests {@code files} on a bounded pool and returns one verdict per file in INPUT
-     * order, so the candidates keep the order a serial pass would give them. A file the time budget
-     * reached first is {@link #PREFILTER_NOT_EXAMINED}; a failure of {@code reader} other than an
-     * unreadable file (which it reports as {@code null}) propagates to the caller unchanged.
+     * Reads and tests {@code files} on a bounded pool ({@link InOrderPool}) and returns one verdict
+     * per file in INPUT order, so the candidates keep the order a serial pass would give them. A file
+     * the time budget reached first is {@link #PREFILTER_NOT_EXAMINED}; a failure of {@code reader}
+     * other than an unreadable file (which it reports as {@code null}) propagates to the caller unchanged.
      *
      * @param files the files in visit order
      * @param reader reads one file, {@code null} when it cannot be read
@@ -1522,67 +1528,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         java.util.function.Predicate<String> mentions, BooleanSupplier expired, int threads)
     {
         byte[] verdicts = new byte[files.size()];
-        if (files.isEmpty())
-        {
-            return verdicts;
-        }
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads, PREFILTER_THREAD_FACTORY);
-        try
-        {
-            List<java.util.concurrent.Future<?>> batches = new ArrayList<>();
-            for (int from = 0; from < files.size(); from += PREFILTER_BATCH)
-            {
-                int first = from;
-                int end = Math.min(from + PREFILTER_BATCH, files.size());
-                batches.add(pool.submit(() -> {
-                    for (int i = first; i < end; i++)
-                    {
-                        if (expired.getAsBoolean())
-                        {
-                            verdicts[i] = PREFILTER_NOT_EXAMINED;
-                            continue;
-                        }
-                        String text = reader.apply(files.get(i));
-                        verdicts[i] = text == null ? PREFILTER_UNREADABLE
-                            : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
-                    }
-                }));
-            }
-            for (var batch : batches)
-            {
-                awaitPrefilterBatch(batch);
-            }
-            return verdicts;
-        }
-        finally
-        {
-            pool.shutdownNow();
-        }
-    }
-
-    private static void awaitPrefilterBatch(java.util.concurrent.Future<?> batch)
-    {
-        try
-        {
-            batch.get();
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            throw new org.eclipse.core.runtime.OperationCanceledException();
-        }
-        catch (java.util.concurrent.ExecutionException e)
-        {
-            if (e.getCause() instanceof RuntimeException runtime)
-            {
-                throw runtime;
-            }
-            if (e.getCause() instanceof Error error)
-            {
-                throw error;
-            }
-            throw new IllegalStateException(e.getCause());
-        }
+        InOrderPool.forEachInOrder(files, file -> {
+            String text = reader.apply(file);
+            return text == null ? PREFILTER_UNREADABLE
+                : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
+        }, expired, threads, "MCP-callers-prefilter", //$NON-NLS-1$
+            (i, verdict) -> verdicts[i] = verdict == null ? PREFILTER_NOT_EXAMINED : verdict);
+        return verdicts;
     }
 
     /**

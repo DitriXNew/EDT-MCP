@@ -62,6 +62,14 @@ public class GetMethodCallHierarchyResolutionTest
         var field = object.getClass().getDeclaredField(name); field.setAccessible(true); field.set(object, value);
     }
 
+    /** A walk context whose initial resources are what the set holds now, as the root read lists them. */
+    private static Object context(Object project, String projectName,
+        org.eclipse.emf.ecore.resource.ResourceSet resources, Object host, Object resolver) throws Exception
+    {
+        return construct("TransitiveContext", project, projectName, resources, host, resolver, //$NON-NLS-1$
+            List.copyOf(resources.getResources()));
+    }
+
     private static Object invoke(GetMethodCallHierarchyTool tool, String name, Object... args) throws Exception
     {
         var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
@@ -196,7 +204,7 @@ public class GetMethodCallHierarchyResolutionTest
                 .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
             AtomicInteger slices = new AtomicInteger();
             Consumer<Runnable> host = work -> { slices.incrementAndGet(); work.run(); };
-            var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            var ctx = context(null, "TestConfiguration", //$NON-NLS-1$
                 resources, host, resolver);
             var diag = new CallGraphTraversal.Diagnostics();
             if (transitive)
@@ -263,7 +271,7 @@ public class GetMethodCallHierarchyResolutionTest
                         preparation.get(), unresolved, identity(OBJECT).uri());
                 }
             };
-            var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+            var ctx = context(null, "TestConfiguration", //$NON-NLS-1$
                 resources, host, resolver);
             preparation.set((BslCallPreparation)field(ctx, "preparation")); //$NON-NLS-1$
             var diag = new CallGraphTraversal.Diagnostics();
@@ -395,7 +403,7 @@ public class GetMethodCallHierarchyResolutionTest
                         .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
                     files.add(file);
                 }
-                var ctx = construct("TransitiveContext", null, "Ext", resources, executor, //$NON-NLS-1$ //$NON-NLS-2$
+                var ctx = context(null, "Ext", resources, executor, //$NON-NLS-1$
                     field(tool, "callResolver")); //$NON-NLS-1$
                 for (boolean transitive : List.of(false, true))
                 {
@@ -730,7 +738,7 @@ public class GetMethodCallHierarchyResolutionTest
         AtomicInteger slices = new AtomicInteger();
         java.util.function.Consumer<Runnable> readHost = work -> { slices.incrementAndGet(); work.run(); };
         var resolver = new BslCallTargetResolver((access, expired) -> List.of());
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", //$NON-NLS-1$ //$NON-NLS-2$
+        var ctx = context(null, "TestConfiguration", //$NON-NLS-1$
             resources, readHost, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 1,
             (BooleanSupplier)() -> false);
@@ -779,7 +787,7 @@ public class GetMethodCallHierarchyResolutionTest
                 throw new org.eclipse.core.runtime.OperationCanceledException();
             }
         };
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources,
+        var ctx = context(null, "TestConfiguration", resources,
             (java.util.function.Consumer<Runnable>)Runnable::run, field(tool, "callResolver")); //$NON-NLS-1$
         var diag = new CallGraphTraversal.Diagnostics();
         var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
@@ -820,7 +828,7 @@ public class GetMethodCallHierarchyResolutionTest
         var files = twoCallModules(resources, 26);
         AtomicInteger slices = new AtomicInteger();
         var resolver = new BslCallTargetResolver((access, expired) -> List.of());
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+        var ctx = context(null, "TestConfiguration", resources, //$NON-NLS-1$
             (Consumer<Runnable>)work -> { slices.incrementAndGet(); work.run(); }, resolver);
         var tool = tool(resolver);
         var search = construct("CallerSearch", identity(MANAGER), 3, (BooleanSupplier)() -> false); //$NON-NLS-1$
@@ -845,7 +853,7 @@ public class GetMethodCallHierarchyResolutionTest
         var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
         var files = twoCallModules(resources, 2);
         var resolver = new BslCallTargetResolver((access, expired) -> List.of());
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+        var ctx = context(null, "TestConfiguration", resources, //$NON-NLS-1$
             (Consumer<Runnable>)Runnable::run, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 3, (BooleanSupplier)() -> false); //$NON-NLS-1$
         List<Object> found = new ArrayList<>();
@@ -854,6 +862,62 @@ public class GetMethodCallHierarchyResolutionTest
         assertEquals(4, field(search, "totalReferences")); //$NON-NLS-1$
         assertEquals(3, found.size());
         assertEquals(false, field(search, "stoppedAtLimit")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aShapeMatchThePreparationTurnsDownDoesNotEndTheSearchAtTheLimit() throws Exception
+    {
+        String calc = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+        // First candidate: Calc.Probe1094() matches by its qualifier, but its module waits for preparation.
+        var provisional = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("Calc"); //$NON-NLS-1$
+        provisional.eResource().setURI(uri("CommonModules/First/Module.bsl")); //$NON-NLS-1$
+        // Second candidate: the same call without a node model, so its shape match is final.
+        Module later = moduleWithCall(variableCall("Calc", NAME)); //$NON-NLS-1$
+        later.eResource().setURI(uri(CALLER));
+        var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+        resources.getResources().add(provisional.eResource()); resources.getResources().add(later.eResource());
+        List<org.eclipse.core.resources.IFile> files = new ArrayList<>();
+        for (String path : List.of("CommonModules/First/Module.bsl", CALLER)) //$NON-NLS-1$
+        {
+            var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+            org.mockito.Mockito.when(file.getProjectRelativePath())
+                .thenReturn(new org.eclipse.core.runtime.Path("src/" + path)); //$NON-NLS-1$
+            files.add(file);
+        }
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var preparation = new java.util.concurrent.atomic.AtomicReference<BslCallPreparation>();
+        AtomicInteger slices = new AtomicInteger();
+        Consumer<Runnable> host = work -> {
+            work.run();
+            if (slices.incrementAndGet() == 1)
+            {
+                // The revisit learns that the first call targets another module's method.
+                com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.supplySemantics(
+                    preparation.get(), provisional, identity(OBJECT).uri());
+            }
+        };
+        var ctx = context(null, "TestConfiguration", resources, host, resolver); //$NON-NLS-1$
+        preparation.set((BslCallPreparation)field(ctx, "preparation")); //$NON-NLS-1$
+        var search = construct("CallerSearch", identity(calc), 1, (BooleanSupplier)() -> false); //$NON-NLS-1$
+        List<Object> found = new ArrayList<>();
+        invoke(tool(resolver), "scanSingleHopCandidates", ctx, files, search, found, //$NON-NLS-1$
+            new CallGraphTraversal.Diagnostics());
+        assertEquals(1, found.size());
+        assertEquals(CALLER, field(found.get(0), "modulePath")); //$NON-NLS-1$
+        assertEquals(1, field(search, "totalReferences")); //$NON-NLS-1$
+        assertEquals(false, field(search, "stoppedAtLimit")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theWalkContextNeverListsTheLiveResourceSet() throws Exception
+    {
+        var resources = org.mockito.Mockito.mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        org.mockito.Mockito.when(resources.getResources())
+            .thenThrow(new IllegalStateException("outside a model read")); //$NON-NLS-1$
+        var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+            (Consumer<Runnable>)Runnable::run, resolver, List.of());
+        assertTrue(((java.util.Set<?>)field(ctx, "initialResources")).isEmpty()); //$NON-NLS-1$
     }
 
     @Test
@@ -884,7 +948,7 @@ public class GetMethodCallHierarchyResolutionTest
         resources.getResources().add(root.eResource());
         var files = twoCallModules(null, 3);
         var resolver = new BslCallTargetResolver((access, expired) -> List.of());
-        var ctx = construct("TransitiveContext", null, "TestConfiguration", resources, //$NON-NLS-1$ //$NON-NLS-2$
+        var ctx = context(null, "TestConfiguration", resources, //$NON-NLS-1$
             (Consumer<Runnable>)Runnable::run, resolver);
         var search = construct("CallerSearch", identity(MANAGER), 100, (BooleanSupplier)() -> false); //$NON-NLS-1$
         List<Object> found = new ArrayList<>();

@@ -243,6 +243,52 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void testFilesAreReadOnThePoolAndMergedInWalkOrder() throws CoreException
+    {
+        Map<String, Integer> expected = new java.util.HashMap<>();
+        expected.put("CommonModules/Alpha/Module.bsl", 1); //$NON-NLS-1$
+        for (int i = 0; i < 150; i++)
+        {
+            // A different count per file, so a result handed to the wrong file shows.
+            String path = String.format("CommonModules/M%03d/Module.bsl", i); //$NON-NLS-1$
+            fixture.file("src/" + path, "x\n" + "NEEDLE\n".repeat(i % 5 + 1)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            expected.put(path, i % 5 + 1);
+        }
+        List<String> walkOrder = new java.util.ArrayList<>();
+        fixture.project().findMember("src").accept(resource -> { //$NON-NLS-1$
+            if (resource.getName().endsWith(".bsl")) //$NON-NLS-1$
+            {
+                walkOrder.add(ResourceTextSearch.displayPath(resource));
+            }
+            return true;
+        });
+        Thread caller = Thread.currentThread();
+        java.util.Set<String> readers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        ResourceTextSearch.LineReader reader = file -> {
+            readers.add(Thread.currentThread() == caller ? "caller" : Thread.currentThread().getName()); //$NON-NLS-1$
+            return BslModuleUtils.readFileLines(file);
+        };
+        ResourceTextSearch search = scan(literal("needle", false), ".bsl", null, null, 5, 0, true, reader); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(walkOrder, List.copyOf(search.getMatchCountByFile().keySet()));
+        assertEquals(expected, search.getMatchCountByFile());
+        List<String> detailed = new java.util.ArrayList<>();
+        search.getMatchesByFile().forEach((path, matches) -> matches.forEach(match -> detailed.add(path)));
+        List<String> firstFive = new java.util.ArrayList<>();
+        for (String path : walkOrder)
+        {
+            for (int n = 0; n < expected.get(path) && firstFive.size() < 5; n++)
+            {
+                firstFive.add(path);
+            }
+        }
+        assertEquals("details are the first matches of the walk", firstFive, detailed); //$NON-NLS-1$
+        assertTrue(search.isComplete());
+        assertEquals("every file is read on the pool, none on the caller", //$NON-NLS-1$
+            java.util.Set.of("MCP-text-search"), readers); //$NON-NLS-1$
+    }
+
+    @Test
     public void testACompleteScanIsComplete() throws CoreException
     {
         ResourceTextSearch search = scan(literal("absent-text", false), ".dcs", null, null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$
