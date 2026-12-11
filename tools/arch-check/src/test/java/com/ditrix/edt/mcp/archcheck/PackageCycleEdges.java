@@ -41,6 +41,7 @@ final class PackageCycleEdges
             @Override
             public void init(Collection<JavaClass> allObjectsToTest)
             {
+                graph.clear(); // the rule is a shared constant: each evaluation starts from an empty graph
                 for (JavaClass origin : allObjectsToTest)
                 {
                     String from = origin.getPackageName();

@@ -6,6 +6,12 @@ from collections import Counter
 from pathlib import PurePath
 
 
+def source_relative(path: str) -> str:
+    """The path below the last src/ folder: unique where bare file names repeat."""
+    marker = path.rfind("/src/")
+    return path[marker + 5 :] if marker >= 0 else PurePath(path).name
+
+
 def main(report: str) -> None:
     root = ET.parse(report).getroot()
     ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
@@ -25,7 +31,7 @@ def main(report: str) -> None:
         print(f"| {rule} | {count} | {len(files_by_rule[rule])} |")
     print("\n| Top files (nested classes included) | Violations |\n|---|---:|")
     for path, count in by_file.most_common(10):
-        print(f"| `{PurePath(path).name}` | {count} |")
+        print(f"| `{source_relative(path)}` | {count} |")
 
 
 if __name__ == "__main__":

@@ -9,11 +9,11 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -132,6 +132,16 @@ class ArchitectureTest
         freeze(PACKAGE_CYCLES).check(classes);
     }
 
+    /** The shared rule must not carry one evaluation's graph into the next. */
+    @Test
+    void cycleRuleStartsEachEvaluationFromAnEmptyGraph()
+    {
+        assertTrue(PACKAGE_CYCLES.evaluate(classes).hasViolation(), "the bundle has known cycles"); //$NON-NLS-1$
+        JavaClasses one = new ClassFileImporter().importClasses(String.class);
+        assertFalse(PACKAGE_CYCLES.allowEmptyShould(true).evaluate(one).hasViolation(),
+            "edges from the previous evaluation leaked into this one"); //$NON-NLS-1$
+    }
+
     @Test
     void tagsDoNotDependOnGroups()
     {
@@ -149,10 +159,10 @@ class ArchitectureTest
     void storeHoldsExactlyTheFrozenRules() throws IOException
     {
         Properties stored = new Properties();
-        try (Reader reader = Files.newBufferedReader(Path.of("archunit_store/stored.rules"), //$NON-NLS-1$
-            StandardCharsets.UTF_8))
+        // the byte-stream overload, as ArchUnit's own store reads it (ISO-8859-1 plus escapes)
+        try (InputStream in = Files.newInputStream(Path.of("archunit_store/stored.rules"))) //$NON-NLS-1$
         {
-            stored.load(reader);
+            stored.load(in);
         }
         Set<String> expected = new TreeSet<>();
         FROZEN.forEach(rule -> expected.add(rule.getDescription()));
