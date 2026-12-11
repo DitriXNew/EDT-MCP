@@ -49,7 +49,7 @@ from harness import (
     wait_for_project_ready,
     diff,
     poll_disk_contains,
-    poll_disk_lacks,
+    assert_disk_lacks,
     read_disk,
     read_fixture_file,
     e2e_test,
@@ -742,17 +742,25 @@ def _description_pictures(tag):
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
 def test_clear_request_removes_form_field_picture_and_keeps_the_other_picture():
-    # #1211: {clear:true} unsets the PictureRef; the field's other picture and title stay.
-    title_before = _description_item().find("{*}title")
-    title_before = None if title_before is None else ET.tostring(title_before, encoding="unicode")
+    # #1211: {clear:true} unsets the PictureRef; the field's other picture and its title stay.
+    # The fixture field has no title, so one is seeded: comparing two absent titles would let a
+    # clear that also drops the title pass.
+    title_text = "Clear keeps this title"
     assert_ok(call("modify_metadata", {
         "projectName": PROJECT,
         "fqn": _FIELD_FQN,
         "properties": [{"name": "headerPicture", "value": "StdPicture.Change"},
-                       {"name": "footerPicture", "value": "StdExtPicture.CopyToClipboard"}],
-    }), "seed a header and a footer picture on the form field")
-    poll_disk_contains_all(_ITEM_FORM, ["<headerPicture", "<footerPicture"],
-                           ctx="both seeded pictures must reach Form.form before the clear")
+                       {"name": "footerPicture", "value": "StdExtPicture.CopyToClipboard"},
+                       {"name": "title", "value": title_text, "language": "en"}],
+    }), "seed a header picture, a footer picture and a title on the form field")
+    # The seed's own export is covered by the write-export barrier: its bytes are on disk now.
+    seeded = read_disk(_ITEM_FORM)
+    for needle in ("<headerPicture", "<footerPicture", title_text):
+        assert needle in seeded, "the seed must be in Form.form before the clear: %r missing" % needle
+    title_before = _description_item().find("{*}title")
+    assert title_before is not None, "the seeded title must be serialized on the Description field"
+    title_before = ET.tostring(title_before, encoding="unicode")
+    assert title_text in title_before, "the serialized title must hold the seeded text: %r" % title_before
 
     r = call("modify_metadata", {
         "projectName": PROJECT,
@@ -763,9 +771,10 @@ def test_clear_request_removes_form_field_picture_and_keeps_the_other_picture():
     assert "headerPicture" in (r.structured.get("applied") or []), \
         "the cleared headerPicture must be reported as applied: %r" % (r.structured,)
 
-    # DISK FIRST: the containment element itself must leave Form.form, not stay as an empty ref.
-    poll_disk_lacks(_ITEM_FORM, "<headerPicture",
-                    ctx="the cleared PictureRef must be removed from Form.form")
+    # DISK FIRST, checked once: the clear's export is covered by the write-export barrier, so the
+    # containment element must already be gone from Form.form, not merely leave it eventually.
+    assert_disk_lacks(_ITEM_FORM, "<headerPicture",
+                      ctx="the cleared PictureRef must be removed from Form.form")
     footers = _description_pictures("footerPicture")
     assert len(footers) == 1 and "CopyToClipboard" in footers[0], \
         "the footer picture must stay exactly as seeded: %r" % (footers,)
