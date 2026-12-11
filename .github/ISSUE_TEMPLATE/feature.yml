@@ -31,6 +31,7 @@ body:
         - roles (rights and access restrictions)
         - launch-debug (launch and debugging and tests)
         - templates (spreadsheet and text templates)
+        - workmate (1C:Workmate assistant bridge)
         - git
         - project (projects and import and export and builds)
         - protocol (MCP transport and wire contract)

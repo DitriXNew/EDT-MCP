@@ -4,7 +4,7 @@
 
 // The axes and their vocabulary are the triage rule of discussion #518; prio:, effort: and the flags are set at triage.
 const AREAS = new Set(['metadata', 'bsl', 'forms', 'query-dcs', 'infobase', 'roles', 'launch-debug', 'templates',
-  'git', 'project', 'protocol', 'ui-settings', 'perf', 'e2e-ci', 'build', 'process']);
+  'git', 'project', 'protocol', 'ui-settings', 'perf', 'e2e-ci', 'build', 'process', 'workmate']);
 const KINDS = new Set(['feature', 'enhancement', 'infra', 'docs', 'research']);
 const RISKS = new Set(['data-loss', 'cascade', 'security']);
 
