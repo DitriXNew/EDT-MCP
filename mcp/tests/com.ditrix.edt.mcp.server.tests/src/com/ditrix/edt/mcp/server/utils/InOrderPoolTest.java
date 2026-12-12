@@ -106,6 +106,7 @@ public class InOrderPoolTest
     {
         AtomicInteger started = new AtomicInteger();
         CountDownLatch otherBatchRuns = new CountDownLatch(1);
+        CountDownLatch never = new CountDownLatch(1);
         assertThrows(IllegalStateException.class, () -> InOrderPool.forEachInOrder(
             IntStream.range(0, 2 * InOrderPool.BATCH).boxed().toList(), i -> {
                 started.incrementAndGet();
@@ -114,15 +115,18 @@ public class InOrderPoolTest
                     awaitQuietly(otherBatchRuns);
                     throw new IllegalStateException("reader failed"); //$NON-NLS-1$
                 }
-                otherBatchRuns.countDown();
-                spin(5);
+                if (i == InOrderPool.BATCH)
+                {
+                    // Held until the pool is shut down after the failure, so no timing decides the count.
+                    otherBatchRuns.countDown();
+                    awaitQuietly(never);
+                }
                 return i;
             }, () -> false, 2, "test-pool", (index, result) -> { })); //$NON-NLS-1$
         int atReturn = started.get();
         Thread.sleep(100);
         assertEquals("no item starts after the call returned", atReturn, started.get()); //$NON-NLS-1$
-        assertTrue("the other batch stops at its next item, started: " + atReturn, //$NON-NLS-1$
-            atReturn < 1 + InOrderPool.BATCH);
+        assertEquals("only the failing item and the held one ever started", 2, atReturn); //$NON-NLS-1$
     }
 
     @Test
