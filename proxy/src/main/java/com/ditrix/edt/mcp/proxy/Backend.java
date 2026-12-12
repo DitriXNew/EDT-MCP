@@ -1404,6 +1404,8 @@ public final class Backend
                 state.invalidateIfCurrent(session);
                 continue;
             }
+            // Proof may block. Do it before marking the operation sent, then recheck the client and stop.
+            long sequence = verifiedSequence();
             if (owner != null)
             {
                 owner.requireOpen(client);
@@ -1414,7 +1416,7 @@ public final class Backend
                 dispatch.sending(session);
             }
             HttpResponse<InputStream> response =
-                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds);
+                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds, sequence);
             if (attempt == 0 && isStaleSession(response, session))
             {
                 closeQuietly(response.body());
@@ -1432,11 +1434,12 @@ public final class Backend
      * Hands the request itself to the backend - the point past which a failure no longer means "nothing ran".
      * A refused authentication and a connection that was never made are still the latter.
      */
-    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds) throws IOException
+    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds, long sequence)
+        throws IOException
     {
         try
         {
-            return sendMcpRequest(request, () -> InterruptibleBody.bounded(requestTimeoutSeconds));
+            return sendVerified(request, InterruptibleBody.bounded(requestTimeoutSeconds), sequence);
         }
         catch (AuthenticationException | java.net.ConnectException | java.net.http.HttpConnectTimeoutException e)
         {
@@ -1616,6 +1619,12 @@ public final class Backend
         java.util.function.Supplier<HttpResponse.BodyHandler<T>> handler)
         throws IOException, InterruptedException
     {
+        long sequence = verifiedSequence();
+        return sendVerified(request, handler.get(), sequence);
+    }
+
+    private long verifiedSequence() throws IOException, InterruptedException
+    {
         long sequence = authenticationRequestSequence.incrementAndGet();
         try
         {
@@ -1629,8 +1638,13 @@ public final class Backend
             }
             throw new IOException("Cannot verify EDT endpoint", e.getCause());
         }
-        // Start the body clock only after proof, immediately before dispatch.
-        HttpResponse<T> response = client.send(request, handler.get());
+        return sequence;
+    }
+
+    private <T> HttpResponse<T> sendVerified(HttpRequest request, HttpResponse.BodyHandler<T> handler, long sequence)
+        throws IOException, InterruptedException
+    {
+        HttpResponse<T> response = client.send(request, handler);
         checkAuthentication(response, sequence);
         return response;
     }

@@ -105,6 +105,22 @@ public class AuthenticationIT
         }
     }
 
+    @Test
+    public void proofTimeoutOnAnEstablishedSessionIsNotASentOperation() throws Exception
+    {
+        connect();
+        String tool = FakeBackend.TOOL_ECHO_PORT;
+        assertPort(first.getPort(), client.callTool(tool, projectArgs("Alpha")));
+        assertEquals(1, first.toolCalls(tool).size());
+        try (var gate = first.holdHealth())
+        {
+            String error = errorText(client.callTool(tool, projectArgs("Alpha")));
+            assertTrue(gate.held() > 0);
+            assertEquals(1, first.toolCalls(tool).size());
+            assertTrue(error, error.contains(McpWire.NOTHING_RAN_RETRY_IS_SAFE));
+        }
+    }
+
     @After
     public void tearDown()
     {
