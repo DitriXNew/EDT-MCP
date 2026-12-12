@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.history;
 
+import com.ditrix.edt.mcp.server.utils.PrivateLogFiles;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -51,8 +53,8 @@ public class McpCallHistoryHandoffInterruptTest
     {
         Path directory = Files.createTempDirectory("sonar-handoff-interrupt");
         Path file = directory.resolve("new").resolve("history.jsonl");
-        McpCallHistoryFileLog previous = new McpCallHistoryFileLog(file);
-        McpCallHistoryFileLog next = new McpCallHistoryFileLog(file);
+        McpCallHistoryFileLog previous = new McpCallHistoryFileLog(PrivateLogFiles::prepare, file);
+        McpCallHistoryFileLog next = new McpCallHistoryFileLog(PrivateLogFiles::prepare, file);
         ExecutorService previousWriter = (ExecutorService)field("writer").get(previous);
         ExecutorService nextWriter = (ExecutorService)field("writer").get(next);
         CountDownLatch previousStarted = new CountDownLatch(1);

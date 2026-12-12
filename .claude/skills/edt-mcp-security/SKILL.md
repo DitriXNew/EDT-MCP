@@ -35,6 +35,11 @@ against each relevant boundary.
   ABI 1 launcher. Even adding a method changes its bytes. Use the existing
   API from runtime code and run `BootstrapPackagingTest`. Preserve the
   published digest unless an explicit ABI migration is part of the task.
+- When moving shared checks across package boundaries, run
+  `mvn -f tools/arch-check/pom.xml test` after compiling the plugin.
+  A direct dependency on IPC from history creates a cycle. Supply
+  `PrivateLogFiles::prepare` at startup and when applying preferences.
+  Keep the existing ArchUnit baseline intact.
 - For consent changes, test each subcommand and its aliases. Check dedicated
   clone and init suites as well as the main Git suite. Cross-check blocked
   options against the guide and regenerate tool pages from the actual tool.

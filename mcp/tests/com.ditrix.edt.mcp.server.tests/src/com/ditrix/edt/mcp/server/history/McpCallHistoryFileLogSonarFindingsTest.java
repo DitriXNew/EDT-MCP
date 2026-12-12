@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.history;
 
+import com.ditrix.edt.mcp.server.utils.PrivateLogFiles;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -65,15 +67,15 @@ public class McpCallHistoryFileLogSonarFindingsTest
         Path xFile = tmp.resolve("X").resolve(McpCallHistoryFileLog.LOG_FILE_NAME); //$NON-NLS-1$
         Path yFile = tmp.resolve("Y").resolve(McpCallHistoryFileLog.LOG_FILE_NAME); //$NON-NLS-1$
         Files.createDirectories(xFile.getParent());
-        McpCallHistoryFileLog.prepareLog(xFile);
+        PrivateLogFiles.prepare(xFile);
         String header = McpCallHistoryFileLog.warningHeaderLine();
         Files.writeString(xFile, header + "\n", StandardCharsets.UTF_8); //$NON-NLS-1$
         BlockingWriter output = new BlockingWriter(Files.newBufferedWriter(xFile, StandardCharsets.UTF_8,
             StandardOpenOption.APPEND));
-        McpCallHistoryFileLog firstX = new McpCallHistoryFileLog(xFile);
-        McpCallHistoryFileLog y = new McpCallHistoryFileLog(yFile);
+        McpCallHistoryFileLog firstX = new McpCallHistoryFileLog(PrivateLogFiles::prepare, xFile);
+        McpCallHistoryFileLog y = new McpCallHistoryFileLog(PrivateLogFiles::prepare, yFile);
         // The same normalization must govern both unchanged configurations and predecessor lookup.
-        McpCallHistoryFileLog secondX = new McpCallHistoryFileLog(tmp.resolve("X/../X") //$NON-NLS-1$
+        McpCallHistoryFileLog secondX = new McpCallHistoryFileLog(PrivateLogFiles::prepare, tmp.resolve("X/../X") //$NON-NLS-1$
             .resolve(McpCallHistoryFileLog.LOG_FILE_NAME));
         field("out").set(firstX, output); //$NON-NLS-1$
         ExecutorService firstExecutor = executor(firstX);
@@ -162,7 +164,7 @@ public class McpCallHistoryFileLogSonarFindingsTest
     private static void assertCloseKeepsWriterOwnership(boolean interruptCloser) throws Exception
     {
         Path logFile = Path.of("unused-sonar-history-" + interruptCloser + ".jsonl").toAbsolutePath().normalize(); //$NON-NLS-1$ //$NON-NLS-2$
-        McpCallHistoryFileLog sink = new McpCallHistoryFileLog(logFile);
+        McpCallHistoryFileLog sink = new McpCallHistoryFileLog(PrivateLogFiles::prepare, logFile);
         BlockingWriter output = new BlockingWriter();
         field("out").set(sink, output); //$NON-NLS-1$
         ExecutorService executor = executor(sink);

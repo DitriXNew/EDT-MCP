@@ -2,6 +2,8 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server;
 
+import com.ditrix.edt.mcp.server.utils.PrivateLogFiles;
+
 import java.io.File;
 import java.util.regex.Pattern;
 
@@ -39,7 +41,7 @@ public class McpCoreStartup
     {
         IPreferenceStore historyStore = Activator.getDefault().getPreferenceStore();
         McpCallHistory.getInstance().applyPreferences(historyStore);
-        McpCallHistoryFileLog.reconfigure();
+        McpCallHistoryFileLog.reconfigure(PrivateLogFiles::prepare);
     }
 
     void startIpc() { com.ditrix.edt.mcp.server.transport.StdioPluginSupport.start(); }
