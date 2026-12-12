@@ -14,7 +14,36 @@ SELECT = ROOT / ".github/scripts/select-product-release.sh"
 GUARD = ROOT / ".github/scripts/verify-release-tag.sh"
 
 
+def fixture_git(repo):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+             "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+            cwd=repo, text=True).strip()
+    return git
+
+
 class SupplyChainTests(unittest.TestCase):
+    def test_release_deploys_only_after_publication_with_the_triggering_revision(self):
+        workflows = ROOT / ".github/workflows"
+        release = (workflows / "release.yml").read_text(encoding="utf-8")
+        deploy = (workflows / "deploy-update-site.yml").read_text(encoding="utf-8")
+        self.assertIn("  workflow_call:", deploy)
+        self.assertIn("  workflow_dispatch:", deploy)
+        job = release.split("\n  deploy:", 1)[1]
+        self.assertIn("needs: publish", job)
+        self.assertIn("uses: ./.github/workflows/deploy-update-site.yml", job)
+        self.assertNotIn("always()", job)
+        self.assertNotIn("contents: write", job)
+        for permission in ("contents: read", "attestations: read", "pages: write", "id-token: write"):
+            self.assertIn(permission, job)
+        self.assertIn('TAG="$GITHUB_REF_NAME"', deploy)
+        self.assertIn('verify-release-tag.sh "$TAG" "$GITHUB_SHA"', deploy)
+        self.assertIn('gh release download "$TAG"', deploy)
+        self.assertIn('--source-ref "refs/tags/$TAG" --source-digest "$COMMIT"', deploy)
+        self.assertLess(deploy.index("gh attestation verify"), deploy.index("unzip -q"))
+        self.assertLess(deploy.index("unzip -q"), deploy.index("actions/deploy-pages@"))
+
     def test_bundled_libraries_match_exact_inventory_and_digests(self):
         lib = ROOT / "mcp/bundles/com.ditrix.edt.mcp.server/lib"
         actual = [f"{hashlib.sha256(jar.read_bytes()).hexdigest()}  {jar.name}"
@@ -31,11 +60,7 @@ class SupplyChainTests(unittest.TestCase):
 
     def test_tag_must_match_trigger_and_be_reachable_from_master(self):
         with tempfile.TemporaryDirectory() as repo:
-            def git(*args):
-                return subprocess.check_output(
-                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                     "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
-                    cwd=repo, text=True).strip()
+            git = fixture_git(repo)
 
             def check(*args):
                 return subprocess.run(["bash", str(GUARD), *args], cwd=repo, text=True, capture_output=True)
@@ -60,6 +85,35 @@ class SupplyChainTests(unittest.TestCase):
                     result = check(*args)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
+
+    def test_pages_selects_triggering_release_and_refuses_rollback(self):
+        workflow = (ROOT / ".github/workflows/deploy-update-site.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Extract version", 1)[1].split("run: |", 1)[1].split("- name:", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / ".github/scripts"
+            scripts.mkdir(parents=True)
+            (scripts / SELECT.name).write_text('echo v2.0.0\n', encoding="utf-8", newline="\n")
+            (scripts / GUARD.name).write_bytes(GUARD.read_bytes())
+            git = fixture_git(tmp)
+            git("init", "--quiet", "-b", "master")
+            git("commit", "--quiet", "--allow-empty", "-m", "stable")
+            sha = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/master", sha)
+            git("tag", "v1.0.0")
+            git("tag", "v2.0.0")
+            output = Path(tmp) / "outputs"
+            for event, ref, digest, valid in (
+                    ("push", "v2.0.0", sha, True), ("release", "v2.0.0", sha, True),
+                    ("workflow_dispatch", "master", sha, True),
+                    ("push", "v1.0.0", sha, False), ("push", "v2.0.0", "0" * 40, False)):
+                with self.subTest(event=event, ref=ref, digest=digest):
+                    output.write_bytes(b"")
+                    env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF_NAME=ref,
+                               GITHUB_SHA=digest, GITHUB_OUTPUT=output.name)
+                    result = subprocess.run(["bash", "-c", step], cwd=tmp, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    self.assertEqual(output.read_text().splitlines(),
+                                     ["commit=" + sha, "tag=v2.0.0", "version=2.0.0"] if valid else [])
 
     def test_downloads_reject_wrong_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

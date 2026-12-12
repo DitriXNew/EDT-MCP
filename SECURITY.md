@@ -40,6 +40,8 @@ to `master`, including combined coverage after successful E2E runs.
 The [release tag ruleset](https://github.com/DitriXNew/EDT-MCP/rules/29378786)
 reserves creation, movement and deletion of `v*` tags for repository administrators.
 Creating a release tag authorizes automatic publication after the workflow checks.
+The release workflow then deploys the attested archive to GitHub Pages with a
+separate job that has no repository write permission.
 There is no separate human approval step. Verify the commit and its CI results before
 tagging. A tag can select its own workflow revision, so keep tag protection active.
 

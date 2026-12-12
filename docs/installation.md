@@ -31,13 +31,14 @@ After that, EDT will automatically monitor the update site and install available
 
 As well, we can also manually check via **Help → About → Installation Details → Select MCP → Update**
 
-For release operators: after the product release is published, manually run
-the [Deploy Update Site workflow](../.github/workflows/deploy-update-site.yml)
-(`deploy-update-site.yml`, Actions → Run workflow). The product release is
-created with `GITHUB_TOKEN`, whose release event does not start another workflow.
-The dispatch selects the highest stable product version and verifies that the
-archive was attested by the release workflow for that tag and commit before
-unpacking it. A release without an attestation cannot be deployed this way.
+After publishing a stable release, the [release workflow](../.github/workflows/release.yml)
+automatically runs [Deploy Update Site](../.github/workflows/deploy-update-site.yml).
+It verifies the triggering tag, commit and archive attestation before unpacking the
+ZIP for GitHub Pages. An older version cannot replace a newer stable release.
+
+If deployment fails after the release is available, use **Actions → Deploy Update Site
+→ Run workflow** on `master` to retry the highest stable version. This requires an
+attested archive. The existing site stays online if verification fails.
 
 ## Verify release downloads
 

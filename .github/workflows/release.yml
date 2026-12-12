@@ -120,3 +120,13 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
              --title "MCP-EDT $GITHUB_REF_NAME" --generate-notes \
              "MCP-EDT.$GITHUB_REF_NAME.zip" "edt-mcp-proxy-$GITHUB_REF_NAME.jar" SHA256SUMS
+
+  # GITHUB_TOKEN does not start a second workflow from the published release event.
+  deploy:
+    needs: publish
+    permissions:
+      contents: read
+      attestations: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-update-site.yml
