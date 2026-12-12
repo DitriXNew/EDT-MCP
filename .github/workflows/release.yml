@@ -98,7 +98,7 @@ jobs:
         with:
           name: release-assets
 
-      - name: Check that the tag still points to this build after approval
+      - name: Check that the tag still points to this build before publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

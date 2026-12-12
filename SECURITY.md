@@ -37,9 +37,13 @@ their SHA-256 checksums and GitHub build attestations. See
 The PR build runs tests without Sonar credentials. Sonar analysis runs on pushes
 to `master`, including combined coverage after successful E2E runs.
 
-Repository administrators must separately restrict creation, movement and deletion
-of `v*` tags to release maintainers, require approval for the `release` environment
-and protect `master` with review and CI requirements. A tag can select its own
-workflow revision. Workflow checks alone cannot enforce the repository rules.
+The [release tag ruleset](https://github.com/DitriXNew/EDT-MCP/rules/29378786)
+reserves creation, movement and deletion of `v*` tags for repository administrators.
+Creating a release tag authorizes automatic publication after the workflow checks.
+There is no separate human approval step. Verify the commit and its CI results before
+tagging. A tag can select its own workflow revision, so keep tag protection active.
+
+The `master` ruleset requires a pull request and squash merge. It has no mandatory
+approvals or status checks. Follow the merge checks in [CLAUDE.md](CLAUDE.md).
 Keep the default workflow token read-only and disallow approval of pull requests
 by Actions. Review repository settings alongside changes to these workflows.
