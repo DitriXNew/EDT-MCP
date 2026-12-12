@@ -25,6 +25,21 @@ int8 graph and runtime configs are model assets; the FP32 and experimental
 alternative graphs are not shipped. See the crate's tools/MEASUREMENTS.md
 for original parity and throughput evidence.
 
+## The GPU (fp16) graph
+
+DirectML cannot run the int8 graph, so GPU indexing uses an fp16 conversion of the same
+FP32 export. `--fp16` adds `model-fp16.onnx` to the export and records the conversion in the
+manifest:
+
+```sh
+python native/embed-sidecar/tools/export_modernbert.py <snapshot-dir> <new-output-dir> --source-id PruhaNLP/USER2-1C-code --revision b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4 --fp16
+```
+
+It is released as its own tag, semantic-model-user2-1c-onnx-fp16-<version>, with the same
+tokenizer and config assets: pass `--variant fp16` to every release_model.py command below.
+Java pins it as `GPU_MODEL_RELEASE_TAG` and `GPU_MODEL_ASSET`; the other six rows are shared
+with `ASSETS`.
+
 ## Stage and check
 
 ```sh

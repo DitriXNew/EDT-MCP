@@ -32,7 +32,7 @@ class Transformer(torch.nn.Module):
         return self.model(input_ids=input_ids, attention_mask=masks).last_hidden_state
 
 
-def write_manifest(output, source_id, revision):
+def write_manifest(output, source_id, revision, fp16=False):
     files = {}
     for path in sorted(output.rglob("*")):
         if path.is_file() and path.name != "export_manifest.json":
@@ -44,6 +44,8 @@ def write_manifest(output, source_id, revision):
         "source": source_id, "revision": revision,
         "opset": 17,
         "quantization": "rowwise symmetric U8 activations, reduced-range per-column signed int8 MatMul weights, rowwise signed int8 embedding weights",
+        **({"fp16": "model-fp16.onnx: onnxruntime.transformers.float16.convert_float_to_float16("
+                    "model.onnx, keep_io_types=True); for DirectML, where the int8 graph fails"} if fp16 else {}),
         "packages": {name: importlib.metadata.version(name) for name in
                      ("torch", "transformers", "onnx", "onnxruntime", "tokenizers")},
         "files": files,
@@ -58,6 +60,8 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--source-id", default="local snapshot")
     p.add_argument("--revision", help="pinned source revision; defaults to snapshot directory name")
+    p.add_argument("--fp16", action="store_true",
+                   help="also write model-fp16.onnx, the graph GPU (DirectML) indexing runs")
     p.add_argument("--dynamic-baseline", action="store_true",
                    help="also generate the experimental per-tensor activation baseline")
     a = p.parse_args()
@@ -87,13 +91,19 @@ def main():
             opset_version=17, dynamo=False)
     print("FP32 exported", fp32.stat().st_size, flush=True)
     quantize_rowwise(fp32, a.output / "model-int8.onnx")
+    if a.fp16:
+        import onnx
+        from onnxruntime.transformers.float16 import convert_float_to_float16
+        onnx.save(convert_float_to_float16(onnx.load(str(fp32)), keep_io_types=True),
+                  str(a.output / "model-fp16.onnx"))
+        print("FP16 exported", (a.output / "model-fp16.onnx").stat().st_size, flush=True)
     if a.dynamic_baseline:
         # Full-range per-tensor baseline for reproducing drift/quality measurements.
         quantize_dynamic(str(fp32), str(a.output / "model-int8-dynamic.onnx"),
                          weight_type=QuantType.QInt8, per_channel=True,
                          op_types_to_quantize=["MatMul", "Gather"],
                          extra_options={"MatMulConstBOnly": True})
-    write_manifest(a.output, a.source_id, a.revision or a.source.name)
+    write_manifest(a.output, a.source_id, a.revision or a.source.name, a.fp16)
 
 
 if __name__ == "__main__":

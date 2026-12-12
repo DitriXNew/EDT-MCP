@@ -142,7 +142,8 @@ Open **Preferences > MCP Server > Semantic search**:
   of dedicated video memory (nominal 2 GB cards and above; shared memory does not count).
   Otherwise it falls back to CPU with a reported reason (naming the best adapter and its memory if below the floor).
   Explicit GPU mode selects the best hardware adapter regardless of the memory floor
-  and fails if unavailable.
+  and fails if unavailable. A GPU uses a separate fp16 model (about 300 MB, downloaded once
+  after the same confirmation); moving between the CPU and GPU models rebuilds the index.
   Linux supports CPU only.
 - **OpenAI-compatible**: use an embeddings server, either local or remote.
   Configure its endpoint, model and any required API key. No sidecar
@@ -334,7 +335,8 @@ workspaces; it is distinct from clearing the workspace index.
 The built-in engine uses separate bulk and query sidecars. Bulk sessions
 control the number of loaded model instances; intra threads control inference
 parallelism. Reduce them if indexing competes with EDT for memory or CPU.
-The DirectML document micro-batch is configurable (`EDT_MCP_SEMANTIC_GPU_BATCH`);
+The DirectML document micro-batch is configurable (`EDT_MCP_SEMANTIC_GPU_BATCH`) and is
+halved for the rest of the session after each DirectML inference error;
 query inference remains singleton. The preferences page shows next to the device choice which GPU
 `auto` would use: the DirectX 12 adapter with the most dedicated memory, at least 1900 MiB (nominal 2 GB cards). See the [settings table](semantic-embeddings.md#model-and-settings).
 

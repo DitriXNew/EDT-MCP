@@ -313,6 +313,42 @@ public class SidecarStoreTest {
         assertEquals(List.of(), new ModelStore(models, true, "https://github.com", HttpClient.newHttpClient(), ModelStore.ASSETS).missing());
     }
 
+    @Test public void gpuBundleSharesEverythingButTheGraph() throws Exception {
+        int n = ModelStore.ASSETS.size();
+        assertEquals(n, ModelStore.GPU_ASSETS.size());
+        assertEquals(ModelStore.GPU_MODEL_ASSET, ModelStore.GPU_ASSETS.get(0));
+        assertEquals(ModelStore.ASSETS.subList(1, n), ModelStore.GPU_ASSETS.subList(1, n));
+        assertTrue(ModelStore.GPU_MIRROR.endsWith("/" + ModelStore.GPU_MODEL_RELEASE_TAG));
+        assertNotEquals(ModelStore.MIRROR, ModelStore.GPU_MIRROR);
+        Path models = temp.newFolder().toPath();
+        assertEquals(ModelStore.MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.ASSETS).model());
+        assertEquals(ModelStore.GPU_MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.GPU_ASSETS).model());
+        // Over an installed CPU bundle, the GPU bundle downloads only its graph.
+        var cpu = new ArrayList<ModelStore.Asset>();
+        for (String name : List.of("model-int8.onnx", "tokenizer.json")) {
+            Path file = models.resolve(name);
+            Files.writeString(file, name);
+            cpu.add(new ModelStore.Asset(name, Files.size(file), ModelStore.sha256(file)));
+        }
+        var graph = new ModelStore.Asset(ModelStore.GPU_MODEL, 9, "c".repeat(64));
+        var gpu = List.of(graph, cpu.get(1));
+        assertEquals(List.of(), new ModelStore(models, false, "x", HttpClient.newHttpClient(), cpu).missing());
+        assertEquals(List.of(graph), new ModelStore(models, false, "x", HttpClient.newHttpClient(), gpu).missing());
+    }
+
+    @Test public void gpuModelFollowsTheDeviceTheSidecarWouldUse() {
+        var big = new GpuProbe.Adapter("RTX", 32L << 30, false, true);
+        var small = new GpuProbe.Adapter("Intel UHD", 128L << 20, false, true);
+        assertTrue(ProviderFactory.gpuModel("dml", true, List::of));
+        assertTrue(ProviderFactory.gpuModel("auto", true, () -> List.of(small, big)));
+        assertFalse(ProviderFactory.gpuModel("auto", true, () -> List.of(small)));
+        assertFalse(ProviderFactory.gpuModel("auto", true, List::of));
+        assertFalse(ProviderFactory.gpuModel("auto", false, () -> List.of(big)));
+        assertFalse(ProviderFactory.gpuModel("cpu", true, () -> List.of(big)));
+        assertEquals(Optional.of(big), GpuProbe.autoAdapter(List.of(small, big)));
+        assertEquals(Optional.empty(), GpuProbe.autoAdapter(List.of(small)));
+    }
+
     @Test public void unpublishedOrSuppliedPrecedence() throws Exception {
         var absent = new SidecarStore(temp.newFolder().toPath(), false, true, SidecarStore.UNPUBLISHED_SIDECAR_RELEASE_TAG,
             null, "http://127.0.0.1:1", HttpClient.newHttpClient());

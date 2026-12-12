@@ -24,6 +24,14 @@ final class ModelStore {
         new Asset("config.json", 2924, "a84134d42eeed46243e8aef0cd7e19b3f6039a389eb5b57f24ef13b0080b54cd"),
         new Asset("modules.json", 277, "e4068aab8a95663636c4c28044a95eafdb6492387397ec8283d8f8b31078d645"),
         new Asset("1_Pooling/config.json", 90, "8759bdf7c77efc7df7723f64856a593c8943b71ee38baf2a88771fbaf78438f9"));
+    // DirectML cannot run the int8 graph (its fused MatMulIntegerToFloat fails, unfused vectors miss the canary),
+    // so a GPU machine uses this fp16 graph for every slot. It shares the tokenizer and configs above.
+    static final String GPU_MODEL_RELEASE_TAG = "semantic-model-user2-1c-onnx-fp16-1.0.0";
+    static final String GPU_MIRROR = "https://github.com/DitriXNew/EDT-MCP/releases/download/" + GPU_MODEL_RELEASE_TAG;
+    static final String GPU_MODEL = "model-fp16.onnx";
+    static final Asset GPU_MODEL_ASSET = new Asset(GPU_MODEL, 298735217, "d2490b4031eaecbece9e4d59a0d30c121443aff76f288b4f0e6355e12ceb66e6");
+    static final List<Asset> GPU_ASSETS = java.util.stream.Stream.concat(java.util.stream.Stream.of(GPU_MODEL_ASSET),
+        ASSETS.stream().filter(a -> !a.name().equals(MODEL))).toList();
     final Path directory;
     final boolean supplied;
     private final String mirror;
@@ -35,6 +43,11 @@ final class ModelStore {
     }
     private record FileHash(long size, java.nio.file.attribute.FileTime modified, Object key, String hash) {}
     private final Map<Path, FileHash> fingerprints = new HashMap<>();
+
+    /** The ONNX graph this bundle runs. */
+    String model() {
+        return assets.stream().map(Asset::name).filter(n -> n.endsWith(".onnx")).findFirst().orElse(MODEL);
+    }
 
     String missingReason() {
         if (supplied) { return "Model bundle missing; repair EDT_MCP_SEMANTIC_MODEL_DIR"; }

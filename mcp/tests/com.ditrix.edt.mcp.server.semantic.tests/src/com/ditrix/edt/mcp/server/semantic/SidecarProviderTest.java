@@ -47,10 +47,12 @@ public class SidecarProviderTest {
         return Base64.getEncoder().encodeToString(bytes.array());
     }
 
-    ModelStore fixture() throws Exception {
+    ModelStore fixture() throws Exception { return fixture(ModelStore.ASSETS); }
+
+    ModelStore fixture(List<ModelStore.Asset> pinned) throws Exception {
         var folder = temp.newFolder().toPath();
         var assets = new ArrayList<ModelStore.Asset>();
-        for (var a : ModelStore.ASSETS) {
+        for (var a : pinned) {
             Path file = folder.resolve(a.name());
             Files.createDirectories(file.getParent());
             String content = switch (a.name()) {
@@ -66,7 +68,7 @@ public class SidecarProviderTest {
 
     List<String> fake(ModelStore store, Path marker) throws Exception {
         var cfg = new Gson().toJson(Map.ofEntries(
-            Map.entry("model_fingerprint", store.hashes().get(ModelStore.MODEL)), Map.entry("dim", 2),
+            Map.entry("model_fingerprint", store.hashes().get(store.model())), Map.entry("dim", 2),
             Map.entry("configured", true), Map.entry("model_dim", 768), Map.entry("device", "cpu"),
             Map.entry("max_length", 512), Map.entry("intra_threads", Math.min(2, Runtime.getRuntime().availableProcessors())),
             Map.entry("inference_batch_size", 1), Map.entry("query_batch_size", 1),
@@ -89,6 +91,8 @@ public class SidecarProviderTest {
                         if (!m.find()) { throw new IllegalArgumentException(line); }
                         String prefix = "{\\"id\\":" + m.group(1) + ",\\"ok\\":true,\\"result\\":";
                         if (line.contains("\\"method\\":\\"configure\\"")) {
+                            Files.writeString(Path.of(args[1] + ".configure"), line + System.lineSeparator(),
+                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                             Path gate = Path.of(args[1] + ".slow-start");
                             if (Files.exists(gate) || line.contains("\\"device\\":\\"cpu\\"") && Files.exists(Path.of(args[1] + ".slow-cpu"))) {
                                 if (!Files.exists(gate)) { gate = Path.of(args[1] + ".slow-cpu"); }
@@ -210,7 +214,7 @@ public class SidecarProviderTest {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
         var log = new java.util.concurrent.ConcurrentLinkedQueue<String>();
-        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4, log::add)) {
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 1, log::add)) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertThrows(IOException.class, () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT));
             assertEquals(log.toString(), 1, log.stream().filter(line -> line.startsWith("indexing session failed on DirectML: ")
@@ -333,7 +337,7 @@ public class SidecarProviderTest {
     @Test public void autoCrashFallsBackWithoutBreaker() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
-        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 1)) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertThrows(IOException.class, () -> provider.embed(List.of("DML_CRASH"), EmbeddingProvider.Role.DOCUMENT));
             assertEquals(0, provider.recentFailureCount());
@@ -385,13 +389,70 @@ public class SidecarProviderTest {
         try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("gpu")),
                 true, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
                 Duration.ofMinutes(5), s -> {}, s -> {}, System::currentTimeMillis, System::nanoTime,
-                null, "auto", 4, Duration.ofSeconds(2))) {
+                null, "auto", 1, Duration.ofSeconds(2))) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertThrows(IOException.class, () -> provider.embed(List.of("DML_TIMEOUT"), EmbeddingProvider.Role.DOCUMENT));
             assertEquals(0, provider.recentFailureCount());
             assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertTrue(provider.status(), provider.status().contains("bulk device CPU"));
+        }
+    }
+
+    @Test public void dmlInferenceFailureHalvesTheBatchBeforeFallingBack() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("gpu");
+        var log = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4, log::add)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            for (int batch : List.of(2, 1)) {
+                assertThrows(EmbeddingProvider.FallbackArmed.class,
+                    () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT));
+                assertTrue(provider.status(), provider.status().contains("DirectML batch reduced to " + batch));
+                assertTrue(log.toString(), log.stream().anyMatch(line -> line.endsWith("uses DirectML batch " + batch)));
+                provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+                assertTrue(provider.status(), provider.status().contains("bulk device GPU"));
+                var configure = Files.readAllLines(Path.of(marker + ".configure"));
+                assertTrue(configure.get(configure.size() - 1).contains("\"micro_batch\":" + batch));
+            }
+            assertFalse(provider.status(), provider.status().contains("fallback to CPU"));
+            assertThrows(EmbeddingProvider.FallbackArmed.class,
+                () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT));
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+            assertEquals(0, provider.recentFailureCount());
+        }
+    }
+
+    @Test public void dmlCanaryFailureDoesNotHalveTheBatch() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        var marker = temp.getRoot().toPath().resolve("gpu");
+        Files.createFile(Path.of(marker + ".fail-canary"));
+        try (var provider = deviceProvider(store, fake(store, marker), "auto", 4)) {
+            assertThrows(IOException.class, () -> provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT));
+            assertFalse(provider.status(), provider.status().contains("DirectML batch reduced"));
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+        }
+    }
+
+    @Test public void gpuBundleConfiguresItsGraphUnderItsOwnIdentity() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var cpuStore = fixture();
+        var gpuStore = fixture(ModelStore.GPU_ASSETS);
+        assertEquals(ModelStore.GPU_MODEL, gpuStore.model());
+        var marker = temp.getRoot().toPath().resolve("gpu");
+        try (var gpu = deviceProvider(gpuStore, fake(gpuStore, marker), "auto", 4);
+             var cpu = deviceProvider(cpuStore, List.of(), "cpu", 1)) {
+            // Vectors of different graphs never share an index or cache entry.
+            assertNotEquals(cpu.descriptor().identity(), gpu.descriptor().identity());
+            gpu.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            gpu.embed(List.of("query"), EmbeddingProvider.Role.QUERY);
+            var configure = Files.readAllLines(Path.of(marker + ".configure"));
+            assertEquals(configure.toString(), 2, configure.size());
+            assertTrue(configure.stream().allMatch(line -> line.contains("\"model_file\":\"model-fp16.onnx\"")));
+            assertTrue(gpu.status(), gpu.status().contains("file model-fp16.onnx"));
+            assertTrue(gpu.status(), gpu.status().contains("bulk device GPU"));
         }
     }
 
@@ -438,7 +499,7 @@ public class SidecarProviderTest {
     @Test public void explicitGpuRuntimeFailureRemainsVisible() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
-        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "dml", 4)) {
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "dml", 1)) {
             for (int i = 0; i < 3; i++) {
                 assertTrue(assertThrows(IOException.class, () -> provider.embed(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT))
                     .getMessage().contains("device removed"));

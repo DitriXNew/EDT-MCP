@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import com.sun.jna.Function;
@@ -23,6 +24,7 @@ final class GpuProbe {
     // The sidecar's AUTO_MIN_VRAM: nominal 2 GB cards report slightly less.
     static final long AUTO_MIN_VRAM = 1900L * 1024 * 1024;
     private static CompletableFuture<String> result;
+    private static List<Adapter> installed;
 
     private GpuProbe() {}
 
@@ -37,11 +39,32 @@ final class GpuProbe {
         catch (RuntimeException | LinkageError e) { return text("gpuUnknown", String.valueOf(e.getMessage())); }
     }
 
-    // Mirrors the sidecar's resolve_device for device=auto.
-    static String verdict(List<Adapter> adapters) {
-        var best = adapters.stream()
+    // Mirrors the sidecar's resolve_device: the hardware DirectX 12 adapter with the most dedicated memory.
+    static Optional<Adapter> best(List<Adapter> adapters) {
+        return adapters.stream()
             .filter(a -> !a.software() && a.d3d12() && !a.name().equalsIgnoreCase("Microsoft Basic Render Driver"))
             .max(Comparator.comparingLong(Adapter::vram)); // ties keep the first (lowest index), as the sidecar does
+    }
+
+    /** The adapter device=auto would run on, if any. */
+    static Optional<Adapter> autoAdapter(List<Adapter> adapters) {
+        return best(adapters).filter(a -> a.vram() >= AUTO_MIN_VRAM);
+    }
+
+    /** This machine's adapters, enumerated once per EDT session; empty off Windows or when enumeration fails. */
+    static synchronized List<Adapter> installed() {
+        if (installed == null) {
+            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) { installed = List.of(); }
+            else {
+                try { installed = List.copyOf(adapters()); }
+                catch (RuntimeException | LinkageError e) { installed = List.of(); }
+            }
+        }
+        return installed;
+    }
+
+    static String verdict(List<Adapter> adapters) {
+        var best = best(adapters);
         if (best.isEmpty()) { return text("gpuNone"); }
         var gpu = best.get();
         if (gpu.vram() < AUTO_MIN_VRAM) { return text("gpuSmall", gpu.name(), Long.toString(gpu.vram() / (1024 * 1024))); }

@@ -76,8 +76,12 @@ final class ProviderFactory {
             boolean supplied = env.containsKey("EDT_MCP_SEMANTIC_MODEL_DIR");
             var path = java.nio.file.Path.of(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_DIR",
                 java.nio.file.Path.of(System.getProperty("user.home"), ".edt-mcp", "models", "user2-1c-onnx", ModelStore.REVISION).toString()));
-            var store = new ModelStore(path, supplied, env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR", ModelStore.MIRROR),
-                http, ModelStore.ASSETS);
+            // A self-provided folder keeps working as before unless it also holds the GPU graph.
+            boolean gpuModel = gpuModel(device, windows, GpuProbe::installed)
+                && (!supplied || java.nio.file.Files.isRegularFile(path.resolve(ModelStore.GPU_MODEL)));
+            var store = new ModelStore(path, supplied,
+                env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR", gpuModel ? ModelStore.GPU_MIRROR : ModelStore.MIRROR),
+                http, gpuModel ? ModelStore.GPU_ASSETS : ModelStore.ASSETS);
             if (!ProviderDescriptor.USER2.model().equals(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL", ProviderDescriptor.USER2.model()))) {
                 return new Selection(null, "Built-in engine supports only USER2-1C-code");
             }
@@ -93,6 +97,11 @@ final class ProviderFactory {
         } catch (Exception | LinkageError e) {
             return new Selection(null, "Built-in provider unavailable: " + e.getMessage());
         }
+    }
+    /** Whether this device setting runs DirectML, which needs the fp16 graph: explicit GPU, or auto with a qualifying adapter. */
+    static boolean gpuModel(String device, boolean windows, java.util.function.Supplier<List<GpuProbe.Adapter>> adapters) {
+        if (!windows) { return false; }
+        return "dml".equals(device) || "auto".equals(device) && GpuProbe.autoAdapter(adapters.get()).isPresent();
     }
     static String sidecarDevice(String device, boolean windows) throws java.io.IOException {
         if ("gpu".equals(device) && !windows) {
