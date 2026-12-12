@@ -143,7 +143,8 @@ public class GeneralTabTest
         assertEquals(15, wait.getMinimum());
         // The consent wait reserves time for application lookups, shell probing and delivery.
         assertEquals(411, wait.getMaximum());
-        assertEquals(Messages.GeneralTab_ConsentWait_Tooltip, wait.getToolTipText());
+        assertEquals(org.eclipse.osgi.util.NLS.bind(Messages.GeneralTab_ConsentWait_Tooltip, 15, 411),
+            wait.getToolTipText());
         wait.setSelection(90);
         tab.performOk();
         assertEquals(90, ConsentSettingsService.getInstance().getPromptWaitSeconds());

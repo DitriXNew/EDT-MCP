@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
+import com.google.gson.JsonParser;
 
 /** Real owner jobs and real file evidence, with only the native EDT boundary substituted. */
 public class ExportConfigurationToXmlJobTest
@@ -63,7 +64,11 @@ public class ExportConfigurationToXmlJobTest
                 String result = f.call(wait);
                 assertTrue(result, result.startsWith("---\ntool: export_configuration_to_xml\nstatus: success")); //$NON-NLS-1$
                 assertTrue(result, result.contains("# Configuration exported to XML files")); //$NON-NLS-1$
-                assertTrue(result, result.contains("outputPath: " + f.output)); //$NON-NLS-1$
+                String field = result.lines().filter(line -> line.startsWith("outputPath: ")).findFirst().orElseThrow();
+                String value = field.substring("outputPath: ".length());
+                // Windows paths use a double-quoted YAML scalar with escaped backslashes.
+                assertEquals(f.output.toString(), value.startsWith("\"")
+                    ? JsonParser.parseString(value).getAsString() : value);
                 assertFalse(result, result.contains("jobId:")); //$NON-NLS-1$
                 assertEquals("<Metadata/>", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -245,7 +250,8 @@ public class ExportConfigurationToXmlJobTest
             String result = String.valueOf(done.getResult());
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.output.resolve("Configuration.xml").toString())); //$NON-NLS-1$
+            String message = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
+            assertTrue(message, message.contains("'" + f.output.resolve("Configuration.xml") + "'"));
             assertTrue(f.poll(id, "0").endsWith("\n## Result\n\n" + result)); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
         }

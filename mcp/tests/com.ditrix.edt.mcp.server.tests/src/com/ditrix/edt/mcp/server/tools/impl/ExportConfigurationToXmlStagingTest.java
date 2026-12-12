@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
+import com.google.gson.JsonParser;
 
 /** Files are published as a directory, and abandoned owners cannot publish late staging results. */
 public class ExportConfigurationToXmlStagingTest
@@ -146,7 +147,7 @@ public class ExportConfigurationToXmlStagingTest
             f.rejectedMove = 1;
             String result = f.done(f.call());
             assertTrue(result, result.contains("Cannot atomically rename existing outputPath")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.output.toString()));
+            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
             assertTrue(result, result.contains("Use a regular directory")); //$NON-NLS-1$
             f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
@@ -164,7 +165,7 @@ public class ExportConfigurationToXmlStagingTest
             f.rejectedMove = 2;
             String result = f.done(f.call());
             assertTrue(result, result.contains("previous output was restored")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.output.toString()));
+            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
             f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
             assertFalse(Files.exists(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$
@@ -186,8 +187,8 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains("restore it manually before retrying")); //$NON-NLS-1$
             // Old data away from outputPath is a partially known state: it stays unknown.
             assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.output.toString()));
-            assertTrue(result, result.contains(f.previous.toString()));
+            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + f.previous + "'"));
             assertTrue(result, result.contains("operationError")); //$NON-NLS-1$
             assertFalse(Files.exists(f.output));
             assertFalse(Files.exists(f.staging));
@@ -205,7 +206,7 @@ public class ExportConfigurationToXmlStagingTest
             f.recreateDestination = true;
             String result = f.done(f.call());
             assertTrue(result, result.contains("outputPath was recreated during publication")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.previous.toString()));
+            assertTrue(result, errorMessage(result).contains("'" + f.previous + "'"));
             assertEquals("foreign", Files.readString(f.output.resolve("other-writer.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
             assertFalse(Files.exists(f.staging));
@@ -457,10 +458,16 @@ public class ExportConfigurationToXmlStagingTest
     @Test
     public void notPermittedOwnerCopyIsSkippedAndExportSucceeds() throws Exception
     {
-        for (String attribute : List.of("owner", "group")) //$NON-NLS-1$ //$NON-NLS-2$
+        for (String attribute : List.of("owner", "group", "acl"))
         {
             try (Fixture f = new Fixture(30_000))
             {
+                var store = Files.getFileStore(f.parent);
+                if (attribute.equals("group") && !store.supportsFileAttributeView("posix")
+                    || attribute.equals("acl") && !store.supportsFileAttributeView("acl"))
+                {
+                    continue;
+                }
                 f.seedPrevious();
                 f.deniedAccess = attribute;
                 f.accessFailure = new FileSystemException(f.output.toString(), null, "Operation not permitted"); //$NON-NLS-1$
@@ -565,7 +572,7 @@ public class ExportConfigurationToXmlStagingTest
             String result = f.done(f.call());
             assertTrue(result, result.contains(McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED));
             assertTrue(result, result.contains("not part of a 1C XML export: README.md")); //$NON-NLS-1$
-            assertTrue(result, result.contains("'" + f.output + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, errorMessage(result).contains("'" + f.output + "'")); //$NON-NLS-1$ //$NON-NLS-2$
             f.assertSettledRefusal(result);
             Map<String, String> after = snapshot(f.output);
             assertEquals("late writer", Files.readString(f.output.resolve("README.md"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -948,5 +955,12 @@ public class ExportConfigurationToXmlStagingTest
             jobs.close();
             assertTrue(BinaryToXmlConverter.deleteQuietly(parent));
         }
+    }
+
+    private static String errorMessage(String result)
+    {
+        var response = JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(result, response.get("success").getAsBoolean());
+        return response.get("error").getAsString();
     }
 }

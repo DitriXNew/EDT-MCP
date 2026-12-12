@@ -508,7 +508,7 @@ public final class PiiRedactor
             }
             try
             {
-                return Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                return RegexBudget.piiPattern(regex);
             }
             catch (RuntimeException e)
             {

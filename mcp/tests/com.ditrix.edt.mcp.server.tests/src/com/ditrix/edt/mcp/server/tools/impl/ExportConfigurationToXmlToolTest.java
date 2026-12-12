@@ -90,7 +90,8 @@ public class ExportConfigurationToXmlToolTest
         JsonObject error = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
-        assertTrue(result, result.contains(attempt.output.toString()));
+        assertTrue(result, error.get("error").getAsString()
+            .contains("'" + attempt.output.resolve("Configuration.xml") + "'"));
         assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertEquals(2, attempt.api.calls);
     }

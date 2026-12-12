@@ -1084,7 +1084,7 @@ public final class Backend
         HttpRequest initialize = newPostRequest(
             buildJsonRpcRequest(McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), null,
             HANDSHAKE_TIMEOUT_SECONDS);
-        HttpResponse<InputStream> response = sendMcpRequest(initialize, InterruptibleBody.bounded(HANDSHAKE_TIMEOUT_SECONDS));
+        HttpResponse<InputStream> response = sendMcpRequest(initialize, () -> InterruptibleBody.bounded(HANDSHAKE_TIMEOUT_SECONDS));
         if (response.statusCode() != 200)
         {
             closeQuietly(response.body());
@@ -1118,7 +1118,7 @@ public final class Backend
 
             String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
-                HttpResponse.BodyHandlers.discarding());
+                HttpResponse.BodyHandlers::discarding);
             completed = true;
             return issued;
         }
@@ -1357,7 +1357,7 @@ public final class Backend
      */
     void sendNotification(String rawBody, String session) throws IOException, InterruptedException
     {
-        sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.discarding());
+        sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers::discarding);
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -1436,7 +1436,7 @@ public final class Backend
     {
         try
         {
-            return sendMcpRequest(request, InterruptibleBody.bounded(requestTimeoutSeconds));
+            return sendMcpRequest(request, () -> InterruptibleBody.bounded(requestTimeoutSeconds));
         }
         catch (AuthenticationException | java.net.ConnectException | java.net.http.HttpConnectTimeoutException e)
         {
@@ -1496,7 +1496,7 @@ public final class Backend
         try
         {
             response = sendMcpRequest(newPostRequest(listingRequest(id), session, workspaceCheckSeconds),
-                InterruptibleBody.bounded(workspaceCheckSeconds));
+                () -> InterruptibleBody.bounded(workspaceCheckSeconds));
         }
         catch (java.net.http.HttpTimeoutException | InterruptedException e)
         {
@@ -1612,7 +1612,8 @@ public final class Backend
         });
     }
 
-    private <T> HttpResponse<T> sendMcpRequest(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+    private <T> HttpResponse<T> sendMcpRequest(HttpRequest request,
+        java.util.function.Supplier<HttpResponse.BodyHandler<T>> handler)
         throws IOException, InterruptedException
     {
         long sequence = authenticationRequestSequence.incrementAndGet();
@@ -1628,7 +1629,8 @@ public final class Backend
             }
             throw new IOException("Cannot verify EDT endpoint", e.getCause());
         }
-        HttpResponse<T> response = client.send(request, handler);
+        // Start the body clock only after proof, immediately before dispatch.
+        HttpResponse<T> response = client.send(request, handler.get());
         checkAuthentication(response, sequence);
         return response;
     }

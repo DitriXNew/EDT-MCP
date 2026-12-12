@@ -352,7 +352,7 @@ public final class PiiDefaultsFetcher
             }
             try
             {
-                Pattern compiled = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                Pattern compiled = RegexBudget.piiPattern(regex);
                 // Smoke test only. Runtime matching still needs its own budget on real input.
                 budget.matcher(compiled, probe).find();
             }

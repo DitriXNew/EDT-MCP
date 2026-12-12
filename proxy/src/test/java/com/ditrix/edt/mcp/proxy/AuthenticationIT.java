@@ -84,6 +84,27 @@ public class AuthenticationIT
             .contains("failed endpoint proof"));
     }
 
+    @Test
+    public void endpointVerificationDoesNotConsumeTheOperationBodyBudget() throws Exception
+    {
+        Backend backend = new Backend(first.getPort(), http, 1, FIRST_TOKEN, new BackendRegistry.StopMark());
+        backend.listProjects(-1, null);
+        var worker = Executors.newSingleThreadExecutor();
+        try (var gate = first.holdHealth())
+        {
+            var call = worker.submit(() -> backend.send(McpTestClient.toolCallRequest("1",
+                FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
+            assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+            // Delay only the proof, after it has started. The actual operation replies immediately.
+            java.util.concurrent.CompletableFuture.delayedExecutor(1150, TimeUnit.MILLISECONDS).execute(gate::close);
+            assertPort(first.getPort(), Json.parseObject(call.get(5, TimeUnit.SECONDS)));
+        }
+        finally
+        {
+            worker.shutdownNow();
+        }
+    }
+
     @After
     public void tearDown()
     {

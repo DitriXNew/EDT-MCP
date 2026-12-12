@@ -12,23 +12,17 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpHandler;
 
 /**
- * Origin allow-list policy for the MCP HTTP transport.
- *
- * <p>Extracted from {@code McpServer} as a self-contained, pure-logic security
- * policy: it decides whether a request's {@code Origin} header is permitted.
- * It performs no socket / SSE / HTTP work itself — the transport layer
- * ({@code HttpTransport.addCorsHeaders}) consults this class and then sets the
- * CORS response headers. Keeping the policy here makes it independently
- * testable and keeps the transport class focused on transport.</p>
+ * Browser admission for all HTTP contexts in the plugin and standalone proxy.
+ * The listener supplies its bind mode and actual port. Check Host even when
+ * Origin is absent, including on health probes and SSE streams.
  *
  * <p><b>Only loopback origins are allowed</b>: {@code localhost}, {@code 127.0.0.1}
  * and {@code [::1]}, over {@code http} or {@code https}, with or without a port. A
  * request with NO {@code Origin} at all is a non-browser client and is admitted by
- * the transport without consulting this class; everything else a browser can put in
- * that header is refused.</p>
+ * the transport subject to the remaining checks.</p>
  *
- * <p><b>Why the list is only that.</b> This header is the whole browser-CSRF defence:
- * on a default install the server listens on loopback with no token, so any origin
+ * <p><b>Why the list is only that.</b> The origin check protects against cross-site requests.
+ * On a default install the server listens on loopback with no token, so any origin
  * this class accepts can drive every tool — including {@code evaluate_expression},
  * which runs arbitrary BSL — and, because the reply carries
  * {@code Access-Control-Allow-Origin}, can READ the answer. Three entries used to be
@@ -45,8 +39,6 @@ import com.sun.net.httpserver.HttpHandler;
  *       extension host, which sends no {@code Origin} at all.</li>
  * </ul>
  *
- * <p>A browser client that genuinely needs a non-loopback origin is served by binding
- * the listener remotely with a shared token, not by widening this list.</p>
  */
 public final class McpOriginValidator
 {

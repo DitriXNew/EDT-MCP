@@ -44,6 +44,16 @@ public final class RegexBudget
         return Pattern.compile(query, regex ? flags : flags | Pattern.LITERAL);
     }
 
+    /** The editor, downloaded defaults and runtime redaction accept exactly the same regex language. */
+    public static Pattern piiPattern(String regex)
+    {
+        if (regex.length() > MAX_PATTERN_LENGTH)
+        {
+            throw new PatternSyntaxException("Maximum regex length is " + MAX_PATTERN_LENGTH, "", -1);
+        }
+        return Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    }
+
     public Matcher matcher(Pattern pattern, String input)
     {
         check();

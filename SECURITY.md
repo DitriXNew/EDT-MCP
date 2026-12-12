@@ -21,6 +21,13 @@ Verify external action pins against the upstream repository and validate downloa
 tools before running them. Review changes to lock files, bundled library hashes
 and release checks together with the dependencies they cover.
 
+## Automated checks
+
+Keep GitHub CodeQL default setup enabled for Actions, Java/Kotlin, Python and
+Rust. Verify these checks on the PR head when changing a workflow or supported
+language. Dependabot tracks GitHub Actions, the Maven proxy and the pinned
+conformance runner in [.github/dependabot.yml](.github/dependabot.yml).
+
 ## Release controls
 
 The release workflow accepts stable `vMAJOR.MINOR.PATCH` tags on commits reachable

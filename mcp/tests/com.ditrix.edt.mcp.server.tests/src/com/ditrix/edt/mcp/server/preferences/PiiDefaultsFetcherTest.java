@@ -38,6 +38,14 @@ import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleSet;
  */
 public class PiiDefaultsFetcherTest
 {
+    @Test
+    public void editorEnforcesTheSameRuleSizeBeforeSaving()
+    {
+        org.junit.Assert.assertNull(PiiRuleDialog.validateRegex("a".repeat(PiiDefaultsFetcher.MAX_PATTERN_LENGTH)));
+        String error = PiiRuleDialog.validateRegex("a".repeat(PiiDefaultsFetcher.MAX_PATTERN_LENGTH + 1));
+        org.junit.Assert.assertTrue(error, error.contains("Maximum regex length"));
+    }
+
     private static final String DECODED = "DECODED-RULESET"; //$NON-NLS-1$
 
     /** A stub {@link RulesetDecoder} that records invocation and returns a sentinel (or throws). */
