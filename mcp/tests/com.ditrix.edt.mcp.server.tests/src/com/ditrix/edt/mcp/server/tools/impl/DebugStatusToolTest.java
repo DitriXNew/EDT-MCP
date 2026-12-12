@@ -52,6 +52,19 @@ public class DebugStatusToolTest
     }
 
     @Test
+    public void invalidWindowRequestsFailBeforeAccessingEclipse()
+    {
+        var tool = new DebugStatusTool();
+        assertTrue(tool.getInputSchema().contains("\"windowDiagnostics\""));
+        assertTrue(tool.getInputSchema().contains("\"windowId\""));
+        assertTrue(tool.execute(java.util.Map.of("windowDiagnostics", "text")).contains("applicationId"));
+        assertTrue(tool.execute(java.util.Map.of("windowId", "42")).contains("only with screenshot"));
+        assertTrue(tool.execute(java.util.Map.of("applicationId", "app", "windowDiagnostics", "screenshot"))
+            .contains("windowId"));
+        assertTrue(tool.execute(java.util.Map.of("windowDiagnostics", "click")).contains("Unknown windowDiagnostics"));
+    }
+
+    @Test
     public void suspendSummaryIgnoresTerminatedTargetsAndReportsFirstSuspendedFrame() throws Exception
     {
         var stopped = org.mockito.Mockito.mock(org.eclipse.debug.core.model.IDebugTarget.class);

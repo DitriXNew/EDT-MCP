@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -66,6 +68,96 @@ public class WindowsIsolatedClientCloseTest
         when(processes.WaitForSingleObject(process, 5000)).thenReturn(0);
         when(processes.GetExitCodeProcess(eq(process), any())).thenReturn(true);
         return WindowsIsolatedClient.start(List.of("client.exe"), jobs, desktops, processes);
+    }
+
+    @Test(timeout = 15000)
+    public void blockedInspectionDoesNotAccumulateWorkersOrPreventStatusPolling() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        when(desktops.SetThreadDesktop(desktop)).thenReturn(true);
+        when(desktops.EnumDesktopWindows(eq(desktop), any(), isNull())).thenAnswer(call -> {
+            if (worker.compareAndSet(null, Thread.currentThread()))
+            {
+                release.await();
+            }
+            return true;
+        });
+        try (WindowsIsolatedClient client = start(() -> 0))
+        {
+            try
+            {
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> client.diagnose(null));
+                IllegalStateException busy = assertThrows(IllegalStateException.class, () -> client.diagnose(null));
+                assertTrue(busy.getMessage().contains("still running"));
+                assertEquals(List.of(), client.windows());
+            }
+            finally
+            {
+                release.countDown();
+                if (worker.get() != null) { worker.get().join(TimeUnit.SECONDS.toMillis(3)); }
+            }
+            assertEquals(java.util.Map.of("windows", List.of(), "incomplete", false), client.diagnose(null));
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void closeDefersDesktopTeardownUntilABlockedWorkerExits() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        when(desktops.SetThreadDesktop(desktop)).thenReturn(true);
+        when(desktops.EnumDesktopWindows(eq(desktop), any(), isNull())).thenAnswer(call -> {
+            worker.compareAndSet(null, Thread.currentThread());
+            release.await();
+            return true;
+        });
+        WindowsIsolatedClient client = start(() -> 0);
+        // Windows refuses CloseDesktop while a thread of the process is still attached to the desktop.
+        when(desktops.CloseDesktop(desktop)).thenAnswer(call -> !worker.get().isAlive());
+        try
+        {
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> client.diagnose(null));
+
+            client.close();
+
+            verify(desktops, never()).CloseDesktop(desktop);
+            assertEquals(List.of(), client.windows());
+        }
+        finally { release.countDown(); }
+        worker.get().join(TimeUnit.SECONDS.toMillis(3));
+        verify(desktops, timeout(3000).times(1)).CloseDesktop(desktop);
+        client.close();
+        verify(desktops, times(1)).CloseDesktop(desktop);
+    }
+
+    @Test(timeout = 15000)
+    public void anInterruptedCloserStillClosesTheDesktopOnceTheWorkerExits() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        when(desktops.SetThreadDesktop(desktop)).thenReturn(true);
+        when(desktops.EnumDesktopWindows(eq(desktop), any(), isNull())).thenAnswer(call -> {
+            worker.compareAndSet(null, Thread.currentThread());
+            release.await();
+            return true;
+        });
+        WindowsIsolatedClient client = start(() -> 0);
+        when(desktops.CloseDesktop(desktop)).thenAnswer(call -> !worker.get().isAlive());
+        try
+        {
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> client.diagnose(null));
+            client.close();
+            Thread closer = Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().equals("EDT-MCP isolated desktop closer"))
+                .findFirst().orElseThrow();
+            closer.interrupt();
+            closer.join(200);
+            assertTrue("the interrupted closer must keep waiting for the worker", closer.isAlive());
+            verify(desktops, never()).CloseDesktop(desktop);
+        }
+        finally { release.countDown(); }
+        verify(desktops, timeout(3000).times(1)).CloseDesktop(desktop);
     }
 
     @Test(timeout = 20000)

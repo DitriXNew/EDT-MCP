@@ -1911,6 +1911,12 @@
       "properties": {
         "applicationId": {
           "type": "string"
+        },
+        "windowDiagnostics": {
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
         }
       },
       "required": [],
