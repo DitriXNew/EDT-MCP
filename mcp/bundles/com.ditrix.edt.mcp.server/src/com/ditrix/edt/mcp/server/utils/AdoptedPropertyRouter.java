@@ -47,6 +47,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicCommandExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.BasicFeatureExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.ConfigurationExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.DefinedTypeExtension;
@@ -75,7 +76,7 @@ import com.google.gson.JsonObject;
  * ({@code com._1c.g5.v8.dt.internal.md.extension.resource.MdExtXmlFormatter.shouldSaveFeature}) drops the
  * value of a property whose same-named state in the object's extension block is unset or None, and the
  * write still answers that the save task ran. {@link #wouldDrop} mirrors that predicate exactly, and a write
- * it answers {@code true} for is refused - the file would not change. Two properties are not refused but
+ * it answers {@code true} for is refused - the file would not change. Three properties are not refused but
  * written the way EDT's own editors write them:</p>
  * <ul>
  * <li>an adopted defined type's {@code type} (#709): from runtime 8.3.18 its state is multi-state - the
@@ -86,6 +87,8 @@ import com.google.gson.JsonObject;
  * from 8.3.20 ({@code TypeDescriptionExtensionLevel}: CHECKED_ONLY below), and refuses some compositions
  * ({@code TypeExtensionTreeValidator}); both are mirrored, so a composition EDT's editor would refuse is
  * never written;</li>
+ * <li>an adopted command's {@code commandParameterType} (#1248): from runtime 8.3.25 the same
+ * composition rules apply to {@code commandParameterTypeExtension} in its command block;</li>
  * <li>an adopted event subscription's {@code source} (#710): from 8.3.17 it is extensible - the native list
  * becomes the base sources plus the requested ones and the state {@code Extended}, through EDT's own
  * {@link IMdAdoptedPropertyAccess#setValue} with {@code EXTENSIBLE} (what EDT's adopter calls to extend a
@@ -112,6 +115,8 @@ public final class AdoptedPropertyRouter
     static final String FROM_BASE = "fromBase"; //$NON-NLS-1$
     /** The defined type's type feature (#709). */
     private static final EStructuralFeature DEFINED_TYPE_TYPE = MdClassPackage.Literals.DEFINED_TYPE__TYPE;
+
+    static final EStructuralFeature COMMAND_PARAMETER_TYPE = MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
 
     /** The event subscription's source feature (#710). */
     private static final EStructuralFeature SUBSCRIPTION_SOURCE = MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE;
@@ -331,7 +336,7 @@ public final class AdoptedPropertyRouter
             PLAIN,
             /** Not written: it changes nothing, or a later write of the same type supersedes it. */
             DROP,
-            /** Written to the adopted defined type's type extension. */
+            /** Written to the type extension of an adopted defined type or command. */
             TYPE_EXTENSION,
             /** Written as the adopted event subscription's extended source. */
             EXTENDED_SOURCE
@@ -477,8 +482,8 @@ public final class AdoptedPropertyRouter
 
     /**
      * Decides every change of a batch written to {@code request.target}. A target that is not adopted gets
-     * {@link Decision.Kind#PLAIN} everywhere. On an adopted target: an adopted defined type's {@code type} and
-     * an adopted event subscription's {@code source} are routed (only the LAST write of each counts, as when
+     * {@link Decision.Kind#PLAIN} everywhere. On an adopted target: a defined type's {@code type}, a command's
+     * {@code commandParameterType} and an event subscription's {@code source} are routed (only the LAST write of each counts, as when
      * a batch is applied; an earlier one is dropped); any other type is refused; any other property
      * {@link #wouldDrop} answers {@code true} for - a style value's {@code type} binding included - is refused;
      * everything else is written as prepared. The first refusal wins, and nothing is written then. A routing
@@ -510,7 +515,8 @@ public final class AdoptedPropertyRouter
             Change change = changes.get(i);
             EStructuralFeature feature = change.feature;
             boolean refresh = feature == BASIC_FEATURE_TYPE && FROM_BASE.equals(change.value);
-            if (feature == DEFINED_TYPE_TYPE || feature == SUBSCRIPTION_SOURCE || refresh)
+            boolean typeExtension = feature == DEFINED_TYPE_TYPE || feature == COMMAND_PARAMETER_TYPE;
+            if (typeExtension || feature == SUBSCRIPTION_SOURCE || refresh)
             {
                 if (lastWrite.get(feature).intValue() != i)
                 {
@@ -518,7 +524,7 @@ public final class AdoptedPropertyRouter
                     continue;
                 }
                 Routed routed = refresh ? routeBasicFeatureRefresh(request, env)
-                    : feature == DEFINED_TYPE_TYPE ? routeDefinedType(request, change, env)
+                    : typeExtension ? routeTypeExtension(request, change, env)
                         : routeSource(request, change, env);
                 if (routed.refusal != null)
                 {
@@ -611,33 +617,54 @@ public final class AdoptedPropertyRouter
         }
     }
 
-    // ================================ #709: an adopted defined type's type ================================
+    // ================================ #709 / #1248: additions to a type extension ================================
 
-    private static Routed routeDefinedType(Request request, Change change, Environment env)
+    /** Match the planned property to its own block again inside the write transaction. */
+    private static EStructuralFeature extensionFeature(ObjectExtension block, EStructuralFeature property)
+    {
+        if (property == COMMAND_PARAMETER_TYPE && block instanceof BasicCommandExtension)
+        {
+            return MdClassExtensionPackage.Literals.BASIC_COMMAND_EXTENSION__COMMAND_PARAMETER_TYPE_EXTENSION;
+        }
+        return property == DEFINED_TYPE_TYPE && block instanceof DefinedTypeExtension
+            ? MdExtensionTypeUtil.getTypeExtensionFeature(block) : null;
+    }
+
+    private static Routed routeTypeExtension(Request request, Change change, Environment env)
     {
         MdObject target = request.target;
         String fqn = request.fqn;
+        String property = change.feature.getName();
         Version version = request.version;
         String base = env.baseProjectName(request.project);
         if (version == null)
         {
-            return Routed.refuse(unknownVersionRefusal("type", fqn, base)); //$NON-NLS-1$
+            return Routed.refuse(unknownVersionRefusal(property, fqn, base)); //$NON-NLS-1$
+        }
+        if (change.feature == COMMAND_PARAMETER_TYPE && version.isLessThan(Version.V8_3_25))
+        {
+            return Routed.refuse("'" + property + "' of " + fqn + " was not written: an extension for platform "
+                + version + " can only check '" + property + "' against the base configuration" + named(base)
+                + ". Adding parameter types requires platform 8.3.25 or later." + NOTHING_CHANGED);
         }
         ObjectExtension extension = target.getExtension();
-        EStructuralFeature typeExtensionFeature = extension instanceof DefinedTypeExtension
-            ? MdExtensionTypeUtil.getTypeExtensionFeature(extension) : null;
+        EStructuralFeature typeExtensionFeature = extensionFeature(extension, change.feature);
         if (typeExtensionFeature == null)
         {
-            return Routed.refuse(noBlockRefusal("type", fqn, base)); //$NON-NLS-1$
+            return Routed.refuse(noBlockRefusal(property, fqn, base)); //$NON-NLS-1$
         }
         Collection<MdPropertyType> types = env.propertyTypes(target, change.feature, version);
         if (types == null)
         {
-            return Routed.refuse(serviceRefusal("type", fqn, "IMdPropertyTypeProvider", base)); //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse(serviceRefusal(property, fqn, "IMdPropertyTypeProvider", base)); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!types.contains(MdPropertyType.MULTI_STATE) || levelOf(target.eClass(), version) != Level.CAN_EXTEND)
         {
-            return Routed.refuse("'type' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            if (change.feature == COMMAND_PARAMETER_TYPE)
+            {
+                return Routed.refuse(otherTypeRefusal(request, change.feature, base, types));
+            }
+            return Routed.refuse("'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "configuration" + named(base) + ", and EDT lets an extension for platform " + version //$NON-NLS-1$ //$NON-NLS-2$
                 + " only check a defined type's types against the base, not add any; adding types needs " //$NON-NLS-1$
                 + "platform 8.3.20 or later (the extension project's platform version). Change the type in the " //$NON-NLS-1$
@@ -645,12 +672,12 @@ public final class AdoptedPropertyRouter
         }
         if (!(change.value instanceof TypeDescription))
         {
-            return Routed.refuse("'type' of " + fqn + " was not written: the value is not a type." //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse("'" + property + "' of " + fqn + " was not written: the value is not a type." //$NON-NLS-1$ //$NON-NLS-2$
                 + NOTHING_CHANGED);
         }
         TypeDescription requested = (TypeDescription)change.value;
         BaseRead baseRead = env.readBase(request.project, target, change.feature);
-        String baseRefusal = baseRefusal(baseRead, "type", fqn, base); //$NON-NLS-1$
+        String baseRefusal = baseRefusal(baseRead, property, fqn, base); //$NON-NLS-1$
         if (baseRefusal != null)
         {
             return Routed.refuse(baseRefusal);
@@ -658,13 +685,13 @@ public final class AdoptedPropertyRouter
         TypeInfos infos = env.typeInfos(target, change.feature);
         if (infos == null)
         {
-            return Routed.refuse("'type' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return Routed.refuse("'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "configuration" + named(base) + ", and EDT's type information for its type, which decides which " //$NON-NLS-1$ //$NON-NLS-2$
                 + "types EDT's type-extension editor offers, is not available; " + LIST_PROJECTS_READY + "." //$NON-NLS-1$ //$NON-NLS-2$
                 + NOTHING_CHANGED);
         }
         TypeDescriptionExtension current = (TypeDescriptionExtension)extension.eGet(typeExtensionFeature);
-        Classification classified = classify(requested, current, baseRead, infos, fqn, base);
+        Classification classified = classify(requested, current, baseRead, infos, fqn, base, property);
         if (classified.refusal != null)
         {
             return Routed.refuse(classified.refusal);
@@ -673,10 +700,10 @@ public final class AdoptedPropertyRouter
         Composition predicted = composeTypeExtension(current, baseNames, classified.additions, requested);
         if (!predicted.changed)
         {
-            return Routed.unchanged("'type' of " + fqn + " unchanged: its type extension already holds what the " //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.unchanged("'" + property + "' of " + fqn + " unchanged: its type extension already holds what the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "call asks for" + typeDetails(classified.requestedBase, classified.requestedKept)); //$NON-NLS-1$
         }
-        String unreadable = unreadableTypeRefusal(current, fqn, base);
+        String unreadable = unreadableTypeRefusal(current, fqn, base, property);
         if (unreadable != null)
         {
             return Routed.refuse(unreadable);
@@ -727,7 +754,7 @@ public final class AdoptedPropertyRouter
             return Routed.refuse(refusal);
         }
         TypeDescriptionExtension current = block.getTypeExtension();
-        refusal = unreadableTypeRefusal(current, fqn, baseName);
+        refusal = unreadableTypeRefusal(current, fqn, baseName, BASIC_FEATURE_TYPE.getName());
         if (refusal != null)
         {
             return Routed.refuse(refusal);
@@ -855,7 +882,7 @@ public final class AdoptedPropertyRouter
     }
 
     private static Classification classify(TypeDescription request, TypeDescriptionExtension current,
-        BaseRead baseRead, TypeInfos infos, String fqn, String base)
+        BaseRead baseRead, TypeInfos infos, String fqn, String base, String property)
     {
         Classification result = new Classification();
         Map<String, MdPropertyState> currentStates = statesByName(current);
@@ -869,7 +896,7 @@ public final class AdoptedPropertyRouter
             String name = typeName(item);
             if (name == null)
             {
-                result.refusal = "'type' of " + fqn + " was not written: the name of type.types[" + i //$NON-NLS-1$ //$NON-NLS-2$
+                result.refusal = "'" + property + "' of " + fqn + " was not written: the name of " + property + ".types[" + i //$NON-NLS-1$ //$NON-NLS-2$
                     + "] cannot be read." + NOTHING_CHANGED; //$NON-NLS-1$
                 return result;
             }
@@ -884,7 +911,7 @@ public final class AdoptedPropertyRouter
                     : baseRead.qualifiers;
                 if (requestQualifiers.differ(name, stands))
                 {
-                    result.refusal = "'" + name + "' (type.types[" + i + "]) is already a base type of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    result.refusal = "'" + name + "' (" + property + ".types[" + i + "]) is already a base type of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         + adopted(fqn, base) + ", as " + stands.spell(name) //$NON-NLS-1$
                         + "; modify_metadata leaves base types as they stand " //$NON-NLS-1$
                         + "- EDT changes one by marking the base type Extended in its type-extension editor. Pass it " //$NON-NLS-1$
@@ -897,7 +924,7 @@ public final class AdoptedPropertyRouter
             {
                 if (requestQualifiers.differ(name, currentQualifiers))
                 {
-                    result.refusal = "'" + name + "' (type.types[" + i + "]) is a type the extension checks on " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    result.refusal = "'" + name + "' (" + property + ".types[" + i + "]) is a type the extension checks on " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         + adopted(fqn, base) + ", as " + currentQualifiers.spell(name) //$NON-NLS-1$
                         + "; modify_metadata leaves the types the " //$NON-NLS-1$
                         + "extension checks as they stand. Pass it as it stands or leave it out." + NOTHING_CHANGED; //$NON-NLS-1$
@@ -907,7 +934,7 @@ public final class AdoptedPropertyRouter
             }
             else
             {
-                String refusal = additionRefusal(item, name, i, infos, fqn, base);
+                String refusal = additionRefusal(item, name, i, infos, fqn, base, property);
                 if (refusal != null)
                 {
                     result.refusal = refusal;
@@ -926,9 +953,9 @@ public final class AdoptedPropertyRouter
      * A type EDT's tree does not list at all is not offered either.
      */
     private static String additionRefusal(TypeItem item, String name, int index, TypeInfos infos, String fqn, // NOSONAR the refusal names the item, its place, the object and the base
-        String base)
+        String base, String property)
     {
-        String head = "'" + name + "' (type.types[" + index + "]) cannot be added to " + adopted(fqn, base) + ": "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String head = "'" + name + "' (" + property + ".types[" + index + "]) cannot be added to " + adopted(fqn, base) + ": "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         boolean typeSet = item instanceof TypeSet;
         TypeInfoView info = infos.info(name, typeSet);
         if (info == null)
@@ -1219,7 +1246,7 @@ public final class AdoptedPropertyRouter
         }
     }
 
-    /** An adopted defined type's type, as its type extension is to be written (#709). */
+    /** The planned type extension of an adopted defined type or command (#709, #1248). */
     public static final class TypePlan
     {
         private final String fqn;
@@ -1287,7 +1314,9 @@ public final class AdoptedPropertyRouter
                 return "Refreshes the controlled type from the base configuration and keeps Extended types.";
             }
             String text = "Adds " + (predictedAdded.isEmpty() ? "no type" : String.join(", ", predictedAdded)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + " to the type extension of the adopted defined type; its base types are left as they are"; //$NON-NLS-1$
+                + (feature == COMMAND_PARAMETER_TYPE ? " to commandParameterTypeExtension of the adopted command"
+                    : " to the type extension of the adopted defined type")
+                + "; its base types are left as they are"; //$NON-NLS-1$
             if (!predictedRemoved.isEmpty())
             {
                 text += ". Removes the earlier additions " + String.join(", ", predictedRemoved) //$NON-NLS-1$ //$NON-NLS-2$
@@ -1359,17 +1388,17 @@ public final class AdoptedPropertyRouter
     }
 
     /**
-     * Writes an adopted defined type's type extension inside the write transaction: the extension's
+     * Writes an adopted defined type or command's type extension inside the write transaction: the extension's
      * current type extension is read again and must be the one the routing judged - its states and qualifier
      * values (the consent gate can hold the call between the two, and EDT's editor can change it meanwhile) -
      * every base type and every type it checks or notifies about is kept as it is, the requested additions
      * replace the earlier ones as {@code Extended} ({@link #composeTypeExtension}), and the result is set - or
      * the feature unset when no type is left, as EDT's type-extension dialog leaves it with nothing selected.
-     * The native type is left as it is, as that dialog leaves it; while the defined type's {@code type} state
+     * The native type is left as it is, as that dialog leaves it; while the native property's state
      * is None, EDT's {@code .mdo} writer leaves it out of the extension's file. A type extension that holds a
      * type whose name cannot be read is never replaced: the write could not tell whether to keep that type.
      *
-     * @param target the adopted defined type, inside the transaction
+     * @param target the adopted object, inside the transaction
      * @param plan the plan
      * @throws IllegalStateException when the object has no type extension any more, its type extension is
      *             not the one the routing judged, or it holds a type whose name cannot be read (rolls back)
@@ -1399,22 +1428,25 @@ public final class AdoptedPropertyRouter
             return;
         }
         ObjectExtension extension = target instanceof MdObject ? ((MdObject)target).getExtension() : null;
-        EStructuralFeature typeExtensionFeature = extension instanceof DefinedTypeExtension
-            ? MdExtensionTypeUtil.getTypeExtensionFeature(extension) : null;
+        if (!ExtensionServices.isAdopted(target))
+        {
+            throw Refusals.state(changedRefusal(plan.feature.getName(), plan.fqn, "its adoption"));
+        }
+        EStructuralFeature typeExtensionFeature = extensionFeature(extension, plan.feature);
         if (typeExtensionFeature == null)
         {
-            throw Refusals.state(noBlockRefusal("type", plan.fqn, null)); //$NON-NLS-1$
+            throw Refusals.state(noBlockRefusal(plan.feature.getName(), plan.fqn, null)); //$NON-NLS-1$
         }
         TypeDescriptionExtension current = (TypeDescriptionExtension)extension.eGet(typeExtensionFeature);
         if (!plan.readStates.equals(statesByName(current)) || !plan.readQualifiers.equals(Qualifiers.of(current)))
         {
-            throw Refusals.state(changedRefusal("type", plan.fqn, "its type extension")); //$NON-NLS-1$ //$NON-NLS-2$
+            throw Refusals.state(changedRefusal(plan.feature.getName(), plan.fqn, "its type extension")); //$NON-NLS-1$ //$NON-NLS-2$
         }
         List<TypeItem> additions = plan.additions.stream().map(item -> currentType(item, tx)).toList();
         Composition composition = composeTypeExtension(current, plan.baseNames, additions, plan.request);
         if (composition.changed)
         {
-            String unreadable = unreadableTypeRefusal(current, plan.fqn, null);
+            String unreadable = unreadableTypeRefusal(current, plan.fqn, null, plan.feature.getName());
             if (unreadable != null)
             {
                 throw Refusals.state(unreadable);
@@ -1441,7 +1473,7 @@ public final class AdoptedPropertyRouter
         }
         TypeDescriptionExtension current = block.getTypeExtension();
         BaseRead nativeType = snapshotType((TypeDescription)target.eGet(BASIC_FEATURE_TYPE));
-        String unreadable = unreadableTypeRefusal(current, plan.fqn, null);
+        String unreadable = unreadableTypeRefusal(current, plan.fqn, null, plan.feature.getName());
         if (unreadable != null)
         {
             throw Refusals.state(unreadable);
@@ -1741,11 +1773,14 @@ public final class AdoptedPropertyRouter
     {
         if (!composition.changed)
         {
-            return "'type' of " + plan.fqn + " unchanged: its type extension already holds what the call asks for" //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + plan.feature.getName() + "' of " + plan.fqn + " unchanged: its type extension already holds what the call asks for" //$NON-NLS-1$ //$NON-NLS-2$
                 + typeDetails(plan.requestedBase, plan.requestedKept);
         }
         StringBuilder note = new StringBuilder(plan.fqn)
-            .append(" is adopted, so its type is written to the type extension in its extension block: added (Extended): ") //$NON-NLS-1$
+            .append(plan.feature == COMMAND_PARAMETER_TYPE
+                ? " is adopted, so its commandParameterType is written to commandParameterTypeExtension"
+                : " is adopted, so its type is written to the type extension")
+            .append(" in its extension block: added (Extended): ") //$NON-NLS-1$
             .append(listOrNothing(composition.added));
         if (!composition.stillExtended.isEmpty())
         {
@@ -1756,7 +1791,7 @@ public final class AdoptedPropertyRouter
         {
             note.append("; earlier additions removed: ").append(String.join(", ", composition.removed)); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return note.append(". get_metadata_details shows the defined type's native type, not its type extension") //$NON-NLS-1$
+        return note.append(". get_metadata_details shows stored types and their states") //$NON-NLS-1$
             .toString();
     }
 
@@ -1884,12 +1919,13 @@ public final class AdoptedPropertyRouter
     }
 
     /**
-     * The refusal of a write that would replace an adopted defined type's type extension while it holds a
+     * The refusal of a write that would replace an adopted object's type extension while it holds a
      * type - in any state but None - whose name cannot be read (an unresolved reference): the write could not
      * tell whether that type is a base type to keep or an earlier addition to replace, and replacing the whole
      * type extension without it would lose it. {@code null} when every such name can be read.
      */
-    private static String unreadableTypeRefusal(TypeDescriptionExtension current, String fqn, String base)
+    private static String unreadableTypeRefusal(TypeDescriptionExtension current, String fqn, String base,
+        String property)
     {
         if (current == null)
         {
@@ -1902,8 +1938,8 @@ public final class AdoptedPropertyRouter
             MdPropertyState state = type.getState();
             if (state != null && state != MdPropertyState.NONE && typeName(type.getType()) == null)
             {
-                return "'type' of " + fqn + " was not written: the type extension of " + adopted(fqn, base) //$NON-NLS-1$ //$NON-NLS-2$
-                    + " holds a type (typeExtension[" + i + "], " + state.getName() + ") whose name cannot be read - " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "'" + property + "' of " + fqn + " was not written: the type extension of " + adopted(fqn, base) //$NON-NLS-1$ //$NON-NLS-2$
+                    + " holds a type (" + property + "Extension[" + i + "], " + state.getName() + ") whose name cannot be read - " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "an unresolved reference - and the write replaces the whole type extension, so it would lose " //$NON-NLS-1$
                     + "that type; EDT's type-extension editor does not list such a type either. Restore the object " //$NON-NLS-1$
                     + "it refers to, or remove the item from the extension's .mdo, then retry; get_project_errors on " //$NON-NLS-1$
@@ -2023,11 +2059,17 @@ public final class AdoptedPropertyRouter
      */
     private static String otherTypeRefusal(Request request, EStructuralFeature feature, Environment env)
     {
-        String base = env.baseProjectName(request.project);
-        String property = feature.getName();
         Version version = request.version;
         Collection<MdPropertyType> types = version == null ? null : feature == BASIC_FEATURE_TYPE
             ? basicFeaturePropertyTypes(request.target, version, env) : env.propertyTypes(request.target, feature, version);
+        return otherTypeRefusal(request, feature, env.baseProjectName(request.project), types);
+    }
+
+    private static String otherTypeRefusal(Request request, EStructuralFeature feature, String base,
+        Collection<MdPropertyType> types)
+    {
+        String property = feature.getName();
+        Version version = request.version;
         String head = "'" + property + "' of " + request.fqn + " was not written: " + request.fqn + " is adopted from the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + "base configuration" + named(base) + ", and "; //$NON-NLS-1$ //$NON-NLS-2$
         String way;
@@ -2040,7 +2082,8 @@ public final class AdoptedPropertyRouter
         }
         else if (types == null)
         {
-            way = "modify_metadata writes the type of an adopted object only for a defined type's 'type' (and " //$NON-NLS-1$
+            way = "modify_metadata writes the type of an adopted object only for a defined type's 'type' or "
+                + "a command's 'commandParameterType' (and " //$NON-NLS-1$
                 + "changes an adopted event subscription's 'source'). Change it in the base configuration" //$NON-NLS-1$
                 + named(base) + ", or in EDT's editors of the adopted object where EDT lets an extension change it."; //$NON-NLS-1$
         }
@@ -2048,7 +2091,8 @@ public final class AdoptedPropertyRouter
             && levelOf(request.target.eClass(), version) == Level.CAN_EXTEND)
         {
             way = "EDT changes an adopted object's type only in its type extension, which modify_metadata writes " //$NON-NLS-1$
-                + "for an adopted defined type's 'type' alone (and changes an adopted event subscription's " //$NON-NLS-1$
+                + "for an adopted defined type's 'type' or a command's 'commandParameterType' "
+                + "(and changes an adopted event subscription's " //$NON-NLS-1$
                 + "'source'). Change it in EDT's type-extension editor of the adopted object, or in the base " //$NON-NLS-1$
                 + "configuration" + named(base) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }

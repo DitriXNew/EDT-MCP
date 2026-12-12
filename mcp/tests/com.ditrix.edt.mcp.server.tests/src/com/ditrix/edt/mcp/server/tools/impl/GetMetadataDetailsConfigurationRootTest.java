@@ -31,8 +31,7 @@ import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 
 /**
  * Tests the configuration ROOT in {@code get_metadata_details} (issue #741): with {@code assignable:true}
- * the root renders exactly the nine properties {@code modify_metadata} sets on it - never its collections
- * or behaviour settings - under its canonical address; the default view routes to the tools that read and
+ * the root renders the properties {@code modify_metadata} sets on it under its canonical address; the default view routes to the tools that read and
  * write the root instead of answering "Invalid FQN".
  *
  * <p>Russian tokens are built from code points so a non-UTF-8 build cannot corrupt them.</p>
@@ -49,13 +48,14 @@ public class GetMetadataDetailsConfigurationRootTest
         "vendor", "copyright", "briefInformation", "detailedInformation", "vendorInformationAddress", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         "configurationInformationAddress")); //$NON-NLS-1$
 
-    /** What a native root lists: the nine, the data lock control mode (#1152) and the default roles (#1169). */
-    private static final Set<String> TEN = new HashSet<>(NINE);
+    /** What a native root lists: the nine shared properties, two native modes and the default roles. */
+    private static final Set<String> NATIVE = new HashSet<>(NINE);
 
     static
     {
-        TEN.add("dataLockControlMode"); //$NON-NLS-1$
-        TEN.add("defaultRoles"); //$NON-NLS-1$
+        NATIVE.add("dataLockControlMode"); //$NON-NLS-1$
+        NATIVE.add("compatibilityMode");
+        NATIVE.add("defaultRoles"); //$NON-NLS-1$
     }
 
     /** A root with values in the nine AND in the properties that must stay out of the view. */
@@ -110,7 +110,7 @@ public class GetMetadataDetailsConfigurationRootTest
     }
 
     @Test
-    public void testTheAssignableRootRendersExactlyTheNineAndTheDataLockMode()
+    public void testTheAssignableRootRendersExactlyTheNativeSettings()
     {
         List<String[]> failures = new ArrayList<>();
         String md = render(MetadataScope.ofConfiguration(configuration()), "Configuration", true, failures); //$NON-NLS-1$
@@ -121,8 +121,9 @@ public class GetMetadataDetailsConfigurationRootTest
         assertTrue(md, md.contains("| vendor | STRING | V |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| synonym | LOCALIZED_STRING |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| copyright | LOCALIZED_STRING |")); //$NON-NLS-1$
-        assertEquals(md, TEN, rowNames(md));
-        for (String closed : new String[] { "| catalogs |", "| scriptVariant |", "| compatibilityMode |", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(md, NATIVE, rowNames(md));
+        assertTrue(md, md.contains("| compatibilityMode | ENUM | Version8_3_27 |"));
+        for (String closed : new String[] { "| catalogs |", "| scriptVariant |", //$NON-NLS-1$ //$NON-NLS-2$
             "| keepMappingToExtendedConfigurationObjectsByIDs |", "| namePrefix |", "| uuid |", "| name |" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
             assertFalse(closed + " must not be offered on the root", md.contains(closed)); //$NON-NLS-1$
@@ -206,6 +207,7 @@ public class GetMetadataDetailsConfigurationRootTest
         config.getUsePurposes().add(ApplicationUsePurpose.MOBILE_DEVICE);
         String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config);
         assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| compatibilityMode | ENUM | Version8_3_27 |"));
         assertTrue(md, md.contains("| version |")); //$NON-NLS-1$
     }
 
@@ -215,6 +217,7 @@ public class GetMetadataDetailsConfigurationRootTest
     {
         String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration(), true);
         assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("| compatibilityMode |"));
         assertTrue(md, md.contains("| namePrefix |")); //$NON-NLS-1$
     }
 
@@ -227,7 +230,7 @@ public class GetMetadataDetailsConfigurationRootTest
             String md = render(MetadataScope.ofConfiguration(configuration()), address, true, failures);
             assertTrue(address + ": " + rows(failures), failures.isEmpty()); //$NON-NLS-1$
             assertTrue(address + ": " + md, md.contains(ROOT_HEADING)); //$NON-NLS-1$
-            assertEquals(address, TEN, rowNames(md));
+            assertEquals(address, NATIVE, rowNames(md));
         }
     }
 
@@ -301,7 +304,7 @@ public class GetMetadataDetailsConfigurationRootTest
         String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration());
         assertTrue(md, md.startsWith(ROOT_HEADING));
         assertTrue(md, md.contains("Set these with `modify_metadata`")); //$NON-NLS-1$
-        assertEquals(md, TEN, rowNames(md));
+        assertEquals(md, NATIVE, rowNames(md));
         assertTrue(md, md.endsWith("\nOnly these properties of the configuration root are settable; " //$NON-NLS-1$
             + "get_configuration_properties also reads its name, behaviour settings and languages.\n")); //$NON-NLS-1$
         assertFalse(md, md.contains("reads the rest")); //$NON-NLS-1$

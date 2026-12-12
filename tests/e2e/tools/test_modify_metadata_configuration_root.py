@@ -3,14 +3,10 @@ e2e tests for the configuration ROOT address - issue #741 (kinds: read, write-me
 
 The root of a configuration or an extension is addressed as 'Configuration' (EDT's own top-object
 FQN of it), the Russian token, or 'Configuration.<its Name>'. get_metadata_details(assignable:true)
-lists the nine properties modify_metadata sets on it - synonym, comment, version, vendor, copyright,
-briefInformation, detailedInformation, vendorInformationAddress, configurationInformationAddress -
-and nothing else; the default view routes to get_configuration_properties. modify_metadata writes
-exactly those nine, through the generic property path (one BM transaction, the export of the
-'Configuration' top object), and refuses everything else BEFORE anything is written: the root's name,
-its behaviour settings and collections, an extension's own settings, a payload other than
-'properties', another configuration's Name, and an external-objects project (whose configuration is
-the LINKED base, never its own root).
+lists the nine shared text properties, default roles and settings specific to each root kind.
+The default view routes to get_configuration_properties. Changes use the generic property path
+(one BM transaction and export of the 'Configuration' top object). An external-objects project
+has no root of its own, so it must never write the linked base.
 
 Before #741 every one of these was refused, and no refusal carries a positive token asserted here:
 get_metadata_details answered "Invalid FQN. Expected format: Type.Name" for 'Configuration' and the
@@ -68,7 +64,7 @@ LOCALIZED = {"synonym", "copyright", "briefInformation", "detailedInformation",
              "vendorInformationAddress", "configurationInformationAddress"}
 
 # Properties of the root that must never be offered or written through MCP.
-CLOSED_ROWS = ["| compatibilityMode |", "| catalogs |", "| scriptVariant |", "| name |", "| uuid |",
+CLOSED_ROWS = ["| catalogs |", "| scriptVariant |", "| name |", "| uuid |",
                "| defaultLanguage |", "| standaloneConfigurationRestrictionRoles |"]
 EXTENSION_ONLY_ROWS = ["| keepMappingToExtendedConfigurationObjectsByIDs |", "| namePrefix |",
                        "| configurationExtensionPurpose |", "| configurationExtensionCompatibilityMode |"]
@@ -144,7 +140,7 @@ def _assert_written(r, ctx):
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="get_metadata_details", kind="read")
-def test_configuration_root_assignable_lists_only_the_settable_nine():
+def test_configuration_root_assignable_lists_only_the_settable_properties_for_each_project_kind():
     name = _configuration_name(PROJECT)
     r = call("get_metadata_details", {"projectName": PROJECT,
                                       "objectFqns": ["Configuration", RU_CONFIGURATION,
@@ -169,7 +165,7 @@ def test_configuration_root_assignable_lists_only_the_settable_nine():
     # Issue #1062: three of the extension's own settings are offered on an extension root (and only there).
     for own in EXTENSION_ONLY_ROWS[:2] + EXTENSION_ONLY_ROWS[3:]:
         assert_contains(ext.text, own, "an extension root offers %s" % own)
-    for closed in [EXTENSION_ONLY_ROWS[2]] + CLOSED_ROWS:
+    for closed in [EXTENSION_ONLY_ROWS[2], "| compatibilityMode |"] + CLOSED_ROWS:
         assert_not_contains(ext.text, closed, "an extension root never offers %s" % closed)
     for own in EXTENSION_ONLY_ROWS:
         assert_not_contains(r.text, own, "a configuration root never offers %s" % own)
@@ -271,6 +267,62 @@ def test_configuration_root_of_an_extension_keeps_all_nine_and_its_states():
         raise
     else:
         restore_extension_fixture("a write to the extension's configuration root")
+
+
+def _set_compatibility_mode(address, mode):
+    result = call("modify_metadata", {"projectName": PROJECT, "fqn": address,
+                                     "properties": [{"name": "compatibilityMode", "value": mode}]})
+    assert_ok(result, "set compatibilityMode through " + address)
+    data = result.structured
+    if (data.get("fqn") != "Configuration" or data.get("applied") != ["compatibilityMode"]
+            or data.get("persisted") is not True):
+        _fail("expected a persisted compatibilityMode on the canonical root: %r" % data)
+    assert_marker_contract(data, "setting compatibilityMode")
+    poll_disk_contains_all(ROOT_MDO, ["<compatibilityMode>%s</compatibilityMode>" % mode],
+                           ctx="export the changed compatibility mode before reading the model")
+    props = call("get_configuration_properties", {"projectName": PROJECT})
+    assert_ok(props, "read compatibilityMode back")
+    assert_contains(props.text, "compatibilityMode: " + mode, "the model holds the requested mode")
+    return data.get("message", "")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_compatibility_mode_warns_about_the_checked_extension():
+    """#1242. The fixture and the extension both start at 8.5.1. Only the base may change."""
+    prefix = "Extension '%s': " % TESTS_PROJECT
+    for address in ("Configuration", RU_CONFIGURATION):
+        warning = _set_compatibility_mode(address, "8.3.10")
+        for token in ("Checked compatibilityMode", "configurationExtensionCompatibilityMode"):
+            assert_contains(warning, prefix + token, "the result warns about both effects on the extension")
+        assert_no_diff_rel(TESTS_PROJECT_REL, "a change to the base must leave the extension untouched")
+        restored = _set_compatibility_mode(address, "8.5.1")
+        assert_not_contains(restored, prefix, "the extension matches the restored base")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_configuration_root_compatibility_mode_lists_runtime_values_and_refuses_invalid_writes():
+    view = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["Configuration"], "assignable": True})
+    assert_ok(view, "list modes for the fixture runtime")
+    rows = [line for line in view.text.splitlines() if line.startswith("| compatibilityMode |")]
+    if len(rows) != 1:
+        _fail("expected one compatibilityMode row: %r" % rows)
+    cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    if len(cells) != 4 or cells[1] != "ENUM":
+        _fail("compatibilityMode must be an enum: %r" % cells)
+    allowed = {v.strip() for v in cells[3].split(",")}
+    if not {"8.3.6", "8.3.10", "8.5.1"} <= allowed or "8.3.5" in allowed:
+        _fail("expected the EDT mode list for 8.5.1: %r" % allowed)
+    err = assert_error(call("modify_metadata", {
+        "projectName": PROJECT, "fqn": "Configuration",
+        "properties": [{"name": "version", "value": "1.2.4.2"}, {"name": "compatibilityMode", "value": "8.3.5"}]}),
+        "a mode outside the runtime list")
+    assert_error_quality(err, names=["compatibilityMode", "8.3.5"], suggests=["Runtime-Version", "Allowed", "8.3.10"])
+    assert_no_diff("a bad compatibility mode refuses the whole batch")
+    err = assert_error(call("modify_metadata", {
+        "projectName": TESTS_PROJECT, "fqn": "Configuration",
+        "properties": [{"name": "compatibilityMode", "value": "8.3.10"}]}), "an adopted mode is controlled by state")
+    assert_error_quality(err, names=["compatibilityMode"], suggests=["state", "Checked"])
+    assert_no_diff_rel(TESTS_PROJECT_REL, "a refused mode leaves the extension untouched")
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
@@ -508,10 +560,10 @@ def test_configuration_root_refuses_what_it_does_not_take():
     name = _configuration_name(PROJECT)
 
     err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",
-                                                "properties": [{"name": "compatibilityMode",
-                                                                "value": "8.3.27"}]}),
+                                                "properties": [{"name": "scriptVariant",
+                                                                "value": "English"}]}),
                        "a behaviour setting")
-    assert_error_quality(err, names=["compatibilityMode"], suggests=["configuration root", "version"],
+    assert_error_quality(err, names=["scriptVariant"], suggests=["configuration root", "version", "compatibilityMode"],
                          ctx="a behaviour setting is refused with the settable list")
 
     err = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration",

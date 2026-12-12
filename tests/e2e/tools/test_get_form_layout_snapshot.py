@@ -241,6 +241,8 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
                         "a real snapshot states its bounds coordinate space")
         # #506: an empty-bounds snapshot must explain WHY, not always blame rendering.
         _assert_zero_bounds_warning_is_a_real_diagnosis(body)
+        # #1246: an undefined value is not a failed layout-member read.
+        assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
     else:
         # Render-unavailable path (flag missing / still rendering): DOCUMENTED, not a
         # bug. Must be one of the known render sentinels, not a random failure.
@@ -278,6 +280,8 @@ def test_full_mode_is_honoured_and_echoed():
         assert "mode: compact" not in body, \
             "full mode must NOT be silently downgraded to compact:\n%s" % body[:400]
         _assert_zero_bounds_warning_is_a_real_diagnosis(body)
+        # #1246: an undefined value is not a failed layout-member read.
+        assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
         # #1155: the full walk reaches items of a rolled-back BM transaction; they are
         # unreadable, not EDT members the tool failed to read.
         unread = re.search(r"EDT members could not be read: ([^']*)", " ".join(body.split()))

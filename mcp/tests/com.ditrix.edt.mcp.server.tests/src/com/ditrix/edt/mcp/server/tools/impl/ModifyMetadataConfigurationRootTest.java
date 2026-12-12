@@ -33,7 +33,7 @@ import com.google.gson.JsonParser;
 
 /**
  * Tests the refusals of {@code modify_metadata} on the configuration ROOT (issue #741): only
- * {@code properties} is accepted there, only the nine settable properties, and the batch is judged as a
+ * {@code properties} is accepted there, only the explicitly allowed properties, and the batch is judged as a
  * whole before anything is written - one closed property refuses every entry, as the generic path does -
  * and the dispatch hands the root to the write only after all of that was judged.
  */
@@ -66,13 +66,25 @@ public class ModifyMetadataConfigurationRootTest
     public void testABehaviourSettingIsRefusedWithTheSettableList()
     {
         String refusal = ModifyMetadataTool.configurationRootPropertiesError(props(
-            "{name:'compatibilityMode', value:'8.3.27'}")); //$NON-NLS-1$
+            "{name:'scriptVariant', value:'English'}")); //$NON-NLS-1$
         assertNotNull(refusal);
-        assertTrue(refusal, refusal.contains("'compatibilityMode'")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("'scriptVariant'")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("configuration root")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("version")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("briefInformation")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("'Configuration'")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testCompatibilityModeIsAValueOnNativeRootsAndAStateOnExtensions()
+    {
+        List<JsonObject> mode = props("{name:'compatibilityMode', value:'8.3.10'}");
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false));
+        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false, true));
+        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, true);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("compatibilityMode"));
+        assertTrue(refusal, refusal.contains("state"));
     }
 
     /** Issue #1152: dataLockControlMode passes the root allow-list of a native root, not of an extension's. */
@@ -241,7 +253,7 @@ public class ModifyMetadataConfigurationRootTest
 
     /**
      * The guide is where an agent learns the address and the surface. Its enumerating sentence lists
-     * exactly the nine - built here from a list spelled independently of production, so a tenth property
+     * exactly the nine shared text properties - built from a list independent of production, so an extra one
      * in the guide, or one missing, changes the sentence - and says they are a SUBSET of what EDT's own
      * editor offers on an extension root (the editor's others stay closed). It names what stays closed,
      * and claims no more for get_configuration_properties than that tool reads.
@@ -253,17 +265,15 @@ public class ModifyMetadataConfigurationRootTest
         assertTrue(guide, guide.contains("## Configuration root")); //$NON-NLS-1$
         String listed = "`" + String.join("`, `", NINE.subList(0, NINE.size() - 1)) + "` and `" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + NINE.get(NINE.size() - 1) + "`"; //$NON-NLS-1$
-        assertTrue(guide, guide.contains("Only `properties` is accepted there, and only these nine (a configuration " //$NON-NLS-1$
-            + "root also takes `dataLockControlMode`, an extension's root three more, below; every root takes " //$NON-NLS-1$
-            + "`defaultRoles`): " + listed //$NON-NLS-1$
-            + " - nine of the properties EDT's own editor lets you edit on an extension root (the others stay " //$NON-NLS-1$
-            + "closed, see below), and an extension root keeps all nine on disk.")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("Both roots accept these nine text properties: " + listed + "."));
+        assertTrue(guide, guide.contains("{name:'compatibilityMode', value:'8.3.10'}"));
+        assertTrue(guide, guide.contains("Runtime-Version"));
         assertTrue(guide, guide.contains("`get_configuration_properties` also reads the root's name, behaviour " //$NON-NLS-1$
             + "settings and languages.")); //$NON-NLS-1$
         assertFalse("get_configuration_properties does not read every other property of the root: " + guide, //$NON-NLS-1$
             guide.contains("reads the rest")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`keepMappingToExtendedConfigurationObjectsByIDs`")); //$NON-NLS-1$
-        assertTrue(guide, guide.contains("A NATIVE configuration's root also takes `dataLockControlMode`")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("A native configuration also takes `dataLockControlMode`")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("`configuration-data-lock-mode`")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("disables this property for a configuration used only on mobile devices")); //$NON-NLS-1$
         assertTrue(guide, guide.contains("fqn:'Configuration', properties:[{name:'version'")); //$NON-NLS-1$

@@ -573,7 +573,9 @@ public final class AdoptedPropertyStates
             return failed(request, "'" + feature.getName() + "' has a state per type, not one state: at the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "runtime version " + version + " EDT controls each type in the property's type extension and " //$NON-NLS-1$ //$NON-NLS-2$
                 + "keeps no state of the property as a whole, so none of the four states - None included - is " //$NON-NLS-1$
-                + "set here; change it with its 'type' value (fromBase refreshes a controlled type) or in EDT. " //$NON-NLS-1$
+                + (feature == AdoptedPropertyRouter.COMMAND_PARAMETER_TYPE
+                    ? "set here; pass the full set of additions as the structured 'commandParameterType' value. "
+                    : "set here; change it with its 'type' value (fromBase refreshes a controlled type) or in EDT. ") //$NON-NLS-1$
                 + "Nothing was changed."); //$NON-NLS-1$
         }
         // The rules cannot be read. None needs them for one kind of property only: the one EDT may control per

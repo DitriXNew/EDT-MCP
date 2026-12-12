@@ -1629,7 +1629,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
      * Dispatches the configuration ROOT (issue #741): {@code Configuration}, its Russian token, or
      * {@code Configuration.<its Name>}. The root takes only 'properties', and of them only
      * the nine of {@link ConfigurationRoot#settableProperties()}, the default roles of either root, an
-     * extension root's own three, or a native root's data lock control mode (not for a mobile-device-only
+     * extension root's own three, or a native root's compatibility mode and data lock control mode (not for a mobile-device-only
      * configuration); every refusal comes
      * before anything is written. An
      * accepted call goes down the generic property path with the root as a top-level node, so its
@@ -1652,12 +1652,12 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             if (!decision.matches) return null;
             if (decision.error != null) return decision.error;
             return withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN,
-                null, args.properties, args.normReport), args.properties);
+                null, args.properties, args.normReport), args.properties, ctx.project);
         }
         return dispatchConfigurationRoot(ctx.scope, args.fqn, args.hasRolePayload, args.hasContentPayload,
             args.properties,
             root -> withRootWarnings(applyGenericPropertyChanges(ctx, args.projectName, ConfigurationRoot.FQN, root,
-                args.properties, args.normReport), args.properties));
+                args.properties, args.normReport), args.properties, ctx.project));
     }
 
     /**
@@ -1709,10 +1709,10 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /** Appends {@link #rootWarnings} to the confirmation message of a successful root write. */
-    private static String withRootWarnings(String result, List<JsonObject> properties)
+    private static String withRootWarnings(String result, List<JsonObject> properties, IProject project)
     {
         List<String> warnings = rootWarnings(properties);
-        if (warnings.isEmpty() || result == null)
+        if (result == null)
         {
             return result;
         }
@@ -1724,6 +1724,13 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
             {
                 return result;
             }
+            JsonElement applied = json.get(KEY_APPLIED);
+            if (applied.isJsonArray() && applied.getAsJsonArray().contains(
+                new JsonPrimitive(MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE.getName())))
+            {
+                warnings.addAll(ConfigurationRoot.compatibilityWarnings(project));
+            }
+            if (warnings.isEmpty()) { return result; }
             json.addProperty(McpKeys.MESSAGE, message.getAsString() + "; " + String.join("; ", warnings)); //$NON-NLS-1$ //$NON-NLS-2$
             return json.toString();
         }
@@ -2681,8 +2688,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
         final EStructuralFeature memberFeature = plan.memberFeature;
         final String memberName = plan.memberName;
 
-        // The platform version is needed only to build a 'type' value; resolve it best-effort (a
-        // missing version is reported only if a 'type' property is actually set).
+        // Type descriptions and native compatibilityMode require the project runtime.
         final Version version = resolvePlatformVersion(ctx);
 
         // Validate every property against the introspected schema BEFORE any write (fail fast, no
@@ -3096,8 +3102,7 @@ public class ModifyMetadataTool extends AbstractMetadataWriteTool
     }
 
     /**
-     * Resolves the platform {@link Version} for the project best-effort (used only to build a 'type'
-     * value): {@code null} when the V8 project manager or project is unavailable. Side-effect-free
+     * Resolves the platform {@link Version} for version-dependent properties: {@code null} when the V8 project manager or project is unavailable. Side-effect-free
      * helper extracted from {@link #executeOnUiThread}.
      */
     private static Version resolvePlatformVersion(ProjectContext ctx)

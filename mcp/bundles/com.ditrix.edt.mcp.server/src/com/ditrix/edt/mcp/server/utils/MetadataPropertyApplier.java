@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
@@ -758,6 +759,10 @@ public final class MetadataPropertyApplier
             case LOCALIZED_STRING:
                 return prepareLocalized(ctx, name, value, prop, info, out, normReport);
             case ENUM:
+                if (target instanceof Configuration config && info.feature == MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE)
+                {
+                    return prepareCompatibilityMode(config, ctx.version, value, info, out);
+                }
                 if (target instanceof BasicTemplate
                     && info.feature == MdClassPackage.Literals.BASIC_TEMPLATE__TEMPLATE_TYPE)
                 {
@@ -918,6 +923,39 @@ public final class MetadataPropertyApplier
             canonical = MethodReferenceValidator.canonicalReference(config, value);
         }
         return canonical != null ? canonical : value;
+    }
+
+    /** Validate the native configuration's versioned enum before queuing any mutation (#1242). */
+    private static String prepareCompatibilityMode(Configuration config, Version runtime, String value,
+        PropertyInfo info, List<PreparedChange> out)
+    {
+        // Protect the adopted value even if the project manager cannot classify the project during reload.
+        if (config.getObjectBelonging() == ObjectBelonging.ADOPTED)
+        {
+            return ToolResult.error(ConfigurationRoot.notSettableMessage(info.name, true)).toJson();
+        }
+        List<String> allowed = ConfigurationRoot.compatibilityModes(config, runtime);
+        if (allowed.isEmpty())
+        {
+            return ToolResult.error("Cannot determine the project's Runtime-Version for compatibilityMode. "
+                + "Check the platform version in EDT and retry when the project is ready.").toJson();
+        }
+        EEnumLiteral literal = MetadataPropertyIntrospector.resolveEnumLiteral(info.feature, value);
+        if (literal == null || !allowed.contains(literal.getLiteral()))
+        {
+            return ToolResult.error("'" + value + "' is not valid for compatibilityMode at Runtime-Version "
+                + runtime + ". Allowed: " + String.join(", ", allowed) + ".").toJson();
+        }
+        CompatibilityMode mode = (CompatibilityMode)literal.getInstance();
+        // ConfigurationCompatibilityModeComponent.commit rejects this downgrade in the EDT editor.
+        if (mode != config.getCompatibilityMode() && mode.getValue() <= CompatibilityMode.VERSION8_314_VALUE
+            && config.getDefaultSearchForm() != null)
+        {
+            return ToolResult.error("Clear defaultSearchForm in EDT before setting compatibilityMode to "
+                + mode.getLiteral() + " or choose a mode above 8.3.14.").toJson();
+        }
+        out.add(PreparedChange.scalar(info.feature, mode));
+        return null;
     }
 
     /**

@@ -11,9 +11,13 @@ import java.util.Locale;
 
 import org.eclipse.core.resources.IProject;
 
+import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.ConfigurationExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
+import com._1c.g5.v8.dt.platform.version.Version;
 
 /**
  * The address of a project's own configuration ROOT - the {@link Configuration} object of a
@@ -124,8 +128,8 @@ public final class ConfigurationRoot
     }
 
     /**
-     * What a NATIVE configuration root takes in addition to the nine (issue #1152): the data lock control
-     * mode. It is a plain enum feature: EDT's editor binds it with no command, refactoring or side effect,
+     * Native compatibility mode (#1242) and data lock control mode (#1152). The latter is a plain enum
+     * feature: EDT's editor binds it with no command, refactoring or side effect,
      * {@code ConfigurationRule} DISABLES it for a configuration used only on mobile devices (this tool
      * refuses it there too, {@link #isMobileOnly}), and a {@code ConfigurationExtension} holds no property
      * state for it, so the write is always kept on disk.
@@ -134,8 +138,9 @@ public final class ConfigurationRoot
      */
     private static final class NativeSettable
     {
-        static final List<String> NAMES = List.of(
-            MdClassPackage.Literals.CONFIGURATION__DATA_LOCK_CONTROL_MODE.getName());
+        static final String LOCK_MODE = MdClassPackage.Literals.CONFIGURATION__DATA_LOCK_CONTROL_MODE.getName();
+        static final String COMPATIBILITY = MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE.getName();
+        static final List<String> NAMES = List.of(LOCK_MODE, COMPATIBILITY);
 
         private NativeSettable()
         {
@@ -348,9 +353,9 @@ public final class ConfigurationRoot
 
     /**
      * The properties of a NATIVE configuration's root {@code modify_metadata} sets: the nine, then the
-     * data lock control mode (issue #1152) and the default roles (issue #1169).
+     * data lock control mode, compatibility mode and default roles.
      *
-     * @return the eleven property names (unmodifiable)
+     * @return the native property names (unmodifiable)
      */
     public static List<String> nativeSettableProperties()
     {
@@ -360,11 +365,11 @@ public final class ConfigurationRoot
         return List.copyOf(all);
     }
 
-    /** What a native root used only on mobile devices still takes: the native list without the native-only setting. */
+    /** What a native root used only on mobile devices still takes: the native list without data lock control mode. */
     private static List<String> mobileOnlySettableProperties()
     {
         List<String> all = new java.util.ArrayList<>(nativeSettableProperties());
-        all.removeAll(NativeSettable.NAMES);
+        all.remove(NativeSettable.LOCK_MODE);
         return all;
     }
 
@@ -394,7 +399,7 @@ public final class ConfigurationRoot
      * Whether {@code name} is a setting only a native configuration's root takes, in any case.
      *
      * @param name the property name, may be {@code null}
-     * @return {@code true} for the data lock control mode
+     * @return {@code true} for a native-only mode
      */
     public static boolean isNativeOnly(String name)
     {
@@ -414,7 +419,7 @@ public final class ConfigurationRoot
 
     /**
      * Whether {@code name} is settable on the root of a project of the given kind: the nine on any root, the
-     * extension's own settings on an extension's root only, the data lock control mode on a native
+     * extension's own settings on an extension's root only, compatibility and data lock control modes on a native
      * configuration's root only, the default roles on either.
      *
      * @param name the property name, may be {@code null}
@@ -450,7 +455,7 @@ public final class ConfigurationRoot
      */
     public static boolean isSettable(String name, boolean extension, boolean mobileOnly)
     {
-        return isSettable(name, extension) && !(mobileOnly && isNativeOnly(name));
+        return isSettable(name, extension) && !(mobileOnly && NativeSettable.LOCK_MODE.equalsIgnoreCase(name));
     }
 
     /**
@@ -464,7 +469,7 @@ public final class ConfigurationRoot
      */
     public static String notSettableMessage(String name, boolean extension, boolean mobileOnly)
     {
-        if (!extension && mobileOnly && isNativeOnly(name))
+        if (!extension && mobileOnly && NativeSettable.LOCK_MODE.equalsIgnoreCase(name))
         {
             return "'" + name + "' is not settable on this configuration root: EDT disables this property for a " //$NON-NLS-1$ //$NON-NLS-2$
                 + "configuration used only on mobile devices (usePurposes). Settable there: " //$NON-NLS-1$
@@ -483,7 +488,7 @@ public final class ConfigurationRoot
      */
     public static String notSettableMessage(String name, boolean extension)
     {
-        if (extension && isNativeOnly(name))
+        if (extension && NativeSettable.LOCK_MODE.equalsIgnoreCase(name))
         {
             return "'" + name + "' is a setting of a configuration, and this project is an extension. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Settable on an extension's root: " + String.join(", ", extensionSettableProperties()) + "."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -516,11 +521,77 @@ public final class ConfigurationRoot
     {
         return "'" + name + "' is not settable on the configuration root ('" + FQN + "') through " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "modify_metadata. Settable there: " + String.join(", ", nativeSettableProperties()) + ". The root's " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "name, the properties that change how the configuration behaves (compatibility mode, " //$NON-NLS-1$
-            + "script variant, default language, run and interface modes, ...), its " //$NON-NLS-1$
-            + "object collections and an extension's own settings " //$NON-NLS-1$
-            + "(keepMappingToExtendedConfigurationObjectsByIDs, namePrefix, configurationExtensionPurpose, " //$NON-NLS-1$
-            + "configurationExtensionCompatibilityMode) are changed in EDT."; //$NON-NLS-1$
+            + "name, script variant, default language, run and interface modes and object collections " //$NON-NLS-1$
+            + "are changed in EDT. Extension settings belong to the extension project."; //$NON-NLS-1$
+    }
+
+    /** Read each project's own configuration in its own transaction after the base write. */
+    public static List<String> compatibilityWarnings(IProject base)
+    {
+        List<IProject> extensions = ProjectStateChecker.cascadeParticipants(base);
+        if (extensions.isEmpty()) { return List.of(); }
+        Modes current = readModes(base);
+        if (current == null || current.mode == null)
+        {
+            return List.of("Could not verify compatibilityMode against open extensions. Check the projects in EDT.");
+        }
+        List<String> warnings = new java.util.ArrayList<>();
+        for (IProject project : extensions)
+        {
+            Modes extension = readModes(project);
+            if (extension == null)
+            {
+                warnings.add("Could not check compatibilityMode for extension '" + project.getName() + "'.");
+            }
+            else
+            {
+                warnings.addAll(extension.warnings(project.getName(), current.mode));
+            }
+        }
+        return warnings;
+    }
+
+    private static Modes readModes(IProject project)
+    {
+        try
+        {
+            var model = BmModelResolver.resolve(project);
+            if (!model.isAvailable()) { return null; }
+            return BmTransactions.read(model.getModel(), "Check configuration compatibility", (tx, monitor) ->
+                tx.getTopObjectByFqn(FQN) instanceof Configuration root ? Modes.of(root) : null);
+        }
+        catch (RuntimeException e)
+        {
+            // An extension can close during discovery. Preserve the committed write and flag the missing check.
+            return null;
+        }
+    }
+
+    record Modes(CompatibilityMode mode, boolean checked, CompatibilityMode own)
+    {
+        static Modes of(Configuration root)
+        {
+            boolean checked = root.getExtension() instanceof ConfigurationExtension block
+                && block.getCompatibilityMode() == MdPropertyState.CHECKED;
+            return new Modes(root.getCompatibilityMode(), checked, root.getConfigurationExtensionCompatibilityMode());
+        }
+
+        List<String> warnings(String project, CompatibilityMode base)
+        {
+            String prefix = "Extension '" + project + "': ";
+            List<String> warnings = new java.util.ArrayList<>();
+            if (checked && mode != base)
+            {
+                warnings.add(prefix + "Checked compatibilityMode " + mode + " differs from the base " + base
+                    + ". Refresh the controlled value with state Checked on the extension root.");
+            }
+            if (own != null && own.getValue() > base.getValue())
+            {
+                warnings.add(prefix + "configurationExtensionCompatibilityMode " + own
+                    + " exceeds the base compatibilityMode " + base + ". Review the extension's own mode.");
+            }
+            return warnings;
+        }
     }
 
     /** Why an external-objects project has no root to address; says only what the scope knows. */
@@ -543,5 +614,25 @@ public final class ConfigurationRoot
             : "in a configuration or extension project"; //$NON-NLS-1$
         return subject + ": it has no configuration root of its own" + linked + ". Address '" + FQN + "' " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + where + "."; //$NON-NLS-1$
+    }
+
+    /**
+     * EDT's BmConfigurationCompatibilityModeModel keeps the stored mode in the combo even for a
+     * legacy project. Other choices range from 8.3.6 through the project's Runtime-Version.
+     * Without a known runtime the caller cannot safely choose a new mode.
+     */
+    public static List<String> compatibilityModes(Configuration config, Version runtime)
+    {
+        CompatibilityMode maximum = runtime == null ? null
+            : MdClassUtil.getCompatibilityMode(runtime.getMajor(), runtime.getMinor(), runtime.getMicro());
+        if (maximum == null)
+        {
+            return List.of();
+        }
+        CompatibilityMode current = config.getCompatibilityMode();
+        return CompatibilityMode.VALUES.stream()
+            .filter(mode -> mode == current || (mode.getValue() >= CompatibilityMode.VERSION8_36_VALUE
+                && mode.getValue() <= maximum.getValue()))
+            .map(CompatibilityMode::getLiteral).toList();
     }
 }
