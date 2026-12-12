@@ -142,24 +142,8 @@ jobs:
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
           if-no-files-found: error
 
-      # Fetch once per workflow instead of hitting Maven Central from every shard.
-      - name: "Coverage · stage JaCoCo agent + CLI"
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=0.8.16
-          sha=a7b90535b30a7159dab62d8db0b276ed1f7bc73b7c2354d314503cd34b9c00ba
-          stage="$RUNNER_TEMP/jacoco-tools"
-          archive="$(mktemp "$RUNNER_TEMP/jacoco.XXXXXX.zip")"
-          trap 'rm -f "$archive"' EXIT
-          curl --fail --show-error --silent --location --retry 3 --retry-max-time 90 \
-            --connect-timeout 10 --max-time 45 \
-            "https://github.com/jacoco/jacoco/releases/download/v$version/jacoco-$version.zip" -o "$archive"
-          printf '%s  %s\n' "$sha" "$archive" | sha256sum --check --strict
-          mkdir -p "$stage"
-          unzip -j "$archive" lib/jacocoagent.jar lib/jacococli.jar -d "$stage"
-          test -s "$stage/jacocoagent.jar"
-          test -s "$stage/jacococli.jar"
+      - name: Set up JaCoCo
+        uses: ./.github/actions/setup-jacoco
 
       - name: "Coverage · upload JaCoCo tools"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

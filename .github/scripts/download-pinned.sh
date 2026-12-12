@@ -2,11 +2,6 @@
 # Verify before execution or extraction. Both EDT setup paths use the same archive.
 set -euo pipefail
 case "$1" in
-    jacoco-cli)
-        url=https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar
-        file=jacococli.jar
-        sha256=1f2a806225623fbd9f53d1ee0e42a6975323de0adebe01c12fc464ed147d756a
-        ;;
     eclipse)
         url=$2
         file=eclipse.tar.gz

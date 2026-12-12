@@ -59,15 +59,17 @@ jobs:
           path: coverage-execs
           merge-multiple: true
 
+      - name: Set up JaCoCo
+        uses: ./.github/actions/setup-jacoco
+
       - name: Merge unit + e2e coverage
         shell: bash
         run: |
           set -euxo pipefail
           UNIT=mcp/tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
-          bash "$GITHUB_WORKSPACE/.github/scripts/download-pinned.sh" jacoco-cli
           shopt -s nullglob
           EXECS=(coverage-execs/*.exec)
-          java -jar "$RUNNER_TEMP/jacococli.jar" merge "$UNIT" mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec "${EXECS[@]}" --destfile "$RUNNER_TEMP/merged.exec"
+          java -jar "$RUNNER_TEMP/jacoco-tools/jacococli.jar" merge "$UNIT" mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec "${EXECS[@]}" --destfile "$RUNNER_TEMP/merged.exec"
           cp "$RUNNER_TEMP/merged.exec" "$UNIT"
           if (( ${#EXECS[@]} == 0 )); then
             echo "[coverage] WARNING: no e2e exec downloaded — analysing unit coverage only"

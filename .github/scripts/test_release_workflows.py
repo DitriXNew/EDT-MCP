@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SELECT = ROOT / ".github/scripts/select-product-release.sh"
@@ -115,9 +116,61 @@ class SupplyChainTests(unittest.TestCase):
                     self.assertEqual(output.read_text().splitlines(),
                                      ["commit=" + sha, "tag=v2.0.0", "version=2.0.0"] if valid else [])
 
+    def test_jacoco_cache_integrity_and_retry_policy(self):
+        action = ROOT / ".github/actions/setup-jacoco"
+        spec = (action / "action.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/cache/restore@", spec)
+        self.assertIn("actions/cache/save@", spec)
+        self.assertIn("key: jacoco-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}", spec)
+        for workflow in ("build", "coverage", "e2e-tests"):
+            source = (ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
+            self.assertEqual(source.count("uses: ./.github/actions/setup-jacoco"), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "cached.zip"
+            with zipfile.ZipFile(root / "source.zip", "w") as fixture:
+                fixture.writestr("lib/jacococli.jar", b"cli")
+                fixture.writestr("lib/jacocoagent.jar", b"agent")
+            digest = hashlib.sha256((root / "source.zip").read_bytes()).hexdigest()
+
+            def run():
+                return subprocess.run(["bash", "-c", """
+                    export RUNNER_TEMP="$PWD" VERSION=test ARCHIVE="$PWD/cached.zip" SHA256="$2"
+                    curl() {
+                        printf '%s\\n' "$@" >> requests
+                        while [[ $1 != --output ]]; do shift; done
+                        cp source.zip "$2"
+                    }
+                    source "$1"
+                    """, "_", str(action / "install.sh"), digest], cwd=tmp, capture_output=True, text=True)
+
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            requests = root / "requests"
+            args = requests.read_text().splitlines()
+            self.assertEqual(args[args.index("--retry") + 1], "5")
+            self.assertEqual(args[args.index("--retry-delay") + 1], "60")
+            self.assertNotIn("--retry-max-time", args)
+            self.assertEqual((root / "jacoco-tools/jacococli.jar").read_bytes(), b"cli")
+            self.assertEqual((root / "jacoco-tools/jacocoagent.jar").read_bytes(), b"agent")
+            requests.unlink()
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(requests.exists(), "A valid cache hit must not fetch anything")
+            archive.write_bytes(b"corrupt")
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
+            archive.unlink()
+            (root / "source.zip").write_bytes(b"wrong bytes")
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SHA-256 verification failed", result.stderr)
+            self.assertFalse(archive.exists())
+
     def test_downloads_reject_wrong_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for artifact in ("jacoco-cli", "eclipse", "rustup-init"):
+            for artifact in ("eclipse", "rustup-init"):
                 with self.subTest(artifact=artifact):
                     # Stub the network in the shell that sources the real verification script.
                     result = subprocess.run(["bash", "-c", """

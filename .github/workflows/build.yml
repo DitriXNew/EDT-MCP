@@ -91,11 +91,13 @@ jobs:
       - name: Verify full p2 metadata
         run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository full
 
+      - name: Set up JaCoCo
+        uses: ./.github/actions/setup-jacoco
+
       - name: Merge unit coverage
         working-directory: mcp
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/download-pinned.sh" jacoco-cli
-          java -jar "$RUNNER_TEMP/jacococli.jar" merge tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec --destfile "$RUNNER_TEMP/merged.exec"
+          java -jar "$RUNNER_TEMP/jacoco-tools/jacococli.jar" merge tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec --destfile "$RUNNER_TEMP/merged.exec"
           cp "$RUNNER_TEMP/merged.exec" tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
 
       - name: JaCoCo coverage report
