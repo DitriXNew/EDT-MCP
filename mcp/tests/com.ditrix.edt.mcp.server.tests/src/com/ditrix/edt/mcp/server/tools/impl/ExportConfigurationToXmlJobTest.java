@@ -492,7 +492,7 @@ public class ExportConfigurationToXmlJobTest
             tool = new ExportConfigurationToXmlTool(admission, new ExportConfigurationToXmlTool.Support()
             {
                 @Override
-                void requireProject(String name)
+                boolean requireProject(String name)
                 {
                     resolutions.incrementAndGet();
                     resolving.countDown();
@@ -504,6 +504,7 @@ public class ExportConfigurationToXmlJobTest
                     {
                         throw new IllegalArgumentException("Project not found: Test. Use list_projects."); //$NON-NLS-1$
                     }
+                    return false;
                 }
 
                 @Override

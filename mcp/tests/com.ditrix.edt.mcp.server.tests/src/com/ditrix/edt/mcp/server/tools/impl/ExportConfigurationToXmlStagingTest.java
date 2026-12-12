@@ -753,7 +753,7 @@ public class ExportConfigurationToXmlStagingTest
                 ExportConfigurationToXmlTool.NAME, "accepted", timeoutMs, null), //$NON-NLS-1$
                 new ExportConfigurationToXmlTool.Support()
                 {
-                    @Override void requireProject(String name) { }
+                    @Override boolean requireProject(String name) { return false; }
                     @Override Object exportApi() { return new Api(Fixture.this); }
                     @Override boolean outsideWorkspace(Path path) { return false; }
                     @Override List<Path> workspaceLocations() { return guarded; }
@@ -776,7 +776,7 @@ public class ExportConfigurationToXmlStagingTest
                         return staging;
                     }
 
-                    @Override Path publish(Path stage, Path path, BasicFileAttributes expected,
+                    @Override Path publish(Path stage, Path path, BasicFileAttributes expected, boolean emptyOnly,
                         java.util.function.Consumer<Path> published)
                         throws IOException
                     {
@@ -787,7 +787,7 @@ public class ExportConfigurationToXmlStagingTest
                             throw new AtomicMoveNotSupportedException(stage.toString(), path.toString(),
                                 "atomic publication unavailable"); //$NON-NLS-1$
                         }
-                        return super.publish(stage, path, expected, published);
+                        return super.publish(stage, path, expected, emptyOnly, published);
                     }
 
                     @Override boolean cleanRetired(Path retired)

@@ -64,6 +64,7 @@ import com.ditrix.edt.mcp.server.utils.InterruptiblePause;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
@@ -295,9 +296,10 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             // stack (#683), and no empty directory is left behind. This is the same lookup
             // the API does (IWorkspaceRoot.getProject(name).exists()). A closed project is
             // NOT refused: the API opens it itself (IWorkspaceSupport.setUpProject).
+            boolean externalObjects;
             try
             {
-                support.requireProject(projectName);
+                externalObjects = support.requireProject(projectName);
             }
             catch (IllegalArgumentException refusal)
             {
@@ -314,6 +316,12 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             {
                 return ToolResult.error(String.format(Locale.ROOT, McpConstants.EXPORT_PROTECTED_DESTINATION,
                     outputPath, guarded) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+            }
+
+            if (externalObjects && destination != null && !Support.isEmptyDirectory(outputPath))
+            {
+                return ToolResult.error("For external-object projects, use a new or empty outputPath: " //$NON-NLS-1$
+                    + outputPath + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
             }
 
             // Defense-in-depth: export can write to ANY absolute path. With the
@@ -340,7 +348,6 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             // exportProject(String projectName, Path outputPath)
             Method method = api.getClass().getMethod("exportProject", //$NON-NLS-1$
                 String.class, Path.class);
-            Path rootXml = outputPath.resolve("Configuration.xml"); //$NON-NLS-1$
 
             if (!progress.tryCommit())
             {
@@ -355,7 +362,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     progress.remainingMillis(), ignored -> {
                         try
                         {
-                            runCommittedExport(projectName, outputPath, destination, rootXml, outsideWorkspace,
+                            runCommittedExport(projectName, outputPath, destination, externalObjects, outsideWorkspace,
                                 method, api, progress, monitor, state);
                         }
                         finally
@@ -395,8 +402,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
     }
 
-    private void runCommittedExport(String projectName, Path outputPath, BasicFileAttributes destination, Path rootXml,
-        boolean outsideWorkspace, Method method, Object api, ProgressReporter progress,
+    private void runCommittedExport(String projectName, Path outputPath, BasicFileAttributes destination,
+        boolean externalObjects, boolean outsideWorkspace, Method method, Object api, ProgressReporter progress,
         IProgressMonitor monitor, ExportState state)
     {
         Path staging = null;
@@ -411,19 +418,18 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return;
             }
             invokeExport(method, api, projectName, staging);
-            Path stagedRoot = staging.resolve("Configuration.xml"); //$NON-NLS-1$
-            boolean proven = Files.isRegularFile(stagedRoot, LinkOption.NOFOLLOW_LINKS);
+            RootState root = stagedRoot(staging, externalObjects);
             boolean retried = false;
             List<String> notReady = List.of();
 
-            if (!proven && !Files.exists(stagedRoot, LinkOption.NOFOLLOW_LINKS) && !monitor.isCanceled())
+            if (root == RootState.MISSING && !monitor.isCanceled())
             {
                 progress.add("No root XML was written; settling project before the single retry."); //$NON-NLS-1$
                 if (pause.test(Math.min(RETRY_PAUSE_MS, progress.remainingMillis())) && !monitor.isCanceled())
                 {
                     notReady = settle.apply(projectName, Math.min(RETRY_SETTLE_TIMEOUT_MS, progress.remainingMillis()));
-                    proven = Files.isRegularFile(stagedRoot, LinkOption.NOFOLLOW_LINKS);
-                    if (!proven && !Files.exists(stagedRoot, LinkOption.NOFOLLOW_LINKS) && !monitor.isCanceled())
+                    root = stagedRoot(staging, externalObjects);
+                    if (root == RootState.MISSING && !monitor.isCanceled())
                     {
                         // Never mix the first attempt's subordinate files into the retry.
                         if (!BinaryToXmlConverter.deleteQuietly(staging))
@@ -440,14 +446,17 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                             return;
                         }
                         invokeExport(method, api, projectName, staging);
-                        proven = Files.isRegularFile(staging.resolve("Configuration.xml"), LinkOption.NOFOLLOW_LINKS); //$NON-NLS-1$
+                        root = stagedRoot(staging, externalObjects);
                     }
                 }
             }
             checkBudget(monitor);
-            if (!proven)
+            if (root != RootState.PROVEN)
             {
-                state.observeSettled(ToolResult.error(notExportedError(rootXml, projectName, retried, notReady))
+                String expected = externalObjects
+                    ? "a root .xml file directly in ExternalDataProcessors or ExternalReports" //$NON-NLS-1$
+                    : "root file '" + outputPath.resolve("Configuration.xml") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                state.observeSettled(ToolResult.error(notExportedError(expected, projectName, retried, notReady))
                     .toJson());
                 return;
             }
@@ -479,7 +488,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return;
             }
             // Rename whole directories so the destination never contains files from both exports.
-            Path retired = support.publish(staging, outputPath, destination,
+            Path retired = support.publish(staging, outputPath, destination, externalObjects,
                 pending -> state.observeSettled(pending == null ? completed : completed + "\n\n> " //$NON-NLS-1$
                     + String.format(Locale.ROOT, McpConstants.EXPORT_RETIRED_CLEANUP_PENDING, pending)));
             staging = null;
@@ -675,7 +684,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
         }
 
-        Path publish(Path staging, Path outputPath, BasicFileAttributes expected, Consumer<Path> published)
+        Path publish(Path staging, Path outputPath, BasicFileAttributes expected, boolean emptyOnly,
+            Consumer<Path> published)
             throws IOException
         {
             BasicFileAttributes current = readDestination(outputPath);
@@ -701,7 +711,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             }
 
             Set<String> staged = stagedNames(staging);
-            requireReplaceable(outputPath, outputPath, staged, ""); //$NON-NLS-1$
+            requireReplaceable(outputPath, outputPath, staged, emptyOnly, ""); //$NON-NLS-1$
             try
             {
                 preserveDestinationAccess(outputPath, staging);
@@ -740,7 +750,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 try
                 {
                     // Only this code knows the retired path, so this re-check cannot race an external writer.
-                    requireReplaceable(previous, outputPath, staged, McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED);
+                    requireReplaceable(previous, outputPath, staged, emptyOnly,
+                        McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED);
                     requireAbsent(outputPath);
                     moveDirectory(staging, outputPath);
                 }
@@ -830,8 +841,18 @@ public class ExportConfigurationToXmlTool implements IMcpTool
          * top-level Configuration.xml. OS metadata files (.DS_Store, Thumbs.db, desktop.ini) are replaceable. Runs on
          * outputPath before anything moves and again on the renamed-aside copy; {@code shown} names outputPath.
          */
-        private void requireReplaceable(Path listed, Path shown, Set<String> staged, String prefix) throws IOException
+        private void requireReplaceable(Path listed, Path shown, Set<String> staged, boolean emptyOnly, String prefix)
+            throws IOException
         {
+            if (emptyOnly)
+            {
+                if (!isEmptyDirectory(listed))
+                {
+                    throw new PublicationRefusedException(prefix + "External-object outputPath is no longer empty: " //$NON-NLS-1$
+                        + shown + ". Use a fresh outputPath.", null); //$NON-NLS-1$
+                }
+                return;
+            }
             List<String> links = new ArrayList<>();
             List<String> foreign = new ArrayList<>();
             boolean populated = false;
@@ -1001,12 +1022,23 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
         }
 
-        void requireProject(String projectName)
+        static boolean isEmptyDirectory(Path directory) throws IOException
         {
-            if (!ProjectContext.of(projectName).exists())
+            try (Stream<Path> entries = Files.list(directory))
+            {
+                return entries.findAny().isEmpty();
+            }
+        }
+
+        boolean requireProject(String projectName)
+        {
+            ProjectContext context = ProjectContext.of(projectName);
+            if (!context.exists())
             {
                 throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName));
             }
+            return Boolean.TRUE.equals(ProjectContext.hasAnyNature(context.project(),
+                List.of(ProjectImportValidation.NATURE_EXTERNAL_OBJECTS)));
         }
 
         Object exportApi()
@@ -1066,10 +1098,59 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     }
 
     /** The final error when no attempt proved the root. */
+    private enum RootState { MISSING, INVALID, PROVEN }
+
+    private static RootState stagedRoot(Path staging, boolean externalObjects) throws IOException
+    {
+        if (!externalObjects)
+        {
+            Path path = staging.resolve("Configuration.xml"); //$NON-NLS-1$
+            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+            {
+                return RootState.PROVEN;
+            }
+            return Files.exists(path, LinkOption.NOFOLLOW_LINKS) ? RootState.INVALID : RootState.MISSING;
+        }
+
+        RootState result = RootState.MISSING;
+        for (String type : List.of("ExternalDataProcessors", "ExternalReports")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Path folder = staging.resolve(type);
+            if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS))
+            {
+                if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS))
+                {
+                    return RootState.INVALID;
+                }
+                continue;
+            }
+            try (Stream<Path> entries = Files.list(folder))
+            {
+                for (Path path : (Iterable<Path>)entries::iterator)
+                {
+                    if (path.getFileName().toString().endsWith(".xml")) //$NON-NLS-1$
+                    {
+                        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                        {
+                            return RootState.INVALID;
+                        }
+                        result = RootState.PROVEN;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
     static String notExportedError(Path rootXml, String projectName, boolean retried, List<String> notReady)
     {
+        return notExportedError("root file '" + rootXml + "'", projectName, retried, notReady); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static String notExportedError(String expected, String projectName, boolean retried, List<String> notReady)
+    {
         StringBuilder sb = new StringBuilder();
-        sb.append("EDT returned without writing root file '").append(rootXml).append("' ("); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("EDT returned without writing ").append(expected).append(" ("); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append(retried ? "attempted twice" : "attempted once"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("; it may have been cancelled while the project was restarting). "); //$NON-NLS-1$
         if (notReady != null && !notReady.isEmpty())

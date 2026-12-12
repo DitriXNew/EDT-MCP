@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -298,9 +299,77 @@ public class ExportConfigurationToXmlToolTest
         }
     }
 
+    @Test
+    public void testExternalObjectRootsPublishedInsteadOfConfigurationXml() throws Exception
+    {
+        for (ExportMode mode : List.of(ExportMode.EXTERNAL_PROCESSOR, ExportMode.EXTERNAL_REPORT))
+        {
+            try (ExportAttempt attempt = new ExportAttempt(mode))
+            {
+                attempt.externalObjects = true;
+                assertTrue(attempt.execute().contains("status: success")); //$NON-NLS-1$
+                assertEquals(1, attempt.api.calls);
+                String type = mode == ExportMode.EXTERNAL_PROCESSOR ? "ExternalDataProcessors" : "ExternalReports"; //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(Files.isRegularFile(attempt.output.resolve(type).resolve("Probe.xml"))); //$NON-NLS-1$
+                assertFalse(Files.exists(attempt.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
+    public void testExternalObjectExportRejectsConfigurationRootAndNestedXml() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.ROOT_FILE, ExportMode.NESTED_EXTERNAL_XML))
+        {
+            attempt.externalObjects = true;
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("ExternalDataProcessors or ExternalReports")); //$NON-NLS-1$
+            assertEquals(2, attempt.api.calls);
+            assertFalse(Files.exists(attempt.output.resolve("ExternalReports"))); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testExternalObjectExportRefusesExistingContentBeforeNativeCall() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            attempt.externalObjects = true;
+            Path old = attempt.output.resolve("Configuration.xml"); //$NON-NLS-1$
+            Files.writeString(old, "old"); //$NON-NLS-1$
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("new or empty outputPath")); //$NON-NLS-1$
+            assertEquals(0, attempt.api.calls);
+            assertEquals("old", Files.readString(old)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testExternalObjectExportDoesNotReplaceDestinationPopulatedDuringNativeCall() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING, ExportMode.EXTERNAL_PROCESSOR))
+        {
+            attempt.externalObjects = true;
+            Path newFile = attempt.output.resolve("Configuration.xml"); //$NON-NLS-1$
+            attempt.onSettle = () -> {
+                try
+                {
+                    Files.writeString(newFile, "not an export"); //$NON-NLS-1$
+                }
+                catch (IOException failure)
+                {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+            };
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains(McpConstants.EXPORT_NOT_PUBLISHED)); //$NON-NLS-1$
+            assertEquals("not an export", Files.readString(newFile)); //$NON-NLS-1$
+        }
+    }
+
     private enum ExportMode
     {
-        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE
+        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE, EXTERNAL_PROCESSOR, EXTERNAL_REPORT, NESTED_EXTERNAL_XML
     }
 
     /** A normally returning CLI boundary with real output files, including its silent no-op case. */
@@ -340,6 +409,16 @@ public class ExportConfigurationToXmlToolTest
             case ROOT_FILE:
                 Files.writeString(output.resolve("Configuration.xml"), "<Metadata/>");
                 break;
+            case EXTERNAL_PROCESSOR, EXTERNAL_REPORT, NESTED_EXTERNAL_XML:
+                String folder = switch (mode)
+                {
+                case EXTERNAL_PROCESSOR -> "ExternalDataProcessors"; //$NON-NLS-1$
+                case EXTERNAL_REPORT -> "ExternalReports"; //$NON-NLS-1$
+                default -> "ExternalReports/Probe"; //$NON-NLS-1$
+                };
+                Path directory = Files.createDirectories(output.resolve(folder));
+                Files.writeString(directory.resolve("Probe.xml"), "<Metadata/>"); //$NON-NLS-1$ //$NON-NLS-2$
+                break;
             default:
                 break;
             }
@@ -358,6 +437,7 @@ public class ExportConfigurationToXmlToolTest
         List<String> notReady = List.of();
         Runnable onSettle = () -> { };
         boolean pauseCompletes = true;
+        boolean externalObjects;
 
         ExportAttempt(ExportMode... modes) throws Exception
         {
@@ -375,7 +455,7 @@ public class ExportConfigurationToXmlToolTest
                 new ExportConfigurationToXmlTool.Support()
                 {
                     @Override
-                    void requireProject(String name) { }
+                    boolean requireProject(String name) { return externalObjects; }
 
                     @Override
                     Object exportApi() { return api; }
