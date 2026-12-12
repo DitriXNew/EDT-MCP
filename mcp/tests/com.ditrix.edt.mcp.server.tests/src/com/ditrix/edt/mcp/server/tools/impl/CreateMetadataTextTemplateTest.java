@@ -67,9 +67,12 @@ public class CreateMetadataTextTemplateTest
         assertCreatedType("СхемаКомпоновкиДанных", TemplateType.DATA_COMPOSITION_SCHEMA);
     }
 
-    @Test public void testCreateBinaryDataRefused() throws Exception
+    @Test public void testCreateBinaryTemplates() throws Exception
     {
-        assertRefused("BinaryData");
+        assertCreatedType("BinaryData", TemplateType.BINARY_DATA);
+        assertCreatedType("Двоичные данные", TemplateType.BINARY_DATA);
+        assertCreatedType("AddIn", TemplateType.ADD_IN);
+        assertCreatedType("Внешняя компонента", TemplateType.ADD_IN);
     }
 
     @Test public void testCreateUnknownTemplateTypeRefused() throws Exception
