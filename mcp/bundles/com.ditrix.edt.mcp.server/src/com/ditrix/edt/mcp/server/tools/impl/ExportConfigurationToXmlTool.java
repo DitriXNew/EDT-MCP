@@ -35,6 +35,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import java.util.function.BiFunction;
@@ -61,10 +62,10 @@ import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterruptiblePause;
+import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
-import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
@@ -1032,13 +1033,17 @@ public class ExportConfigurationToXmlTool implements IMcpTool
 
         boolean requireProject(String projectName)
         {
-            ProjectContext context = ProjectContext.of(projectName);
-            if (!context.exists())
+            IProject project = resolveProject(projectName);
+            if (project == null || !project.exists())
             {
                 throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName));
             }
-            return Boolean.TRUE.equals(ProjectContext.hasAnyNature(context.project(),
-                List.of(ProjectImportValidation.NATURE_EXTERNAL_OBJECTS)));
+            return MetadataScope.of(project, null).isExternalObjects();
+        }
+
+        IProject resolveProject(String projectName)
+        {
+            return ProjectContext.of(projectName).project();
         }
 
         Object exportApi()

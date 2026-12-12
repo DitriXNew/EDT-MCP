@@ -20,6 +20,13 @@ import java.util.Map;
 
 import org.junit.Test;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+
+import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
@@ -300,6 +307,29 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
+    public void testRegisteredExternalObjectExportWithUnreadableProjectDescription() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            attempt.useRealProjectClassification = true;
+            when(attempt.project.exists()).thenReturn(true);
+            when(attempt.project.isOpen()).thenReturn(true);
+            when(attempt.project.getDescription()).thenThrow(
+                new CoreException(new Status(IStatus.ERROR, "org.eclipse.core.resources", "Unreadable description"))); //$NON-NLS-1$ //$NON-NLS-2$
+            IV8ProjectManager manager = mock(IV8ProjectManager.class);
+            when(manager.getProject(attempt.project)).thenReturn(mock(IExternalObjectProject.class));
+            try (ActivatorSwap ignored = ActivatorSwap.install(a -> when(a.getV8ProjectManager()).thenReturn(manager)))
+            {
+                String answer = attempt.execute();
+                assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
+                assertTrue(Files.isRegularFile(attempt.output.resolve("ExternalDataProcessors/Probe.xml"))); //$NON-NLS-1$
+                assertEquals(1, attempt.api.calls);
+                verify(attempt.project, never()).getDescription();
+            }
+        }
+    }
+
+    @Test
     public void testExternalObjectRootsPublishedInsteadOfConfigurationXml() throws Exception
     {
         for (ExportMode mode : List.of(ExportMode.EXTERNAL_PROCESSOR, ExportMode.EXTERNAL_REPORT))
@@ -438,6 +468,7 @@ public class ExportConfigurationToXmlToolTest
         Runnable onSettle = () -> { };
         boolean pauseCompletes = true;
         boolean externalObjects;
+        boolean useRealProjectClassification;
 
         ExportAttempt(ExportMode... modes) throws Exception
         {
@@ -455,7 +486,13 @@ public class ExportConfigurationToXmlToolTest
                 new ExportConfigurationToXmlTool.Support()
                 {
                     @Override
-                    boolean requireProject(String name) { return externalObjects; }
+                    boolean requireProject(String name)
+                    {
+                        return useRealProjectClassification ? super.requireProject(name) : externalObjects;
+                    }
+
+                    @Override
+                    IProject resolveProject(String name) { return project; }
 
                     @Override
                     Object exportApi() { return api; }
