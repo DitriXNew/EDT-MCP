@@ -360,6 +360,21 @@ public class ExportConfigurationToXmlToolTest
     }
 
     @Test
+    public void testExternalObjectExportRejectsConfigurationOnlyMetadataFolders() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.CONFIGURATION_METADATA_XML))
+        {
+            attempt.externalObjects = true;
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("ExternalDataProcessors or ExternalReports")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("DataProcessors or Reports")); //$NON-NLS-1$
+            assertEquals(2, attempt.api.calls);
+            assertFalse(Files.exists(attempt.output.resolve("DataProcessors"))); //$NON-NLS-1$
+            assertFalse(Files.exists(attempt.output.resolve("Reports"))); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testExternalObjectExportRefusesExistingContentBeforeNativeCall() throws Exception
     {
         try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
@@ -399,7 +414,8 @@ public class ExportConfigurationToXmlToolTest
 
     private enum ExportMode
     {
-        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE, EXTERNAL_PROCESSOR, EXTERNAL_REPORT, NESTED_EXTERNAL_XML
+        NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE, EXTERNAL_PROCESSOR, EXTERNAL_REPORT,
+        NESTED_EXTERNAL_XML, CONFIGURATION_METADATA_XML
     }
 
     /** A normally returning CLI boundary with real output files, including its silent no-op case. */
@@ -438,6 +454,12 @@ public class ExportConfigurationToXmlToolTest
                 break;
             case ROOT_FILE:
                 Files.writeString(output.resolve("Configuration.xml"), "<Metadata/>");
+                break;
+            case CONFIGURATION_METADATA_XML:
+                Files.writeString(Files.createDirectories(output.resolve("DataProcessors")).resolve("Probe.xml"), //$NON-NLS-1$ //$NON-NLS-2$
+                    "<Metadata/>"); //$NON-NLS-1$
+                Files.writeString(Files.createDirectories(output.resolve("Reports")).resolve("Probe.xml"), //$NON-NLS-1$ //$NON-NLS-2$
+                    "<Metadata/>"); //$NON-NLS-1$
                 break;
             case EXTERNAL_PROCESSOR, EXTERNAL_REPORT, NESTED_EXTERNAL_XML:
                 String folder = switch (mode)

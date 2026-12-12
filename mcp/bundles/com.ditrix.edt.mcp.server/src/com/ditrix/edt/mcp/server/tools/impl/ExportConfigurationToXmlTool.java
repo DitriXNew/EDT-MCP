@@ -115,6 +115,14 @@ public class ExportConfigurationToXmlTool implements IMcpTool
      */
     static final Set<String> EXPORT_ENTRY_NAMES = exportEntryNames();
 
+    /** Standalone XML export folders, ordered for stable diagnostics. */
+    private static final List<String> EXTERNAL_ROOT_FOLDERS = Stream.of(MetadataTypeUtils.MetadataTypeInfo.values())
+        .filter(MetadataTypeUtils.MetadataTypeInfo::isStandalone)
+        .map(MetadataTypeUtils.MetadataTypeInfo::getEnglishPlural)
+        .distinct()
+        .sorted()
+        .toList();
+
     /** The root file that proves a populated destination is a previous XML export. */
     private static final String ROOT_FILE = "Configuration.xml"; //$NON-NLS-1$
 
@@ -455,7 +463,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             if (root != RootState.PROVEN)
             {
                 String expected = externalObjects
-                    ? "a root .xml file directly in ExternalDataProcessors or ExternalReports" //$NON-NLS-1$
+                    ? "a root .xml file directly in " + String.join(" or ", EXTERNAL_ROOT_FOLDERS) //$NON-NLS-1$ //$NON-NLS-2$
                     : "root file '" + outputPath.resolve("Configuration.xml") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 state.observeSettled(ToolResult.error(notExportedError(expected, projectName, retried, notReady))
                     .toJson());
@@ -1118,7 +1126,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
 
         RootState result = RootState.MISSING;
-        for (String type : List.of("ExternalDataProcessors", "ExternalReports")) //$NON-NLS-1$ //$NON-NLS-2$
+        for (String type : EXTERNAL_ROOT_FOLDERS)
         {
             Path folder = staging.resolve(type);
             if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS))
