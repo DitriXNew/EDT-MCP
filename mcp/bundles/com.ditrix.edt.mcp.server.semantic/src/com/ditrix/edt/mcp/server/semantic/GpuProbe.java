@@ -32,7 +32,7 @@ final class GpuProbe {
         if (result == null) {
             result = !windows() ? CompletableFuture.completedFuture(text("gpuNotWindows"))
                 : enumeration().handle((adapters, e) -> e == null ? verdict(adapters)
-                    : text("gpuUnknown", String.valueOf((e.getCause() == null ? e : e.getCause()).getMessage())));
+                    : text("gpuUnknown", String.valueOf(recoverable(e).getMessage())));
         }
         return result;
     }
@@ -65,7 +65,14 @@ final class GpuProbe {
     /** This machine's adapters, enumerated once per EDT session; empty off Windows or when enumeration fails. */
     static List<Adapter> installed() {
         try { return enumeration().join(); }
-        catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException e) { return List.of(); }
+        catch (java.util.concurrent.CompletionException e) { recoverable(e); return List.of(); }
+    }
+
+    // Like the probe before it: a runtime or linkage failure means "no GPU"; any other Error propagates.
+    private static Throwable recoverable(Throwable e) {
+        Throwable cause = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
+        if (cause instanceof Error error && !(cause instanceof LinkageError)) { throw error; }
+        return cause;
     }
 
     static String verdict(List<Adapter> adapters) {

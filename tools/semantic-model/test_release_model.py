@@ -163,6 +163,14 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "GPU_ASSETS is not GPU_MODEL_ASSET"):
                 release.check_java(rows, "t", "b" * 40, "fp16")
 
+    def test_fp16_release_ignores_commented_out_wiring(self):
+        rows = self.gpu_fixture()
+        java = self.gpu_java("t", rows[0]).replace("static final List<Asset> GPU_ASSETS", "/* static final List<Asset> GPU_ASSETS")
+        java = java.replace(".toList();\n", ".toList(); */\nstatic final List<Asset> GPU_ASSETS = ASSETS;\n")
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=java)):
+            with self.assertRaisesRegex(ValueError, "GPU_ASSETS is not GPU_MODEL_ASSET"):
+                release.check_java(rows, "t", "b" * 40, "fp16")
+
     def test_fp16_release_rejects_the_int8_tag(self):
         rows = self.gpu_fixture()
         with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(

@@ -67,9 +67,12 @@ def check_java(rows, tag, target=None, variant="int8"):
         if len(gpu) != 1 or gpu_name is None:
             raise ValueError("Cannot resolve ModelStore.GPU_MODEL_ASSET")
         # The pinned graph must also be the one GPU_ASSETS ships, beside the shared int8 rows.
-        if re.search(r'static final List<Asset> GPU_ASSETS\s*=\s*java\.util\.stream\.Stream\.concat\(\s*'
-                     r'java\.util\.stream\.Stream\.of\(GPU_MODEL_ASSET\),\s*'
-                     r'ASSETS\.stream\(\)\.filter\(a -> !a\.name\(\)\.equals\(MODEL\)\)\)\.toList\(\);', text) is None:
+        # Comments are dropped so only the active declaration counts (string literals here hold no "/*" or "//" before it).
+        code = re.sub(r'/\*.*?\*/|(?<!:)//[^\n]*', '', text, flags=re.S)
+        if len(re.findall(r'\bGPU_ASSETS\s*=', code)) != 1 or re.search(
+                r'static final List<Asset> GPU_ASSETS\s*=\s*java\.util\.stream\.Stream\.concat\(\s*'
+                r'java\.util\.stream\.Stream\.of\(GPU_MODEL_ASSET\),\s*'
+                r'ASSETS\.stream\(\)\.filter\(a -> !a\.name\(\)\.equals\(MODEL\)\)\)\.toList\(\);', code) is None:
             raise ValueError("ModelStore.GPU_ASSETS is not GPU_MODEL_ASSET plus the shared ASSETS rows")
         expected = [(gpu_name.group(1), int(gpu[0][0]), gpu[0][1])] + [r for r in expected if r[0] != model.group(1)]
     if expected != rows or count != len(rows):
