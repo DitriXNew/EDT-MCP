@@ -14,12 +14,23 @@ The skills in [.claude/skills/](.claude/skills/) are plain Markdown. Read the on
 | A new tool | `edt-mcp-new-tool` |
 | Build and unit tests | `edt-mcp-build-test` |
 | Automated e2e tests (`tests/e2e/`) | `edt-mcp-e2e-testing` |
+| Security boundaries and security review | `edt-mcp-security` |
 | Reviewing a PR, answering findings | `edt-mcp-code-review` |
 | Finishing a change | `edt-mcp-ready-to-deploy` |
 
 Contribution workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Review guidelines
+
+Read [SECURITY.md](SECURITY.md) and [docs/threat-model.md](docs/threat-model.md).
+For changes crossing a trust boundary apply [edt-mcp-security](.claude/skills/edt-mcp-security/SKILL.md).
+Trace every affected entry point to its first privileged effect, including refusal,
+retry and cleanup. Flag new unauthorized execution, credential exposure, cross-project
+writes or publication of untrusted artifacts as **P1**. Flag missing limits, overbroad
+grants and missing negative tests as **P2** when no higher-impact path is established.
+Give the changed line, realistic preconditions, impact and the test that would catch it.
+Keep secrets and private vulnerability details out of PR comments.
+
 
 Apply [edt-mcp-code-review](.claude/skills/edt-mcp-code-review/SKILL.md). Flag as **P1** a wrong result or data
 loss, and as **P2**:

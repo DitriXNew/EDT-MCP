@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IStatus;
@@ -50,6 +52,9 @@ import com.google.gson.JsonParser;
  */
 public class ExportConfigurationToXmlToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void testPopulatedDestinationIsReplacedWithARewrittenRoot() throws Exception
     {

@@ -297,6 +297,23 @@ public class ToolContractConsistencyTest
         return found;
     }
 
+    @Test
+    public void credentialParametersRequirePrivateHistory()
+    {
+        assertTrue(registry.getToolCount() >= 50);
+        for (IMcpTool tool : registry.getAllTools())
+        {
+            for (String key : propertyNames(parseObjectSchema(tool)))
+            {
+                if (key.matches("(?i).*(password|token|secret)$"))
+                {
+                    assertTrue(describe(tool) + " exposes " + key + " to history",
+                        com.ditrix.edt.mcp.server.history.McpCallHistory.sensitive(tool.getName()));
+                }
+            }
+        }
+    }
+
     private static String describe(IMcpTool tool)
     {
         return tool.getClass().getSimpleName() + " (" + tool.getName() + ")"; //$NON-NLS-1$ //$NON-NLS-2$

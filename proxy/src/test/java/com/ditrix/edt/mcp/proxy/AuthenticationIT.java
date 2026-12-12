@@ -70,6 +70,20 @@ public class AuthenticationIT
             "backend." + ports[0] + ".token", FIRST_TOKEN, "backend." + ports[1] + ".token", SECOND_TOKEN);
     }
 
+    @Test
+    public void unverifiedResponderReceivesNeitherTokenNorCatalogRequest() throws Exception
+    {
+        first.setProofToken(null);
+        connect();
+        assertNotNull(client.listTools().getAsJsonObject("result"));
+        assertEquals(1, second.toolsListCount());
+        assertEquals(0, first.toolsListCount());
+        assertEquals(0, first.getInitializeCount());
+        assertNull(first.lastAuthorization());
+        assertTrue(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()).toString()
+            .contains("failed endpoint proof"));
+    }
+
     @After
     public void tearDown()
     {
@@ -194,6 +208,8 @@ public class AuthenticationIT
     @Test
     public void wrongBackendTokenReportsAuthenticationAndLeavesTheOtherEdtUsable() throws Exception
     {
+        // The peer proves its identity but separately rejects the MCP credential.
+        second.setProofToken("incorrect-edt-key");
         properties.setProperty("backend." + second.getPort() + ".token", "incorrect-edt-key");
         connect();
         assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));
@@ -292,7 +308,9 @@ public class AuthenticationIT
         connect();
         JsonObject initial = client.listTools().getAsJsonObject("result");
         first.setAuthToken("revoked-first");
+        first.setProofToken(FIRST_TOKEN);
         second.setAuthToken("revoked-second");
+        second.setProofToken(SECOND_TOKEN);
         JsonObject response = client.listTools();
         assertEquals(initial, response.getAsJsonObject("result"));
         assertEquals(1, first.rejectedAuthCount());
@@ -324,6 +342,7 @@ public class AuthenticationIT
             var older = executor.submit(() -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
             assertTrue(gate.entered.await(3, TimeUnit.SECONDS));
             first.setAuthToken("revoked");
+            first.setProofToken(FIRST_TOKEN);
             assertThrows(Backend.AuthenticationException.class,
                 () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
             String failure = backend.authenticationError();
@@ -347,6 +366,7 @@ public class AuthenticationIT
         Backend backend = new Backend(first.getPort(), http, 3, FIRST_TOKEN, new BackendRegistry.StopMark());
         backend.listProjects(-1, null);
         first.setAuthToken("revoked");
+        first.setProofToken(FIRST_TOKEN);
         first.setAuthFailureStatus(403);
         var executor = Executors.newSingleThreadExecutor();
         try (var gate = first.pauseNextRequest())
@@ -371,6 +391,7 @@ public class AuthenticationIT
     {
         connect();
         first.setAuthToken("rotated-edt-key");
+        first.setProofToken(FIRST_TOKEN);
         first.setAuthFailureStatus(403);
         int initializations = first.getInitializeCount();
         JsonObject response = client.listTools();
@@ -384,6 +405,7 @@ public class AuthenticationIT
         assertNoSecrets(response.toString());
 
         proxy.stop();
+        first.setProofToken("rotated-edt-key");
         properties.setProperty("backend." + first.getPort() + ".token", "rotated-edt-key");
         connect();
         assertPort(first.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")));

@@ -1,0 +1,7 @@
+{
+  "name": "edt-mcp-conformance",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/conformance": "0.1.16"
+  }
+}

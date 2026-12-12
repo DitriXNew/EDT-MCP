@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IProject;
@@ -24,6 +25,9 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
@@ -81,6 +85,7 @@ public class AskWorkmateTool implements IMcpTool
 
     private final WorkmateGateway gateway;
     private final BackgroundJobs jobs;
+    private final BiFunction<String, ConsentPreview, ConsentDecision> consent;
 
     public AskWorkmateTool()
     {
@@ -94,6 +99,13 @@ public class AskWorkmateTool implements IMcpTool
 
     AskWorkmateTool(WorkmateGateway gateway, BackgroundJobs jobs)
     {
+        this(gateway, jobs, DestructiveConsentGate.getInstance()::requireConsent);
+    }
+
+    AskWorkmateTool(WorkmateGateway gateway, BackgroundJobs jobs,
+        BiFunction<String, ConsentPreview, ConsentDecision> consent)
+    {
+        this.consent = consent;
         this.gateway = gateway;
         this.jobs = jobs;
     }
@@ -254,6 +266,17 @@ public class AskWorkmateTool implements IMcpTool
                 return timeoutSecondsError(params.get(KEY_TIMEOUT_SECONDS));
             }
             timeoutSeconds = parsedTimeout.intValue();
+        }
+
+        // Ask before admitting a job. Neither its caller-controlled name nor its arguments belong in the log.
+        ConsentPreview preview = ConsentPreview.withUnloggableNames(
+            "Run a Workmate tool directly", //$NON-NLS-1$
+            "This may execute arbitrary code in EDT. Argument length: " //$NON-NLS-1$
+                + (workmateArgs == null ? 0 : workmateArgs.length()), 1, java.util.List.of(workmateTool));
+        ConsentDecision decision = consent.apply(NAME, preview);
+        if (decision != ConsentDecision.ALLOW)
+        {
+            return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
         }
 
         final int jobTimeoutSeconds = timeoutSeconds;

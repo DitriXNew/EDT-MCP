@@ -13,6 +13,9 @@ import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.RegexBudget;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -145,6 +148,19 @@ public final class PiiRedactor
      * the production entry can emit a meta-only audit line.
      */
     static Outcome redact(String result, PiiRuleSet ruleSet, String salt)
+    {
+        try
+        {
+            return runPass(result, ruleSet, salt);
+        }
+        catch (RegexBudget.Stopped | StackOverflowError stopped)
+        {
+            // No partial result and no fallback to the original unredacted payload.
+            return new Outcome(ToolResult.error("PII redaction stopped. Simplify the PII regex rules and retry.").toJson(), 0); //$NON-NLS-1$
+        }
+    }
+
+    private static Outcome runPass(String result, PiiRuleSet ruleSet, String salt)
     {
         if (result == null || ruleSet == null || ruleSet.isEmpty())
         {
@@ -393,6 +409,7 @@ public final class PiiRedactor
     {
         private final List<CompiledRule> nameRules = new ArrayList<>();
         private final List<CompiledRule> valueRules = new ArrayList<>();
+        private final RegexBudget budget = new RegexBudget();
         private final Pseudonymizer pseudonymizer;
 
         RuleEngine(PiiRuleSet ruleSet, Pseudonymizer pseudonymizer)
@@ -413,6 +430,10 @@ public final class PiiRedactor
             if (!rule.isEnabled())
             {
                 return;
+            }
+            if (rule.getRegex() != null && rule.getRegex().length() > RegexBudget.MAX_PATTERN_LENGTH)
+            {
+                throw new RegexBudget.Stopped();
             }
             Pattern pattern = safeCompile(rule.getRegex());
             if (pattern == null)
@@ -444,7 +465,7 @@ public final class PiiRedactor
             }
             for (CompiledRule rule : nameRules)
             {
-                if (rule.pattern.matcher(name).find())
+                if (budget.matcher(rule.pattern, name).find())
                 {
                     return rule;
                 }
@@ -468,7 +489,7 @@ public final class PiiRedactor
             String out = value;
             for (CompiledRule rule : valueRules)
             {
-                Matcher matcher = rule.pattern.matcher(out);
+                Matcher matcher = budget.matcher(rule.pattern, out);
                 // replaceAll(Function) still interprets $ and \ in the returned text: quote it.
                 out = matcher.replaceAll(mr -> {
                     count[0]++;

@@ -1,14 +1,82 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Offline product release selection contracts."""
+"""Offline release and supply chain contracts."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SELECT = ROOT / ".github/scripts/select-product-release.sh"
+GUARD = ROOT / ".github/scripts/verify-release-tag.sh"
+
+
+class SupplyChainTests(unittest.TestCase):
+    def test_bundled_libraries_match_exact_inventory_and_digests(self):
+        lib = ROOT / "mcp/bundles/com.ditrix.edt.mcp.server/lib"
+        actual = [f"{hashlib.sha256(jar.read_bytes()).hexdigest()}  {jar.name}"
+                  for jar in sorted(lib.glob("*.jar"))]
+        self.assertTrue(actual)
+        self.assertEqual(actual, (lib / "SHA256SUMS").read_text(encoding="ascii").splitlines())
+
+    def test_remote_actions_are_commit_pinned(self):
+        for folder in ("actions", "workflows"):
+            for path in (ROOT / ".github" / folder).rglob("*.y*ml"):
+                for action in re.findall(r"^\s*(?:-\s+)?uses:\s*(\S+)", path.read_text(encoding="utf-8"), re.M):
+                    if not action.startswith("./"):
+                        self.assertRegex(action, r"^[^@]+@[a-f0-9]{40}$", str(path))
+
+    def test_tag_must_match_trigger_and_be_reachable_from_master(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                    cwd=repo, text=True).strip()
+
+            def check(*args):
+                return subprocess.run(["bash", str(GUARD), *args], cwd=repo, text=True, capture_output=True)
+
+            git("init", "--quiet", "-b", "master")
+            git("commit", "--quiet", "--allow-empty", "-m", "stable")
+            sha = git("rev-parse", "HEAD")
+            git("tag", "-a", "v1.0.0", "-m", "release")
+            git("tag", "v1.0.0-rc")
+            git("commit", "--quiet", "--allow-empty", "-m", "later")
+            git("update-ref", "refs/remotes/origin/master", "HEAD")
+            git("tag", "v1.0.1")
+            git("commit", "--quiet", "--allow-empty", "-m", "unmerged")
+            git("tag", "v1.0.2")
+            for tag in ("v1.0.0", "v1.0.1"):
+                commit = git("rev-list", "-n", "1", tag)
+                result = check(tag, commit)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), commit)
+            for args in (("v1.0.2",), ("v1.0.0-rc",), ("v1.0.1", sha), ("v9.9.9",)):
+                with self.subTest(args=args):
+                    result = check(*args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+
+    def test_downloads_reject_wrong_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for artifact in ("jacoco-cli", "eclipse", "rustup-init"):
+                with self.subTest(artifact=artifact):
+                    # Stub the network in the shell that sources the real verification script.
+                    result = subprocess.run(["bash", "-c", """
+                        export RUNNER_TEMP="$PWD"
+                        curl() { printf 'wrong bytes' > "$file"; }
+                        script=$1
+                        shift
+                        source "$script"
+                    """, "_", str(ROOT / ".github/scripts/download-pinned.sh"), artifact,
+                        "https://example.invalid/archive"], cwd=tmp, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("FAILED", result.stdout)
+
 
 class ReleaseSelectionTests(unittest.TestCase):
     @staticmethod

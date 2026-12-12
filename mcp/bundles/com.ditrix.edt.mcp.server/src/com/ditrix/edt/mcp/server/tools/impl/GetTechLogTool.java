@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -88,7 +89,7 @@ public class GetTechLogTool implements IMcpTool
             if (!List.of("summary", "details", "chain", "events").contains(mode))
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use describe, summary, details, chain or events.");
             if (!present(path)) throw new IllegalArgumentException("path is required for " + mode + "; pass an absolute JSON log file/directory or use mode=describe.");
-            var index = TechLogReader.read(Path.of(path), mb, seconds, from, to);
+            var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), mb, seconds, from, to);
             if (mode.equals("summary")) return warning + TechLogAnalysis.summary(index, limit, offset);
             String header = warning + TechLogAnalysis.header(index) + "\n";
             try (var reads = new TechLogReader.ReadSession(mb, seconds))

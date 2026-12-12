@@ -317,6 +317,10 @@ public class InfobaseSessionsTool implements IMcpTool
         // ProcessBuilder.start() refuses a NUL-bearing argument BEFORE it creates anything, so a
         // message carrying one could only ever fail - and would do it late, as an unknown
         // mutation outcome. Refusing it here keeps the answer definitive and actionable.
+        if (message != null && message.stripLeading().startsWith("-")) //$NON-NLS-1$
+        {
+            return "Remove the leading dash from message before terminating sessions."; //$NON-NLS-1$
+        }
         if (message != null && message.indexOf(0) >= 0)
         {
             return "message must not contain a NUL character (U+0000): the platform refuses " //$NON-NLS-1$

@@ -439,6 +439,11 @@ public class BuildExternalObjectsTool implements IMcpTool
         {
             return prepared.errorJson;
         }
+        String problem = WorkspacePaths.allowedRootProblem(outputDir, KEY_OUTPUT_DIR);
+        if (problem != null)
+        {
+            return ToolResult.error(noRun(problem)).toJson();
+        }
         if (!progress.tryCommit())
         {
             // The registry already published the cancellation or the pre-commit deadline; this text is unused.
@@ -555,7 +560,8 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         try
         {
-            Path outputDir = Paths.get(outputDirStr).toAbsolutePath().normalize();
+            Path outputDir = WorkspacePaths.requireAllowed(Paths.get(outputDirStr).toAbsolutePath().normalize(),
+                KEY_OUTPUT_DIR);
             if (Files.exists(outputDir) && !Files.isDirectory(outputDir))
             {
                 return OutputDirResolution.failure(

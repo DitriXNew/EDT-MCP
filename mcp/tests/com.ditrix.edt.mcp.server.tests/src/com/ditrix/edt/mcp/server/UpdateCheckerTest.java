@@ -39,6 +39,17 @@ public class UpdateCheckerTest
         });
     }
 
+    @Test public void onlyExactReleasePagesReachTheBrowser()
+    {
+        String root = UpdateChecker.RELEASES_PAGE_URL;
+        for (String url : List.of("file:///temp", "https://github.com.invalid/", root + "/tag/v1.2.3/../other",
+            root + "/tag/v1.2.3?x", root + "/tag/v1.2.3\n"))
+        {
+            assertEquals(root, UpdateChecker.safeReleaseUrl(url));
+        }
+        assertEquals(root + "/tag/v1.2.3", UpdateChecker.safeReleaseUrl(root + "/tag/v1.2.3"));
+    }
+
     @Test public void stableLatestIsTheOnlyRequest() throws Exception
     {
         List<String> requests = new ArrayList<>();

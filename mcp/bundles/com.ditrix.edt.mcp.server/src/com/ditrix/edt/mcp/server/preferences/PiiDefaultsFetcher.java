@@ -15,6 +15,8 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+import com.ditrix.edt.mcp.server.utils.RegexBudget;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -43,7 +45,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
  * {@value #MAX_PAYLOAD_BYTES} bytes, the rule count at {@value #MAX_RULES}, and each
  * rule's {@code regex} is length-bounded ({@value #MAX_PATTERN_LENGTH} chars) and
  * {@code Pattern.compile}-validated, so a hostile mirror cannot smuggle a giant payload
- * or a broken/pathological regex into the live redactor.
+ * or a syntactically invalid regex into the live redactor. Matching has a separate runtime budget.
  *
  * <p>The authoritative JSON&nbsp;&rarr;&nbsp;rule-set decode is delegated to a
  * {@link RulesetDecoder} the caller supplies — in production the Privacy panel passes
@@ -89,7 +91,7 @@ public final class PiiDefaultsFetcher
     static final int MAX_RULES = 5_000;
 
     /** Hard cap on a single regex pattern's length (chars) — guards against pathological patterns. */
-    static final int MAX_PATTERN_LENGTH = 2_000;
+    static final int MAX_PATTERN_LENGTH = RegexBudget.MAX_PATTERN_LENGTH;
 
     /** JSON field: the rules array on the root object. */
     private static final String KEY_RULES = "rules"; //$NON-NLS-1$
@@ -327,6 +329,8 @@ public final class PiiDefaultsFetcher
      */
     private static String validateRows(JsonArray rules)
     {
+        RegexBudget budget = new RegexBudget();
+        String probe = "a".repeat(1024) + "!"; //$NON-NLS-1$ //$NON-NLS-2$
         for (int i = 0; i < rules.size(); i++)
         {
             JsonElement el = rules.get(i);
@@ -348,7 +352,13 @@ public final class PiiDefaultsFetcher
             }
             try
             {
-                Pattern.compile(regex);
+                Pattern compiled = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                // Smoke test only. Runtime matching still needs its own budget on real input.
+                budget.matcher(compiled, probe).find();
+            }
+            catch (RegexBudget.Stopped | StackOverflowError stopped)
+            {
+                return ERR_REJECTED_RULE + (i + 1) + " exceeded the regex evaluation budget."; //$NON-NLS-1$
             }
             catch (PatternSyntaxException e)
             {

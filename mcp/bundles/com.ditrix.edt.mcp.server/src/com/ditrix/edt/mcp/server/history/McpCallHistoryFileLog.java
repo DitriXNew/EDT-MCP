@@ -479,9 +479,10 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         {
             Files.createDirectories(parent);
         }
-        boolean fresh = !Files.exists(logFile) || Files.size(logFile) == 0L;
+        com.ditrix.edt.mcp.server.ipc.PrivatePaths.prepareLog(logFile);
+        boolean fresh = Files.size(logFile) == 0L;
         out = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
-            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            java.nio.file.LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND);
         if (fresh)
         {
             out.write(warningHeaderLine());

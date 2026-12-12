@@ -203,6 +203,25 @@ proxy; select an accessible `workspacePath` to list only that workspace.
 
 ## Security
 
+All contexts reject foreign browser origins. A loopback listener requires a matching
+`Host` with its port and a loopback name or literal. Non-browser callers can omit
+`Origin`. POSTs including shutdown require `Content-Type: application/json`.
+The CLI uses only loopback for status and shutdown and checks the proxy role first.
+
+Upgrade the plugin and proxy together. When a token is configured, a fresh health
+challenge requires an HMAC-SHA256 response bound to role, port and nonce before
+the proxy sends backend credentials. The CLI checks a corresponding proxy proof
+before using its token. Older token-protected peers without this feature fail closed.
+Use separate high-entropy tokens and owner-only config files. File permission
+warnings do not block startup. Discovery body reads have deadlines.
+
+The proof authenticates a response on a separate HTTP exchange. It cannot stop
+an active relay or a port changing hands between proof and use. Tokenless
+backends trust every process that can bind the scanned ports. Cached tools can
+remain visible after disconnect. Restrict the scan range and use a dedicated
+account. Protect remote traffic with SSH or TLS.
+
+
 **The proxy binds loopback (`127.0.0.1`) only by default**, mirroring the EDT-MCP plugin's own
 default: the proxy forwards `tools/call` to EDT-MCP backends whose tool surface includes
 arbitrary-BSL execution (`evaluate_expression`) and destructive operations, so it must not be
@@ -240,6 +259,7 @@ Two further limits guard against resource exhaustion regardless of the bind addr
   moment, and rewriting it for a client that opted out of `structuredContent` a few times that);
   what happens to one larger is said under "Other MCP methods" below.
 - **Session cap** - the proxy tracks at most 10,000 concurrently open client sessions;
+  at capacity it reclaims sessions idle for an hour. If still full,
   `initialize` past that cap is refused with a JSON-RPC error asking idle sessions to be closed
   (`DELETE /mcp`) first.
 - **Admin endpoint checks the immediate TCP peer** - `POST /admin/shutdown` (the `stop`

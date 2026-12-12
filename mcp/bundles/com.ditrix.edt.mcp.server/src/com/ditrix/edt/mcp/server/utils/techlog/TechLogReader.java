@@ -198,7 +198,10 @@ public final class TechLogReader
                 {
                     checkDiscovery(path, deadline, found.size());
                     Path entry = iterator.next();
-                    if (Files.isRegularFile(entry) && isLog(entry)) found.add(entry);
+                    if (Files.isSymbolicLink(entry) && isLog(entry))
+                        throw new IOException("Linked log entries are not supported. Pass a regular file or directory.");
+                    if (Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS) && isLog(entry))
+                        found.add(entry);
                 }
                 found.sort(Comparator.naturalOrder()); files = found;
             }
@@ -389,7 +392,7 @@ public final class TechLogReader
     private static Capture capture(Path path)
     {
         Path manifest = (Files.isDirectory(path) ? path : path.getParent()).resolve("edt-mcp-capture.json");
-        if (!Files.exists(manifest)) return Capture.NONE;
+        if (!Files.isRegularFile(manifest, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Capture.NONE;
         String unreadable = "Unreadable capture manifest " + manifest;
         try
         {

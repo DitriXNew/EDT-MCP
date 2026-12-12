@@ -21,6 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -29,6 +31,9 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 /** Files are published as a directory, and abandoned owners cannot publish late staging results. */
 public class ExportConfigurationToXmlStagingTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void newDestinationUsesNormalDirectoryPermissions() throws Exception
     {

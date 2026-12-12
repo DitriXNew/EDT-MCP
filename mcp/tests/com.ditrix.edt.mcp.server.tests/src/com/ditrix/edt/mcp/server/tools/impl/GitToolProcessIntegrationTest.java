@@ -175,6 +175,45 @@ public class GitToolProcessIntegrationTest
     }
 
     @Test
+    public void statusDisablesConfiguredFsmonitor() throws Exception
+    {
+        Path marker = repository.resolve("marker");
+        Path monitor = repository.resolve("monitor");
+        Files.writeString(monitor, "#!/bin/sh\ntouch marker\n");
+        assertTrue(monitor.toFile().setExecutable(true));
+        git("config", "core.fsmonitor", "./monitor");
+        git("status", "--short");
+        assertTrue("control: ordinary git must run the monitor", Files.isRegularFile(marker));
+        Files.delete(marker);
+        JsonObject status = run("status --short");
+        assertTrue(status.toString(), status.get("success").getAsBoolean());
+        assertTrue(status.toString(), status.get("output").getAsString().contains("monitor"));
+        assertFalse(Files.exists(marker));
+    }
+
+    @Test
+    public void implicitBareRepositoryIsRefused() throws Exception
+    {
+        git("init", "--bare", "--quiet", "nested.git");
+        String json = new GitTool().runGit(GitTool.parseCommand("rev-parse --git-dir"),
+            repository.resolve("nested.git").toFile());
+        JsonObject result = JsonParser.parseString(json).getAsJsonObject();
+        assertFalse(json, result.get("success").getAsBoolean());
+        assertTrue(json, result.get("output").getAsString().contains("safe.bareRepository"));
+    }
+
+    @Test
+    public void readCommandsDisableDiffDrivers() throws Exception
+    {
+        for (String command : List.of("diff", "show", "log"))
+        {
+            List<String> argv = GitTool.processFor(List.of("git", command, "--", "path"), repository.toFile()).command();
+            assertEquals(List.of(command, "--no-ext-diff", "--no-textconv", "--", "path"),
+                argv.subList(argv.indexOf(command), argv.size()));
+        }
+    }
+
+    @Test
     public void testSucceedingCommandReportsExitCodeAndOutput() throws Exception
     {
         Files.write(repository.resolve("untracked.txt"), //$NON-NLS-1$

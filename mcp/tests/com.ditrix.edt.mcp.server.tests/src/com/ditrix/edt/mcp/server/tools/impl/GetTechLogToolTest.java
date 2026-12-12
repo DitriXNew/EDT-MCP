@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.TechLogTest;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRedactor;
@@ -17,6 +19,10 @@ import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader;
 
 public class GetTechLogToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
+    @org.junit.Rule public org.junit.rules.TemporaryFolder techLogInputs = new org.junit.rules.TemporaryFolder();
     private final GetTechLogTool tool = new GetTechLogTool();
     @Test public void contract()
     {
@@ -58,7 +64,7 @@ public class GetTechLogToolTest
     }
     @Test public void defaultSummaryDetailsAndChain() throws Exception
     {
-        Path path = TechLogTest.root().resolve("tests/fixtures/tech-log/synthetic.log");
+        Path path = TechLogTest.syntheticFixture(techLogInputs);
         String summary = tool.execute(Map.of("path", path.toString()));
         assertTrue(summary, summary.contains("## Problems")); assertTrue(summary.contains("## Coverage"));
         var matcher = java.util.regex.Pattern.compile("\\| ([a-f0-9]{24}) \\| process-crashes").matcher(summary);
@@ -90,9 +96,9 @@ public class GetTechLogToolTest
         }
         finally { Files.deleteIfExists(path); }
     }
-    @Test public void eventsFiltersAndPaging()
+    @Test public void eventsFiltersAndPaging() throws Exception
     {
-        String path = TechLogTest.root().resolve("tests/fixtures/tech-log/synthetic.log").toString();
+        String path = TechLogTest.syntheticFixture(techLogInputs).toString();
         String result = tool.execute(Map.of("mode", "events", "path", path, "event", "EXCP", "session", "7",
             "property", "descr", "contains", "FAILURE", "limit", "1", "offset", "1", "minDurationMs", "0"));
         assertTrue(result, result.contains("showing 2-2 of 2")); assertTrue(result.contains("Failure id=456"));

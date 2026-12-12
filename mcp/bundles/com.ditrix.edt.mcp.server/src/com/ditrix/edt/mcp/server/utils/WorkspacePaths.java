@@ -23,6 +23,10 @@ import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.preferences.InstanceScope;
+
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 
 /**
  * Helpers for relating filesystem paths to the Eclipse workspace, shared by the
@@ -392,5 +396,86 @@ public final class WorkspacePaths
             }
         }
         return null;
+    }
+
+    /** Authorize caller paths before even existence checks. Uncertainty is a uniform refusal. */
+    public static String allowedRootProblem(Path path, String parameter)
+    {
+        if (!path.isAbsolute())
+        {
+            return parameter + " must be an absolute path. Check Allowed roots in MCP preferences."; //$NON-NLS-1$
+        }
+        try
+        {
+            String configured = InstanceScope.INSTANCE.getNode(Activator.PLUGIN_ID)
+                .get(PreferenceConstants.PREF_ALLOWED_ROOTS, PreferenceConstants.DEFAULT_ALLOWED_ROOTS);
+            Path workspace = configured.isBlank()
+                ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
+            if (isAllowed(path, workspace, configured))
+            {
+                return null;
+            }
+        }
+        catch (IOException | RuntimeException unavailable)
+        {
+            // Do not distinguish a missing path from an unreadable or inaccessible one.
+        }
+        return parameter + " is outside Allowed roots or cannot be verified. " //$NON-NLS-1$
+            + "Choose a directory under Allowed roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
+    }
+
+    /** For entry points which already translate argument refusals into tool errors. */
+    public static Path requireAllowed(Path path, String parameter)
+    {
+        String problem = allowedRootProblem(path, parameter);
+        if (problem != null)
+        {
+            throw Refusals.argument(problem);
+        }
+        return path;
+    }
+
+    static boolean isAllowed(Path path, Path workspace, String configured) throws IOException
+    {
+        if (!path.isAbsolute() || !path.equals(path.normalize()))
+        {
+            return false;
+        }
+        List<Path> roots = new ArrayList<>();
+        if (configured.isBlank())
+        {
+            if (workspace == null)
+            {
+                return false;
+            }
+            roots.add(workspace);
+            if (workspace.getParent() != null)
+            {
+                roots.add(workspace.getParent());
+            }
+        }
+        else
+        {
+            for (String item : configured.split(";", -1)) //$NON-NLS-1$
+            {
+                Path root = Path.of(item.strip());
+                if (!root.isAbsolute() || !root.equals(root.normalize()))
+                {
+                    return false;
+                }
+                roots.add(root);
+            }
+        }
+        for (Path root : roots)
+        {
+            // Reject unrelated paths without probing them. For missing children, resolve the
+            // nearest existing ancestor, including any symlinks/junctions in the supplied path.
+            if (path.startsWith(root) && Files.isDirectory(root)
+                && realLocation(path).startsWith(root.toRealPath()))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

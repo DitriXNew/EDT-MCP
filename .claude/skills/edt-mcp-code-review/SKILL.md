@@ -11,6 +11,9 @@ contributor's agent writes a fresh helper because it did not search, and the cop
 
 Review the branch's own change, not master's: `git diff $(git merge-base origin/master HEAD)..HEAD`.
 
+Before reviewing a change to a trust boundary, apply [edt-mcp-security](../edt-mcp-security/SKILL.md).
+Check alternate callers and the negative test for each new permission or sensitive data flow.
+
 ## 1. Search before accepting new code
 
 For every new class, method, constant, regex or validation block in the diff, search for an

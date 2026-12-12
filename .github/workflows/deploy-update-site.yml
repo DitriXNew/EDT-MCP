@@ -7,10 +7,11 @@ on:
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      attestations: read
       pages: write
       id-token: write
 
@@ -24,8 +25,10 @@ jobs:
 
     steps:
       - name: Checkout deployment scripts
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: master
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Extract version
@@ -39,6 +42,8 @@ jobs:
           else
             TAG=$(bash .github/scripts/select-product-release.sh)
           fi
+          COMMIT=$(bash .github/scripts/verify-release-tag.sh "$TAG")
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
@@ -46,11 +51,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           set -euo pipefail
           mkdir -p _site
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern "MCP-EDT.v*.zip" --output release.zip
+            --pattern "MCP-EDT.$TAG.zip" --output release.zip
+          gh attestation verify release.zip --repo "$GITHUB_REPOSITORY" \
+             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+             --source-ref "refs/tags/$TAG" --source-digest "$COMMIT"
           unzip -q release.zip -d _site/
 
       - name: Create index.html
@@ -72,13 +81,13 @@ jobs:
           EOF
 
       - name: Setup Pages
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

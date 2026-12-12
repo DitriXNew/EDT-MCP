@@ -19,6 +19,11 @@ Start a background question to the 1C:Workmate plugin and return its jobId. Hand
 ## Guide
 ## Parameter details
 
+Direct `workmateTool` calls can execute Java inside EDT. The default windowed policy asks for
+consent before admitting a job. A session grant covers every direct Workmate tool. Explicit
+headless hosts always allow direct calls. Ordinary conversations do not trigger this prompt.
+
+
 - `question` starts a new background conversation and must contain
   non-whitespace text. It is required unless `workmateTool` selects direct tool
   mode.

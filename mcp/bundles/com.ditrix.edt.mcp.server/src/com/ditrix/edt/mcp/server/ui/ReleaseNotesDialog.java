@@ -46,7 +46,7 @@ public class ReleaseNotesDialog extends TitleAreaDialog
         super(parentShell);
         this.version = version;
         this.notes   = notes != null ? notes : ""; //$NON-NLS-1$
-        this.url     = url != null ? url : UpdateChecker.RELEASES_PAGE_URL;
+        this.url     = UpdateChecker.safeReleaseUrl(url);
         setShellStyle(getShellStyle() | SWT.RESIZE);
     }
 

@@ -36,6 +36,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.RegexBudget;
 import com.ditrix.edt.mcp.server.utils.ResourceTextSearch;
 import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
 import com.ditrix.edt.mcp.server.utils.SearchResultFormatter;
@@ -279,19 +280,7 @@ public class SearchInCodeTool implements IMcpTool
         Pattern pattern;
         try
         {
-            int flags = Pattern.UNICODE_CHARACTER_CLASS;
-            if (!caseSensitive)
-            {
-                flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
-            }
-            if (isRegex)
-            {
-                pattern = Pattern.compile(query, flags);
-            }
-            else
-            {
-                pattern = Pattern.compile(Pattern.quote(query), flags);
-            }
+            pattern = RegexBudget.searchPattern(query, isRegex, caseSensitive);
         }
         catch (PatternSyntaxException e)
         {
@@ -338,6 +327,10 @@ public class SearchInCodeTool implements IMcpTool
         try
         {
             srcFolder.accept(search);
+        }
+        catch (RegexBudget.Stopped stopped)
+        {
+            return ToolResult.error(stopped.getMessage() + " Use isRegex=false for literal search.").toJson(); //$NON-NLS-1$
         }
         catch (CoreException e)
         {

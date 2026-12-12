@@ -53,16 +53,16 @@ public class DestructiveConsentGateTest
             for (boolean env : new boolean[] {false, true})
             {
                 records.clear();
-                var preview = ConsentPreview.withUnloggableNames("Evaluate expression", "Runs BSL", 1,
+                var preview = ConsentPreview.withUnloggableNames("Run Workmate", "Direct invocation", 1,
                     java.util.List.of("private-token"));
                 assertEquals(ConsentDecision.ALLOW, DestructiveConsentGate.getInstance().requireConsent(
-                    "evaluate_expression", preview, com.ditrix.edt.mcp.server.HostKind.HEADLESS, env));
+                    "ask_workmate", preview, com.ditrix.edt.mcp.server.HostKind.HEADLESS, env));
                 assertEquals("Every headless allow must be audited", 1, records.size());
                 assertEquals(org.eclipse.core.runtime.IStatus.INFO, records.get(0).getSeverity());
                 String line = records.get(0).getMessage();
                 assertTrue(line, line.contains("headless"));
-                assertTrue(line, line.contains("'evaluate_expression'"));
-                assertTrue(line, line.endsWith("Evaluate expression: Runs BSL (1 item(s): content not logged, 13 chars)"));
+                assertTrue(line, line.contains("'ask_workmate'"));
+                assertTrue(line, line.endsWith("Run Workmate: Direct invocation (1 item(s): content not logged, 13 chars)"));
                 assertFalse(line, line.contains("private-token"));
             }
         }
@@ -79,16 +79,16 @@ public class DestructiveConsentGateTest
         org.eclipse.core.runtime.Platform.addLogListener(listener);
         try
         {
-            var preview = ConsentPreview.withUnloggableNames("Evaluate expression", "Runs BSL", 1,
+            var preview = ConsentPreview.withUnloggableNames("Run Workmate", "Direct invocation", 1,
                 java.util.List.of("private-token"));
             var gate = DestructiveConsentGate.getInstance();
-            assertEquals(ConsentDecision.ALLOW, gate.requireConsent("evaluate_expression", preview,
+            assertEquals(ConsentDecision.ALLOW, gate.requireConsent("ask_workmate", preview,
                 com.ditrix.edt.mcp.server.HostKind.WINDOWED, true));
-            String expected = "Destructive-consent gate: EDT_MCP_DESTRUCTIVE_CONSENT=allow bypassed the prompt for 'evaluate_expression' — Evaluate expression: Runs BSL (1 item(s): content not logged, 13 chars)";
+            String expected = "Destructive-consent gate: EDT_MCP_DESTRUCTIVE_CONSENT=allow bypassed the prompt for 'ask_workmate' — Run Workmate: Direct invocation (1 item(s): content not logged, 13 chars)";
             assertEquals(1, records.size());
             assertEquals(expected, records.get(0).getMessage());
             assertEquals(org.eclipse.core.runtime.IStatus.INFO, records.get(0).getSeverity());
-            assertEquals(ConsentDecision.ALLOW, gate.requireConsent("evaluate_expression", preview,
+            assertEquals(ConsentDecision.ALLOW, gate.requireConsent("ask_workmate", preview,
                 com.ditrix.edt.mcp.server.HostKind.HEADLESS, false));
             assertEquals("Both hosts must use the audit writer", 2, records.size());
             assertTrue(records.get(1).getMessage().endsWith(expected.substring(expected.indexOf(" bypassed"))));
@@ -308,9 +308,9 @@ public class DestructiveConsentGateTest
     {
         assertEquals("GATED_TOOLS must be exactly the frozen set", //$NON-NLS-1$
             Set.of("clone_metadata_object", "clone_metadata_set", "delete_metadata", "apply_metadata_changes", "rename_metadata_object", "delete_project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "delete_infobase", "update_database", "infobase_sessions", "infobase_extensions", "standalone_server", "modify_metadata", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "delete_infobase", "infobase_sessions", "infobase_extensions", "standalone_server", "modify_metadata", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "dcs", "git", "business_process_route_map", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                "merge_rules", "evaluate_expression", "manage_profiling_results", "manage_tech_log", //$NON-NLS-1$ //$NON-NLS-2$
+                "merge_rules", "ask_workmate", "manage_profiling_results", "manage_tech_log", //$NON-NLS-1$ //$NON-NLS-2$
                 "write_module_source"), //$NON-NLS-1$
             DestructiveConsentGate.GATED_TOOLS);
     }
@@ -321,9 +321,7 @@ public class DestructiveConsentGateTest
         // Every gated tool is a destructive MCP write EXCEPT the CONDITIONALLY destructive ones:
         // modify_metadata (only a type/composite-type change), dcs (only a plain-attribute dynamic-list
         // conversion), git (only the commands that destroy work - see GitTool.destructiveForm), and
-        // evaluate_expression (arbitrary BSL: usually a read, occasionally a mutation, and nothing
-        // in the call says which - which is exactly why the GATE asks every time while the HINT,
-        // one per tool, keeps describing the typical read), plus project_checks (only effective
+        // ask_workmate (direct tool invocation), plus project_checks (only effective
         // set/switch writes and profile create/copy/delete) and write_module_source (deleteModule only).
         // These tools are deliberately NOT in the always-destructive classifier list.
         //
@@ -334,7 +332,7 @@ public class DestructiveConsentGateTest
         // absent from ToolAnnotationClassifier.DESTRUCTIVE_TOOLS, so classify() answers "an
         // ordinary write"; merge_rules is IN that list, and its entry there says why.
         Set<String> conditionallyDestructive =
-            Set.of("modify_metadata", "dcs", "git", "evaluate_expression", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            Set.of("modify_metadata", "dcs", "git", "ask_workmate", "project_checks", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
                 "manage_profiling_results", "manage_tech_log", "write_module_source"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (String tool : DestructiveConsentGate.GATED_TOOLS)
         {
@@ -355,9 +353,21 @@ public class DestructiveConsentGateTest
     }
 
     @Test
+    public void gitSessionScopeIsNarrowerThanPersistentPreference()
+    {
+        DestructiveConsentGate gate = DestructiveConsentGate.getInstance();
+        gate.allowForSession("git:add");
+        assertTrue(gate.isSessionAllowed("git:add"));
+        assertFalse(gate.isSessionAllowed("git:push"));
+        assertEquals("git", DestructiveConsentGate.preferenceName("git:add"));
+        assertEquals("git", DestructiveConsentGate.preferenceName("git:push"));
+        assertEquals("ask_workmate", DestructiveConsentGate.preferenceName("ask_workmate"));
+    }
+
+    @Test
     public void deleteLaunchConfigIsDestructiveButNotGated()
     {
-        // The only always-destructive tool that is intentionally NOT gated: deleting a
+        // An intentionally ungated destructive tool: deleting a
         // launch config is cheap and recoverable (no data loss), so it does not prompt.
         assertTrue("delete_launch_config is an always-destructive tool", //$NON-NLS-1$
             Boolean.TRUE.equals(
@@ -667,7 +677,7 @@ public class DestructiveConsentGateTest
     @Test
     public void theAuditLineCannotBeForgedOrFloodedByACallersOwnText()
     {
-        // A preview's item names are caller-supplied - evaluate_expression puts the whole BSL
+        // A preview's item names are caller-supplied - a caller may put a whole BSL
         // expression there - and the env-bypass audit line writes them. Two things must not
         // travel into the log verbatim.
 
@@ -695,7 +705,7 @@ public class DestructiveConsentGateTest
     @Test
     public void theAuditLineRecordsTheShapeOfAnExpressionAndNeverItsText()
     {
-        // evaluate_expression's one "name" is the caller's own BSL, and the env-bypass audit
+        // ask_workmate's one "name" is caller text, and the env-bypass audit
         // line goes to <workspace>/.metadata/.log - a file that outlives the run, rotates into
         // .bak_*.log and travels with bug reports. Sanitising is not redaction: a SHORT
         // expression carrying a password passed auditSafe untouched and was written down.

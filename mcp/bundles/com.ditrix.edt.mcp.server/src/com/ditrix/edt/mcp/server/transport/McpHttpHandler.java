@@ -396,7 +396,7 @@ public class McpHttpHandler implements HttpHandler
             return false;
         }
 
-        Activator.logDebug("MCP request body: " + requestBody); //$NON-NLS-1$
+        Activator.logDebug("MCP request characters: " + requestBody.length()); //$NON-NLS-1$
 
         // Parse ONCE, here, and route on the parsed method. The parsed request is handed down so
         // neither path below parses the same body again; a syntax error leaves it null and the
@@ -465,7 +465,7 @@ public class McpHttpHandler implements HttpHandler
                 return false;
             }
 
-            Activator.logDebug("MCP response: " + response.substring(0, Math.min(200, response.length())) + "..."); //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logDebug("MCP response characters: " + response.length()); //$NON-NLS-1$ //$NON-NLS-2$
         }
         catch (Exception e)
         {

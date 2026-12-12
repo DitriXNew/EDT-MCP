@@ -246,3 +246,17 @@ def _job_status_and_id(markdown):
     if not status_match or not id_match:
         raise AssertionError("invalid ask_workmate job markdown: " + markdown)
     return status_match.group(1), id_match.group(1).strip()
+
+
+@e2e_test(tool="ask_workmate", kind="read")
+def test_direct_tool_requires_windowed_consent():
+    """Opt in on a windowed stand with Ask always, no session grant and no environment bypass.
+    Press Reject on the EDT dialog. The test supplies no script or executable input.
+    """
+    _requires_enabled_workmate()
+    if os.environ.get("EDT_MCP_WORKMATE_REJECT_E2E") != "1":
+        raise E2ESkip("set EDT_MCP_WORKMATE_REJECT_E2E=1 and reject the direct tool prompt")
+    result = call("ask_workmate", {"workmateTool": "JShell"})
+    error = assert_error(result, "reject direct Workmate invocation before job admission")
+    assert "Operation declined by user" in error, error
+    assert_no_diff("rejecting a direct call must leave the project untouched")

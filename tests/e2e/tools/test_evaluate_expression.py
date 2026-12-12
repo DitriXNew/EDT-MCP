@@ -53,6 +53,7 @@ expression string; no live frame exists to evaluate it against, by design.
 
 from harness import (
     call,
+    assert_ok,
     assert_error,
     assert_error_quality,
     assert_contains,
@@ -228,3 +229,11 @@ def test_non_numeric_frameref_is_refused():
     assert_error_quality(err, names=["frameRef", "abc"], suggests=["must be an integer", NOT_STARTED],
                          ctx="the argument check refuses the value instead of using the default")
     assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="evaluate_expression", kind="read")
+def test_evaluation_guide_warns_about_ungated_changes():
+    result = call("get_tool_guide", {"toolName": "evaluate_expression"})
+    assert_ok(result, "debugger execution contract")
+    assert_contains(result.text, "No consent prompt", "debugger writes require trusted clients")
+    assert_no_diff("reading the guide must leave project sources unchanged")

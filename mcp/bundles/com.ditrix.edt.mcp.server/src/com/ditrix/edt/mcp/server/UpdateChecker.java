@@ -229,6 +229,14 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
         }
     }
 
+    /** Restrict external browser launches to the release list and exact product tags. */
+    public static String safeReleaseUrl(String url)
+    {
+        String prefix = RELEASES_PAGE_URL + "/tag/"; //$NON-NLS-1$
+        return url != null && url.startsWith(prefix) && PRODUCT_TAG.matcher(url.substring(prefix.length())).matches()
+            ? url : RELEASES_PAGE_URL;
+    }
+
     record ProductRelease(String tag, String version, String notes)
     {
         String url()
@@ -303,6 +311,7 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     {
         URL url = new URL(RELEASES_API_URL + suffix); // NOSONAR deprecated EDT API used intentionally
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setInstanceFollowRedirects(false);
         try
         {
             connection.setRequestMethod("GET"); //$NON-NLS-1$

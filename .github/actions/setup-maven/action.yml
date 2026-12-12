@@ -20,7 +20,7 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     - id: restore
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.pin.outputs.cache-dir }}
         key: maven-dist-${{ runner.os }}-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha512 }}
@@ -85,7 +85,7 @@ runs:
     # Saved right away rather than in a post step; a parallel job that saved the
     # same key first only makes this one a no-op.
     - if: steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       continue-on-error: true
       with:
         path: ${{ steps.pin.outputs.cache-dir }}

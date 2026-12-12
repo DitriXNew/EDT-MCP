@@ -140,6 +140,7 @@ public class McpCallHistoryFileLogTest
         }
 
         Path expected = tmp.resolve(McpCallHistoryFileLog.LOG_FILE_NAME);
+        com.ditrix.edt.mcp.server.ipc.PrivatePaths.verifyFile(expected);
         assertTrue("a JSONL file must be created inside the configured folder", Files.exists(expected)); //$NON-NLS-1$
         List<String> lines = Files.readAllLines(expected, StandardCharsets.UTF_8);
         assertEquals("header + one record", 2, lines.size()); //$NON-NLS-1$
@@ -182,6 +183,7 @@ public class McpCallHistoryFileLogTest
     public void doesNotDuplicateHeaderWhenAppendingToAnExistingNonEmptyFile() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
+        com.ditrix.edt.mcp.server.ipc.PrivatePaths.prepareLog(log);
         Files.write(log, List.of("{\"pre\":true}"), StandardCharsets.UTF_8); //$NON-NLS-1$
 
         try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log))

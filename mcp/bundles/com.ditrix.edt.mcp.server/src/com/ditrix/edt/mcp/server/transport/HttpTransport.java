@@ -385,7 +385,7 @@ public final class HttpTransport
         return raw == null ? "" : raw.trim(); //$NON-NLS-1$
     }
 
-    private static String configuredAuthToken()
+    static String configuredAuthToken()
     {
         Activator activator = Activator.getDefault();
         if (activator == null)

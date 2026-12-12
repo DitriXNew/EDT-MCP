@@ -35,6 +35,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -58,6 +60,9 @@ import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
  */
 public class ImportProjectFromFileToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String PLAIN_CONFIGURATION_XML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" //$NON-NLS-1$
         + "<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\"><Configuration uuid=\"1\">" //$NON-NLS-1$
         + "<Properties><Name>Imported</Name></Properties></Configuration></MetaDataObject>"; //$NON-NLS-1$

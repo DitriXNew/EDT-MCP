@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -91,8 +92,10 @@ public class ManageTechLogTool implements IMcpTool
                 case "preview", "start" -> {
                     int ms = threshold == null ? TechLogKnowledge.entry("profiles", profile).get("thresholdMs").getAsInt()
                         : JsonUtils.extractStrictInt(params, "thresholdMs", 0, 0, Integer.MAX_VALUE);
-                    var options = new TechLogCapture.Options(profile, location == null ? TechLogCapture.defaultLocation()
-                        : Path.of(location), ms, extra.isBlank() ? List.of() : Arrays.stream(extra.split(",")).map(String::trim).toList(),
+                    Path destination = location == null ? TechLogCapture.defaultLocation()
+                        : WorkspacePaths.requireAllowed(Path.of(location), "location");
+                    var options = new TechLogCapture.Options(profile, destination, ms,
+                        extra.isBlank() ? List.of() : Arrays.stream(extra.split(",")).map(String::trim).toList(),
                         infobase, plans, dbmsLocks, history, rotation);
                     result = mode.equals("preview") ? capture.preview(options)
                         : capture.start(options, () -> consent("Start technological-log capture", capture.target() + " → " + options.location()));
@@ -133,12 +136,12 @@ public class ManageTechLogTool implements IMcpTool
     private String export(String path, String outputPath, String kind, String from, String to) throws Exception
     {
         if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; use a new absolute CSV destination");
-        Path output = Path.of(outputPath);
+        Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), "outputPath");
         if (!output.isAbsolute() || Files.exists(output))
             throw new IllegalArgumentException("outputPath '" + outputPath + "' must be a new absolute file; never overwrite existing files");
         if (!List.of("events", "groups").contains(kind)) throw new IllegalArgumentException("exportKind '" + kind + "' must be events or groups");
         // A consented one-off write reads with the largest budgets; a capped window is exported in parts.
-        var index = TechLogReader.read(Path.of(path), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
+        var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
         if (index.limited || index.rejected > 0 || index.incompleteTail > 0)
             throw new IllegalArgumentException("Export input incomplete/rejected: " + TechLogAnalysis.header(index)
                 + (index.limited ? "Export the log in from/to windows"

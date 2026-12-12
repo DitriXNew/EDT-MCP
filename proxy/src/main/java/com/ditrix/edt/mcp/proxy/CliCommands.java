@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import com.ditrix.edt.mcp.server.protocol.EndpointProof;
+
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.ProxySelector;
@@ -150,7 +152,7 @@ public final class CliCommands
         }
 
         int port = options.port;
-        if (!isHealthy(options))
+        if (!options.address.isLoopbackAddress() || !isHealthy(options))
         {
             err.println(unreachableMessage(port));
             return 1;
@@ -209,6 +211,11 @@ public final class CliCommands
         {
             err.println("edt-mcp-proxy: stop requires a loopback listener. The configured bind has no"
                 + " supported shutdown destination; stop it through its service manager or console.");
+            return 1;
+        }
+        if (!isHealthy(options))
+        {
+            err.println(unreachableMessage(port));
             return 1;
         }
         HttpRequest request = BearerAuthentication.addHeader(HttpRequest.newBuilder(options.uri("/admin/shutdown"))
@@ -286,7 +293,9 @@ public final class CliCommands
     {
         try
         {
+            String nonce = EndpointProof.challenge();
             HttpRequest request = HttpRequest.newBuilder(options.uri("/health"))
+                .header(EndpointProof.CHALLENGE, nonce)
                 .timeout(Duration.ofSeconds(CLIENT_TIMEOUT_SECONDS))
                 .GET()
                 .build();
@@ -296,7 +305,13 @@ public final class CliCommands
                 return false;
             }
             JsonObject body = Json.parseObject(response.body());
-            return body != null && Backend.HEALTH_STATUS_OK.equals(Json.str(body, Backend.HEALTH_KEY_STATUS));
+            if (options.token != null && !EndpointProof.matches(options.token, true, options.port, nonce,
+                response.headers().firstValue(EndpointProof.PROOF).orElse(null)))
+            {
+                return false;
+            }
+            return body != null && Backend.HEALTH_ROLE_PROXY.equals(Json.str(body, Backend.HEALTH_KEY_ROLE))
+                && Backend.HEALTH_STATUS_OK.equals(Json.str(body, Backend.HEALTH_KEY_STATUS));
         }
         catch (IOException e)
         {

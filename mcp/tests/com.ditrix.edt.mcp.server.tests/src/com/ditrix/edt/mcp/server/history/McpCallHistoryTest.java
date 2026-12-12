@@ -31,6 +31,20 @@ import org.junit.Test;
 public class McpCallHistoryTest
 {
     @Test
+    public void sensitiveCallsKeepStatusWithoutBodies()
+    {
+        for (String name : List.of("set_infobase_credentials", "create_infobase", "git", "ask_workmate"))
+        {
+            McpCallHistory history = new McpCallHistory();
+            history.record("tools/call", name, "{\"password\":\"sample\"}", "{\"error\":{\"code\":1}}", 2);
+            McpCallRecord entry = history.snapshot().get(0);
+            assertEquals("{}", entry.getRequestJson());
+            assertEquals("{}", entry.getResponseJson());
+            assertTrue(entry.isError());
+        }
+    }
+
+    @Test
     public void testRingEvictsOldestAtCapacity()
     {
         McpCallHistory history = new McpCallHistory();

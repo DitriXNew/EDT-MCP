@@ -519,13 +519,10 @@ public class WriteModuleSourceTool implements IMcpTool
         throws Exception
     {
         String from = req.fromModulePath;
-        if (from.contains("..")) //$NON-NLS-1$
+        String problem = BslModuleUtils.modulePathProblem(from, FROM_MODULE_PATH);
+        if (problem != null)
         {
-            return ToolResult.error("fromModulePath must not contain '..'").toJson(); //$NON-NLS-1$
-        }
-        if (!from.endsWith(".bsl")) //$NON-NLS-1$
-        {
-            return ToolResult.error("fromModulePath must name a .bsl module file").toJson(); //$NON-NLS-1$
+            return ToolResult.error(problem).toJson();
         }
         if (MODE_REPLACE.equals(req.mode) && targetExists)
         {
@@ -2145,17 +2142,10 @@ public class WriteModuleSourceTool implements IMcpTool
             modulePath = resolved;
         }
 
-        // Validate modulePath: prevent path traversal
-        if (modulePath.contains("..")) //$NON-NLS-1$
+        String problem = BslModuleUtils.modulePathProblem(modulePath, MODULE_PATH);
+        if (problem != null)
         {
-            return new ModuleTargetResult(ToolResult.error("modulePath must not contain '..'").toJson(), null); //$NON-NLS-1$
-        }
-
-        // Validate modulePath: only .bsl files allowed
-        if (!modulePath.endsWith(".bsl")) //$NON-NLS-1$
-        {
-            return new ModuleTargetResult(
-                ToolResult.error("only .bsl module files can be written").toJson(), null); //$NON-NLS-1$
+            return new ModuleTargetResult(ToolResult.error(problem).toJson(), null);
         }
 
         return new ModuleTargetResult(null, modulePath);

@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -57,6 +59,9 @@ import com.google.gson.JsonParser;
  */
 public class CreateInfobaseToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void testName()
     {
@@ -392,7 +397,7 @@ public class CreateInfobaseToolTest
         // this fake path — proving the credentials guard let it through rather than blocking it.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", "C:/infobases/edt_mcp_no_such_ib_zzz2"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz2").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("user", "Admin"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -417,7 +422,7 @@ public class CreateInfobaseToolTest
         // 1Cv8.1CD the validation fires before any workspace/service lookup.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", "C:/infobases/edt_mcp_no_such_ib_zzz"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new CreateInfobaseTool().execute(params);
@@ -434,7 +439,7 @@ public class CreateInfobaseToolTest
         // register path uses. Validated before any workspace/service lookup (headless-safe).
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", "C:/infobases/edt_mcp_no_such_ib_zzz"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new CreateInfobaseTool().execute(params);
@@ -2157,5 +2162,17 @@ public class CreateInfobaseToolTest
         when(app.getType()).thenReturn(type);
         when(app.getInfobase()).thenReturn(reference);
         return app;
+    }
+
+    @Test
+    public void rejectsRelativeFileBeforeRegistrationOrCreation()
+    {
+        for (String mode : new String[] {"register", "create"})
+        {
+            String result = new CreateInfobaseTool().execute(Map.of("projectName", "AnyProject",
+                "infobaseFile", "relative-db", "mode", mode));
+            assertTrue(result, result.contains("\"success\":false"));
+            assertTrue(result, result.contains("infobaseFile must be an absolute path"));
+        }
     }
 }

@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -30,6 +32,9 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 /** Real owner jobs and real file evidence, with only the native EDT boundary substituted. */
 public class ExportConfigurationToXmlJobTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void strictWaitRefusesBeforeSchedulingOrCreatingOutput() throws Exception
     {

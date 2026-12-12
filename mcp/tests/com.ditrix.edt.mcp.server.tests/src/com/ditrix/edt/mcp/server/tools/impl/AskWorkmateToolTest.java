@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.ProgressListener;
@@ -687,6 +688,26 @@ public class AskWorkmateToolTest
     }
 
     @Test
+    public void directToolRefusalNeverAdmitsAJob()
+    {
+        AtomicReference<String> called = new AtomicReference<>();
+        BackgroundJobs registry = new BackgroundJobs(20, 2);
+        registries.add(registry);
+        AskWorkmateTool tool = new AskWorkmateTool(toolGateway(called, new AtomicReference<>(), "answer"),
+            registry, (name, preview) -> {
+                assertEquals("ask_workmate", name);
+                assertEquals(List.of("JShell"), preview.getTopNames());
+                assertFalse(preview.areNamesLoggable());
+                assertTrue(preview.getSubtitle().endsWith("6"));
+                return ConsentDecision.REJECT;
+            });
+        String result = tool.execute(Map.of("workmateTool", "JShell", "workmateArgs", "secret"));
+        assertEquals("Operation declined by user", JsonParser.parseString(result).getAsJsonObject()
+            .get("error").getAsString());
+        assertNull(called.get());
+    }
+
+    @Test
     public void testWorkmateToolModePassesNameAndArgumentsThroughUntouched()
     {
         AtomicReference<String> receivedName = new AtomicReference<>();
@@ -839,7 +860,7 @@ public class AskWorkmateToolTest
     {
         BackgroundJobs registry = new BackgroundJobs(20, 2);
         registries.add(registry);
-        return new AskWorkmateTool(gateway, registry);
+        return new AskWorkmateTool(gateway, registry, (tool, preview) -> ConsentDecision.ALLOW);
     }
 
     private String pollLatestJob(String jobId, int waitSeconds)

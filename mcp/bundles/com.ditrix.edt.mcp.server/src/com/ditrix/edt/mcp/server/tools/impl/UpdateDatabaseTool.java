@@ -37,9 +37,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BranchInfobaseBinding;
-import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
-import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionErrorProjection;
@@ -604,7 +602,7 @@ public class UpdateDatabaseTool implements IMcpTool
         if (owner.inheritedFromProject() == null && target.routedBase() == null)
         {
             // An extension with applications of its own, whose base did not resolve: the confirmed update goes
-            // through the base and would be refused after the consent prompt, so the preview must not promise it.
+            // through the base and would be refused after the preview, so the preview must not promise it.
             return Route.error(ToolResult.error("The base project of '" + projectName + "' could not be " //$NON-NLS-1$ //$NON-NLS-2$
                 + "resolved (EDT may still be loading it, or the base project is closed), so the target " //$NON-NLS-1$
                 + "cannot be confirmed. " + NOT_UPDATED + ". Retry once the base project is open.").toJson()); //$NON-NLS-1$
@@ -1427,27 +1425,6 @@ public class UpdateDatabaseTool implements IMcpTool
                     portPolicy);
             }
 
-            // Destructive-operation consent gate: the LAST check before the (irreversible) infobase
-            // mutation and before any running client is terminated to free it. Built from the resolved
-            // update plan the tool already computed; on ALLOW the behaviour is byte-identical, on REJECT
-            // nothing is mutated. Headless / env-bypass / non-ASK never block.
-            ConsentPreview consentPreview = new ConsentPreview(
-                "Update database", //$NON-NLS-1$
-                "This applies a " + updateType.name() //$NON-NLS-1$
-                    + " configuration update to the database of application '" + application.getName() //$NON-NLS-1$
-                    + "' (project " + projectName + "). This mutates the infobase and is irreversible." //$NON-NLS-1$ //$NON-NLS-2$
-                    + (redirect.requestedProject() == null ? ""
-                        : " " + redirectNote(redirect.requestedProject(), projectName)) //$NON-NLS-1$ //$NON-NLS-2$
-                    + externalChangesConsentNote(externalChanges)
-                    + portConflictConsentNote(portPolicy),
-                1, java.util.Collections.singletonList(application.getName()));
-            DestructiveConsentGate.ConsentDecision consentDecision =
-                DestructiveConsentGate.getInstance().requireConsent(NAME, consentPreview);
-            if (consentDecision != DestructiveConsentGate.ConsentDecision.ALLOW)
-            {
-                return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(consentDecision, NAME)).toJson();
-            }
-
             // Create execution context with the active Shell so EDT can parent
             // its dialogs. Shared SWT-grab lives in LaunchLifecycleUtils.
             ExecutionContext context = new ExecutionContext();
@@ -1490,7 +1467,7 @@ public class UpdateDatabaseTool implements IMcpTool
             }
             try
             {
-                // Consent, the job queue and the lock can wait long: the one shared re-check of the routed
+                // The job queue and the lock can wait long: the one shared re-check of the routed
                 // target (owner, base, kind, application, readiness of the project and of its base) runs
                 // after the last of them and immediately before the first side effect. It reads the owner (a
                 // wait), so the branch binding is checked after it, not before; the binding may probe a

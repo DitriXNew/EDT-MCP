@@ -40,6 +40,14 @@ import com.ditrix.edt.mcp.server.tools.impl.GitTool.CommandRejectedException;
 public class GitToolTest
 {
     @Test
+    public void textConversionCannotBeReenabled()
+    {
+        assertRejected("diff --textconv");
+        assertRejected("log --textc");
+        assertAccepted("show -- path");
+    }
+
+    @Test
     public void testNameConstant()
     {
         assertEquals("git", new GitTool().getName()); //$NON-NLS-1$

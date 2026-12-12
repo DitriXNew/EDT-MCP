@@ -54,6 +54,12 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 
 ---
 
+## Security-sensitive changes
+
+Use `edt-mcp-security` for changes to a boundary in [the threat model](docs/threat-model.md),
+including review of a new caller of an existing privileged helper. Follow [SECURITY.md](SECURITY.md)
+for private reports.
+
 ## ✅ Before you write code
 
 1. **Is there already a shared helper?** `grep` under `utils/`, `protocol/` and `tools/base/` (`MetadataTypeUtils`, `MetadataNodeResolver`, `ProjectContext`, `BmModelResolver`, `BmTransactions`, `BoundedJob`, `PlatformFailures`, `JsonUtils`, `Pagination`, `MarkdownUtils`). Don't write the 47th copy — a second owner of a concept is a review finding (`edt-mcp-code-review` §1).

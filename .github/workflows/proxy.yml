@@ -9,6 +9,9 @@ on:
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/EndpointProof.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpOriginValidator.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/ipc/PrivatePaths.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/WireIds.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/CancellationSlots.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/HttpTransport.java'
@@ -35,6 +38,9 @@ on:
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/EndpointProof.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpOriginValidator.java'
+      - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/ipc/PrivatePaths.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/WireIds.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/CancellationSlots.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/transport/HttpTransport.java'
@@ -69,12 +75,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The JDK current EDT ships and release.yml builds the proxy jar with;
       # pom.xml's maven.compiler.release keeps the bytecode and API floor at Java 17.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
@@ -91,13 +97,13 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: proxy-coverage
           path: proxy/target/site/jacoco/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: edt-mcp-proxy
           path: proxy/target/edt-mcp-proxy-*.jar

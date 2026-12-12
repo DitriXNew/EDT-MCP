@@ -95,13 +95,13 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The MCP plugin is BUILT on 25: Tycho 5 needs Maven on JDK 21+, and tycho-surefire runs
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
@@ -119,7 +119,7 @@ jobs:
         uses: ./.github/actions/edt-channel-guard
 
       - name: Cache Tycho P2 repositories
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository/.cache/tycho
@@ -136,7 +136,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -DskipTests
 
       - name: Upload plugin p2 repository
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mcp-plugin-p2
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
@@ -162,7 +162,7 @@ jobs:
           test -s "$stage/jacococli.jar"
 
       - name: "Coverage · upload JaCoCo tools"
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-jacoco-tools
           path: ${{ runner.temp }}/jacoco-tools
@@ -236,27 +236,27 @@ jobs:
       EXTRA_IUS: ${{ inputs.extra-ius }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up the JDK EDT ${{ inputs.edt }} runs on
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: ${{ inputs.java }}
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Download plugin p2 repository
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mcp-plugin-p2
           path: plugin-p2
 
       - name: "Coverage · download verified JaCoCo tools"
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: e2e-jacoco-tools
           path: ${{ runner.temp }}/jacoco-tools
@@ -325,12 +325,12 @@ jobs:
           if [ -n "$EXTRA_P2$EXTRA_IUS" ]; then
             H=$(printf '%s|%s|%s' "$H" "$EXTRA_P2" "$EXTRA_IUS" | sha256sum | cut -c1-16)
           fi
-          echo "key=edt-base-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
-          echo "EDT-base cache key: edt-base-${{ runner.os }}-$H (edt build: $EDT_BUILD)"
+          echo "key=edt-base-verified-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
+          echo "EDT-base cache key: edt-base-verified-${{ runner.os }}-$H (edt build: $EDT_BUILD)"
 
       - name: "EDT setup 3/8 · RESTORE base cache (Eclipse+EDT, no plugin)"
         id: restore-edt
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/edt/eclipse
           key: ${{ steps.edtcache.outputs.key }}
@@ -340,7 +340,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          curl -fSL "$ECLIPSE_ARCHIVE" -o "$RUNNER_TEMP/eclipse.tar.gz"
+          bash "$GITHUB_WORKSPACE/.github/scripts/download-pinned.sh" eclipse "$ECLIPSE_ARCHIVE"
           mkdir -p "$RUNNER_TEMP/edt"
           tar -xzf "$RUNNER_TEMP/eclipse.tar.gz" -C "$RUNNER_TEMP/edt"
           test -x "$RUNNER_TEMP/edt/eclipse/eclipse"
@@ -462,7 +462,7 @@ jobs:
         # A variant's base (with its extra IUs, ~0.8 GB) is saved from master only; pull requests restore that
         # one instead of each adding its own copy to the repository's cache quota.
         if: steps.restore-edt.outputs.cache-hit != 'true' && (inputs.variant == '' || github.ref == 'refs/heads/master')
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/edt/eclipse
           key: ${{ steps.edtcache.outputs.key }}
@@ -525,6 +525,8 @@ jobs:
           mcpDisabledTools=git,ask_workmate
           mcpToolPrefsMigration=15
           EOF
+          # Scratch directories and committed log fixtures used by this disposable test workspace.
+          echo "mcpAllowedRoots=$RUNNER_TEMP;$GITHUB_WORKSPACE;/tmp" >> "$PREFS/com.ditrix.edt.mcp.server.prefs"
           echo "edt_log=$LOG" >> "$GITHUB_ENV"
           export EDT_MCP_GUIDED_WORKFLOWS=true
           export EDT_MCP_AUTO_START=true
@@ -656,7 +658,7 @@ jobs:
 
       - name: "Coverage · upload e2e JaCoCo exec"
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-jacoco-exec-${{ inputs.edt }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-jacoco-${{ matrix.shard }}.exec
@@ -680,7 +682,7 @@ jobs:
       # report job below. Publishing per shard would have four jobs racing to write one check
       # name, and whichever finished last would decide what the PR says.
       - name: Upload test report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: e2e-test-results-${{ inputs.edt }}-${{ matrix.shard }}
@@ -689,7 +691,7 @@ jobs:
 
       - name: Upload EDT log
         if: ${{ always() && env.edt_log != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-edt-log-${{ inputs.edt }}-${{ matrix.shard }}
           path: ${{ env.edt_log }}
@@ -697,7 +699,7 @@ jobs:
 
       - name: Upload stdio headless host logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-headless-log-${{ inputs.edt }}-${{ matrix.shard }}
           path: |
@@ -733,7 +735,7 @@ jobs:
       # below, which says WHICH reports are missing, instead of dying in the action with a generic
       # "unable to find any artifacts". The shard jobs are the gate; this job only reports.
       - name: Download every shard's report
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
           pattern: e2e-test-results-${{ inputs.edt }}-*
@@ -784,7 +786,7 @@ jobs:
           fi
 
       - name: Publish E2E Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
         if: always()
         continue-on-error: true
         with:

@@ -39,6 +39,40 @@ public class BackendBodyCapIT
         backend = FakeBackend.handleAt(fake.getPort());
     }
 
+    @Test
+    public void healthBodyCannotHoldDiscoveryAfterHeaders() throws Exception
+    {
+        var listener = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        listener.createContext("/health", exchange -> {
+            try (exchange)
+            {
+                exchange.sendResponseHeaders(200, 10);
+                exchange.getResponseBody().flush();
+                started.countDown();
+                release.await();
+            }
+            catch (InterruptedException stopped)
+            {
+                Thread.currentThread().interrupt();
+            }
+        });
+        listener.start();
+        try
+        {
+            Backend stalled = FakeBackend.handleAt(listener.getAddress().getPort());
+            var result = java.util.concurrent.CompletableFuture.supplyAsync(stalled::probeHealth);
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(Backend.Health.TIMED_OUT, result.get(6, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        finally
+        {
+            release.countDown();
+            listener.stop(0);
+        }
+    }
+
     @After
     public void tearDown()
     {

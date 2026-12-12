@@ -1,0 +1,34 @@
+---
+name: edt-mcp-security
+description: Review or implement security-sensitive EDT-MCP changes involving listeners, credentials, permissions, filesystem access, subprocesses, untrusted input, dependencies or publishing. Use alongside edt-mcp-code-review for affected PRs.
+---
+
+# Security changes and review
+
+Read the [threat model](../../../docs/threat-model.md) and the affected section
+of [security.md](../../../docs/security.md). Check the actual implementation
+against each relevant boundary.
+
+1. Name the actor, controlled value, destination and capability. Locate the
+   shared owner and trace every route to the first observable effect. Include
+   alternate transports, retries, queued work and cleanup.
+2. Check the effective policy at that point. Review browser admission in
+   `McpOriginValidator`, endpoint identity in `EndpointProof`, consent in
+   `DestructiveConsentGate`, private files in `PrivatePaths`, history in
+   `McpCallHistory` and credential-bearing text in `SecretScrubber`.
+   Inspect the owner before introducing an exception.
+3. Prove a legitimate operation succeeds and a denied operation produces
+   the exact refusal with no protected effect. Use synthetic secrets, a
+   disposable fixture and local test doubles. Check every sink, including
+   the failure path. For resource limits, hold work at a deterministic
+   barrier, advance a test clock where possible and prove recovery.
+4. For CI, inspect trigger, checkout SHA, cache writers, permissions,
+   artifact origin and secret scope together. Distinguish observed repository
+   settings from requirements documented in the tree.
+5. Report new or worsened findings at a changed line. Identify the reachable
+   input, effect, missing check and smallest regression test. Label any
+   unverified assumption. Keep sensitive details out of public comments.
+
+For fixes, update the operator guide and threat model if the trust boundary
+changes. Run affected tests and the ready-to-deploy checklist. Record what
+was tested locally and what needs an EDT stand or hosted CI.

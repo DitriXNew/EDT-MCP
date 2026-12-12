@@ -123,21 +123,23 @@ runs:
               "${{ inputs.platform-support-iu }}" \
               "${{ inputs.bp-scheme-iu }}" \
               "$EDT_BUILD" | sha256sum | cut -c1-16)
-        echo "key=edt-base-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
+        echo "key=edt-base-verified-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
 
     - name: Restore cached EDT base (Eclipse + 1C:EDT, no plugin)
       id: restore-edt
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ runner.temp }}/edt/eclipse
         key: ${{ steps.edtcache.outputs.key }}
 
-    - name: Download Eclipse Platform 4.30
+    - name: Download and verify Eclipse Platform
       if: steps.restore-edt.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        ECLIPSE_ARCHIVE: ${{ inputs.eclipse-archive }}
       run: |
         set -euxo pipefail
-        curl -fSL "${{ inputs.eclipse-archive }}" -o "$RUNNER_TEMP/eclipse.tar.gz"
+        bash "$GITHUB_WORKSPACE/.github/scripts/download-pinned.sh" eclipse "$ECLIPSE_ARCHIVE"
         mkdir -p "$RUNNER_TEMP/edt"
         tar -xzf "$RUNNER_TEMP/eclipse.tar.gz" -C "$RUNNER_TEMP/edt"
         test -x "$RUNNER_TEMP/edt/eclipse/eclipse"
@@ -193,7 +195,7 @@ runs:
 
     - name: Save EDT base to cache (cache miss only)
       if: steps.restore-edt.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ runner.temp }}/edt/eclipse
         key: ${{ steps.edtcache.outputs.key }}

@@ -35,6 +35,8 @@ import org.eclipse.core.runtime.Status;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.junit.rules.TemporaryFolder;
 
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
@@ -56,6 +58,9 @@ import com.google.gson.JsonParser;
  */
 public class ImportExistingProjectToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String EXTENSION_NATURE = ProjectImportValidation.NATURE_EXTENSION;
     private static final String EXTERNAL_NATURE = ProjectImportValidation.NATURE_EXTERNAL_OBJECTS;
 

@@ -1541,4 +1541,37 @@ public class BslModuleUtilsTest
             name -> { throw new AssertionError("default loader must keep its null contract"); })); //$NON-NLS-1$
     }
 
+
+    @Test
+    public void rejectsTraversalAndNonModulesBeforeLookup()
+    {
+        IProject project = mock(IProject.class);
+        for (String path : new String[] {"../src/Module.bsl", "CommonModules\\..\\Other.bsl",
+                "Configuration.mdo", "/tmp/file.xml", "CommonModules/Example/Module.bsl.txt"})
+        {
+            try
+            {
+                BslModuleUtils.resolveModuleFile(project, path);
+                org.junit.Assert.fail(path);
+            }
+            catch (IllegalArgumentException ex)
+            {
+                assertTrue(Refusals.messageOf(ex).contains("list_modules"));
+            }
+        }
+        org.mockito.Mockito.verifyNoMoreInteractions(project);
+    }
+
+    @Test
+    public void absoluteLookupIsScopedEvenWhenTheFirstMatchBelongsToAnotherProject()
+    {
+        IProject project = mock(IProject.class);
+        IFile foreign = mock(IFile.class);
+        when(foreign.getProject()).thenReturn(mock(IProject.class));
+        IFile own = mock(IFile.class);
+        when(own.getProject()).thenReturn(project);
+        assertNull(BslModuleUtils.moduleInProject(project, new IFile[] {foreign}));
+        assertSame(own, BslModuleUtils.moduleInProject(project, new IFile[] {foreign, own}));
+        assertSame(foreign, BslModuleUtils.moduleInProject(null, new IFile[] {foreign}));
+    }
 }

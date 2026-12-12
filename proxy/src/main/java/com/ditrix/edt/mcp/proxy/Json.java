@@ -54,7 +54,7 @@ public final class Json
             JsonElement element = JsonParser.parseString(s);
             return element.isJsonObject() ? element.getAsJsonObject() : null;
         }
-        catch (RuntimeException e)
+        catch (RuntimeException | StackOverflowError e)
         {
             return null;
         }

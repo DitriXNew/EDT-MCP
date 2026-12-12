@@ -15,13 +15,18 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /** A session number must pass argument parsing before the nonexistent log is located. */
 public class GetEventLogIntegralNumberTest
 {
-    private static final String MISSING_LOG = "/tmp/no_such_1cv8log_796_unit";
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
+    private static final String MISSING_LOG = Path.of(System.getProperty("java.io.tmpdir"), "no_such_1cv8log_796_unit").toString();
 
     @Test
     public void decimalSessionPassesTheIntegerGuard()

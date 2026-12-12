@@ -14,13 +14,12 @@ jobs:
       contents: read
       checks: write
       pull-requests: write
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Validate business-project skills
@@ -46,7 +45,7 @@ jobs:
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
@@ -64,7 +63,7 @@ jobs:
         uses: ./.github/actions/edt-channel-guard
 
       - name: Cache Tycho P2 repositories
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository/.cache/tycho
@@ -73,13 +72,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-tycho-p2-${{ hashFiles('**/*.target') }}-
             ${{ runner.os }}-tycho-p2-
-
-      - name: Cache SonarQube packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
 
       - name: Maven core-only build
         working-directory: mcp
@@ -102,7 +94,7 @@ jobs:
       - name: Merge unit coverage
         working-directory: mcp
         run: |
-          curl -fSL "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar" -o "$RUNNER_TEMP/jacococli.jar"
+          bash "$GITHUB_WORKSPACE/.github/scripts/download-pinned.sh" jacoco-cli
           java -jar "$RUNNER_TEMP/jacococli.jar" merge tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec --destfile "$RUNNER_TEMP/merged.exec"
           cp "$RUNNER_TEMP/merged.exec" tests/com.ditrix.edt.mcp.server.tests/target/jacoco.exec
 
@@ -115,14 +107,18 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
 
       - name: SonarQube Cloud analysis
-        if: env.SONAR_TOKEN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         working-directory: mcp
         env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
-        run: mvn --batch-mode --no-transfer-progress -T 1C sonar:sonar
+        run: |
+          if [[ -n "$SONAR_TOKEN" ]]; then
+            mvn --batch-mode --no-transfer-progress -T 1C sonar:sonar
+          fi
 
       - name: Publish Unit Test Results
-        uses: EnricoMi/publish-unit-test-result-action@v2
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
         if: always()
         continue-on-error: true
         with:
@@ -136,7 +132,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MCP-EDT.v${{ steps.version.outputs.version }}
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository/
@@ -155,7 +151,7 @@ jobs:
       - name: Upload PMD report
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pmd-report
           path: tools/arch-check/target/pmd.xml

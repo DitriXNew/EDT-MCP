@@ -263,7 +263,7 @@ public class GitTool implements IMcpTool
         "--upload-pack", "--receive-pack", "--exec", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "--config", "--config-env", //$NON-NLS-1$ //$NON-NLS-2$
         "--git-dir", "--work-tree", "--exec-path", "--namespace", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "--ext-diff", "--output", "--help", "--no-index", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "--ext-diff", "--textconv", "--output", "--help", "--no-index", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         // Options that take an ARBITRARY FILE as their operand on an otherwise allowlisted
         // subcommand: 'blame --contents <file>' prints that file's lines, and 'commit/tag/merge
         // --file <file>' copies it into the message, where 'log' reads it straight back out. The
@@ -886,8 +886,8 @@ public class GitTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
-            Activator.logError("git: failed for project '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ToolResult.error("Failed to run git for '" + projectName + "': " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logError(GitFailureLog.typesOnly("git: operation failed", e), null); //$NON-NLS-1$
+            return ToolResult.error("Failed to run git. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
         finally
         {
@@ -986,7 +986,7 @@ public class GitTool implements IMcpTool
                 return target.errorJson();
             }
             File folder = target.folder();
-            String consentError = requireConsent(initConsentPreview(argv, folder));
+            String consentError = requireConsent(INIT, initConsentPreview(argv, folder));
             if (consentError != null)
             {
                 return consentError;
@@ -997,8 +997,8 @@ public class GitTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
-            Activator.logError("git: init failed for project '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ToolResult.error("Failed to run git init for '" + projectName + "': " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logError(GitFailureLog.typesOnly("git init: operation failed", e), null); //$NON-NLS-1$
+            return ToolResult.error("Failed to run git init. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
     }
 
@@ -1195,7 +1195,7 @@ public class GitTool implements IMcpTool
             {
                 return ToolResult.error(target.refusal()).toJson();
             }
-            String consentError = requireConsent(cloneConsentPreview(argv, clone, target));
+            String consentError = requireConsent(CLONE, cloneConsentPreview(argv, clone, target));
             if (consentError != null)
             {
                 return consentError;
@@ -1211,8 +1211,8 @@ public class GitTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
-            Activator.logError("git: clone failed", e); //$NON-NLS-1$
-            return ToolResult.error("Failed to run git clone: " + e.getMessage()).toJson(); //$NON-NLS-1$
+            Activator.logError(GitFailureLog.typesOnly("git clone: operation failed", e), null); //$NON-NLS-1$
+            return ToolResult.error("Failed to run git clone. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
     }
 
@@ -4792,8 +4792,8 @@ public class GitTool implements IMcpTool
         }
         catch (IOException e)
         {
-            Activator.logError("git: failed to run '" + safeCommand + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ToolResult.error("Failed to run '" + safeCommand + "': " + e.getMessage()) //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logError(GitFailureLog.typesOnly("git: process failed", e), null); //$NON-NLS-1$
+            return ToolResult.error("Failed to run git. Check the git installation and repository access.") //$NON-NLS-1$
                 .put(KEY_COMMAND, safeCommand).put(KEY_OUTPUT, snapshot(out)).toJson();
         }
         catch (InterruptedException e)
@@ -4905,7 +4905,8 @@ public class GitTool implements IMcpTool
         try
         {
             ProcessBuilder probe =
-                new ProcessBuilder(gitExecutable, "config", "--get", "core.sshCommand"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                new ProcessBuilder(withNonInteractiveConfig(
+                    List.of(gitExecutable, "config", "--get", "core.sshCommand"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             probe.directory(workTree);
             probe.redirectErrorStream(true);
             scrubInheritedGitEnv(probe.environment());
@@ -4963,7 +4964,7 @@ public class GitTool implements IMcpTool
         }
         catch (IOException | RuntimeException e) // NOSONAR the probe must never fail the git call
         {
-            Activator.logError("git: reading core.sshCommand failed", e); //$NON-NLS-1$
+            Activator.logError(GitFailureLog.typesOnly("git: reading core.sshCommand failed", e), null); //$NON-NLS-1$
             return null;
         }
         finally
@@ -5012,24 +5013,26 @@ public class GitTool implements IMcpTool
         {
             return null;
         }
-        return requireConsent(consentPreview(destructiveForm, argv));
+        return requireConsent(destructiveForm, consentPreview(destructiveForm, argv));
     }
 
     /**
      * Asks the destructive-consent gate with {@code preview}.
      *
+     * @param subcommand the validated subcommand for this session grant
      * @param preview what the human sees
      * @return an error JSON when consent was refused, or {@code null} when the command may run
      */
-    private static String requireConsent(ConsentPreview preview)
+    private static String requireConsent(String subcommand, ConsentPreview preview)
     {
+        String operation = NAME + ":" + subcommand; //$NON-NLS-1$
         DestructiveConsentGate.ConsentDecision decision =
-            DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
+            DestructiveConsentGate.getInstance().requireConsent(operation, preview);
         if (decision == DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             return null;
         }
-        return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
+        return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, operation)).toJson();
     }
 
     /**
@@ -6173,7 +6176,21 @@ public class GitTool implements IMcpTool
         // - a configured one could prompt. Empty it so key discovery cannot become interactive.
         command.add("-c"); //$NON-NLS-1$
         command.add("gpg.ssh.defaultKeyCommand="); //$NON-NLS-1$
-        command.addAll(argv.subList(1, argv.size()));
+        // Keep repository-specified helper programs out of unattended reads. Filters and
+        // credential helpers remain a trust boundary. Git treats /dev/null as the disabled hooks path.
+        command.addAll(List.of("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", //$NON-NLS-1$
+            "-c", "core.hooksPath=/dev/null")); //$NON-NLS-1$
+        if (argv.size() > 1)
+        {
+            String subcommand = argv.get(1);
+            command.add(subcommand);
+            if ("diff".equals(subcommand) || "show".equals(subcommand) || "log".equals(subcommand)) //$NON-NLS-1$
+            {
+                command.add("--no-ext-diff"); //$NON-NLS-1$
+                command.add("--no-textconv"); //$NON-NLS-1$
+            }
+            command.addAll(argv.subList(2, argv.size()));
+        }
         return command;
     }
 

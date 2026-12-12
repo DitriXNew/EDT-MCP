@@ -220,6 +220,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         try
         {
             Path outputPath = Paths.get(outputPathStr).toAbsolutePath().normalize();
+            String pathProblem = WorkspacePaths.allowedRootProblem(outputPath, KEY_OUTPUT_PATH);
+            if (pathProblem != null)
+            {
+                return ToolResult.error(pathProblem).toJson();
+            }
             long configured = Long.getLong("edt.mcp.export.timeoutMs", DEFAULT_TIMEOUT_MS); //$NON-NLS-1$
             long budget = configured > 0 ? configured : DEFAULT_TIMEOUT_MS;
             BackgroundJobAdmission owner = submissions == null
@@ -291,6 +296,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         {
             // Refuse incompatible destinations before invoking EDT or preparing staging files.
             progress.add("Resolving export project and destination."); //$NON-NLS-1$
+            String problem = WorkspacePaths.allowedRootProblem(outputPath, KEY_OUTPUT_PATH);
+            if (problem != null)
+            {
+                return ToolResult.error(noRun(problem)).toJson();
+            }
             BasicFileAttributes destination = support.readDestination(outputPath);
             if (destination != null && !destination.isDirectory())
             {
@@ -333,11 +343,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     + outputPath + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
             }
 
-            // Defense-in-depth: export can write to ANY absolute path. With the
-            // server bound to loopback + optional token this is trusted-caller-only; // NOSONAR explanatory comment, not commented-out code
-            // still flag writes outside the workspace so an injected/erroneous call
-            // is visible. Non-breaking: warn, do not reject (local export to an
-            // external dir is a legitimate action).
+            // Keep the outside-workspace notice even for explicitly allowed external paths.
             boolean outsideWorkspace = support.outsideWorkspace(outputPath);
             if (outsideWorkspace)
             {

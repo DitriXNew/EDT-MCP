@@ -207,15 +207,18 @@ public final class BslModuleUtils
         {
             return null;
         }
-        // Absolute filesystem path: resolve by location among workspace files,
-        // independent of the project. This is the single module resolver that
-        // accepts BOTH a src/-relative path and an absolute path (the form the
-        // debug tools pass); BreakpointUtils.resolveModuleFile delegates here.
+        String problem = modulePathProblem(modulePath, "modulePath"); //$NON-NLS-1$
+        if (problem != null)
+        {
+            throw Refusals.argument(problem + ": '" + modulePath + "'. Use list_modules to select a module."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // Debugger calls may omit the project. A supplied project always scopes the lookup,
+        // including when several projects map the same physical file.
         if (looksLikeAbsolutePath(modulePath))
         {
             IFile[] files = ResourcesPlugin.getWorkspace().getRoot()
                 .findFilesForLocationURI(new File(modulePath).toURI());
-            return files.length > 0 ? files[0] : null;
+            return moduleInProject(project, files);
         }
         if (project == null)
         {
@@ -2420,5 +2423,37 @@ public final class BslModuleUtils
         }
 
         return String.join(" ", commentLines); //$NON-NLS-1$
+    }
+
+    /** Validate before Eclipse normalizes the path or any workspace lookup runs. */
+    public static String modulePathProblem(String modulePath, String parameter)
+    {
+        if (modulePath.contains("..")) //$NON-NLS-1$
+        {
+            return parameter + " must not contain '..'"; //$NON-NLS-1$
+        }
+        if (!modulePath.toLowerCase(java.util.Locale.ROOT).endsWith(".bsl")) //$NON-NLS-1$
+        {
+            return parameter + " accepts only .bsl module files"; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    static IFile moduleInProject(IProject project, IFile[] files)
+    {
+        for (IFile file : files)
+        {
+            if (project == null || project.equals(file.getProject()))
+            {
+                return file;
+            }
+        }
+        return null;
+    }
+
+    /** Actionable refusal when an absolute path has no workspace resource in the requested project. */
+    public static String missingModule(String modulePath)
+    {
+        return "Module '" + modulePath + "' not found in this project. Use list_modules."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

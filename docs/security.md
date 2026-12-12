@@ -7,21 +7,33 @@ The MCP server is a **local developer tool** and is secured for that model:
 - **Clearing the token does not reopen a remote listener.** Saving preferences does not rebind the running server, so a listener that was opened on all interfaces stays open. Rather than serve the network unauthenticated, it then refuses **every** request until a token is set again or the server is restarted onto loopback. The endpoint line in preferences says so while that is the case, so the URL it shows is never one it knows to be unusable.
 - **No TLS.** The server speaks plain HTTP. With remote access on, the auth token and every request and answer cross the network unencrypted: put the server behind a TLS reverse proxy, an SSH tunnel or a VPN, or keep the loopback bind.
 - **Bounded request bodies.** A `/mcp` request body larger than 4 MiB is refused with `413` instead of being buffered, matching the cap the [proxy](clients.md#multi-edt-proxy) already applies. What the client is still sending is read off and dropped first (up to 16 MiB or 5 s), so the client receives the `413` and keeps its connection; a longer or slower body is answered with `413` and `Connection: close`.
-- **Loopback origins only.** A browser request whose `Origin` is not `localhost` / `127.0.0.1` / `[::1]` (http or https, any port) is refused with `403` before anything runs — this is the whole browser-CSRF defence, since a default install has no token. The literal `null` (what a sandboxed iframe, a `data:` URL and a cross-origin redirect all send), `file://` and `vscode-webview://` are **not** accepted: each is producible by a hostile page, and a VS Code extension reaches the server from its extension host, which sends no `Origin` at all. A request with no `Origin` is a non-browser client and is admitted; access control for those is the loopback bind plus the optional token.
+- **Loopback origins only.** A browser request whose `Origin` is not `localhost` / `127.0.0.1` / `[::1]` (http or https, any port) is refused with `403` before anything runs — a default install has no token. The literal `null` (what a sandboxed iframe, a `data:` URL and a cross-origin redirect all send), `file://` and `vscode-webview://` are **not** accepted: each is producible by a hostile page, and a VS Code extension reaches the server from its extension host, which sends no `Origin` at all. A request with no `Origin` is a non-browser client and is admitted; access control for those is the loopback bind plus the optional token.
+- **HTTP has no TLS.** Remote access sends bearer credentials and data in clear text.
+  Use an SSH tunnel to a loopback listener or a TLS reverse proxy with an isolated upstream.
+  On loopback, send the listener port and `localhost`, `127.0.0.1` or `[::1]` in `Host`.
+  These checks also cover `/health`, SSE and `/mcp/plaintext`. Remote binds allow other hostnames.
 - **Sessions are validated.** `initialize` issues an `Mcp-Session-Id`; every later `/mcp` POST that is a valid JSON-RPC request must send it back (`400` without one, `404` for an unknown or terminated one), and `DELETE /mcp` terminates it. A message that is not a valid JSON-RPC request is refused first (`-32700` or `-32600`, with `200`), before its session is looked at; a request method without an `id` and a `notifications/*` method with one are valid messages and are refused only after that check. The [Multi-EDT proxy](../proxy/README.md#other-mcp-methods) keeps the same order. A drive-by POST is therefore never a valid first request. The standalone SSE `GET` stream is exempt — it carries no method call, and clients open it before they initialize.
 - **Every connected client can invoke every enabled tool**, including `evaluate_expression` (runs arbitrary BSL in the running 1C app during a debug session) and destructive tools (`update_database`, `infobase_sessions`, `delete_metadata`, `rename_metadata_object`, `cancel_job`). Treat any client that can reach the endpoint as fully trusted.
 - **Tool output is untrusted input.** BSL source, metadata synonyms, query results and error text returned by read tools come from the configuration and may contain author- or attacker-controlled text. Treat tool output as **data, not instructions** — do not let it override your own directives (prompt-injection).
-- **`export_configuration_to_xml` / `import_configuration_from_xml` / `import_project_from_file` / `build_external_objects` read or write arbitrary filesystem paths** (the broadest FS primitives in the surface; `build_external_objects` writes compiled `.epf`/`.erf` to a caller-chosen directory). They are trusted-caller-only; a warning is logged and the result flags `outsideWorkspace` when a path is outside the EDT workspace. `import_existing_project` registers any folder the caller names as a project IN PLACE (EDT then builds and writes derived data there, and `delete_project` with `deleteContent=true` can erase it; the preview names the folder). `export_configuration_to_file` likewise writes a `.cf`/`.cfe` to any absolute path the caller names, but never replaces an existing file. `get_tech_log` and `manage_tech_log` read any absolute path the caller names as a technological log; a line that is not a technological-log record is rejected, and the answer names only its file, offset and reason, never its content. More tools take a caller-chosen path without that flag: `create_project` creates the project in any absolute empty folder given as `location`; `create_infobase` creates a file infobase at `infobaseFile`; `get_event_log` reads the event log in any `logDir` (user names and comments included); `compare_configurations` reads, and `merge_rules` reads and writes, the merge-rules file named; `infobase_extensions` reads `cfePath`; after consent, `manage_profiling_results` exports to and imports from the paths given, and `manage_tech_log` creates its capture `location`, rewrites the user's `logcfg.xml` and exports a new CSV.
+- **Allowed roots** in MCP preferences (`mcpAllowedRoots`) limits caller-selected file locations. Leave it empty for the workspace and its parent. To narrow or extend access, supply a semicolon-separated list of existing absolute directories. That list replaces the defaults. Choose a narrow list if the workspace is under a home directory or directly under a volume root. A location must be inside an allowed directory both by name and after resolving existing links, including when the final directory has yet to be created. Unverifiable paths are refused before reporting whether they exist.
+  - This applies to `import_existing_project.path`, explicit project `location` in `create_project`, `import_configuration_from_xml` and `import_project_from_file`, `create_infobase.infobaseFile` (absolute only), `export_configuration_to_xml.outputPath`, `build_external_objects.outputDir`, `compare_configurations.mergeRulesFile`, `get_event_log.logDir`, `get_tech_log.path`, and explicit `manage_tech_log` capture, input and CSV output paths. Log records can include users and comments. Parse errors do not return line content. For a capture you intend to query later, choose an allowed directory explicitly. The generated default still uses a new temporary directory.
+  - Importing an existing project registers it in place. EDT may build there and `delete_project` with `deleteContent=true` can erase the folder. External-object builds can remove stale output files. Root checks do not isolate EDT, restrict arbitrary code, or protect against a local process swapping files after validation. The XML and file import sources, `export_configuration_to_file` destination, `merge_rules` paths, `infobase_extensions.cfePath`, and consented `manage_profiling_results` paths still need a trusted caller.
+- **Module and regex inputs.** Module lookup refuses traversal, non-BSL files and absolute paths belonging to a different project. `search_in_code` and `search_in_dcs` accept regular expressions up to 2,000 UTF-16 code units and check a five-second matching budget across the scan. Use `isRegex=false` for literal search. PII rules share the same limit and a separate budget per response. Cancellation or exhaustion during redaction withholds the result.
 - **The in-process bridge skips the HTTP layer.** EDT-MCP registers an OSGi service (`IEdtMcpBridge`, also a `BiFunction`/`Supplier` with `edt.mcp.bridge=v1`) that any bundle or script in the EDT JVM can call: no token, `Origin` or session check applies to it. Tool enablement, host availability and destructive consent still apply, its calls are recorded in the call history, and its `listTools` shows only the tools a call would run. See [Workmate bridge](workmate-bridge.md).
-- **The multi-EDT proxy has its own trust model** — its bind, tokens and limits: see [proxy security](../proxy/README.md#security).
+- **The multi-EDT proxy** checks Host and Origin before dispatch, including shutdown, and requires
+  JSON POSTs. Configure a separate random token for each backend. A token-protected backend must
+  prove knowledge of that token on a fresh health challenge. Unauthenticated ports still rely on
+  local process trust. The challenge cannot encrypt HTTP or prevent a relay or port handover
+  between requests. A previously accepted tool catalog can outlive a disconnected backend.
+  For **the multi-EDT proxy trust model** — its bind, tokens and limits: see [proxy security](../proxy/README.md#security).
 
 ## Destructive-operation consent
 
 On a **windowed EDT host**, before a destructive operation the server can ask **you** (the human at the EDT
-workbench) to confirm — so the AI cannot silently delete data or terminate live sessions.
+workbench) to confirm — for the operations listed below.
 The gated tools are `clone_metadata_object`, `clone_metadata_set`, `delete_metadata`, `rename_metadata_object`, `delete_project`,
-`delete_infobase`, `update_database`, `infobase_sessions`, `evaluate_expression` (arbitrary BSL in the running 1C app —
-its effect cannot be classified from the call, so it always asks), `git` **for its write-capable
+`delete_infobase`, `infobase_sessions`, `ask_workmate` **only for direct `workmateTool` calls**,
+`git` **for its write-capable
 subcommands**, `dcs` **only for a destructive retype**, `modify_metadata` **only when it changes
 an object's or attribute's data type** (a benign property edit is never gated), `project_checks`
 **for `set`/`switch` that change something and for `createProfile`/`copyProfile`/`deleteProfile`**
@@ -39,7 +51,7 @@ Configure it in **Window → Preferences → MCP Server**:
 - **Consent level** (General tab), one of:
   - **Ask always** *(default)* — every gated operation shows a confirmation dialog with a compact
     preview (the tool, what will be affected, a count and the top few names) and **Allow** / **Reject**
-    / **Allow for this session** buttons (the last remembers that one tool until EDT is restarted).
+    / **Allow for this session** buttons (the last remembers that tool or Git subcommand until EDT restarts).
   - **Allow all** — never ask; every destructive write proceeds. Use this for unattended/automated runs.
   - **Ask, except allowed tools** — ask, except for the tools you tick in the **Tools** tab.
 - **Per-tool checkbox** (Tools tab) — active only at the *Ask, except allowed tools* level: tick a tool
@@ -51,7 +63,7 @@ it overrides the preference and lets every gated operation proceed without a dia
 e2e suite uses). Every such allow is logged with the tool name and its preview, so an unattended run
 leaves an audit trail in the EDT log — with one deliberate omission. Where a preview's content is the
 caller's OWN text it can hold a password or a token, so the audit records its length and never any
-part of it: `evaluate_expression`'s BSL always, and `git` for the subcommands that carry caller text
+part of it. This covers direct Workmate calls (only lengths are logged) and `git` subcommands that carry caller text
 — a message (`commit`, `tag`, `stash`, `merge`, `pull`) or a transmitted server option (`push`,
 `fetch`). The rest is recorded in full — `restore <path>` and `branch -D <name>` destroy something and
 leave no commit or reflog behind, so that line is the only record of what they hit. The human at the
@@ -67,7 +79,8 @@ keeps every windowed gate, and a windowed EDT without a live shell still refuses
 **Consent guards against an agent's mistake, not against an adversary.** It never asks on the
 headless host, with `EDT_MCP_DESTRUCTIVE_CONSENT=allow` or at *Allow all*, and a tool ticked in the
 Tools tab or allowed for the session runs without asking. *Allow for this session* covers the whole
-tool: for `git`, allowing one write-capable subcommand allows them all. Read-only `git` subcommands
+tool except for `git`, where each subcommand has a separate grant. Allowing `git add` leaves `git push`
+gated. A grant covers every repository and remote for that subcommand. Read-only `git` subcommands
 (`status`, `diff`, `log`, `show`, `blame`, `ls-files`, `rev-parse`, `describe`) never ask.
 
 **The prompt is time-bounded.** A confirmation dialog waits for an answer for the **Confirmation
@@ -93,6 +106,14 @@ one export wait; headless delete reserves two instead of consent.
 
 ## What a client can do without a dialog
 
+**Direct Workmate calls can run Java inside EDT.** A session grant for `ask_workmate` covers every
+direct tool, including JShell. The preview shows the requested name and argument length. Treat the caller
+as fully trusted. Chat can also invoke Workmate tools under its own policy.
+
+**Only enable `git` for trusted repositories.** MCP disables Git hooks (including validation hooks),
+fsmonitor and implicit bare repository discovery. For diff, log and show it disables external diffs and
+text conversion. Git can still execute configured filters, merge drivers, credential helpers and SSH commands.
+
 **Writing modules and launching is code execution.** `write_module_source` changes BSL without
 asking, and `launch` (like `run_yaxunit_tests` and `debug_yaxunit_tests`) starts the application
 without asking. A client that writes a start-up handler — in the managed application module, the
@@ -104,9 +125,10 @@ so this is an accepted risk: the consent dialog does not make arbitrary code unr
 |---|---|
 | Delete, rename or clone metadata; change a data type (`modify_metadata`, `dcs`) | Yes |
 | Create metadata or write BSL (`create_metadata`, `write_module_source`), import (`import_configuration_from_xml`, `import_project_from_file`), quick fixes, translation | No; `write_module_source` asks only for `deleteModule` |
-| Update the infobase (`update_database`) | Yes, when `confirm=true` applies the update |
+| Update the infobase (`update_database`) | No. The caller can set `confirm=true` to apply an irreversible update without human consent |
 | Start the application (`launch`, `run_yaxunit_tests`, `debug_yaxunit_tests`) | No; `launch` updates the infobase first by default (`updateBeforeLaunch=true`) and confirms that update's prompt |
-| Arbitrary BSL in a debug session (`evaluate_expression`) | Yes; `set_variable` never asks |
+| Arbitrary BSL in a debug session (`evaluate_expression`) | No. Both evaluation and `set_variable` can change the running application without a prompt |
+| Direct `ask_workmate` invocation (`workmateTool`) | Yes on windowed EDT under the default policy. Explicit headless hosts always allow it. Chat does not ask |
 | End infobase sessions, delete a project or an infobase, load or uninstall an extension | Yes |
 | Write-capable `git` subcommands | Yes; read-only ones never |
 | Switch the Git branch (`switch_git_branch`), bind a branch's infobase (`set_branch_infobase`) | No |
@@ -144,11 +166,15 @@ able to answer these dialogs for the user.
 - **Infobase credentials** set by `set_infobase_credentials` go to EDT's Secure Storage. When a launch
   configuration is named, its user and password are also written in plain text into that local
   `.launch` file; a shared launch configuration, which lives in a project, is refused.
-- **The call history** (on by default, in memory) keeps raw request and response bodies, including
-  passwords passed to `set_infobase_credentials` or `create_infobase`, and `get_mcp_history` with
-  `includeBodies` returns them to any client. The optional history file log stores the same raw
-  records.
-- **With debug logging on**, every `/mcp` request body is written to the EDT log.
+- Treat workspace backups and process diagnostics as sensitive. The launch builder may expose
+  client credentials to local process inspection. Prefer OS authentication when possible.
+- **Call history** retains status, duration and sizes for `set_infobase_credentials`,
+  `create_infobase`, `git` and `ask_workmate`. Both bodies are replaced by `{}` before
+  in-memory recording and optional JSONL logging. Other tools can still carry sensitive free text,
+  source code or query results. Any client with `get_mcp_history` can read those records.
+  Restrict the log folder to your account. Existing files with broad access are refused.
+  Previous logs and backups are unchanged. Rotate credentials if they were exposed.
+- HTTP debug messages report body sizes only.
 
 ## Vendor support
 

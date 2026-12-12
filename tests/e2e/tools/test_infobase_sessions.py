@@ -180,3 +180,14 @@ def test_extension_project_resolves_to_its_base_project_like_get_applications():
     if sc.get("project") != TESTS_PROJECT:
         raise AssertionError("the result must echo the REQUESTED project: %r" % sc)
     assert_no_diff("session listing must not touch project sources")
+
+
+@e2e_test(tool="infobase_sessions", kind="action")
+def test_option_like_message_refused_before_application_lookup():
+    result = call("infobase_sessions", {"projectName": PROJECT,
+                                        "applicationId": "__missing_security_probe__",
+                                        "action": "terminate", "sessionId": "42",
+                                        "confirm": True, "message": "--option"})
+    error = assert_error(result, "dash-prefixed termination message")
+    assert_contains(error, "Remove the leading dash from message", "ibcmd message validation")
+    assert_no_diff("rejected termination must leave project sources unchanged")

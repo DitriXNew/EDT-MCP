@@ -6,6 +6,11 @@
 
 package com.ditrix.edt.mcp.server.protocol;
 
+import java.util.List;
+
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpHandler;
+
 /**
  * Origin allow-list policy for the MCP HTTP transport.
  *
@@ -45,6 +50,56 @@ package com.ditrix.edt.mcp.server.protocol;
  */
 public final class McpOriginValidator
 {
+    /** Check the listener snapshot before any route can publish data or change state. */
+    public static HttpHandler guard(HttpHandler handler, boolean remote, int port, boolean jsonPost)
+    {
+        return exchange -> {
+            Headers headers = exchange.getRequestHeaders();
+            List<String> origins = headers.get("Origin");
+            int refusal = 0;
+            if ((!remote && !validHost(headers.get("Host"), port, exchange.getLocalAddress().getAddress().getHostAddress()))
+                || (origins != null && (origins.size() != 1 || !isValidOrigin(origins.get(0)))))
+            {
+                refusal = 403;
+            }
+            else if (jsonPost && "POST".equals(exchange.getRequestMethod()))
+            {
+                List<String> types = headers.get("Content-Type");
+                if (types == null || types.size() != 1
+                    || !"application/json".equalsIgnoreCase(types.get(0).split(";", 2)[0].trim()))
+                {
+                    refusal = 415;
+                }
+            }
+            if (refusal == 0)
+            {
+                handler.handle(exchange);
+                return;
+            }
+            try (exchange)
+            {
+                exchange.sendResponseHeaders(refusal, -1);
+            }
+        };
+    }
+
+    private static boolean validHost(List<String> hosts, int port, String localAddress)
+    {
+        if (hosts == null || hosts.size() != 1)
+        {
+            return false;
+        }
+        String host = hosts.get(0);
+        for (String name : List.of("localhost", "127.0.0.1", "[::1]", "[0:0:0:0:0:0:0:1]", localAddress))
+        {
+            if (host.equalsIgnoreCase(name + ":" + port) || (port == 80 && host.equalsIgnoreCase(name)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private McpOriginValidator()
     {
         // Utility class
@@ -81,6 +136,7 @@ public final class McpOriginValidator
      */
     private static boolean isLoopbackHost(String origin, String prefix)
     {
-        return origin.equals(prefix) || origin.startsWith(prefix + ":"); //$NON-NLS-1$
+        return origin.equals(prefix) || (origin.startsWith(prefix + ":")
+            && origin.substring(prefix.length() + 1).matches("[0-9]{1,5}")); //$NON-NLS-1$
     }
 }

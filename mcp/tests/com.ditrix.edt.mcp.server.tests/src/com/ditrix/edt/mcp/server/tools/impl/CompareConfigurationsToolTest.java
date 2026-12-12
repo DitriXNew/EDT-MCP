@@ -38,6 +38,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
 
@@ -95,6 +97,9 @@ import com.google.gson.JsonParser;
  */
 public class CompareConfigurationsToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final Pattern JOB_ID_ROW =
         Pattern.compile("(?m)^\\| jobId \\| ([^|]+) \\|$"); //$NON-NLS-1$
 
@@ -438,7 +443,7 @@ public class CompareConfigurationsToolTest
     {
         // ABSOLUTE on purpose: a relative path is refused one check earlier, for being relative,
         // so a relative spelling here would pin the wrong refusal and leave this branch uncovered.
-        String missing = Paths.get("no-such-directory-cc-test", "rules.xml") //$NON-NLS-1$ //$NON-NLS-2$
+        String missing = Paths.get(System.getProperty("java.io.tmpdir"), "no-such-directory-cc-test", "rules.xml") //$NON-NLS-1$ //$NON-NLS-2$
             .toAbsolutePath().toString();
 
         String result = tool.execute(request(Map.of("mergeRulesFile", missing))); //$NON-NLS-1$

@@ -220,6 +220,9 @@ public class InfobaseSessionsToolTest
             .contains("exactly one")); //$NON-NLS-1$
         assertTrue(InfobaseSessionsTool.validate("terminate", "not-an-id", false, true, null) //$NON-NLS-1$ //$NON-NLS-2$
             .contains("full UUID")); //$NON-NLS-1$
+        assertEquals("Remove the leading dash from message before terminating sessions.",
+            InfobaseSessionsTool.validate("terminate", "42", false, true, "  --option"));
+        assertNull(InfobaseSessionsTool.validate("terminate", "42", false, true, "Please log-off"));
         assertNull(InfobaseSessionsTool.validate("terminate", "42", false, true, null)); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(InfobaseSessionsTool.validate("terminate", null, true, true, null)); //$NON-NLS-1$
     }

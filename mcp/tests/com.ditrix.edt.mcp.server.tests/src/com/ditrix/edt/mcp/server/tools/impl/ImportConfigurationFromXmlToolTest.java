@@ -37,6 +37,8 @@ import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
@@ -65,6 +67,9 @@ import com.ditrix.edt.mcp.server.utils.BoundedJob;
  */
 public class ImportConfigurationFromXmlToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     /** Budget for a start that is expected to run out, short enough to keep the suite quick. */
     private static final long SHORT_START_BUDGET_MS = 1500;
 

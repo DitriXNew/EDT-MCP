@@ -59,13 +59,13 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The MCP plugin is BUILT on 25: Tycho 5 needs Maven on JDK 21+, and tycho-surefire runs
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 25
@@ -83,7 +83,7 @@ jobs:
         uses: ./.github/actions/edt-channel-guard
 
       - name: Cache Tycho P2 repositories
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.m2/repository/.cache/tycho
@@ -100,7 +100,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -DskipTests
 
       - name: Upload plugin p2 repository
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mcp-plugin-p2
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
@@ -113,16 +113,16 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up the JDK EDT ${{ inputs.edt }} runs on
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: ${{ inputs.java }}
 
       - name: Download plugin p2 repository
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mcp-plugin-p2
           path: plugin-p2
@@ -138,9 +138,9 @@ jobs:
           orbit-simrel-p2: ${{ inputs.orbit-simrel-p2 }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          # @modelcontextprotocol/conformance@latest uses fs.globSync, which is Node 22+
+          # @modelcontextprotocol/conformance uses fs.globSync, which is Node 22+
           # only (Node 20 errors: "module 'fs' does not provide an export named 'globSync'").
           node-version: "22"
 
@@ -148,14 +148,15 @@ jobs:
         env:
           SPEC_VERSION: ${{ inputs.spec_version }}
         run: |
-          npx --yes @modelcontextprotocol/conformance@latest server \
+          npm ci --prefix .github/conformance --ignore-scripts --no-audit --no-fund
+          node .github/conformance/node_modules/@modelcontextprotocol/conformance/dist/index.js server \
             --url "http://127.0.0.1:8765/mcp" \
             --spec-version "$SPEC_VERSION" \
             --expected-failures tests/conformance/baseline.yml
 
       - name: Upload EDT log
         if: ${{ always() && env.edt_log != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: conformance-edt-log-${{ inputs.edt }}
           path: ${{ env.edt_log }}

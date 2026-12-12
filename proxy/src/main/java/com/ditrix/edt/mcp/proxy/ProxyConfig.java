@@ -620,6 +620,15 @@ public final class ProxyConfig
             }
             return properties;
         }
+        try
+        {
+            com.ditrix.edt.mcp.server.ipc.PrivatePaths.verifyFile(file.toAbsolutePath().normalize());
+        }
+        catch (IOException | SecurityException e)
+        {
+            java.util.logging.Logger.getLogger(ProxyConfig.class.getName()).warning(
+                "Cannot verify private config ownership and permissions. Restrict access before storing tokens.");
+        }
         try (InputStream in = Files.newInputStream(file))
         {
             properties.load(in);

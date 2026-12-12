@@ -147,7 +147,7 @@ def test_nonexistent_project_errors_with_hint():
     """A syntactically valid but non-existent project -> 'Project not found' with a
     list_projects hint. Exercises the project-resolution chain."""
     r = call("create_infobase",
-             {"projectName": NONEXISTENT_PROJECT, "infobaseFile": "C:\\infobases\\test"})
+             {"projectName": NONEXISTENT_PROJECT, "infobaseFile": _NO_DB_DIR})
     err = assert_error(r, "nonexistent project")
     assert_error_quality(err, names=[NONEXISTENT_PROJECT], suggests=["list_projects"],
                          ctx="nonexistent project is named in the not-found error")
@@ -180,7 +180,7 @@ def test_no_platform_runtime_errors_actionably():
     # On headless CI: provide a REAL, open project and a valid path so every
     # earlier guard passes and execution reaches the platform probe.
     r = call("create_infobase",
-             {"projectName": PROJECT, "infobaseFile": "C:\\infobases\\ci_probe_test"})
+             {"projectName": PROJECT, "infobaseFile": _NO_DB_DIR})
     err = assert_error(r, "no-platform-runtime probe")
     # The actionable error must name the thing that is missing and tell the user what
     # to do about it ("Register" / "Preferences" / "platform").
@@ -650,3 +650,12 @@ def test_live_standalone_register_os_empty_credentials_is_not_verifiable():
         _ensure_standalone_register_absent()
 
     assert_no_diff("the OS-verification round-trip must not touch the committed fixture")
+
+
+@e2e_test(tool="create_infobase", kind="action")
+def test_relative_infobase_path_is_rejected_before_registration():
+    result = call("create_infobase", {"projectName": PROJECT, "mode": "register",
+                                      "infobaseFile": "relative-database"})
+    error = assert_error(result, "relative infobaseFile")
+    assert_error_quality(error, names=["infobaseFile"], suggests=["absolute"])
+    assert_no_diff("relative paths must be refused before registration")
