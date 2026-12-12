@@ -16,6 +16,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
@@ -682,6 +683,57 @@ public class TemplateContentSupportTest
         SpreadsheetTemplateWriter.apply((SpreadsheetDocument)template.getTemplate(),
             json("{'cells':[{'row':0,'col':0,'text':'keep'}]}"));
         assertRetypeRefused(template, TemplateType.DATA_COMPOSITION_SCHEMA, new MemoryFile(null));
+    }
+
+    @org.junit.Rule public final org.junit.rules.TemporaryFolder folder = new org.junit.rules.TemporaryFolder();
+
+    @Test public void testBinaryCreationUsesEdtDestinationWithoutWritingOrAttachingContent() throws Exception
+    {
+        for (TemplateType type : new TemplateType[] {TemplateType.ADD_IN, TemplateType.BINARY_DATA})
+        {
+            var root = folder.newFolder(type.getLiteral()).toPath();
+            var path = root.resolve("custom layout").resolve(type == TemplateType.ADD_IN ? "Template.addin" : "Template.bin");
+            MemoryFile file = new MemoryFile(null);
+            try (TemplateServices services = new TemplateServices(null, file);
+                TemplateContentSupport.Context context = new TemplateContentSupport.Context(services.project))
+            {
+                when(services.project.getLocation()).thenReturn(Path.fromOSString(root.toString()));
+                when(file.file.getLocation()).thenReturn(Path.fromOSString(path.toString()));
+                BasicTemplate template = template(TemplateType.SPREADSHEET_DOCUMENT);
+                assertNull(context.initialize(template, type, mock(IBmTransaction.class)));
+                context.commit();
+                assertEquals(path.toString(), context.templateFilePath());
+                assertSame(type, template.getTemplateType());
+                assertNull(template.getTemplate());
+                assertNull(file.bytes.get());
+                assertTrue(Files.notExists(path));
+                verify(file.file, never()).getContents(anyBoolean());
+            }
+        }
+    }
+
+    @Test public void testBinaryDestinationRejectsMissingOutsideAndUnrefreshedFiles() throws Exception
+    {
+        IProject project = mock(IProject.class);
+        IFile file = mock(IFile.class);
+        var root = folder.newFolder("project").toPath();
+        when(project.getLocation()).thenReturn(Path.fromOSString(root.toString()));
+        var occupied = Files.writeString(root.resolve("Template.bin"), "original");
+        for (var location : new Path[] {null, new Path(root.resolveSibling("escaped").toString()),
+            new Path(occupied.toString())})
+        {
+            when(file.getLocation()).thenReturn(location);
+            try
+            {
+                TemplateContentSupport.binaryDestination(project, file);
+                fail("Invalid copy destination accepted: " + location);
+            }
+            catch (IllegalStateException expected)
+            {
+                assertTrue(expected instanceof Refusals.Marker);
+            }
+        }
+        assertEquals("original", Files.readString(occupied));
     }
 
     @Test public void testRetypeToAnotherContentTypeStillRefused() throws Exception

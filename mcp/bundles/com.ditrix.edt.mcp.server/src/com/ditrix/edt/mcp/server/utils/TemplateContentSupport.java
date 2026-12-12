@@ -14,6 +14,9 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -77,7 +80,7 @@ public final class TemplateContentSupport
     private static final String REPLACE = "replace"; //$NON-NLS-1$
     private static final String APPEND = "append"; //$NON-NLS-1$
     private static final Set<String> TEXT_KEYS = Set.of(TEXT, EXPECTED_HASH, EXPECTED_SOURCE, MODE, OLD_TEXT, OVERWRITE);
-    private static final String SUPPORTED = "TextDocument, SpreadsheetDocument, DataCompositionSchema"; //$NON-NLS-1$
+    private static final String RETYPE_TARGETS = "TextDocument, SpreadsheetDocument, DataCompositionSchema"; //$NON-NLS-1$
 
     private TemplateContentSupport()
     {
@@ -166,24 +169,31 @@ public final class TemplateContentSupport
         return null;
     }
 
-    /** An actionable refusal for a new unsupported content type, or null. */
+    private static boolean isBinary(TemplateType type)
+    {
+        return type == TemplateType.ADD_IN || type == TemplateType.BINARY_DATA;
+    }
+
+    /** Binary templates are created without a payload. Retyping still needs a content model. */
     public static String unsupportedTypeError(TemplateType type, String supplied)
+    {
+        return isBinary(type) ? null : typeError(type, supplied, RETYPE_TARGETS + ", AddIn, BinaryData"); //$NON-NLS-1$
+    }
+
+    public static String unsupportedRetypeError(TemplateType type, String supplied)
+    {
+        return typeError(type, supplied, RETYPE_TARGETS);
+    }
+
+    private static String typeError(TemplateType type, String supplied, String supported)
     {
         if (type == TemplateType.TEXT_DOCUMENT || type == TemplateType.SPREADSHEET_DOCUMENT
             || type == TemplateType.DATA_COMPOSITION_SCHEMA)
         {
             return null;
         }
-        return ToolResult.error("Unsupported templateType '" + supplied + "'. Supported: " + SUPPORTED //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error("Unsupported templateType '" + supplied + "'. Supported: " + supported //$NON-NLS-1$ //$NON-NLS-2$
             + ". Create a template with one of these types using create_metadata.").toJson(); //$NON-NLS-1$
-    }
-
-    /**
-     * An actionable refusal for a retype target, or null. Creation and retyping share the vocabulary.
-     */
-    public static String unsupportedRetypeError(TemplateType type, String supplied)
-    {
-        return unsupportedTypeError(type, supplied);
     }
 
     /** Reproduce the type's new-wizard content; the supplied file is EDT's external-property path. */
@@ -196,6 +206,11 @@ public final class TemplateContentSupport
             throw Refusals.argument(refusal);
         }
         template.setTemplateType(type);
+        if (isBinary(type))
+        {
+            // Like EDT's wizard, leave the external property absent until a real file is supplied.
+            return null;
+        }
         if (type == TemplateType.DATA_COMPOSITION_SCHEMA)
         {
             DcsSchemaContent.ResolveResult content =
@@ -260,6 +275,10 @@ public final class TemplateContentSupport
         if (project == null && template.getTemplate() instanceof SpreadsheetDocument)
         {
             throw Refusals.state("Project services are not available yet; retry after the project is ready."); //$NON-NLS-1$
+        }
+        if (isBinary(template.getTemplateType()))
+        {
+            throw Refusals.argument("Cannot retype a binary template. Create a separate template instead."); //$NON-NLS-1$
         }
         if (hasContent(template, file, project))
         {
@@ -659,6 +678,33 @@ public final class TemplateContentSupport
         return file;
     }
 
+    /** EDT owns the layout. Check both Eclipse and the disk in case the project has not refreshed. */
+    static String binaryDestination(IProject project, IFile file)
+    {
+        Path root = WorkspacePaths.localPath(project.getLocation());
+        Path path = WorkspacePaths.localPath(file.getLocation());
+        if (root == null || path == null || !path.isAbsolute() || !WorkspacePaths.contains(root, path))
+        {
+            throw Refusals.state("Cannot resolve a local binary template file inside the project."); //$NON-NLS-1$
+        }
+        try
+        {
+            if (!WorkspacePaths.realLocation(path).startsWith(WorkspacePaths.realLocation(root)))
+            {
+                throw Refusals.state("Binary template file resolves outside the project."); //$NON-NLS-1$
+            }
+        }
+        catch (IOException e)
+        {
+            throw Refusals.state("Cannot verify the binary template destination. Check the project folders."); //$NON-NLS-1$
+        }
+        if (file.exists() || !Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+        {
+            throw Refusals.state("Binary template destination is occupied or inaccessible. Check the project and refresh EDT."); //$NON-NLS-1$
+        }
+        return path.normalize().toString();
+    }
+
     /**
      * File changes accompany a BM transaction. Restore original bytes if that transaction fails,
      * since Eclipse file operations are not rolled back by BM itself.
@@ -669,6 +715,13 @@ public final class TemplateContentSupport
         private final Map<IFile, byte[]> originals = new LinkedHashMap<>();
         private final Set<IFile> changed = new LinkedHashSet<>();
         private boolean committed;
+        private String templateFilePath;
+
+        /** Absolute copy destination for a new binary template, otherwise null. */
+        public String templateFilePath()
+        {
+            return templateFilePath;
+        }
 
         public Context(IProject project)
         {
@@ -700,6 +753,7 @@ public final class TemplateContentSupport
         {
             template.setTemplateType(type);
             IFile file = contentFile(project, template);
+            templateFilePath = isBinary(type) ? binaryDestination(project, file) : null;
             if (type == TemplateType.TEXT_DOCUMENT && !file.exists())
             {
                 beforeWrite(file);

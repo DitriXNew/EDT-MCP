@@ -1,4 +1,4 @@
-"""TextDocument template persistence and concurrency regressions for #730 / #707.1."""
+"""Template persistence, concurrency and binary resource paths for #730 / #707.1 / #1209."""
 
 import hashlib
 import re
@@ -89,7 +89,7 @@ def _absent(fqn):
                and "not found" in row[2].lower() for row in rows), result.text
 
 
-def _spreadsheet_model(fqn):
+def _template_model(fqn, expected):
     result = call("get_metadata_details", {
         "projectName": PROJECT, "objectFqns": [fqn], "assignable": True,
     })
@@ -97,7 +97,7 @@ def _spreadsheet_model(fqn):
     assert "## Errors" not in result.text, result.text
     assert "## Assignable properties: " + fqn in result.text, result.text
     rows = [split_markdown_row(line) for line in result.text.splitlines() if line.startswith("|")]
-    assert any(len(row) == 4 and row[0] == "templateType" and row[2] == "SpreadsheetDocument"
+    assert any(len(row) == 4 and row[0] == "templateType" and row[2] == expected
                for row in rows), result.text
 
 
@@ -188,7 +188,7 @@ def test_text_template_retype_nonempty_refused_empty_allowed():
             "template": {"cells": [{"row": 0, "col": 0, "text": "Retyped730"}]},
         })
         assert "Retyped730" in mxlx.read_text(encoding="utf-8")
-        _spreadsheet_model(fqn)
+        _template_model(fqn, "SpreadsheetDocument")
         assert_ok(authored, "author retyped spreadsheet")
     finally:
         _cleanup(owner, root)
@@ -201,7 +201,7 @@ def test_spreadsheet_template_empty_retype_to_text_then_cell_retype_refused():
         fqn, path = _create(owner, root, "Empty", "ТабличныйДокумент")
         mxlx = path.with_name("Template.mxlx")
         assert mxlx.is_file()
-        _spreadsheet_model(fqn)
+        _template_model(fqn, "SpreadsheetDocument")
         retyped = call("modify_metadata", {
             "projectName": PROJECT, "fqn": fqn,
             "properties": [{"name": "templateType", "value": "TextDocument"}],
@@ -221,7 +221,7 @@ def test_spreadsheet_template_empty_retype_to_text_then_cell_retype_refused():
         sheet_file = sheet_path.with_name("Template.mxlx")
         assert "KeepCell730" in sheet_file.read_text(encoding="utf-8")
         _descriptor(root, "Populated", "SpreadsheetDocument")
-        _spreadsheet_model(sheet_fqn)
+        _template_model(sheet_fqn, "SpreadsheetDocument")
         before = sheet_file.read_bytes()
         before_tree = tree_snapshot()
         refused = call("modify_metadata", {
@@ -232,9 +232,61 @@ def test_spreadsheet_template_empty_retype_to_text_then_cell_retype_refused():
         assert sheet_file.read_bytes() == before
         assert not sheet_path.exists()
         _descriptor(root, "Populated", "SpreadsheetDocument")
-        _spreadsheet_model(sheet_fqn)
+        _template_model(sheet_fqn, "SpreadsheetDocument")
         assert_error_quality(assert_error(refused, "non-empty spreadsheet retype"),
                              names=["content"], suggests=["create_metadata"])
+    finally:
+        _cleanup(owner, root)
+
+
+def _create_binary(fqn, kind, expected_path):
+    result = call("create_metadata", {
+        "projectName": PROJECT, "fqn": fqn,
+        "properties": [{"name": "templateType", "value": kind}],
+    })
+    assert_ok(result, "create " + fqn)
+    assert result.structured["persisted"] is True, result.structured
+    path = Path(result.structured["templateFilePath"])
+    assert path.is_absolute(), result.structured
+    assert path.resolve() == expected_path.resolve(), result.structured
+    assert not expected_path.exists(), "the caller supplies the file after creation"
+    assert not list(expected_path.parent.glob("Template.*")), "no placeholder or default spreadsheet"
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_common_binary_templates_report_the_future_file_without_creating_it():
+    for kind, filename in (("AddIn", "Template.addin"), ("BinaryData", "Template.bin")):
+        name = "E2ECommon1209" + kind
+        fqn = "CommonTemplate." + name
+        folder = Path(PROJECT_DIR, "src", "CommonTemplates", name)
+        _create_binary(fqn, kind, folder / filename)
+        try:
+            descriptor = ElementTree.parse(folder / (name + ".mdo")).getroot()
+            assert descriptor.findtext("name") == name
+            assert descriptor.findtext("templateType") == kind
+            config = ElementTree.fromstring(read_disk("src/Configuration/Configuration.mdo"))
+            assert fqn in [item.text for item in config.findall("commonTemplates")]
+            _template_model(fqn, kind)
+        finally:
+            assert_ok(call("delete_metadata", {
+                "projectName": PROJECT, "fqn": fqn, "confirm": True,
+            }), "remove test-owned common template")
+            poll_disk_path_gone("src/CommonTemplates/" + name, ctx="common template removed")
+            _absent(fqn)
+            assert_no_diff("common template and configuration reference cleaned")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_nested_binary_templates_report_the_future_file_without_creating_it():
+    owner, root = _owner("Binary1209")
+    try:
+        for kind, spelling, filename in (("AddIn", "Внешняя компонента", "Template.addin"),
+                                         ("BinaryData", "ДвоичныеДанные", "Template.bin")):
+            name = "Payload" + kind
+            fqn = owner + ".Template." + name
+            _create_binary(fqn, spelling, Path(PROJECT_DIR, root, "Templates", name, filename))
+            _descriptor(root, name, kind)
+            _template_model(fqn, kind)
     finally:
         _cleanup(owner, root)
 
@@ -243,7 +295,7 @@ def test_spreadsheet_template_empty_retype_to_text_then_cell_retype_refused():
 def test_text_template_unknown_type_refused_without_creation():
     owner, root = _owner("Refused")
     try:
-        for index, bad in enumerate(("NoSuchTemplateType730", "BinaryData")):
+        for index, bad in enumerate(("NoSuchTemplateType730", "ActiveDocument")):
             fqn = owner + ".Template.Refused%d" % index
             owner_file = Path(PROJECT_DIR, root, root.rsplit("/", 1)[-1] + ".mdo")
             before = owner_file.read_bytes()
@@ -257,7 +309,7 @@ def test_text_template_unknown_type_refused_without_creation():
             assert not Path(PROJECT_DIR, root, "Templates", "Refused%d" % index).exists()
             _absent(fqn)
             assert_error_quality(assert_error(refused, "unsupported template type"),
-                                 names=[bad], suggests=["TextDocument", "SpreadsheetDocument"])
+                                 names=[bad], suggests=["TextDocument", "SpreadsheetDocument", "BinaryData", "AddIn"])
     finally:
         _cleanup(owner, root)
 
@@ -290,7 +342,7 @@ def test_text_template_payload_kind_mismatches_leave_content_unchanged():
         assert_tree_unchanged(before_tree, "text on spreadsheet must change nothing")
         assert sheet_file.read_bytes() == before_sheet
         assert not sheet_path.exists()
-        _spreadsheet_model(sheet_fqn)
+        _template_model(sheet_fqn, "SpreadsheetDocument")
         assert_error_quality(assert_error(refused, "text on spreadsheet"),
                              names=["text"], suggests=["TextDocument", "cells"])
     finally:

@@ -246,7 +246,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                 + "modify_metadata). A Subsystem, a ScheduledJob, an HTTPService URLTemplate or its Method also " //$NON-NLS-1$
                 + "takes what modify_metadata sets on it, e.g. includeInCommandInterface, a job's schedule, a " //$NON-NLS-1$
                 + "URLTemplate's 'template', a Method's 'httpMethod' and 'handler'. A Template: 'templateType' = " //$NON-NLS-1$
-                + "TextDocument / SpreadsheetDocument / DataCompositionSchema (English or Russian). A form content member " //$NON-NLS-1$
+                + "TextDocument / SpreadsheetDocument / DataCompositionSchema / AddIn / BinaryData (English or Russian). A form content member " //$NON-NLS-1$
                 + "('...Form.<F>.<Kind>.<Name>'): 'title' (+ 'language'), 'parent' (the group to nest " //$NON-NLS-1$
                 + "under), 'dataPath' / 'attribute' (a Field's / Table's bound attribute), 'command' (a " //$NON-NLS-1$
                 + "Button's), 'type' (a Group's kind). An XDTO ObjectType: boolean 'open' / 'abstract' / " //$NON-NLS-1$
@@ -333,6 +333,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             .stringProperty("fqn", "Normalized full-name FQN of the created node") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("kind", "EClass of the created node (e.g. 'Catalog', 'CatalogAttribute')") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("name", "Programmatic name of the created node") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("templateFilePath", "Absolute destination for a new AddIn or BinaryData template. After persistence, copy the file there and refresh EDT.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("tablePath", "Table path of the additional-column entry the column landed in (canonical for a new entry, the stored spelling for a reused one)") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty(KEY_PERSISTED, //$NON-NLS-1$
                 "Whether the platform accepted a save task for the change. The tool then waits for the " //$NON-NLS-1$
@@ -1439,6 +1440,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         final String[] templateContentFqnHolder = { null };
         return () -> {
             final EClass createdKind;
+            final String templateFilePath;
             try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(req.project))
             {
                 createdKind = BmTransactions.<EClass>write(bm.bmModel, "CreateMetadataObject", (tx, pm) -> //$NON-NLS-1$
@@ -1520,6 +1522,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                     return newObject.eClass();
                 });
                 templates.commit();
+                templateFilePath = templates.templateFilePath();
             }
             catch (RoleRightsWriter.RoleWriteException e)
             {
@@ -1527,7 +1530,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error creating metadata object", e); //$NON-NLS-1$
+                Refusals.log("Error creating metadata object", e); //$NON-NLS-1$
                 String message = describeCreateFailure(unwrapCauseMessage(e), req.project.getName(),
                     QueryValidationJobs.shared());
                 return ToolResult.error("Failed to create object: " + message).toJson(); //$NON-NLS-1$
@@ -1564,7 +1567,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return success(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
                 req.synonymLanguage, req.localesMissing, req.localeUnused, req.typeSpecific,
-                req.normReport));
+                req.normReport), templateFilePath);
         };
     }
 
@@ -2083,6 +2086,7 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         final String[] templateContentFqn = { null };
         return () -> {
             final EClass createdKind;
+            final String templateFilePath;
             try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(project))
             {
                 createdKind = BmTransactions.<EClass>write(bm.bmModel, "CreateMetadataMember", (tx, pm) -> //$NON-NLS-1$
@@ -2113,17 +2117,18 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
                     return child.eClass();
                 });
                 templates.commit();
+                templateFilePath = templates.templateFilePath();
             }
             catch (Exception e)
             {
-                Activator.logError("Error creating metadata member", e); //$NON-NLS-1$
+                Refusals.log("Error creating metadata member", e); //$NON-NLS-1$
                 return ToolResult.error("Failed to create member: " + unwrapCauseMessage(e)).toJson(); //$NON-NLS-1$
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(project, templateContentFqn[0] == null
                 ? List.of(fileOwnerFqn[0]) : List.of(fileOwnerFqn[0], templateContentFqn[0]));
             return success(new SuccessInfo(createdFqn[0], createdKind, name, persisted, props, synonymLanguage,
-                localesMissing, localeUnused, null, normReport));
+                localesMissing, localeUnused, null, normReport), templateFilePath);
         };
     }
 
@@ -4179,6 +4184,11 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
 
     private String success(SuccessInfo info)
     {
+        return success(info, null);
+    }
+
+    private String success(SuccessInfo info, String templateFilePath)
+    {
         ToolResult result = ToolResult.success()
             .put(McpKeys.ACTION, VAL_CREATED)
             .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(info.fqn)) //$NON-NLS-1$
@@ -4212,6 +4222,13 @@ public class CreateMetadataTool extends AbstractMetadataWriteTool
         String created = MetadataTypeUtils.toCanonicalEnglishFqn(info.fqn);
         String message = "Created " + created + templateNote(info.kind, info.props, created) //$NON-NLS-1$
             + writerNote(info.props);
+        if (templateFilePath != null)
+        {
+            result.put("templateFilePath", templateFilePath); //$NON-NLS-1$
+            message += info.persisted
+                ? ". Create missing parent folders, copy the file to templateFilePath without overwriting, then refresh the project in EDT." //$NON-NLS-1$
+                : ". Disk export is unconfirmed. Wait for successful export before copying to templateFilePath, then refresh EDT."; //$NON-NLS-1$
+        }
         if (info.props.setAsDefault && info.kind != null && MdClassPackage.Literals.BASIC_TEMPLATE.isSuperTypeOf(info.kind))
         {
             result.put(KEY_SET_AS_DEFAULT, true);
