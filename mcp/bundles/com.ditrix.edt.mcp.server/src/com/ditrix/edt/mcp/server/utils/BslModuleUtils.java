@@ -2425,6 +2425,20 @@ public final class BslModuleUtils
         return String.join(" ", commentLines); //$NON-NLS-1$
     }
 
+    /**
+     * Read-only lookup: a module, or a saved text template in the shape search_in_code returns
+     * ({@link TextTemplateSearch#isTemplate}), which its documentation names a valid modulePath.
+     */
+    public static IFile resolveReadableFile(IProject project, String modulePath)
+    {
+        if (project != null && modulePath != null && !modulePath.contains("..") //$NON-NLS-1$
+            && TextTemplateSearch.isTemplate(modulePath))
+        {
+            return project.getFile(new Path(SOURCE_FOLDER).append(modulePath));
+        }
+        return resolveModuleFile(project, modulePath);
+    }
+
     /** Validate before Eclipse normalizes the path or any workspace lookup runs. */
     public static String modulePathProblem(String modulePath, String parameter)
     {
@@ -2437,6 +2451,18 @@ public final class BslModuleUtils
             return parameter + " accepts only .bsl module files"; //$NON-NLS-1$
         }
         return null;
+    }
+
+    /** The workspace file at an absolute path in any project; only to name its owner in a refusal. */
+    public static IFile workspaceFileAt(String modulePath)
+    {
+        if (modulePath == null || !looksLikeAbsolutePath(modulePath))
+        {
+            return null;
+        }
+        IFile[] files = ResourcesPlugin.getWorkspace().getRoot()
+            .findFilesForLocationURI(new File(modulePath).toURI());
+        return files.length > 0 ? files[0] : null;
     }
 
     static IFile moduleInProject(IProject project, IFile[] files)

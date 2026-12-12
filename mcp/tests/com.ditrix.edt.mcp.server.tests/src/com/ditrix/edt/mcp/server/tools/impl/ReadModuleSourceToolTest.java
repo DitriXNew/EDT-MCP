@@ -482,6 +482,31 @@ public class ReadModuleSourceToolTest
     }
 
     @Test
+    public void searchTemplatePathsStayReadableButOtherFilesAreRefused() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            var tool = new ReadModuleSourceTool();
+            project.file("src/Reports/Stock/Templates/Main/Template.txt", "TemplateMarker");
+            project.file("src/CommonTemplates/Shared/Template.txt", "CommonMarker");
+            project.file("src/Reports/Stock/Templates/Main/Other.txt", "OtherMarker");
+            String report = tool.execute(Map.of("projectName", project.name(),
+                "modulePath", "Reports/Stock/Templates/Main/Template.txt"));
+            assertTrue(report, report.contains("TemplateMarker"));
+            String common = tool.execute(Map.of("projectName", project.name(),
+                "modulePath", "CommonTemplates/Shared/Template.txt"));
+            assertTrue(common, common.contains("CommonMarker"));
+            for (String path : List.of("Reports/Stock/Templates/Main/Other.txt",
+                "Reports/Stock/Templates/../Template.txt", "Reports/Stock/Template.txt"))
+            {
+                String result = tool.execute(Map.of("projectName", project.name(), "modulePath", path));
+                assertTrue(result, result.contains("\"success\":false"));
+                assertFalse(result, result.contains("OtherMarker"));
+            }
+        }
+    }
+
+    @Test
     public void absoluteLookupReadsOnlyTheRequestedProject() throws Exception
     {
         try (var own = SearchFixtureProject.create(); var other = SearchFixtureProject.create())

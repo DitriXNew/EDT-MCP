@@ -294,8 +294,8 @@ def test_vendor_module_write_refused_for_a_locked_owner():
 
 @e2e_test(tool="write_module_source", kind="write")
 def test_vendor_module_write_through_another_projects_name_refused():
-    """An absolute modulePath resolves across the whole workspace: naming another (unsupported)
-    project must not judge that project while the write lands in the locked module."""
+    """An absolute modulePath of another project is refused under the named project: the refusal
+    names the owning project and the locked module is never written."""
     before = _start()
     target = os.path.join(SUPPORTED_DIR, "src", "CommonModules", "Locked", "Module.bsl")
     r = call("write_module_source", {"projectName": PROJECT, "modulePath": target, "mode": "replace",

@@ -460,6 +460,11 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         if (file == null)
         {
+            // A project-scoped lookup misses another project's file; name its owner instead of "not found".
+            file = BslModuleUtils.workspaceFileAt(modulePath);
+        }
+        if (file == null)
+        {
             return ToolResult.error("File not found: " + modulePath //$NON-NLS-1$
                 + ". Pass a src/-relative module path of project '" + project.getName() //$NON-NLS-1$
                 + "', e.g. 'CommonModules/MyModule/Module.bsl'.").toJson(); //$NON-NLS-1$

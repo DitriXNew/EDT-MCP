@@ -104,6 +104,23 @@ public class VendorSupportBypassTest
     }
 
     @Test
+    public void testAbsolutePathOfAnotherProjectNamesItsOwnerWhenTheScopedLookupMisses() throws Exception
+    {
+        try (var own = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create();
+            var other = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            String foreign = other.file("src/CommonModules/Locked/Module.bsl", "// vendor\n") //$NON-NLS-1$ //$NON-NLS-2$
+                .getLocation().toOSString();
+
+            String error = WriteModuleSourceTool.outsideProjectError(own.project(), null, foreign);
+
+            assertNotNull(error);
+            assertTrue(error, error.contains("is a file of project '" + other.name() + "', not of '" + own.name() + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(error, error.contains("Nothing was changed")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testModulePathResolvingToNoFileIsAnErrorNotACrash()
     {
         String error = WriteModuleSourceTool.outsideProjectError(project("Cfg"), null, "C:/nowhere/Module.bsl"); //$NON-NLS-1$
