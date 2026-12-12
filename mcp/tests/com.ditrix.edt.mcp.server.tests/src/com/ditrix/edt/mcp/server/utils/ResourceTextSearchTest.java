@@ -192,6 +192,23 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void testARegexKeepsTheLineScanWhereAWholeFileCheckWouldMissItsMatch() throws CoreException
+    {
+        fixture.file("src/CommonModules/Gamma/Module.bsl", "x\nNeedle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        // Without MULTILINE, ^ matches only at the start of a whole text but at the start of every line.
+        Pattern anchored = Pattern.compile("^Needle", Pattern.UNICODE_CHARACTER_CLASS); //$NON-NLS-1$
+        ResourceTextSearch.TextReader reader = BslModuleUtils::readFileText;
+        ResourceTextSearch checked = ResourceTextSearch.withTextReader(anchored, ".bsl", null, null, 100, 0, true, //$NON-NLS-1$
+            reader);
+        fixture.project().findMember("src").accept(checked); //$NON-NLS-1$
+        ResourceTextSearch lineByLine = scan(anchored, ".bsl", null, null, 100, 0, true, //$NON-NLS-1$
+            BslModuleUtils::readFileLines);
+
+        assertEquals(Integer.valueOf(1), checked.getMatchCountByFile().get("CommonModules/Gamma/Module.bsl")); //$NON-NLS-1$
+        assertEquals(lineByLine.getMatchCountByFile(), checked.getMatchCountByFile());
+    }
+
+    @Test
     public void testARegexMatchesWhatTheLiteralDoesNot() throws CoreException
     {
         Pattern regex = Pattern.compile("SELECT\\s+N\\w+", Pattern.UNICODE_CHARACTER_CLASS); //$NON-NLS-1$
