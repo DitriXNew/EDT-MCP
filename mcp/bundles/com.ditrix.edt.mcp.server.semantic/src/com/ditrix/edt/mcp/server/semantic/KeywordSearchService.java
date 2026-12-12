@@ -24,6 +24,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 {
     private static final int CHECKPOINT_MODULES = 256;
     private static final long CHECKPOINT_MS = 30_000;
+    // Halving the largest GPU batch (32) to 1 arms five fallbacks, CPU one more; the first retry is any failure's.
+    static final int ARMED_RETRIES = 7;
     private static final long FOLDER_REFRESH_INTERVAL_MS = TimeUnit.MINUTES.toMillis(30);
     private static final String UNREADABLE = "Cannot read semantic index; run semantic_index action=clearIndex, then start";
     private final SemanticHost host;
@@ -1126,14 +1128,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 if (job.stopping()) { return false; }
                 try {
                     var texts = missing.stream().map(IndexedDocument::embedText).toList();
-                    try { result = vectors.documents(texts); }
-                    catch (IOException first) {
-                        if (job.stopping()) { return false; }
-                        if (first instanceof OpenAiEmbeddingProvider.RateLimited) { throw first; }
-                        // Do not immediately recheck a canary mismatch. Only the next scheduled check confirms it.
-                        try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
-                        catch (IOException invalid) { throw first; }
-                        result = vectors.documents(texts);
+                    for (int retries = 0; result == null; retries++) {
+                        try { result = vectors.documents(texts); }
+                        catch (IOException failure) {
+                            if (job.stopping()) { return false; }
+                            if (failure instanceof OpenAiEmbeddingProvider.RateLimited) { throw failure; }
+                            // Any failure is retried once; each further armed fallback (a halved GPU batch, then CPU) again.
+                            if (retries > 0 && !(failure instanceof EmbeddingProvider.FallbackArmed && retries < ARMED_RETRIES)) {
+                                throw failure;
+                            }
+                            // Do not immediately recheck a canary mismatch. Only the next scheduled check confirms it.
+                            try { vectors.requireCurrentEpoch(manifest.get("vectorIdentity")); }
+                            catch (IOException invalid) { throw failure; }
+                        }
                     }
                     job.cacheHits += result.hits();
                     job.embedded += result.embedded();

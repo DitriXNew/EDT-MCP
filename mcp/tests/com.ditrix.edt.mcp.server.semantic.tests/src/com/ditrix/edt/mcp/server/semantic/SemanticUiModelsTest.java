@@ -81,7 +81,7 @@ public class SemanticUiModelsTest {
     @Test public void chosenFoldersAreCheckedBeforeTheyAreSaved() throws Exception {
         var empty = java.nio.file.Files.createTempDirectory("semantic-choose");
         try {
-            String model = UiState.modelFolderProblem(empty);
+            String model = UiState.modelFolderProblem(empty, false);
             assertNotNull("An empty folder is no model bundle", model);
             assertTrue(model, model.contains("Model bundle missing"));
             assertEquals(UiMessages.text("sidecarMissing", "rcore-sidecar.exe"), UiState.sidecarFolderProblem(empty, true));
@@ -98,7 +98,14 @@ public class SemanticUiModelsTest {
                     default -> "{}";
                 });
             }
-            assertNull("A complete bundle is accepted", UiState.modelFolderProblem(empty));
+            assertNull("A complete bundle is accepted", UiState.modelFolderProblem(empty, false));
+            assertNull("A GPU device without the GPU graph keeps the int8 bundle", UiState.modelFolderProblem(empty, true));
+            java.nio.file.Files.delete(empty.resolve(ModelStore.MODEL));
+            java.nio.file.Files.writeString(empty.resolve(ModelStore.GPU_MODEL), "{}");
+            assertNull("The fp16 release is complete on a GPU device", UiState.modelFolderProblem(empty, true));
+            String cpu = UiState.modelFolderProblem(empty, false);
+            assertNotNull("A CPU device needs the int8 graph", cpu);
+            assertTrue(cpu, cpu.contains("Model bundle missing"));
         } finally {
             try (var walk = java.nio.file.Files.walk(empty)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());

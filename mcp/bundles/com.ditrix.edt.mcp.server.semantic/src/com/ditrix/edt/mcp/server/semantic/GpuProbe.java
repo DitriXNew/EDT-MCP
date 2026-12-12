@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import com.sun.jna.Function;
@@ -23,25 +24,59 @@ final class GpuProbe {
     // The sidecar's AUTO_MIN_VRAM: nominal 2 GB cards report slightly less.
     static final long AUTO_MIN_VRAM = 1900L * 1024 * 1024;
     private static CompletableFuture<String> result;
+    private static CompletableFuture<List<Adapter>> enumeration;
 
     private GpuProbe() {}
 
     static synchronized CompletableFuture<String> detect() {
-        if (result == null) { result = CompletableFuture.supplyAsync(GpuProbe::probe); }
+        if (result == null) {
+            result = !windows() ? CompletableFuture.completedFuture(text("gpuNotWindows"))
+                : enumeration().handle((adapters, e) -> e == null ? verdict(adapters)
+                    : text("gpuUnknown", String.valueOf(recoverable(e).getMessage())));
+        }
         return result;
     }
 
-    private static String probe() {
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) { return text("gpuNotWindows"); }
-        try { return verdict(adapters()); }
-        catch (RuntimeException | LinkageError e) { return text("gpuUnknown", String.valueOf(e.getMessage())); }
+    // One enumeration per EDT session, off the caller's thread; the monitor is never held while it runs.
+    private static synchronized CompletableFuture<List<Adapter>> enumeration() {
+        if (enumeration == null) {
+            enumeration = windows() ? CompletableFuture.supplyAsync(() -> List.copyOf(adapters()))
+                : CompletableFuture.completedFuture(List.of());
+        }
+        return enumeration;
     }
 
-    // Mirrors the sidecar's resolve_device for device=auto.
-    static String verdict(List<Adapter> adapters) {
-        var best = adapters.stream()
+    private static boolean windows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+    }
+
+    // Mirrors the sidecar's resolve_device: the hardware DirectX 12 adapter with the most dedicated memory.
+    static Optional<Adapter> best(List<Adapter> adapters) {
+        return adapters.stream()
             .filter(a -> !a.software() && a.d3d12() && !a.name().equalsIgnoreCase("Microsoft Basic Render Driver"))
             .max(Comparator.comparingLong(Adapter::vram)); // ties keep the first (lowest index), as the sidecar does
+    }
+
+    /** The adapter device=auto would run on, if any. */
+    static Optional<Adapter> autoAdapter(List<Adapter> adapters) {
+        return best(adapters).filter(a -> a.vram() >= AUTO_MIN_VRAM);
+    }
+
+    /** This machine's adapters, enumerated once per EDT session; empty off Windows or when enumeration fails. */
+    static List<Adapter> installed() {
+        try { return enumeration().join(); }
+        catch (java.util.concurrent.CompletionException e) { recoverable(e); return List.of(); }
+    }
+
+    // Like the probe before it: a runtime or linkage failure means "no GPU"; any other Error propagates.
+    private static Throwable recoverable(Throwable e) {
+        Throwable cause = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
+        if (cause instanceof Error error && !(cause instanceof LinkageError)) { throw error; }
+        return cause;
+    }
+
+    static String verdict(List<Adapter> adapters) {
+        var best = best(adapters);
         if (best.isEmpty()) { return text("gpuNone"); }
         var gpu = best.get();
         if (gpu.vram() < AUTO_MIN_VRAM) { return text("gpuSmall", gpu.name(), Long.toString(gpu.vram() / (1024 * 1024))); }

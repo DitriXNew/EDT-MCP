@@ -3121,6 +3121,44 @@ public class KeywordSearchServiceTest
         }
     }
 
+    @Test public void armedFallbacksAreRetriedUntilTheBatchFits() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 2;
+        var failures = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var provider = new VectorLayerTest.Provider() {
+            @Override public List<float[]> rawEmbed(List<String> texts) throws java.io.IOException {
+                if (texts.stream().anyMatch(t -> t.startsWith("d:") && (t.contains("RefreshTarget") || t.contains("FailureTarget")))) {
+                    calls.incrementAndGet();
+                    if (failures.getAndDecrement() > 0) {
+                        throw new EmbeddingProvider.FallbackArmed("batch halved", new java.io.IOException("embed_failed"));
+                    }
+                }
+                return super.rawEmbed(texts);
+            }
+        };
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
+            System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            host.customSource = "Procedure RefreshTarget() Export\nEndProcedure\n";
+            // 16 -> 8 -> 4 fails twice before the third retry fits.
+            failures.set(3);
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(4, calls.get());
+            assertTrue(service.status().coverage().message().contains("2/2 methods have vectors"));
+            assertNull(service.status().coverage().problem());
+            service.clearCache();
+            host.sourceOverrides.put("base/CommonModules/M1/Module.bsl", "Procedure FailureTarget() Export\nEndProcedure\n");
+            failures.set(100);
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals("A provider that keeps arming stops after the bounded retries",
+                4 + 1 + KeywordSearchService.ARMED_RETRIES, calls.get());
+            assertTrue(service.status().coverage().problem(), service.status().coverage().problem().contains("batch halved"));
+        }
+    }
+
     @Test public void failedBatchRetriedThenMessageLessFailurePublishesKeywords() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");

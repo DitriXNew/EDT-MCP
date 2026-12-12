@@ -101,21 +101,27 @@ In headless mode use the `EDT_MCP_SEMANTIC_DOC_DIRS` and
 
 The default model is PruhaNLP/USER2-1C-code, upstream revision
 `b587ab2eaf543f8c2e6bdb6a795d656feaf16ca4`, rowwise int8 ONNX and 256 output
-components. Java applies the document/query templates. The CPU engine uses
+components. When the engine runs on a GPU (device `gpu`, or `auto` that finds a qualifying
+adapter), it uses the fp16 export of the same revision instead (`model-fp16.onnx`, about
+300 MB): DirectML cannot run the int8 graph. That machine then embeds documents and queries
+with the fp16 graph, so its vectors are not comparable with int8 ones (cosine about 0.998)
+and switching between the two rebuilds the index. Java applies the document/query templates. The CPU engine uses
 512 tokens and singleton inference. Windows auto mode selects a hardware DirectX 12 adapter
 with the most dedicated VRAM, using DirectML, only if it has at least 1900 MiB of
 dedicated video memory (nominal 2 GB cards and above). Shared system memory
 does not count toward this floor.
 If no adapter qualifies or initialization fails, auto falls back to CPU and
 reports the reason (including the adapter name and dedicated memory when below the floor).
-Auto also switches subsequent bulk launches to CPU for the rest of the EDT session after a DirectML inference error; the failed
-batch can be retried without tripping the breaker for that error.
+After a DirectML inference error the next bulk launch halves the GPU batch, down to 1. Only a
+failure at batch 1 switches auto's subsequent bulk launches to CPU for the rest of the EDT session
+(still the fp16 graph, so the index stays valid). The failed batch can be retried without tripping
+the breaker for that error.
 Explicit GPU mode selects the best hardware adapter regardless of the 1900 MiB floor
 and fails instead of falling back. Query sidecars always use CPU.
 Linux is CPU-only. Status reports the bulk and query devices and adapter/VRAM when applicable.
-The embedding identity is independent of device and GPU batch size, so switching
-devices does not invalidate cached vectors or indexes; the cosine canary still
-checks for incompatible vectors.
+The embedding identity includes the model graph but not the device or GPU batch size: a CPU
+fallback keeps the fp16 index, while moving between a CPU-only and a GPU machine setting
+(int8 and fp16) starts a new index. The cosine canary still checks for incompatible vectors.
 
 | Environment variable | Default / meaning |
 | --- | --- |
@@ -126,7 +132,7 @@ checks for incompatible vectors.
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | 16, integer 1–32; document micro-batch on DirectML |
 | `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | 80, integer 0–100; the Semantic search view hides dense matches below this % of the best (0 hides nothing) |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | Self-provided model directory; never downloaded or modified by the plugin |
-| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned release semantic-model-user2-1c-onnx-int8-1.0.0 |
+| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | Base URL of the pinned release semantic-model-user2-1c-onnx-int8-1.0.0, or -fp16-1.0.0 when the GPU graph is selected |
 | `EDT_MCP_SEMANTIC_BULK_SESSIONS` | min(4, max(1, CPU logical cores / 2)) |
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | 2 (1 on a single-core host) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | 10 |
@@ -139,8 +145,9 @@ and may slow EDT during indexing. Reduce sessions or threads if needed. DirectML
 bulk sessions to one and uses micro-batching; queries remain singleton.
 
 The managed model directory is
-`<user>/.edt-mcp/models/user2-1c-onnx/<revision>/`. A self-provided directory
-uses the same flat layout:
+`<user>/.edt-mcp/models/user2-1c-onnx/<revision>/`; both graphs share it and its other files.
+A self-provided directory uses the same flat layout, and is used with the GPU only if it also
+holds `model-fp16.onnx` (otherwise it keeps the int8 graph):
 
     model-int8.onnx
     tokenizer.json
@@ -174,7 +181,8 @@ keyword indexing. Use `EDT_MCP_SEMANTIC_PROVIDER=openai` to select a compatible
 embeddings server instead.
 Publishing the model requires the Apache-2.0 license text and a NOTICE
 identifying the authors, source repository and pinned revision and stating
-that the model was modified by conversion to ONNX int8.
+that the model was modified by conversion to ONNX: rowwise int8 in the CPU release, float16
+in the GPU release (`release_model.py` writes each variant's wording).
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
 interval. After a successful explicit vector indexing job, query-sidecar startup
@@ -221,7 +229,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
 | `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | `-Dedt.mcp.semantic.minRelativeScore` | 80 (0–100); the Semantic search view hides dense matches below this % of the best |
 | `EDT_MCP_SEMANTIC_MODEL_DIR` | `-Dedt.mcp.semantic.modelDir` | Managed model directory; set for self-provided files |
-| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0) |
+| `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0; -fp16-1.0.0 for the GPU graph) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
 | `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
 | `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds); one built-in query budget, separate validation and embedding budgets for OpenAI-compatible endpoints |

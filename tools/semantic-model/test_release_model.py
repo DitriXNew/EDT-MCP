@@ -105,6 +105,85 @@ class ReleaseTests(unittest.TestCase):
                 release.verify_published(self.tag)
             self.assertEqual(run.call_count, 1)
 
+    def gpu_fixture(self, manifest_fp16=True):
+        rows = []
+        for name in release.GPU_ASSETS:
+            path = self.model / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+            rows.append((name, path.stat().st_size, release.sha256(path)))
+        manifest = json.loads((self.model / "export_manifest.json").read_text(encoding="utf-8"))
+        manifest["files"].update({name: {"size": size, "sha256": sha} for name, size, sha in rows})
+        if manifest_fp16:
+            manifest["fp16"] = "model-fp16.onnx: convert_float_to_float16"
+        (self.model / "export_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return rows
+
+    def gpu_java(self, gpu_tag, gpu_row, graph="GPU_MODEL_ASSET"):
+        return (self.java(self.tag) + f'static final String GPU_MODEL_RELEASE_TAG = "{gpu_tag}";\n'
+                'static final String GPU_MODEL = "model-fp16.onnx";\n'
+                f'static final Asset GPU_MODEL_ASSET = new Asset(GPU_MODEL, {gpu_row[1]}, "{gpu_row[2]}");\n'
+                f'static final List<Asset> GPU_ASSETS = java.util.stream.Stream.concat(java.util.stream.Stream.of({graph}),\n'
+                '        ASSETS.stream().filter(a -> !a.name().equals(MODEL))).toList();\n')
+
+    def test_fp16_release_checks_the_gpu_tag_and_shares_the_int8_rows(self):
+        rows = self.gpu_fixture()
+        gpu_tag = "semantic-model-user2-1c-onnx-fp16-1.0.0"
+        argv = self.argv[:2] + ["--variant", "fp16"] + self.argv[2:]
+        with patch.object(sys, "argv", argv), patch.object(
+            release.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=self.gpu_java(gpu_tag, rows[0]))
+        ) as run:
+            release.main()
+            command = run.call_args_list[1].args[0]
+            self.assertEqual(command[:4], ["gh", "release", "create", gpu_tag])
+            self.assertEqual(command[command.index("--title") + 1], "USER2-1C ONNX fp16 1.0.0")
+        self.assertTrue((self.output / "model-fp16.onnx").is_file())
+        self.assertFalse((self.output / "model-int8.onnx").exists())
+        notes = (self.output / "release-notes.md").read_text(encoding="utf-8")
+        self.assertIn("--fp16", notes)
+        self.assertIn("Conversion: ", notes)
+        self.assertNotIn("Quantization:", notes)
+        notice = (self.output / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("float16", notice)
+        self.assertNotIn("int8", notice)
+
+    def test_fp16_release_rejects_a_stale_gpu_hash(self):
+        rows = self.gpu_fixture()
+        stale = (rows[0][0], rows[0][1], "f" * 64)
+        with self.assertRaisesRegex(ValueError, "differs from ModelStore.ASSETS"):
+            with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=self.gpu_java("t", stale))):
+                release.check_java(rows, "t", "b" * 40, "fp16")
+
+    def test_fp16_release_rejects_gpu_assets_wired_to_another_graph(self):
+        rows = self.gpu_fixture()
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=self.gpu_java("t", rows[0], graph="ASSETS.get(0)"))):
+            with self.assertRaisesRegex(ValueError, "GPU_ASSETS is not GPU_MODEL_ASSET"):
+                release.check_java(rows, "t", "b" * 40, "fp16")
+
+    def test_fp16_release_ignores_commented_out_wiring(self):
+        rows = self.gpu_fixture()
+        java = self.gpu_java("t", rows[0]).replace("static final List<Asset> GPU_ASSETS", "/* static final List<Asset> GPU_ASSETS")
+        java = java.replace(".toList();\n", ".toList(); */\nstatic final List<Asset> GPU_ASSETS = ASSETS;\n")
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=java)):
+            with self.assertRaisesRegex(ValueError, "GPU_ASSETS is not GPU_MODEL_ASSET"):
+                release.check_java(rows, "t", "b" * 40, "fp16")
+
+    def test_fp16_release_rejects_the_int8_tag(self):
+        rows = self.gpu_fixture()
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=self.gpu_java("semantic-model-user2-1c-onnx-fp16-1.0.0", rows[0]))):
+            with self.assertRaisesRegex(ValueError, "pins .*fp16.* requested release tag"):
+                release.check_java(rows, self.tag, "b" * 40, "fp16")
+
+    def test_fp16_release_requires_the_fp16_export(self):
+        self.gpu_fixture(manifest_fp16=False)
+        with self.assertRaisesRegex(ValueError, "--fp16"):
+            release.stage(self.model, self.output, "1.0.0", False, variant="fp16")
+        self.assertFalse(self.output.exists())
+
     def test_real_commit_rejects_wrong_tag_before_asset_comparison(self):
         # Exercise actual git show at the CI checkout, not the mocked subprocess.
         target = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=release.ROOT,
