@@ -130,6 +130,31 @@ public final class ClientWindowRegistry
         ENTRIES.put(launch, new Entry(request, new WindowAdjustment.Outcome(true, owner.limitation()), owner.pid(), owner, process));
     }
 
+    /** Only registered Windows isolated clients own a desktop that may be inspected. */
+    public static Map<String, Object> diagnose(ILaunch launch, String windowId)
+    {
+        Entry entry = ENTRIES.get(launch);
+        if (entry == null || !(entry.owner() instanceof WindowsIsolatedClient client))
+        {
+            return Map.of("error", "Window diagnostics require a Windows launch with windowMode=isolated.");
+        }
+        try { return client.diagnose(windowId); }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return Map.of("error", "Window inspection interrupted.");
+        }
+        catch (java.util.concurrent.TimeoutException e)
+        {
+            return Map.of("error", "Window inspection timed out. The client may be unresponsive.");
+        }
+        catch (Exception e)
+        {
+            Throwable reason = e instanceof java.util.concurrent.ExecutionException ? e.getCause() : e;
+            return Map.of("error", reason.getMessage() == null ? "Window inspection failed." : reason.getMessage());
+        }
+    }
+
     public static Map<String, Object> describe(ILaunch launch)
     {
         Entry entry = ENTRIES.get(launch);

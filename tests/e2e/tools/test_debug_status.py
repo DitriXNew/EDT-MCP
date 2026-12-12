@@ -69,6 +69,8 @@ running infobase / EDT workspace, NEVER on the git-tracked TestConfiguration tre
 from harness import (
     call,
     assert_ok,
+    assert_error,
+    assert_error_quality,
     assert_no_diff,
     e2e_test,
     PROJECT,
@@ -257,3 +259,14 @@ def test_ignores_unexpected_argument_gracefully():
             "extra arg must not disturb the snapshot; count=%r launches=%r"
             % (count, launches))
     assert_no_diff("an ignored-arg call must not touch the project on disk")
+
+
+@e2e_test(tool="debug_status", kind="read")
+def test_window_diagnostics_require_an_explicit_target():
+    error = assert_error(call("debug_status", {"windowDiagnostics": "text"}))
+    assert_error_quality(error, names=["applicationId"], suggests=["debug_status"])
+    error = assert_error(call("debug_status", {"applicationId": "missing", "windowDiagnostics": "screenshot"}))
+    assert_error_quality(error, names=["windowId"], suggests=["windowDiagnostics=text"])
+    error = assert_error(call("debug_status", {"applicationId": "missing", "windowDiagnostics": "text"}))
+    assert_error_quality(error, names=["applicationId"], suggests=["exactly one"])
+    assert_no_diff()

@@ -4,10 +4,12 @@ package com.ditrix.edt.mcp.server.utils.clientwindow;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
@@ -93,6 +95,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     private int exitCode = 1;
     /** Guarded by this; true while one thread runs {@link #release()}. */
     private boolean closing;
+    private Thread diagnosticWorker;
 
     private WindowsIsolatedClient(Jobs jobs, WindowsNative.Desktops desktops, Processes kernel)
     {
@@ -219,11 +222,27 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     @Override public synchronized List<WindowController.Window> windows() throws Exception
     {
         if (desktop == null) { return List.of(); }
+        return onDesktop(Function.identity(), false);
+    }
+
+    synchronized Map<String, Object> diagnose(String windowId) throws Exception
+    {
+        if (desktop == null || closing || !alive()) { throw new IllegalStateException("Isolated client stopped."); }
+        // PrintWindow is synchronous and cannot be cancelled. Never pile up workers on a hung client.
+        if (diagnosticWorker != null && diagnosticWorker.isAlive())
+        {
+            throw new IllegalStateException("Previous window inspection is still running. Retry later.");
+        }
+        return onDesktop(windows -> WindowsDiagnostics.inspect(windows, windowId), true);
+    }
+
+    private <T> T onDesktop(Function<List<WindowController.Window>, T> action, boolean diagnostics) throws Exception
+    {
         HANDLE ownedDesktop = desktop;
         Set<Long> pids = new java.util.HashSet<>();
         pids.add(pid);
         ProcessHandle.of(pid).ifPresent(handle -> handle.descendants().forEach(child -> pids.add(child.pid())));
-        FutureTask<List<WindowController.Window>> enumeration = new FutureTask<>(() -> {
+        FutureTask<T> enumeration = new FutureTask<>(() -> {
             if (!desktops.SetThreadDesktop(ownedDesktop))
             {
                 throw WindowsNative.failure("SetThreadDesktop");
@@ -237,10 +256,11 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             }, null);
             if (callbackFailure.get() != null) { throw callbackFailure.get(); }
             if (!enumerated && Native.getLastError() != 0) { throw WindowsNative.failure("EnumDesktopWindows"); }
-            return result;
+            return action.apply(result);
         });
         Thread worker = new Thread(enumeration, "EDT-MCP isolated desktop windows");
         worker.setDaemon(true);
+        if (diagnostics) { diagnosticWorker = worker; }
         worker.start();
         try { return enumeration.get(3, TimeUnit.SECONDS); }
         finally { worker.join(1000); }

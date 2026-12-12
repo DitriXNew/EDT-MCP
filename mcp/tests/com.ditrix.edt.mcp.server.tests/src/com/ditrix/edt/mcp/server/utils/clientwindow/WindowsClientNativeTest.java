@@ -30,6 +30,43 @@ public class WindowsClientNativeTest
         client.close();
     }
 
+    @Test(timeout = 30000) public void readsAnIsolatedDialogAndCapturesOnlyItsWindow() throws Exception
+    {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        String script = "Add-Type -AssemblyName System.Windows.Forms; "
+            + "[System.Windows.Forms.MessageBox]::Show('Fixture launch failed', 'EDT isolated fixture')";
+        var client = WindowsIsolatedClient.start(List.of(System.getenv("SystemRoot")
+            + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script));
+        try
+        {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+            while (client.alive() && System.nanoTime() < deadline)
+            {
+                var report = client.diagnose(null);
+                for (Object item : (List<?>) report.get("windows"))
+                {
+                    var dialog = (java.util.Map<?, ?>) item;
+                    if (!"EDT isolated fixture".equals(dialog.get("title"))) { continue; }
+                    assertEquals(true, dialog.get("likelyModal"));
+                    assertEquals(client.pid(), dialog.get("pid"));
+                    var controls = (List<?>) dialog.get("controls");
+                    assertTrue(controls.stream().anyMatch(c -> "Fixture launch failed".equals(((java.util.Map<?, ?>) c).get("text"))));
+                    var shot = client.diagnose((String) dialog.get("windowId"));
+                    byte[] bytes = java.util.Base64.getDecoder().decode((String) shot.get("pngBase64"));
+                    var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+                    assertEquals(shot.get("width"), image.getWidth());
+                    assertEquals(shot.get("height"), image.getHeight());
+                    assertTrue(java.util.Arrays.stream(image.getRGB(0, 0, image.getWidth(), image.getHeight(),
+                        null, 0, image.getWidth())).distinct().limit(2).count() > 1);
+                    return;
+                }
+                java.util.concurrent.TimeUnit.MILLISECONDS.sleep(100);
+            }
+            fail("No isolated MessageBox appeared");
+        }
+        finally { client.close(); }
+    }
+
     @Test(timeout = 30000) public void realWindowMinimizesWithoutActivation() throws Exception
     {
         assumeTrue(System.getProperty("os.name").startsWith("Windows"));

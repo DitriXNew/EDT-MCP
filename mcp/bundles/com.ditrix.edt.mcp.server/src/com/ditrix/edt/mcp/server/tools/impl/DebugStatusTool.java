@@ -29,6 +29,7 @@ import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.StartingLaunches;
+import com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowRegistry;
 
 /**
  * Reports active debug launches and their suspend state. If {@code applicationId}
@@ -61,6 +62,8 @@ public class DebugStatusTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(APPLICATION_ID, "Optional application id filter") //$NON-NLS-1$
+            .stringProperty("windowDiagnostics", "Windows isolated launch only. Use text or screenshot with applicationId.")
+            .stringProperty("windowId", "For screenshot only. Copy the windowId from text diagnostics.")
             .build();
     }
 
@@ -98,6 +101,21 @@ public class DebugStatusTool implements IMcpTool
     {
         String filterAppId = JsonUtils.extractStringArgument(params, APPLICATION_ID);
 
+        String diagnostics = JsonUtils.extractStringArgument(params, "windowDiagnostics");
+        String windowId = JsonUtils.extractStringArgument(params, "windowId");
+        if (diagnostics != null && !"text".equals(diagnostics) && !"screenshot".equals(diagnostics))
+        {
+            return ToolResult.error("Unknown windowDiagnostics. Use text or screenshot.").toJson();
+        }
+        if (diagnostics != null && (filterAppId == null || filterAppId.isBlank()))
+        {
+            return ToolResult.error("Specify applicationId for windowDiagnostics. List launches with debug_status first.").toJson();
+        }
+        if ("screenshot".equals(diagnostics) ? windowId == null || windowId.isBlank() : windowId != null)
+        {
+            return ToolResult.error("Supply windowId only with screenshot. Get it from windowDiagnostics=text.").toJson();
+        }
+
         DebugSessionRegistry.get().ensureListenerRegistered();
 
         try
@@ -110,6 +128,7 @@ public class DebugStatusTool implements IMcpTool
             ILaunchManager mgr = debugPlugin.getLaunchManager();
 
             List<Map<String, Object>> launches = new ArrayList<>();
+            ILaunch selected = null;
             for (ILaunch launch : mgr.getLaunches()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
             {
                 if (launch.isTerminated())
@@ -127,7 +146,20 @@ public class DebugStatusTool implements IMcpTool
                     continue;
                 }
 
+                selected = launch;
                 launches.add(buildLaunchEntry(launch, appId));
+            }
+
+            if (diagnostics != null)
+            {
+                if (launches.size() != 1)
+                {
+                    return ToolResult.error("Window diagnostics require exactly one active launch for applicationId. "
+                        + "Check debug_status and select a unique launch.").toJson();
+                }
+                Map<String, Object> details = ClientWindowRegistry.diagnose(selected, windowId);
+                if (details.get("error") instanceof String error) { return ToolResult.error(error).toJson(); }
+                launches.get(0).put("windowDiagnostics", details);
             }
 
             Map<String, Object> registryInfo = DebugSessionRegistry.get().snapshotInfo();
@@ -181,7 +213,7 @@ public class DebugStatusTool implements IMcpTool
         {
             entry.put("stateNote", note); //$NON-NLS-1$
         }
-        entry.putAll(com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowRegistry.describe(launch));
+        entry.putAll(ClientWindowRegistry.describe(launch));
         return entry;
     }
 

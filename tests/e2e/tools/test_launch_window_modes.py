@@ -1,5 +1,6 @@
 """Live client window modes; each test owns and terminates its throwaway launch."""
 
+import base64
 import ctypes
 import os
 import platform
@@ -54,6 +55,40 @@ def _platform_ready(mode):
         raise E2ESkip("otherScreen requires two connected monitors; found " + str(count))
 
 
+def _check_window_diagnostics(result):
+    args = {"applicationId": result["applicationId"], "windowDiagnostics": "text"}
+    if platform.system() != "Windows":
+        error = assert_error(call("debug_status", args))
+        assert_error_quality(error, names=["Windows"], suggests=["isolated"])
+        return
+    previous = set()
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        response = call("debug_status", args)
+        assert_ok(response, "inspect isolated launch")
+        report = response.structured["launches"][0]["windowDiagnostics"]
+        windows = [w for w in report["windows"] if w["pid"] == result["pid"]]
+        # Startup splash windows may disappear between inspection and capture.
+        stable = [w for w in windows if w["windowId"] in previous]
+        if stable:
+            break
+        previous = {w["windowId"] for w in windows}
+        time.sleep(1)
+    else:
+        raise AssertionError("No visible window on the isolated desktop")
+    window = stable[0]
+    assert isinstance(window["likelyModal"], bool)
+    assert isinstance(window["controls"], list)
+    args.update(windowDiagnostics="screenshot", windowId=window["windowId"])
+    response = call("debug_status", args)
+    assert_ok(response, "capture isolated window")
+    shot = response.structured["launches"][0]["windowDiagnostics"]
+    data = base64.b64decode(shot["pngBase64"], validate=True)
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(data[16:20], "big") == shot["width"] > 0
+    assert int.from_bytes(data[20:24], "big") == shot["height"] > 0
+
+
 def _round_trip(mode, launch_mode="run"):
     _platform_ready(mode)
     name = "e2e_window_mode_" + mode + ("_debug" if launch_mode == "debug" else "")
@@ -77,6 +112,8 @@ def _round_trip(mode, launch_mode="run"):
             assert matches[0].get("pid") == result["pid"], matches[0]
             assert matches[0].get("state") == "running", matches[0]
             if mode == "isolated":
+                assert "windowDiagnostics" not in matches[0]
+                _check_window_diagnostics(result)
                 assert "windowListingAvailable" in matches[0], matches[0]
                 assert "asynchronously" not in result.get("message", ""), result
             if launch_mode == "debug":
