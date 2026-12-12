@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IFile;
@@ -47,6 +49,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.InOrderPool;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
@@ -114,6 +117,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
     /** Input param: how many call-chain levels to walk (1 = the single hop this tool always did). */
     static final String KEY_DEPTH = "depth"; //$NON-NLS-1$
+
+    /** Input param: callers at depth 1 walk every candidate for the exact total. */
+    static final String KEY_EXACT_TOTAL = "exactTotal"; //$NON-NLS-1$
 
     /**
      * Default {@link #KEY_DEPTH}: one hop, rendered as individual call sites. A larger effective
@@ -240,8 +246,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 + "with its Level and the row it was reached Via, and 'limit' then caps the callers " //$NON-NLS-1$
                 + "accepted and stops the walk there, so it cannot report a true total.") //$NON-NLS-1$
             .integerProperty(McpKeys.LIMIT,
-                "Max results. Default: 100, max: 500. With depth>1 this is the cap on unique " //$NON-NLS-1$
-                + "callers accepted, i.e. an execution budget, not just an output limit.") //$NON-NLS-1$
+                "Max results. Default: 100, max: 500. For callers it is also an execution budget: depth 1 " //$NON-NLS-1$
+                + "stops once this many call sites are found and reports the total as 'at least N'; " //$NON-NLS-1$
+                + "depth>1 caps the unique callers accepted.") //$NON-NLS-1$
+            .booleanProperty(KEY_EXACT_TOTAL,
+                "Callers with depth 1 only. Default false. true walks every candidate module to report " //$NON-NLS-1$
+                + "the exact total (rows stay capped by limit); slow on a large configuration.") //$NON-NLS-1$
             .build();
     }
 
@@ -315,6 +325,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         String extApiPrefix = normalizeArg(JsonUtils.extractStringArgument(params, KEY_EXT_API_PREFIX));
         int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 100);
         int depth = JsonUtils.extractIntArgument(params, KEY_DEPTH, DEFAULT_DEPTH);
+        boolean exactTotal = JsonUtils.extractBooleanArgument(params, KEY_EXACT_TOTAL, false);
 
         // methodName is optional (only required for callers/callees); require it manually below
         // after we have parsed and validated direction, so the guard can honour 'outgoing'.
@@ -326,6 +337,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
         // Normalize + validate direction/methodName/extApiPrefix/depth; a non-null result is an error JSON.
         RequestArgs request = new RequestArgs(direction, methodName, extApiPrefix, limit, depth);
+        request.exactTotal = exactTotal;
         String validationError = validateRequest(request);
         if (validationError != null)
         {
@@ -341,7 +353,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
 
         if (KEY_CALLERS.equals(request.direction))
         {
-            return findCallers(projectName, modulePath, request.methodName, request.limit);
+            return findCallers(projectName, modulePath, request.methodName, request.limit, request.exactTotal);
         }
         return runOnDisplay(projectName, modulePath, request);
     }
@@ -399,6 +411,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 + " recurse into. Use direction '" + KEY_CALLERS + "' for transitive impact analysis," //$NON-NLS-1$ //$NON-NLS-2$
                 + " or drop " + KEY_DEPTH + " for a single hop.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (request.exactTotal && (!KEY_CALLERS.equals(direction) || request.depth > DEFAULT_DEPTH))
+        {
+            return ToolResult.error(KEY_EXACT_TOTAL + "=true applies to direction '" + KEY_CALLERS //$NON-NLS-1$
+                + "' with " + KEY_DEPTH + " " + DEFAULT_DEPTH + " only. With " + KEY_DEPTH + ">" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + DEFAULT_DEPTH + " 'limit' bounds the walk itself, so no exact total exists; 'callees' and" //$NON-NLS-1$
+                + " 'outgoing' always report their full count. Drop " + KEY_EXACT_TOTAL + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return null;
     }
 
@@ -450,6 +469,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         final String methodName;
         String extApiPrefix;
         int limit;
+
+        /** Callers at depth 1: walk every candidate for the exact total. */
+        boolean exactTotal;
 
         /** The effective depth after clamping into {@code [DEFAULT_DEPTH, MAX_DEPTH]}. */
         int depth;
@@ -505,14 +527,20 @@ public class GetMethodCallHierarchyTool implements IMcpTool
      * name, parse only those, and match each invocation to this exact method by its resolved
      * feature entry (falling back to the call qualifier when the resolver left entries empty).
      */
-    private String findCallers(String projectName, String modulePath, String methodName, int limit)
+    private String findCallers(String projectName, String modulePath, String methodName, int limit,
+        boolean exactTotal)
     {
-        return runCallerSearch(projectName, modulePath,
-            new RequestArgs(KEY_CALLERS, methodName, null, limit, DEFAULT_DEPTH));
+        RequestArgs request = new RequestArgs(KEY_CALLERS, methodName, null, limit, DEFAULT_DEPTH);
+        request.exactTotal = exactTotal;
+        return runCallerSearch(projectName, modulePath, request);
     }
 
-    /** Collects direct call sites using the same bounded read host as the transitive walk. */
-    private String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit,
+    /**
+     * Collects direct call sites using the same bounded read host as the transitive walk. Unless
+     * {@code exactTotal} is set, the walk stops at the module where {@code limit} call sites have
+     * been found and reports the total as a lower bound.
+     */
+    private String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit, boolean exactTotal,
         BooleanSupplier expired)
     {
         var diag = new CallGraphTraversal.Diagnostics();
@@ -521,6 +549,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
             root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
         search.preparation = ctx.preparation;
+        search.exactTotal = exactTotal;
         List<CallerInfo> callers = new ArrayList<>();
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
@@ -530,7 +559,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             reasons.add(semanticGapReason(search.unresolved));
         }
         return formatCallersOutput(root.modulePath, root.methodName, callers, search.totalReferences,
-            String.join("; ", reasons)); //$NON-NLS-1$
+            String.join("; ", reasons), search.stoppedAtLimit); //$NON-NLS-1$
     }
 
     /** Each chunk releases both the UI dispatcher and the BM read boundary before the next. */
@@ -547,11 +576,29 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             List<IFile> chunk = candidates.subList(from, Math.min(from + UI_CHUNK_SIZE, candidates.size()));
             List<IFile> deferred = new ArrayList<>();
             Map<IFile, CandidateCallers> results = new HashMap<>();
-            ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred));
+            ctx.readExecutor.accept(() -> {
+                try
+                {
+                    matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred);
+                }
+                finally
+                {
+                    unloadWalkResources(ctx);
+                }
+            });
             if (!search.cutShort && !deferred.isEmpty())
             {
                 ctx.preparation.preparePending(ctx.project, search.expired);
-                ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null));
+                ctx.readExecutor.accept(() -> {
+                    try
+                    {
+                        matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null);
+                    }
+                    finally
+                    {
+                        unloadWalkResources(ctx);
+                    }
+                });
             }
             // Preserve source order and the row limit even when an earlier file needed preparation.
             for (IFile file : chunk)
@@ -570,6 +617,19 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 break;
             }
+            if (search.limitReachedAt != null)
+            {
+                // A lower bound only when something was left unread; reaching the limit on the
+                // last candidate still saw every call site.
+                search.stoppedAtLimit = from + chunk.indexOf(search.limitReachedAt) < candidates.size() - 1;
+                break;
+            }
+            // Revisited modules may fill the limit only once final; the next slice is then not read.
+            if (!search.exactTotal && callers.size() >= search.limit)
+            {
+                search.stoppedAtLimit = from + chunk.size() < candidates.size();
+                break;
+            }
         }
     }
 
@@ -578,6 +638,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag,
         Map<IFile, CandidateCallers> results, List<IFile> deferred)
     {
+        int rows = callers.size();
         for (IFile file : chunk)
         {
             if (search.expired.getAsBoolean())
@@ -597,13 +658,27 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             int count = scanCandidateInvocations(module, local,
                 path.equalsIgnoreCase(search.target.modulePath()), path, matches);
             results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
-            if (!local.cutShort && deferred != null && ctx.preparation.hasPending(module))
+            boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
+            if (provisional)
             {
                 deferred.add(file);
             }
             if (local.cutShort)
             {
                 search.cutShort = true;
+                break;
+            }
+            // A module queued for preparation is provisional: its revisit may turn a shape match into
+            // a semantic negative, so only final module results count towards the row limit.
+            if (provisional)
+            {
+                continue;
+            }
+            rows += matches.size();
+            // Only the first pass stops: a deferred revisit re-reads modules already counted here.
+            if (deferred != null && !search.exactTotal && rows >= search.limit)
+            {
+                search.limitReachedAt = file;
                 break;
             }
         }
@@ -687,6 +762,15 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         int totalReferences;
         boolean cutShort;
         BslCallPreparation preparation;
+
+        /** Walk every candidate for the exact total instead of stopping once {@link #limit} rows are found. */
+        boolean exactTotal;
+
+        /** The module at which the row limit was reached, or {@code null}. */
+        IFile limitReachedAt;
+
+        /** The walk stopped at the row limit with candidates left, so the total is a lower bound. */
+        boolean stoppedAtLimit;
 
         CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {
@@ -1029,14 +1113,15 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             // Capture the host-aware slice executor only after the root has passed validation.
             var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
-                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver);
+                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver,
+                    root.initialResources);
             long deadline = transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
             CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
             if (request.depth == DEFAULT_DEPTH)
             {
-                return findSingleHopCallers(context, rootPayload, request.limit, expired);
+                return findSingleHopCallers(context, rootPayload, request.limit, request.exactTotal, expired);
             }
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
@@ -1103,6 +1188,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         // heading should show the method as its module writes it.
         out.methodName = method.getName() != null ? method.getName() : methodName;
         out.resourceSet = method.eResource().getResourceSet();
+        out.initialResources = List.copyOf(out.resourceSet.getResources());
     }
 
     /** Holder for the UI-thread resolution of the method the walk starts from. */
@@ -1113,6 +1199,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         URI methodUri;
         String methodName;
         ResourceSet resourceSet;
+        List<Resource> initialResources = List.of();
     }
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)
@@ -1148,14 +1235,22 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         /** Invocation URIs already counted as semantic gaps across levels and targets. */
         final Set<URI> unresolved = new HashSet<>();
 
+        /**
+         * What the resource set held before the walk; {@link #unloadWalkResources} keeps these. The
+         * caller lists them inside the root's model read: the live set is never enumerated here.
+         */
+        final Set<Resource> initialResources = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
-            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver)
+            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver,
+            Collection<Resource> initialResources)
         {
             this.project = project;
             this.projectName = projectName;
             this.resourceSet = resourceSet;
             this.readExecutor = readExecutor;
             this.preparation = new BslCallPreparation(resolver);
+            this.initialResources.addAll(initialResources);
         }
     }
 
@@ -1346,6 +1441,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         }
         try
         {
+            List<IFile> files = new ArrayList<>();
             srcFolder.accept(res -> {
                 if (expired.getAsBoolean())
                 {
@@ -1354,27 +1450,31 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                     scan.cutShort = true;
                     return false;
                 }
-                if (res.getType() != IResource.FILE
-                    || !"bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
+                if (res.getType() == IResource.FILE
+                    && "bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
                 {
-                    return true;
-                }
-                IFile file = (IFile)res;
-                String text = readCandidateText(file);
-                if (text == null)
-                {
-                    if (alreadyCounted.add(file.getProjectRelativePath().toString()))
-                    {
-                        diag.addUnreadableFile();
-                    }
-                    return true;
-                }
-                if (mentionsAnyIdentifier(text, foldedNames))
-                {
-                    scan.files.add(file);
+                    files.add((IFile)res);
                 }
                 return true;
             });
+            byte[] verdicts = prefilterInOrder(files, this::readCandidateText,
+                text -> mentionsAnyIdentifier(text, foldedNames), expired, prefilterThreads());
+            for (int i = 0; i < verdicts.length; i++)
+            {
+                IFile file = files.get(i);
+                switch (verdicts[i])
+                {
+                    case PREFILTER_MENTIONS -> scan.files.add(file);
+                    case PREFILTER_UNREADABLE -> {
+                        if (alreadyCounted.add(file.getProjectRelativePath().toString()))
+                        {
+                            diag.addUnreadableFile();
+                        }
+                    }
+                    case PREFILTER_NOT_EXAMINED -> scan.cutShort = true;
+                    default -> { }
+                }
+            }
         }
         catch (Exception e)
         {
@@ -1395,6 +1495,49 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         boolean cutShort;
     }
 
+    /** Prefilter verdict: the file does not mention any searched name. */
+    static final byte PREFILTER_NO_MENTION = 0;
+
+    /** Prefilter verdict: the file mentions a searched name and is a candidate. */
+    static final byte PREFILTER_MENTIONS = 1;
+
+    /** Prefilter verdict: the file could not be read. */
+    static final byte PREFILTER_UNREADABLE = 2;
+
+    /** Prefilter verdict: the time budget ran out before the file was examined. */
+    static final byte PREFILTER_NOT_EXAMINED = 3;
+
+    static int prefilterThreads()
+    {
+        return InOrderPool.defaultThreads();
+    }
+
+    /**
+     * Reads and tests {@code files} on a bounded pool ({@link InOrderPool}) and returns one verdict
+     * per file in INPUT order, so the candidates keep the order a serial pass would give them. A file
+     * the time budget reached first is {@link #PREFILTER_NOT_EXAMINED}; a failure of {@code reader}
+     * other than an unreadable file (which it reports as {@code null}) propagates to the caller unchanged.
+     *
+     * @param files the files in visit order
+     * @param reader reads one file, {@code null} when it cannot be read
+     * @param mentions whether a file's text mentions any searched name
+     * @param expired the cooperative time signal, checked before each file
+     * @param threads the pool size
+     * @return the verdicts, index-aligned with {@code files}
+     */
+    static <T> byte[] prefilterInOrder(List<T> files, java.util.function.Function<T, String> reader,
+        java.util.function.Predicate<String> mentions, BooleanSupplier expired, int threads)
+    {
+        byte[] verdicts = new byte[files.size()];
+        InOrderPool.forEachInOrder(files, file -> {
+            String text = reader.apply(file);
+            return text == null ? PREFILTER_UNREADABLE
+                : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
+        }, expired, threads, "MCP-callers-prefilter", //$NON-NLS-1$
+            (i, verdict) -> verdicts[i] = verdict == null ? PREFILTER_NOT_EXAMINED : verdict);
+        return verdicts;
+    }
+
     /**
      * True when {@code text} contains any of {@code lowerNames} as a WHOLE identifier (letters,
      * digits and underscore, case-insensitive). Scans the text once and stops at the first hit.
@@ -1411,6 +1554,18 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         {
             return false;
         }
+        // Folding keeps the length of every BMP identifier character, so a token whose length no
+        // name has cannot match: skip it before the substring and the fold, which dominate the pass.
+        int maxLength = 0;
+        for (String name : foldedNames)
+        {
+            maxLength = Math.max(maxLength, name.length());
+        }
+        boolean[] nameLengths = new boolean[maxLength + 1];
+        for (String name : foldedNames)
+        {
+            nameLengths[name.length()] = true;
+        }
         int length = text.length();
         int index = 0;
         while (index < length)
@@ -1425,7 +1580,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
             {
                 index++;
             }
-            if (foldedNames.contains(foldCase(text.substring(start, index))))
+            int tokenLength = index - start;
+            if (tokenLength <= maxLength && nameLengths[tokenLength]
+                && foldedNames.contains(foldCase(text.substring(start, index))))
             {
                 return true;
             }
@@ -1522,13 +1679,94 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     {
         List<IFile> deferred = new ArrayList<>();
         boolean[] cut = { false };
-        ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, chunk, byName, found, diag, expired, deferred));
+        ctx.readExecutor.accept(() -> {
+            try
+            {
+                cut[0] = matchChunk(ctx, chunk, byName, found, diag, expired, deferred);
+            }
+            finally
+            {
+                unloadWalkResources(ctx);
+            }
+        });
         if (!cut[0] && !deferred.isEmpty())
         {
             ctx.preparation.preparePending(ctx.project, expired);
-            ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, deferred, byName, found, diag, expired, null));
+            ctx.readExecutor.accept(() -> {
+                try
+                {
+                    cut[0] = matchChunk(ctx, deferred, byName, found, diag, expired, null);
+                }
+                finally
+                {
+                    unloadWalkResources(ctx);
+                }
+            });
         }
         return cut[0];
+    }
+
+    /**
+     * Unloads every resource the walk added to the request's resource set. Resolving a candidate's
+     * calls fills EDT's shared {@code BslCachedScopeProvider} with scopes keyed by the module's and
+     * its methods' unique names; they keep the parsed module reachable after the request - about
+     * 2 MB of heap per module, until EDT restarts or that module is reparsed. So the walk drops
+     * those entries ({@code clearScopes}, EDT's own call when it reparses a module) and then unloads
+     * the resource. Runs inside the host slice that loaded them; the resources the set held before
+     * the walk are kept.
+     *
+     * @param ctx the per-request context
+     */
+    static void unloadWalkResources(TransitiveContext ctx)
+    {
+        for (Resource resource : List.copyOf(ctx.resourceSet.getResources()))
+        {
+            if (ctx.initialResources.contains(resource))
+            {
+                continue;
+            }
+            try
+            {
+                if (!resource.getContents().isEmpty() && resource.getContents().get(0) instanceof Module module)
+                {
+                    clearCachedScopes(resource.getURI(), module);
+                }
+                resource.unload();
+            }
+            catch (RuntimeException e)
+            {
+                Activator.logWarning("Could not unload caller candidate " + resource.getURI() //$NON-NLS-1$
+                    + ": " + e.getMessage()); //$NON-NLS-1$
+            }
+            ctx.resourceSet.getResources().remove(resource);
+        }
+    }
+
+    /** Whether the failure to clear EDT's scope cache has been logged; it is the same for every module. */
+    private static final AtomicBoolean SCOPE_CACHE_FAILURE_LOGGED = new AtomicBoolean();
+
+    /** Drops EDT's cached scopes of one module; without the BSL scope provider there is nothing to drop. */
+    private static void clearCachedScopes(URI uri, Module module)
+    {
+        try
+        {
+            var services = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE
+                .getResourceServiceProvider(uri);
+            var scopes = services == null ? null
+                : services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class);
+            if (scopes != null)
+            {
+                scopes.clearScopes(module);
+            }
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            // The unload still runs; only the cached scopes of this module stay until EDT reparses it.
+            if (SCOPE_CACHE_FAILURE_LOGGED.compareAndSet(false, true))
+            {
+                Activator.logWarning("BSL scope cache cannot be cleared on this EDT: " + e); //$NON-NLS-1$
+            }
+        }
     }
 
     /**
@@ -1994,14 +2232,24 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         return count + " same-name call(s) could not be resolved; static callers may be missing"; //$NON-NLS-1$
     }
 
-    private String formatCallersOutput(String modulePath, String methodName,
-                                        List<CallerInfo> callers, int totalReferences, String incompleteReason)
+    static String formatCallersOutput(String modulePath, String methodName,
+                                        List<CallerInfo> callers, int totalReferences, String incompleteReason,
+                                        boolean stoppedAtLimit)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Call Hierarchy: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** Callers (who calls this method)\n"); //$NON-NLS-1$
-        sb.append("**Total references found:** ").append(totalReferences); //$NON-NLS-1$
-        sb.append(Pagination.truncationNotice(callers.size(), totalReferences));
+        sb.append("**Total references found:** "); //$NON-NLS-1$
+        if (stoppedAtLimit)
+        {
+            sb.append("at least ").append(totalReferences) //$NON-NLS-1$
+                .append(" (the search stopped once the row limit was reached, so the true total is unknown; pass " //$NON-NLS-1$
+                    + KEY_EXACT_TOTAL + "=true for the exact count)"); //$NON-NLS-1$
+        }
+        else
+        {
+            sb.append(totalReferences).append(Pagination.truncationNotice(callers.size(), totalReferences));
+        }
         sb.append("\n\n"); //$NON-NLS-1$
 
         if (!incompleteReason.isEmpty())

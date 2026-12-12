@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.BufferedReader;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -21,6 +23,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceVisitor;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.Activator;
 
@@ -42,6 +45,11 @@ import com.ditrix.edt.mcp.server.Activator;
  * {@code maxResults}, and only when details are collected at all. A line counts once however
  * many times the pattern occurs on it.
  * <p>
+ * <b>Reading.</b> The walk only selects files; they are read on a bounded pool
+ * ({@link InOrderPool}) when a result is first asked for, and merged in walk order, so every
+ * count, path and detailed match is what a serial scan gives. Opt-in text templates keep their
+ * serial read on the caller thread, in the same order.
+ * <p>
  * <b>Completeness.</b> A file whose lines cannot be read is skipped and counted
  * ({@link #getSkippedFiles()}); an interrupted thread stops the walk ({@link #wasInterrupted()}).
  * Either makes {@link #isComplete()} false: the absence of a match then proves nothing.
@@ -61,10 +69,34 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         /**
          * @param file the file to read
-         * @return its lines, without terminators
+         * @return its lines, without terminators, or {@code null} to pass over the file uncounted
          * @throws Exception when the file cannot be read
          */
         List<String> read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileLines
+    }
+
+    /**
+     * Reads a file's whole text for a literal search, which passes over a file without the literal
+     * before splitting it into lines; a seam so a test can see which files are split.
+     */
+    @FunctionalInterface
+    interface TextReader
+    {
+        /**
+         * @param file the file to read
+         * @return its text
+         * @throws Exception when the file cannot be read
+         */
+        String read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileText
+
+        /**
+         * @param text a file's text
+         * @return its lines, split as {@link BslModuleUtils#readFileLines(IFile)} splits a file
+         */
+        default List<String> lines(String text)
+        {
+            return new BufferedReader(new StringReader(text)).lines().toList();
+        }
     }
 
     /** One matched line with context, or a bounded template snippet with a match column. */
@@ -125,6 +157,13 @@ public final class ResourceTextSearch implements IResourceVisitor
     private final boolean collectDetails;
     private final LineReader lineReader;
     private final UnaryOperator<String> matchLineTransform;
+    private final TextReader textReader;
+
+    /** Whether files are read whole through {@link #textReader} and checked for the literal first. */
+    private final boolean literal;
+
+    /** Set once the detailed matches are full: the pool then stops building details nobody keeps. */
+    private volatile boolean detailsFull;
 
     private final Map<String, List<Match>> matchesByFile = new LinkedHashMap<>();
     private final Map<String, Integer> matchCountByFile = new LinkedHashMap<>();
@@ -138,6 +177,19 @@ public final class ResourceTextSearch implements IResourceVisitor
     private String firstPathOfExtension;
     private TextTemplateSearch textTemplates;
     private Predicate<String> templateValidator;
+
+    /** Files the walk selected and that are not read yet, in walk order. */
+    private final List<Selected> selected = new ArrayList<>();
+
+    private record Selected(IFile file, String displayPath, boolean template) { }
+
+    /** One file's scan: the exact count and up to {@code maxResults} detailed matches. */
+    private record FileHits(int count, List<Match> details, Exception failure)
+    {
+        static final FileHits TEMPLATE = new FileHits(0, List.of(), null);
+        static final FileHits LIMIT_SKIP = new FileHits(0, List.of(), null);
+        static final FileHits NONE = new FileHits(0, List.of(), null);
+    }
 
     /**
      * Creates the opt-in BSL + literal text-template scan. The validator checks project metadata
@@ -172,7 +224,15 @@ public final class ResourceTextSearch implements IResourceVisitor
         int maxResults, int contextLines, boolean collectDetails)
     {
         this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails,
-            BslModuleUtils::readFileLines);
+            BslModuleUtils::readFileLines, UnaryOperator.identity(), BslModuleUtils::readFileText);
+    }
+
+    /** A scanner that reads a literal search's files whole through {@code textReader} (the test seam). */
+    static ResourceTextSearch withTextReader(Pattern pattern, String extension, String fileMask,
+        String folderPrefix, int maxResults, int contextLines, boolean collectDetails, TextReader textReader)
+    {
+        return new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, maxResults, contextLines,
+            collectDetails, BslModuleUtils::readFileLines, UnaryOperator.identity(), textReader);
     }
 
     /**
@@ -200,6 +260,14 @@ public final class ResourceTextSearch implements IResourceVisitor
         int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
         UnaryOperator<String> matchLineTransform)
     {
+        this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails, lineReader,
+            matchLineTransform, null);
+    }
+
+    private ResourceTextSearch(Pattern pattern, String extension, String fileMask, String folderPrefix,
+        int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
+        UnaryOperator<String> matchLineTransform, TextReader textReader)
+    {
         this.pattern = pattern;
         this.extension = extension;
         this.fileMask = PathMask.of(fileMask);
@@ -209,6 +277,17 @@ public final class ResourceTextSearch implements IResourceVisitor
         this.collectDetails = collectDetails;
         this.lineReader = lineReader;
         this.matchLineTransform = matchLineTransform;
+        this.textReader = textReader;
+        this.literal = textReader != null && isQuotedLiteral(pattern);
+    }
+
+    /** Whether {@code pattern} is one {@link Pattern#quote(String) quoted} literal with no flag but case ones. */
+    private static boolean isQuotedLiteral(Pattern pattern)
+    {
+        int caseFlags = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
+        String source = pattern.pattern();
+        return (pattern.flags() & ~caseFlags) == 0 && source.startsWith("\\Q") //$NON-NLS-1$
+            && source.indexOf("\\E", 2) == source.length() - 2; //$NON-NLS-1$
     }
 
     /**
@@ -272,117 +351,203 @@ public final class ResourceTextSearch implements IResourceVisitor
             {
                 return false; // Not a TextDocument in this owner's metadata: consume no read budget.
             }
-            searchInFile((IFile)resource, displayPath, template);
+            selected.add(new Selected((IFile)resource, displayPath, template));
         }
-        catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+        catch (Exception e) // NOSONAR any failure skips the file and is reported, never thrown
         {
-            Activator.logWarning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-            skippedFiles++;
+            skip(displayPath, e);
         }
 
         return false;
     }
 
-    private void searchInFile(IFile file, String displayPath, boolean template) throws Exception
+    private void skip(String displayPath, Exception e)
     {
-        List<String> lines = template ? textTemplates.read(file) : lineReader.read(file);
-        if (lines == null)
-        {
-            return; // A template limit skip is reported separately from an I/O failure.
-        }
-        int fileMatches = 0;
+        Activator.logWarning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+        skippedFiles++;
+    }
 
+    /** Reads every selected file on the pool and merges the results in walk order. */
+    private void readSelected()
+    {
+        if (selected.isEmpty())
+        {
+            return;
+        }
+        List<Selected> files = List.copyOf(selected);
+        selected.clear();
+        try
+        {
+            InOrderPool.forEachInOrder(files, file -> file.template() ? FileHits.TEMPLATE : readAndScan(file),
+                () -> false, InOrderPool.defaultThreads(), "MCP-text-search", //$NON-NLS-1$
+                (i, hits) -> merge(files.get(i), hits));
+        }
+        catch (OperationCanceledException e)
+        {
+            interrupted = true;
+        }
+    }
+
+    /** Pool side: reads and scans one BSL/DCS file; a read failure is returned, not thrown. */
+    private FileHits readAndScan(Selected file)
+    {
+        try
+        {
+            List<String> lines;
+            if (literal)
+            {
+                // A literal match on a line is a match in the whole text, so a file without one has no matching line.
+                String text = textReader.read(file.file());
+                lines = text == null || !pattern.matcher(text).find() ? null : textReader.lines(text);
+            }
+            else
+            {
+                lines = lineReader.read(file.file());
+            }
+            return lines == null ? FileHits.NONE : scan(lines, false);
+        }
+        catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+        {
+            return new FileHits(0, List.of(), e);
+        }
+    }
+
+    /** Caller side, in walk order: templates are read here, serially, with their budget. */
+    private void merge(Selected file, FileHits hits)
+    {
+        if (hits == FileHits.TEMPLATE)
+        {
+            try
+            {
+                List<String> lines = textTemplates.read(file.file());
+                // A template limit skip is reported separately from an I/O failure.
+                hits = lines == null ? FileHits.LIMIT_SKIP : scan(lines, true);
+            }
+            catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+            {
+                hits = new FileHits(0, List.of(), e);
+            }
+        }
+        if (hits.failure() != null)
+        {
+            skip(file.displayPath(), hits.failure());
+            return;
+        }
+        if (hits.count() == 0)
+        {
+            return;
+        }
+        totalMatches += hits.count();
+        totalMatchedFiles++;
+        matchCountByFile.put(file.displayPath(), hits.count());
+        for (Match match : hits.details())
+        {
+            if (collectedMatches >= maxResults)
+            {
+                break;
+            }
+            matchesByFile.computeIfAbsent(file.displayPath(), k -> new ArrayList<>()).add(match);
+            collectedMatches++;
+        }
+        detailsFull = collectedMatches >= maxResults;
+    }
+
+    /** Counts the matched lines of one file and keeps up to {@code maxResults} detailed matches. */
+    private FileHits scan(List<String> lines, boolean template)
+    {
+        int fileMatches = 0;
+        List<Match> details = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++)
         {
             Matcher matcher = pattern.matcher(matchLineTransform.apply(lines.get(i)));
-            if (matcher.find())
+            if (!matcher.find())
             {
-                totalMatches++;
-                fileMatches++;
-
-                // Collect detailed match info only when asked and within the limit
-                if (collectDetails && collectedMatches < maxResults)
-                {
-                    if (template)
-                    {
-                        String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
-                        matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
-                            .add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
-                        collectedMatches++;
-                        continue;
-                    }
-                    int from = Math.max(0, i - contextLines);
-                    int to = Math.min(lines.size() - 1, i + contextLines);
-                    List<String> context = new ArrayList<>();
-                    for (int j = from; j <= to; j++)
-                    {
-                        context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
-                    }
-                    matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
-                        .add(new Match(i + 1, lines.get(i), context));
-                    collectedMatches++;
-                }
+                continue;
             }
+            fileMatches++;
+            // Collect detailed match info only when asked and within the limit
+            if (!collectDetails || detailsFull || details.size() >= maxResults)
+            {
+                continue;
+            }
+            if (template)
+            {
+                String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
+                details.add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
+                continue;
+            }
+            int from = Math.max(0, i - contextLines);
+            int to = Math.min(lines.size() - 1, i + contextLines);
+            List<String> context = new ArrayList<>();
+            for (int j = from; j <= to; j++)
+            {
+                context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
+            }
+            details.add(new Match(i + 1, lines.get(i), context));
         }
-
-        if (fileMatches > 0)
-        {
-            totalMatchedFiles++;
-            matchCountByFile.put(displayPath, fileMatches);
-        }
+        return new FileHits(fileMatches, details, null);
     }
 
     /** @return detailed matches by display path, in walk order (empty unless details are collected) */
     public Map<String, List<Match>> getMatchesByFile()
     {
+        readSelected();
         return Collections.unmodifiableMap(matchesByFile);
     }
 
     /** @return the exact match count of every matched file by display path, in walk order */
     public Map<String, Integer> getMatchCountByFile()
     {
+        readSelected();
         return Collections.unmodifiableMap(matchCountByFile);
     }
 
     /** @return the exact number of matched lines across every scanned file */
     public int getTotalMatches()
     {
+        readSelected();
         return totalMatches;
     }
 
     /** @return the number of files with at least one match */
     public int getTotalMatchedFiles()
     {
+        readSelected();
         return totalMatchedFiles;
     }
 
     /** @return the number of detailed matches kept (at most {@code maxResults}) */
     public int getShownMatches()
     {
+        readSelected();
         return collectedMatches;
     }
 
     /** @return the number of files skipped because reading or template metadata verification failed */
     public int getSkippedFiles()
     {
+        readSelected();
         return skippedFiles;
     }
 
     /** @return whether the walk stopped on an interrupted thread */
     public boolean wasInterrupted()
     {
+        readSelected();
         return interrupted;
     }
 
     /** @return {@code true} when every candidate file was read and the walk was not interrupted */
     public boolean isComplete()
     {
+        readSelected();
         return !interrupted && skippedFiles == 0 && (textTemplates == null || textTemplates.isComplete());
     }
 
     /** @return the opt-in template budget/status, or null for the legacy scan */
     public TextTemplateSearch getTextTemplates()
     {
+        readSelected();
         return textTemplates;
     }
 
@@ -392,6 +557,7 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     public boolean fileMaskMatchedNoFile()
     {
+        readSelected();
         return !fileMask.isEmpty() && !interrupted && filesOfExtension > 0 && filesSelectedByMask == 0;
     }
 

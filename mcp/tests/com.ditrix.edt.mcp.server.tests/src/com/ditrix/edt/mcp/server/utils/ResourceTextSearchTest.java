@@ -9,13 +9,24 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.AbstractList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.regex.Pattern;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.Path;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -68,6 +79,27 @@ public class ResourceTextSearchTest
         return Pattern.compile(Pattern.quote(text), flags);
     }
 
+    /** A module the walk can visit without a workspace file behind it. */
+    private static IFile bslFile(int index)
+    {
+        IFile file = mock(IFile.class);
+        when(file.getType()).thenReturn(IResource.FILE);
+        when(file.getName()).thenReturn("Module.bsl"); //$NON-NLS-1$
+        when(file.getProjectRelativePath())
+            .thenReturn(new Path(String.format("src/CommonModules/M%04d/Module.bsl", index))); //$NON-NLS-1$
+        return file;
+    }
+
+    /** Each detailed match as one comparable string, by display path. */
+    private static Map<String, List<String>> details(ResourceTextSearch search)
+    {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        search.getMatchesByFile().forEach((path, matches) -> out.put(path, matches.stream()
+            .map(match -> match.getLineNumber() + "|" + match.getLineText() + "|" + match.getContextLines()) //$NON-NLS-1$ //$NON-NLS-2$
+            .toList()));
+        return out;
+    }
+
     @Test
     public void testTheDcsScanSeesOnlyDcsFiles() throws CoreException
     {
@@ -117,6 +149,63 @@ public class ResourceTextSearchTest
     {
         assertEquals(1, scan(literal("NEEDLE", true), ".dcs", null, null, 100, 0, true, null).getTotalMatches()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(3, scan(literal("NEEDLE", false), ".dcs", null, null, 100, 0, true, null).getTotalMatches()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testALiteralSearchSplitsOnlyTheFilesThatContainTheLiteral() throws CoreException
+    {
+        fixture.file("src/CommonModules/Beta/Module.bsl", "nothing to find\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.file("src/CommonModules/Gamma/Module.bsl", "x\nNeedle\n\u0418\u0433\u043B\u0430\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        Object[][] probes = { { "needle", false, 2 }, { "NEEDLE", true, 1 }, //$NON-NLS-1$ //$NON-NLS-2$
+            { "\u0438\u0433\u043B\u0430", false, 1 } }; //$NON-NLS-1$
+        for (Object[] probe : probes)
+        {
+            Pattern pattern = literal((String)probe[0], (Boolean)probe[1]);
+            AtomicInteger split = new AtomicInteger();
+            ResourceTextSearch.TextReader reader = new ResourceTextSearch.TextReader()
+            {
+                @Override
+                public String read(IFile file) throws Exception
+                {
+                    return BslModuleUtils.readFileText(file);
+                }
+
+                @Override
+                public List<String> lines(String text)
+                {
+                    split.incrementAndGet();
+                    return ResourceTextSearch.TextReader.super.lines(text);
+                }
+            };
+            ResourceTextSearch checked = ResourceTextSearch.withTextReader(pattern, ".bsl", null, null, 100, 1, true, //$NON-NLS-1$
+                reader);
+            fixture.project().findMember("src").accept(checked); //$NON-NLS-1$
+            ResourceTextSearch lineByLine = scan(pattern, ".bsl", null, null, 100, 1, true, //$NON-NLS-1$
+                BslModuleUtils::readFileLines);
+
+            assertEquals(lineByLine.getMatchCountByFile(), checked.getMatchCountByFile());
+            assertEquals(probe[0] + ": only the files holding the literal are split", probe[2], split.get()); //$NON-NLS-1$
+            assertEquals(details(lineByLine), details(checked));
+            assertEquals(probe[2], checked.getTotalMatchedFiles());
+            assertTrue(checked.isComplete());
+        }
+    }
+
+    @Test
+    public void testARegexKeepsTheLineScanWhereAWholeFileCheckWouldMissItsMatch() throws CoreException
+    {
+        fixture.file("src/CommonModules/Gamma/Module.bsl", "x\nNeedle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        // Without MULTILINE, ^ matches only at the start of a whole text but at the start of every line.
+        Pattern anchored = Pattern.compile("^Needle", Pattern.UNICODE_CHARACTER_CLASS); //$NON-NLS-1$
+        ResourceTextSearch.TextReader reader = BslModuleUtils::readFileText;
+        ResourceTextSearch checked = ResourceTextSearch.withTextReader(anchored, ".bsl", null, null, 100, 0, true, //$NON-NLS-1$
+            reader);
+        fixture.project().findMember("src").accept(checked); //$NON-NLS-1$
+        ResourceTextSearch lineByLine = scan(anchored, ".bsl", null, null, 100, 0, true, //$NON-NLS-1$
+            BslModuleUtils::readFileLines);
+
+        assertEquals(Integer.valueOf(1), checked.getMatchCountByFile().get("CommonModules/Gamma/Module.bsl")); //$NON-NLS-1$
+        assertEquals(lineByLine.getMatchCountByFile(), checked.getMatchCountByFile());
     }
 
     @Test
@@ -223,6 +312,19 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void testAReaderThatReturnsNoLinesPassesOverTheFileUncounted() throws CoreException
+    {
+        ResourceTextSearch.LineReader reader = file -> file.getProjectRelativePath().toString()
+            .startsWith("src/CommonTemplates/") ? null : BslModuleUtils.readFileLines(file); //$NON-NLS-1$
+        ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, null, 100, 0, true, reader); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(0, search.getSkippedFiles());
+        assertTrue(search.isComplete());
+        assertEquals(Arrays.asList("Reports/Stock/Templates/Main/Template.dcs"), //$NON-NLS-1$
+            List.copyOf(search.getMatchCountByFile().keySet()));
+    }
+
+    @Test
     public void testAnInterruptedThreadStopsTheWalkAndMakesTheScanIncomplete() throws CoreException
     {
         Thread.currentThread().interrupt();
@@ -240,6 +342,128 @@ public class ResourceTextSearchTest
         assertFalse(search.isComplete());
         assertEquals("the walk stops before reading any file", 0, search.getTotalMatches()); //$NON-NLS-1$
         assertEquals(0, search.getSkippedFiles());
+    }
+
+    @Test
+    public void testAnInterruptWhileReadingKeepsTheFilesAlreadyMerged() throws CoreException
+    {
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(literal("needle", false), null, null, //$NON-NLS-1$
+            1000, 0, true, path -> true);
+        for (int i = 0; i < 2 * InOrderPool.BATCH; i++)
+        {
+            IFile file = bslFile(i);
+            if (i == InOrderPool.BATCH - 1)
+            {
+                // The last file of the first batch is a template: it is read on the caller, after the
+                // files before it were merged, and its read interrupts the caller.
+                when(file.getName()).thenReturn("Template.txt"); //$NON-NLS-1$
+                when(file.getProjectRelativePath()).thenReturn(new Path("src/CommonTemplates/Notes/Template.txt")); //$NON-NLS-1$
+                when(file.getLocation()).thenAnswer(invocation -> {
+                    Thread.currentThread().interrupt();
+                    return null;
+                });
+            }
+            else
+            {
+                when(file.getContents())
+                    .thenAnswer(invocation -> new ByteArrayInputStream("NEEDLE\n".getBytes(StandardCharsets.UTF_8))); //$NON-NLS-1$
+            }
+            search.visit(file);
+        }
+
+        assertEquals("the first batch, merged before the interrupt, is kept", //$NON-NLS-1$
+            InOrderPool.BATCH - 1, search.getTotalMatches());
+        assertEquals(InOrderPool.BATCH - 1, search.getMatchCountByFile().size());
+        assertTrue(search.wasInterrupted());
+        assertFalse(search.isComplete());
+    }
+
+    @Test
+    public void testFilesAreReadOnThePoolAndMergedInWalkOrder() throws CoreException
+    {
+        Map<String, Integer> expected = new java.util.HashMap<>();
+        expected.put("CommonModules/Alpha/Module.bsl", 1); //$NON-NLS-1$
+        for (int i = 0; i < 150; i++)
+        {
+            // A different count per file, so a result handed to the wrong file shows.
+            String path = String.format("CommonModules/M%03d/Module.bsl", i); //$NON-NLS-1$
+            fixture.file("src/" + path, "x\n" + "NEEDLE\n".repeat(i % 5 + 1)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            expected.put(path, i % 5 + 1);
+        }
+        List<String> walkOrder = new java.util.ArrayList<>();
+        fixture.project().findMember("src").accept(resource -> { //$NON-NLS-1$
+            if (resource.getName().endsWith(".bsl")) //$NON-NLS-1$
+            {
+                walkOrder.add(ResourceTextSearch.displayPath(resource));
+            }
+            return true;
+        });
+        Thread caller = Thread.currentThread();
+        java.util.Set<String> readers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        ResourceTextSearch.LineReader reader = file -> {
+            readers.add(Thread.currentThread() == caller ? "caller" : Thread.currentThread().getName()); //$NON-NLS-1$
+            return BslModuleUtils.readFileLines(file);
+        };
+        ResourceTextSearch search = scan(literal("needle", false), ".bsl", null, null, 5, 0, true, reader); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(walkOrder, List.copyOf(search.getMatchCountByFile().keySet()));
+        assertEquals(expected, search.getMatchCountByFile());
+        List<String> detailed = new java.util.ArrayList<>();
+        search.getMatchesByFile().forEach((path, matches) -> matches.forEach(match -> detailed.add(path)));
+        List<String> firstFive = new java.util.ArrayList<>();
+        for (String path : walkOrder)
+        {
+            for (int n = 0; n < expected.get(path) && firstFive.size() < 5; n++)
+            {
+                firstFive.add(path);
+            }
+        }
+        assertEquals("details are the first matches of the walk", firstFive, detailed); //$NON-NLS-1$
+        assertTrue(search.isComplete());
+        assertEquals("every file is read on the pool, none on the caller", //$NON-NLS-1$
+            java.util.Set.of("MCP-text-search"), readers); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheReadersStopBuildingDetailsOnceTheyAreFull() throws CoreException
+    {
+        // Batches past the first window are handed to the pool only after the first batch has merged.
+        int late = 2 * InOrderPool.MAX_THREADS * InOrderPool.BATCH;
+        int files = late + InOrderPool.BATCH;
+        AtomicIntegerArray lineReads = new AtomicIntegerArray(files);
+        List<String> lines = List.of("before", "NEEDLE", "after"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        ResourceTextSearch.LineReader reader = file -> {
+            int index = Integer.parseInt(file.getProjectRelativePath().segment(2).substring(1));
+            return new AbstractList<String>()
+            {
+                @Override
+                public String get(int i)
+                {
+                    lineReads.incrementAndGet(index);
+                    return lines.get(i);
+                }
+
+                @Override
+                public int size()
+                {
+                    return lines.size();
+                }
+            };
+        };
+        ResourceTextSearch search = new ResourceTextSearch(literal("needle", false), ".bsl", null, null, 1, 1, true, //$NON-NLS-1$ //$NON-NLS-2$
+            reader);
+        for (int i = 0; i < files; i++)
+        {
+            search.visit(bslFile(i));
+        }
+
+        assertEquals(files, search.getTotalMatches());
+        assertEquals(1, search.getShownMatches());
+        for (int i = late; i < files; i++)
+        {
+            assertEquals("file " + i + ": its lines are matched, no context is built", lines.size(), //$NON-NLS-1$ //$NON-NLS-2$
+                lineReads.get(i));
+        }
     }
 
     @Test

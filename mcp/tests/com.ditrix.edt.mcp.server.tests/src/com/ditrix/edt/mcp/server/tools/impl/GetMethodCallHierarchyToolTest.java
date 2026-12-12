@@ -733,6 +733,200 @@ public class GetMethodCallHierarchyToolTest
         assertEquals("123", GetMethodCallHierarchyTool.foldCase("123")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    // ==================== length gate, ordered parallel prefilter, exactTotal ====================
+
+    @Test
+    public void testFoldingKeepsTheLengthOfEveryBmpIdentifierCharacter()
+    {
+        // The prefilter skips a token whose length no searched name has; that is only sound while
+        // folding never changes the length of an identifier character.
+        for (char c = 0; c < Character.MAX_VALUE; c++)
+        {
+            if (Character.isLetterOrDigit(c) || c == '_')
+            {
+                assertEquals("U+" + Integer.toHexString(c), 1, //$NON-NLS-1$
+                    GetMethodCallHierarchyTool.foldCase(String.valueOf(c)).length());
+            }
+        }
+    }
+
+    @Test
+    public void testLengthGateFindsNamesOfDifferentLengths()
+    {
+        String text = "A = Foo(1); B = LongerName(); C = Mid_1();"; //$NON-NLS-1$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("longername", "zz"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("qqqqqqqqqqqq", "foo"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("mid_1"))); //$NON-NLS-1$
+        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(text, names("longname", "fo", "mid_12"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testPrefilterKeepsInputOrderOnAPool()
+    {
+        java.util.List<Integer> files = new java.util.ArrayList<>();
+        for (int i = 0; i < 1000; i++)
+        {
+            files.add(i);
+        }
+        byte[] verdicts = GetMethodCallHierarchyTool.prefilterInOrder(files,
+            i -> i % 7 == 0 ? null : (i % 3 == 0 ? "Call(" + i + ");" : "Other();"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            text -> text.startsWith("Call"), () -> false, 4); //$NON-NLS-1$
+        assertEquals(files.size(), verdicts.length);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            byte expected = i % 7 == 0 ? GetMethodCallHierarchyTool.PREFILTER_UNREADABLE
+                : i % 3 == 0 ? GetMethodCallHierarchyTool.PREFILTER_MENTIONS
+                : GetMethodCallHierarchyTool.PREFILTER_NO_MENTION;
+            assertEquals("file " + i, expected, verdicts[i]); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testPrefilterMarksFilesTheBudgetReachedFirst()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 200).boxed().toList();
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+        byte[] verdicts = GetMethodCallHierarchyTool.prefilterInOrder(files, i -> "Call();", //$NON-NLS-1$
+            text -> true, () -> checks.incrementAndGet() > 50, 1);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            assertEquals("file " + i, i < 50 ? GetMethodCallHierarchyTool.PREFILTER_MENTIONS //$NON-NLS-1$
+                : GetMethodCallHierarchyTool.PREFILTER_NOT_EXAMINED, verdicts[i]);
+        }
+    }
+
+    @Test
+    public void testPrefilterPropagatesAReaderFailure()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 300).boxed().toList();
+        IllegalStateException failure = new IllegalStateException("context restart"); //$NON-NLS-1$
+        IllegalStateException thrown = org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> GetMethodCallHierarchyTool.prefilterInOrder(files, i -> {
+                if (i == 150)
+                {
+                    throw failure;
+                }
+                return "x"; //$NON-NLS-1$
+            }, text -> false, () -> false, 3));
+        org.junit.Assert.assertSame(failure, thrown);
+    }
+
+    @Test
+    public void testExactTotalIsRefusedWhereNoExactTotalExists()
+    {
+        for (String[] args : new String[][] { { "callers", "2" }, { "callees", "1" }, { "outgoing", "1" } }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("direction", args[0]); //$NON-NLS-1$
+            params.put("depth", args[1]); //$NON-NLS-1$
+            params.put("exactTotal", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new GetMethodCallHierarchyTool().execute(params);
+            assertTrue(args[0] + ": " + result, result.contains("exactTotal=true applies to direction 'callers'")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testSchemaDeclaresExactTotal()
+    {
+        String schema = new GetMethodCallHierarchyTool().getInputSchema();
+        assertTrue(schema.contains("\"exactTotal\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("at least N")); //$NON-NLS-1$
+    }
+
+    /** The fixture module's method, which the other fixture module and a third one call. */
+    private static final String MARKER = "\u041c\u0430\u0440\u043a\u0435\u0440"; //$NON-NLS-1$
+
+    /**
+     * Asks for the callers of {@code CommonModules/EnglishName/Module.bsl :: Marker} with limit 1. The
+     * walk meets the root module, then two modules with two calls each.
+     *
+     * @param exactTotal the value of the parameter
+     * @param listingDepths receives the BM read depth at every listing of the request's resource set
+     * @return the answer
+     */
+    private static String callersWithLimitOne(String exactTotal, java.util.List<Integer> listingDepths)
+        throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var third = fixture.project().getFolder("src/CommonModules/Third"); //$NON-NLS-1$
+            third.create(true, true, null);
+            third.getFile("Module.bsl").create(new java.io.ByteArrayInputStream( //$NON-NLS-1$
+                ("EnglishName." + MARKER + "();\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)), true, null); //$NON-NLS-1$ //$NON-NLS-2$
+            boolean[] armed = { false };
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl()
+            {
+                @Override
+                public org.eclipse.emf.common.util.EList<org.eclipse.emf.ecore.resource.Resource> getResources()
+                {
+                    if (armed[0])
+                    {
+                        listingDepths.add(fixture.depth);
+                    }
+                    return super.getResources();
+                }
+            };
+            var root = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createFunction();
+            method.setName(MARKER);
+            method.setExport(true);
+            root.getMethods().add(method);
+            addModule(resources, fixture.name(), "EnglishName", root); //$NON-NLS-1$
+            for (String caller : java.util.List.of("Third", "\u041a\u043e\u0434")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                var module = com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.moduleWithCall(
+                    com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall("EnglishName", MARKER)); //$NON-NLS-1$
+                var statement = BslFactory.eINSTANCE.createSimpleStatement();
+                statement.setLeft(com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall(
+                    "EnglishName", MARKER)); //$NON-NLS-1$
+                module.getMethods().get(0).getStatements().add(statement);
+                addModule(resources, fixture.name(), caller, module);
+            }
+            var tool = new GetMethodCallHierarchyTool((project, path) -> root,
+                new com.ditrix.edt.mcp.server.utils.BslCallTargetResolver((access, expired) -> java.util.List.of()));
+            armed[0] = true;
+            return fixture.call(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", MARKER, "limit", "1", "exactTotal", exactTotal)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+    }
+
+    private static void addModule(org.eclipse.emf.ecore.resource.ResourceSet resources, String project, String module,
+        com._1c.g5.v8.dt.bsl.model.Module content)
+    {
+        var resource = content.eResource() != null ? content.eResource()
+            : new org.eclipse.emf.ecore.resource.impl.ResourceImpl();
+        resource.setURI(org.eclipse.emf.common.util.URI.createPlatformResourceURI(
+            project + "/src/CommonModules/" + module + "/Module.bsl", true)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (content.eResource() == null)
+        {
+            resource.getContents().add(content);
+        }
+        resources.getResources().add(resource);
+    }
+
+    @Test
+    public void testExactTotalFromTheRequestDecidesWhetherTheCallersWalkStopsAtTheLimit() throws Exception
+    {
+        String stopped = callersWithLimitOne("false", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(stopped, stopped.contains("**Total references found:** at least 2 ")); //$NON-NLS-1$
+        String exact = callersWithLimitOne("true", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(exact, exact.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(exact, exact.contains("at least")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRequestResourceSetIsListedOnlyInsideAModelRead() throws Exception
+    {
+        java.util.List<Integer> depths = new java.util.ArrayList<>();
+        String result = callersWithLimitOne("true", depths); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(depths.isEmpty());
+        assertFalse("listed outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+    }
+
     // ==================== helpers ====================
 
     /**
