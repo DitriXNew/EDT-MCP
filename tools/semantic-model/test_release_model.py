@@ -138,7 +138,13 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(command[command.index("--title") + 1], "USER2-1C ONNX fp16 1.0.0")
         self.assertTrue((self.output / "model-fp16.onnx").is_file())
         self.assertFalse((self.output / "model-int8.onnx").exists())
-        self.assertIn("--fp16", (self.output / "release-notes.md").read_text(encoding="utf-8"))
+        notes = (self.output / "release-notes.md").read_text(encoding="utf-8")
+        self.assertIn("--fp16", notes)
+        self.assertIn("Conversion: ", notes)
+        self.assertNotIn("Quantization:", notes)
+        notice = (self.output / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("float16", notice)
+        self.assertNotIn("int8", notice)
 
     def test_fp16_release_rejects_a_stale_gpu_hash(self):
         rows = self.gpu_fixture()

@@ -146,10 +146,10 @@ final class UiState {
         lines.add(text("downloadAfter"));
         return String.join("\n", lines);
     }
-    /** Null when the folder holds a model bundle the built-in engine loads, else why it does not. */
-    static String modelFolderProblem(java.nio.file.Path folder) {
+    /** Null when the folder holds a model bundle the built-in engine loads on this device, else why it does not. */
+    static String modelFolderProblem(java.nio.file.Path folder, boolean gpu) {
         try {
-            new ModelStore(folder, true, ModelStore.MIRROR, null, ModelStore.ASSETS).checkBundle();
+            new ModelStore(folder, true, ModelStore.MIRROR, null, ModelStore.bundle(gpu, true, folder)).checkBundle();
             return null;
         } catch (java.io.IOException e) { return String.valueOf(e.getMessage()); }
     }

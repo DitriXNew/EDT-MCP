@@ -77,18 +77,22 @@ final class SemanticUi {
         display.syncExec(() -> choice[0] = new MessageDialog(display.getActiveShell(), text("downloadTitle"), null,
             UiState.downloadMessage(plan), MessageDialog.QUESTION, 0, text("downloadAccept"), text("downloadChoose"),
             text("downloadSkip")).open());
+        // The folder is used after a restart, under the device setting saved now; probe adapters off the UI thread.
+        boolean gpu = choice[0] == 1 && ProviderFactory.gpuSetting(SemanticPreferences.settings(SemanticPreferences.node()).device(),
+            "win32".equals(Platform.getOS()));
         switch (choice[0]) {
             case 0 -> service.start(rebuild, true);
-            case 1 -> display.syncExec(() -> chooseFolders(display.getActiveShell(), service, plan));
+            case 1 -> display.syncExec(() -> chooseFolders(display.getActiveShell(), service, plan, gpu));
             case 2 -> service.start(rebuild, false);
             default -> { /* Closed: start nothing. */ }
         }
     }
     // Each missing part gets a folder the user already has; both are checked before anything is saved.
-    private static void chooseFolders(Shell shell, KeywordSearchService service, SidecarEmbeddingProvider.DownloadPlan plan) {
+    private static void chooseFolders(Shell shell, KeywordSearchService service, SidecarEmbeddingProvider.DownloadPlan plan,
+        boolean gpu) {
         String model = null, sidecar = null;
         if (plan.modelBytes() > 0) {
-            model = chooseFolder(shell, text("chooseModelFolder"), UiState::modelFolderProblem);
+            model = chooseFolder(shell, text("chooseModelFolder"), folder -> UiState.modelFolderProblem(folder, gpu));
             if (model == null) { return; }
         }
         if (plan.sidecarBytes() > 0) {

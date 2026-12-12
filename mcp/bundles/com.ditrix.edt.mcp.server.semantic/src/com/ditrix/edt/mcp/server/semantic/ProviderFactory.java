@@ -77,11 +77,9 @@ final class ProviderFactory {
             var path = java.nio.file.Path.of(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_DIR",
                 java.nio.file.Path.of(System.getProperty("user.home"), ".edt-mcp", "models", "user2-1c-onnx", ModelStore.REVISION).toString()));
             // A self-provided folder keeps working as before unless it also holds the GPU graph.
-            boolean gpuModel = gpuModel(device, windows, GpuProbe::installed)
-                && (!supplied || java.nio.file.Files.isRegularFile(path.resolve(ModelStore.GPU_MODEL)));
-            var store = new ModelStore(path, supplied,
-                env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR", gpuModel ? ModelStore.GPU_MIRROR : ModelStore.MIRROR),
-                http, gpuModel ? ModelStore.GPU_ASSETS : ModelStore.ASSETS);
+            var assets = ModelStore.bundle(gpuModel(device, windows, GpuProbe::installed), supplied, path);
+            var store = new ModelStore(path, supplied, env.getOrDefault("EDT_MCP_SEMANTIC_MODEL_MIRROR",
+                assets == ModelStore.GPU_ASSETS ? ModelStore.GPU_MIRROR : ModelStore.MIRROR), http, assets);
             if (!ProviderDescriptor.USER2.model().equals(env.getOrDefault("EDT_MCP_SEMANTIC_MODEL", ProviderDescriptor.USER2.model()))) {
                 return new Selection(null, "Built-in engine supports only USER2-1C-code");
             }
@@ -102,6 +100,10 @@ final class ProviderFactory {
     static boolean gpuModel(String device, boolean windows, java.util.function.Supplier<List<GpuProbe.Adapter>> adapters) {
         if (!windows) { return false; }
         return "dml".equals(device) || "auto".equals(device) && GpuProbe.autoAdapter(adapters.get()).isPresent();
+    }
+    /** gpuModel for a device setting (auto, cpu or gpu) rather than the sidecar's device. */
+    static boolean gpuSetting(String setting, boolean windows) {
+        return gpuModel("gpu".equals(setting) ? "dml" : setting, windows, GpuProbe::installed);
     }
     static String sidecarDevice(String device, boolean windows) throws java.io.IOException {
         if ("gpu".equals(device) && !windows) {

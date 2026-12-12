@@ -32,6 +32,10 @@ final class ModelStore {
     static final Asset GPU_MODEL_ASSET = new Asset(GPU_MODEL, 298735217, "d2490b4031eaecbece9e4d59a0d30c121443aff76f288b4f0e6355e12ceb66e6");
     static final List<Asset> GPU_ASSETS = java.util.stream.Stream.concat(java.util.stream.Stream.of(GPU_MODEL_ASSET),
         ASSETS.stream().filter(a -> !a.name().equals(MODEL))).toList();
+    /** The bundle a folder must hold: the GPU one when DirectML runs and, for a self-provided folder, it holds the GPU graph. */
+    static List<Asset> bundle(boolean gpu, boolean supplied, Path directory) {
+        return gpu && (!supplied || Files.isRegularFile(directory.resolve(GPU_MODEL))) ? GPU_ASSETS : ASSETS;
+    }
     final Path directory;
     final boolean supplied;
     private final String mirror;

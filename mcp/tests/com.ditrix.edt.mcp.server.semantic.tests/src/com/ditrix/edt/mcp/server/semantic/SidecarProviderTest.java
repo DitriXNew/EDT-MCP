@@ -436,6 +436,18 @@ public class SidecarProviderTest {
         }
     }
 
+    @Test public void dmlCanaryOnARunningSessionDoesNotHalveTheBatch() throws Exception {
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+        var store = fixture();
+        try (var provider = deviceProvider(store, fake(store, temp.getRoot().toPath().resolve("gpu")), "auto", 4)) {
+            provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
+            assertThrows(EmbeddingProvider.FallbackArmed.class,
+                () -> provider.canary(List.of("DML_FAIL"), EmbeddingProvider.Role.DOCUMENT, false));
+            assertFalse(provider.status(), provider.status().contains("DirectML batch reduced"));
+            assertTrue(provider.status(), provider.status().contains("fallback to CPU for this EDT session"));
+        }
+    }
+
     @Test public void gpuBundleConfiguresItsGraphUnderItsOwnIdentity() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var cpuStore = fixture();

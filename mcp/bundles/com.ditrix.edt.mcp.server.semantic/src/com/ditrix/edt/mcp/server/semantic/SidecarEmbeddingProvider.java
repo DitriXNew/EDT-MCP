@@ -496,7 +496,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     }
                     throw e instanceof QueryNotReady ? e : new QueryNotReady("Embedding stopped");
                 }
-                if (!(e instanceof QueryNotReady)) { throw processFailure(slot, stop, e, true, validated); }
+                if (!(e instanceof QueryNotReady)) { throw processFailure(slot, stop, e, true, validated && finalEmbedding); }
                 throw e;
             } finally { slot.last = clock.getAsLong(); }
         } finally { slot.lock.unlock(); }
@@ -522,7 +522,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return processFailure(slot, stop, e, countFailures, false);
     }
 
-    // inferring: the failure came from an embedding request on a validated session, not from its launch or canary.
+    // inferring: the failure came from a document or query embedding on a validated session, never from a launch or canary.
     private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e, boolean countFailures, boolean inferring) {
         if (e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code())) {
             return e;

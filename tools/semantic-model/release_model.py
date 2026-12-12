@@ -9,6 +9,8 @@ import shutil
 import subprocess
 
 HERE = Path(__file__).resolve().parent
+INT8_NOTICE = b"applying rowwise int8 quantization"
+FP16_NOTICE = b"converting its FP32 weights to float16"
 ROOT = HERE.parents[1]
 ASSETS = {
     "model-int8.onnx": "model-int8.onnx",
@@ -103,6 +105,12 @@ def stage(model, output, version, compare_java, target=None, variant="int8"):
         dest = output / name
         shutil.copyfile(HERE / name, dest)
         files.append(dest)
+    if variant == "fp16":
+        # The fp16 graph is converted from FP32, not quantized.
+        notice = (output / "NOTICE").read_bytes()
+        if notice.count(INT8_NOTICE) != 1:
+            raise ValueError("NOTICE no longer describes the int8 conversion; update the fp16 wording in release_model.py")
+        (output / "NOTICE").write_bytes(notice.replace(INT8_NOTICE, FP16_NOTICE))
     dest = output / "export_manifest.json"
     shutil.copyfile(model / dest.name, dest)
     files.append(dest)
@@ -114,7 +122,8 @@ def stage(model, output, version, compare_java, target=None, variant="int8"):
     table = "\n".join(f"| {name} | {assets[name]} | {size} | {sha} |" for name, size, sha in rows)
     packages = ", ".join(f"{k}=={v}" for k, v in manifest["packages"].items())
     title = release_title(variant, version)
-    graph = (f"FP16 graph: {manifest['fp16']}.\nIt is for GPU (DirectML) indexing and shares the tokenizer and configs with the\n"
+    conversion = f"Conversion: {manifest['fp16']}" if variant == "fp16" else f"Quantization: {manifest['quantization']}"
+    graph = ("The FP16 graph is for GPU (DirectML) indexing and shares the tokenizer and configs\nwith the "
              "rowwise int8 release, which CPU inference keeps using."
              if variant == "fp16" else "Rowwise int8 is selected for\nmodel size, not a promised speedup.")
     notes.write_text(f"""# {title}
@@ -123,7 +132,7 @@ Base model: [{SOURCE}](https://huggingface.co/{SOURCE}/tree/{revision})
 (revision `{revision}`). Apache-2.0; see the LICENSE and NOTICE assets.
 
 Export: `python native/embed-sidecar/tools/export_modernbert.py <snapshot> <output> --source-id {SOURCE} --revision {revision}{" --fp16" if variant == "fp16" else ""}`
-using opset 17 and local-only snapshot files. Quantization: {manifest["quantization"]}.
+using opset 17 and local-only snapshot files. {conversion}.
 Export packages: {packages}. See the export_manifest.json asset and the repository's
 tools/semantic-model/requirements.txt for the recipe. {graph}
 
