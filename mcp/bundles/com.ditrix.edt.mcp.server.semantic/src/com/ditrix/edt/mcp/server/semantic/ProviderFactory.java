@@ -103,7 +103,9 @@ final class ProviderFactory {
     }
     /** gpuModel for a device setting (auto, cpu or gpu) rather than the sidecar's device. */
     static boolean gpuSetting(String setting, boolean windows) {
-        return gpuModel("gpu".equals(setting) ? "dml" : setting, windows, GpuProbe::installed);
+        // An unsupported device (gpu off Windows) is refused by the factory itself, whatever the folder holds.
+        try { return gpuModel(sidecarDevice(setting, windows), windows, GpuProbe::installed); }
+        catch (java.io.IOException e) { return false; }
     }
     static String sidecarDevice(String device, boolean windows) throws java.io.IOException {
         if ("gpu".equals(device) && !windows) {

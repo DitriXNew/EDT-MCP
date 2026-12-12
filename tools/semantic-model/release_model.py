@@ -66,6 +66,11 @@ def check_java(rows, tag, target=None, variant="int8"):
         gpu_name = re.search(r'static final String GPU_MODEL\s*=\s*"([^"]+)";', text)
         if len(gpu) != 1 or gpu_name is None:
             raise ValueError("Cannot resolve ModelStore.GPU_MODEL_ASSET")
+        # The pinned graph must also be the one GPU_ASSETS ships, beside the shared int8 rows.
+        if re.search(r'static final List<Asset> GPU_ASSETS\s*=\s*java\.util\.stream\.Stream\.concat\(\s*'
+                     r'java\.util\.stream\.Stream\.of\(GPU_MODEL_ASSET\),\s*'
+                     r'ASSETS\.stream\(\)\.filter\(a -> !a\.name\(\)\.equals\(MODEL\)\)\)\.toList\(\);', text) is None:
+            raise ValueError("ModelStore.GPU_ASSETS is not GPU_MODEL_ASSET plus the shared ASSETS rows")
         expected = [(gpu_name.group(1), int(gpu[0][0]), gpu[0][1])] + [r for r in expected if r[0] != model.group(1)]
     if expected != rows or count != len(rows):
         raise ValueError("Staged size/SHA-256 table differs from ModelStore.ASSETS")
@@ -123,8 +128,9 @@ def stage(model, output, version, compare_java, target=None, variant="int8"):
     packages = ", ".join(f"{k}=={v}" for k, v in manifest["packages"].items())
     title = release_title(variant, version)
     conversion = f"Conversion: {manifest['fp16']}" if variant == "fp16" else f"Quantization: {manifest['quantization']}"
-    graph = ("The FP16 graph is for GPU (DirectML) indexing and shares the tokenizer and configs\nwith the "
-             "rowwise int8 release, which CPU inference keeps using."
+    graph = ("A machine whose device setting selects a GPU (DirectML) uses the FP16 graph for indexing\nand for "
+             "its CPU queries alike. It shares the tokenizer and configs with the rowwise int8\nrelease, which "
+             "CPU-only machines use."
              if variant == "fp16" else "Rowwise int8 is selected for\nmodel size, not a promised speedup.")
     notes.write_text(f"""# {title}
 

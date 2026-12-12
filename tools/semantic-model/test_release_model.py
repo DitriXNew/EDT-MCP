@@ -119,10 +119,12 @@ class ReleaseTests(unittest.TestCase):
         (self.model / "export_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return rows
 
-    def gpu_java(self, gpu_tag, gpu_row):
+    def gpu_java(self, gpu_tag, gpu_row, graph="GPU_MODEL_ASSET"):
         return (self.java(self.tag) + f'static final String GPU_MODEL_RELEASE_TAG = "{gpu_tag}";\n'
                 'static final String GPU_MODEL = "model-fp16.onnx";\n'
-                f'static final Asset GPU_MODEL_ASSET = new Asset(GPU_MODEL, {gpu_row[1]}, "{gpu_row[2]}");\n')
+                f'static final Asset GPU_MODEL_ASSET = new Asset(GPU_MODEL, {gpu_row[1]}, "{gpu_row[2]}");\n'
+                f'static final List<Asset> GPU_ASSETS = java.util.stream.Stream.concat(java.util.stream.Stream.of({graph}),\n'
+                '        ASSETS.stream().filter(a -> !a.name().equals(MODEL))).toList();\n')
 
     def test_fp16_release_checks_the_gpu_tag_and_shares_the_int8_rows(self):
         rows = self.gpu_fixture()
@@ -152,6 +154,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from ModelStore.ASSETS"):
             with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
                     [], 0, stdout=self.gpu_java("t", stale))):
+                release.check_java(rows, "t", "b" * 40, "fp16")
+
+    def test_fp16_release_rejects_gpu_assets_wired_to_another_graph(self):
+        rows = self.gpu_fixture()
+        with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=self.gpu_java("t", rows[0], graph="ASSETS.get(0)"))):
+            with self.assertRaisesRegex(ValueError, "GPU_ASSETS is not GPU_MODEL_ASSET"):
                 release.check_java(rows, "t", "b" * 40, "fp16")
 
     def test_fp16_release_rejects_the_int8_tag(self):

@@ -181,7 +181,8 @@ keyword indexing. Use `EDT_MCP_SEMANTIC_PROVIDER=openai` to select a compatible
 embeddings server instead.
 Publishing the model requires the Apache-2.0 license text and a NOTICE
 identifying the authors, source repository and pinned revision and stating
-that the model was modified by conversion to ONNX int8.
+that the model was modified by conversion to ONNX: rowwise int8 in the CPU release, float16
+in the GPU release (`release_model.py` writes each variant's wording).
 
 The engine runs separate bulk and query sidecars, unloaded after the idle
 interval. After a successful explicit vector indexing job, query-sidecar startup
