@@ -293,8 +293,7 @@ public class GitTool implements IMcpTool
      * The authority match stops at {@code /}, {@code ?} and {@code #} so an {@code @} inside a path
      * or query is not a false positive.
      * <p>
-     * NOTE: this keeps the secret out of git CONFIG; it does not scrub the rejected command from the
-     * MCP call history, which records the raw request body.
+     * The recorder independently omits request and response bodies for all git calls.
      */
     private static final Pattern CREDENTIAL_URL =
         Pattern.compile("[a-zA-Z][a-zA-Z0-9+.\\-]*+://[^/?#@\\s]*+@"); //$NON-NLS-1$
@@ -535,7 +534,7 @@ public class GitTool implements IMcpTool
 
     /**
      * Upper bound on the remote name echoed in a refusal. A config subsection name is untrusted text
-     * of arbitrary length, and the message travels back to the client and into the request history.
+     * of arbitrary length, and the message travels back to the client and into client logs.
      */
     private static final int MAX_REMOTE_NAME_CHARS = 80;
 
@@ -2356,8 +2355,8 @@ public class GitTool implements IMcpTool
             if (scanUrls && hasCredentialUrl(token))
             {
                 throw new CommandRejectedException("A URL with an embedded 'username:password@' is not " //$NON-NLS-1$
-                    + "accepted: git would persist it in the repository config and it would appear in the MCP " //$NON-NLS-1$
-                    + "request history. Use your git credential helper or an ssh key instead."); //$NON-NLS-1$
+                    + "accepted: git could persist it in the repository config or expose it in process " //$NON-NLS-1$
+                    + "arguments. Use your git credential helper or an ssh key instead."); //$NON-NLS-1$
             }
         }
         String subcommand = tokens.get(0);
@@ -2497,7 +2496,7 @@ public class GitTool implements IMcpTool
      * A C0 control that is not whitespace, and DEL, end NONE of those scans (such a URL is masked
      * correctly today); they are refused because they can never occur in a legitimate authority,
      * because what git resolves out of one is not something this tool models, and because a raw
-     * control character must not travel into the response, the EDT log and the request history.
+     * control character must not travel into the response, the EDT log and client logs.
      * <p>
      * ASCII-only on purpose ({@link #isAsciiWhitespace}): a Unicode space such as U+2003 ends no scan
      * either, but unlike a control character it can legitimately sit inside a password, so a
@@ -3968,7 +3967,7 @@ public class GitTool implements IMcpTool
      * deliberately never echoes.
      * <p>
      * Names the remote and the fix, and NOTHING else: no URL, no host, no configuration value. The
-     * message travels back to the client, into the model's context and into the request history, so
+     * message travels back to the client, into the model's context and into client logs, so
      * echoing any part of the offending value would leak exactly what the refusal exists to protect.
      * <p>
      * The name is quoted ONCE, in the opening sentence, and no command carries it: where one needs
@@ -4261,7 +4260,7 @@ public class GitTool implements IMcpTool
      * A refused command can carry a secret in that value
      * ({@code --config=http.extraHeader=Authorization:Bearer <token>}, a credential URL on
      * {@code --upload-pack=...}), and the error text travels back to the client, into the model's
-     * context and into the request history. The name alone is what makes the message actionable, so
+     * context and into client logs. The name alone is what makes the message actionable, so
      * the value is dropped rather than reflected.
      *
      * @param token the rejected token

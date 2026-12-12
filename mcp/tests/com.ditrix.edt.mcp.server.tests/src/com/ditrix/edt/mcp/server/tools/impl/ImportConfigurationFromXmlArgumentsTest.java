@@ -33,6 +33,7 @@ import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -40,6 +41,9 @@ import com.google.gson.JsonParser;
 /** Issue #669: exercise argument validation AND the production reflective CLI call. */
 public class ImportConfigurationFromXmlArgumentsTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String CONFIGURATION = "com._1c.g5.v8.dt.core.V8ConfigurationNature";
     private static final String EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature";
 

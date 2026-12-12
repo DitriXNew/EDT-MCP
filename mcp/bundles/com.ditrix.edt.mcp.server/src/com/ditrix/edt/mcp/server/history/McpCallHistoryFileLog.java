@@ -10,10 +10,18 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -29,6 +37,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.eclipse.jface.preference.IPreferenceStore;
 
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 
 /**
@@ -459,6 +468,33 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         }
     }
 
+    /** A caller-selected folder may be shared. Restrict only a newly created file, before writing data. */
+    static void prepareLog(Path path) throws IOException
+    {
+        PrivatePaths.noLinks(path);
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
+        {
+            if (PrivatePaths.posix(path.getParent()))
+            {
+                Files.createFile(path, PosixFilePermissions.asFileAttribute(
+                    PosixFilePermissions.fromString("rw-------")));
+            }
+            else
+            {
+                Files.createFile(path);
+                PrivatePaths.verifyOwner(path);
+                var view = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                if (view == null)
+                {
+                    throw new IOException("Private logging requires an ACL");
+                }
+                view.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(view.getOwner())
+                    .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build()));
+            }
+        }
+        PrivatePaths.verifyFile(path);
+    }
+
     /**
      * Opens the writer on first use, creating the parent directory as needed and
      * emitting the {@link #warningHeaderLine() warning header} when the file is new
@@ -479,10 +515,10 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         {
             Files.createDirectories(parent);
         }
-        com.ditrix.edt.mcp.server.ipc.PrivatePaths.prepareLog(logFile);
+        prepareLog(logFile);
         boolean fresh = Files.size(logFile) == 0L;
         out = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
-            java.nio.file.LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND);
+            LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND);
         if (fresh)
         {
             out.write(warningHeaderLine());

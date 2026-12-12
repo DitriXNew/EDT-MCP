@@ -225,24 +225,6 @@ public final class PrivatePaths
         return matches.iterator().next();
     }
 
-    /** Create an empty private log before any history data is written. */
-    public static void prepareLog(Path path) throws IOException
-    {
-        noLinks(path);
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
-        {
-            Files.createFile(path, attributes(path.getParent(), false));
-            if (!posix(path))
-            {
-                var view = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-                if (view == null) { throw new IOException("Private logging requires an ACL"); }
-                view.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner(path))
-                    .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build()));
-            }
-        }
-        verifyFile(path);
-    }
-
     public static FileChannel lockFile(Path path) throws IOException
     {
         verifyDirectory(path.getParent());

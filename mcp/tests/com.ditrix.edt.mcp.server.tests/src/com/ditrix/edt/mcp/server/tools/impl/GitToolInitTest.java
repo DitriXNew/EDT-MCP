@@ -465,7 +465,7 @@ public class GitToolInitTest
         assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("init is gated like every write-capable subcommand", //$NON-NLS-1$
             DestructiveConsentGate.consentDeniedMessage(DestructiveConsentGate.ConsentDecision.UNATTENDED,
-                GitTool.NAME),
+                "git:init"), //$NON-NLS-1$
             result.get("error").getAsString()); //$NON-NLS-1$
         assertFalse("nothing may run without consent", //$NON-NLS-1$
             Files.exists(folder.resolve(".git"), LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$

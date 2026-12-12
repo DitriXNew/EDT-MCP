@@ -1,5 +1,7 @@
 """Regression coverage for whole numbers carried as JSON numbers by the MCP transport."""
 
+import os
+import tempfile
 import xml.etree.ElementTree as ET
 
 from harness import (
@@ -23,7 +25,7 @@ from tools.test_modify_metadata import _form_structure_text, _seed_form_field
 
 FORM_PATH = "src/Catalogs/Catalog/Forms/ItemForm/Form.form"
 FORM_FQN = "Catalog.Catalog.Form.ItemForm"
-MISSING_LOG = "/tmp/no_such_1cv8log_integral_796_e2e"
+MISSING_LOG = os.path.join(tempfile.gettempdir(), "no_such_1cv8log_integral_796_e2e")
 
 
 def _root_item_names():

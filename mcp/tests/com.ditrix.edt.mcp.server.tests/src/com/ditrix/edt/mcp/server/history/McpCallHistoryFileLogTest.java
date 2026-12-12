@@ -180,10 +180,22 @@ public class McpCallHistoryFileLogTest
     }
 
     @Test
+    public void refusesToAppendToAFileReadableByOthers() throws IOException
+    {
+        Path log = tmp.resolve("shared.jsonl");
+        org.junit.Assume.assumeTrue(com.ditrix.edt.mcp.server.ipc.PrivatePaths.posix(tmp));
+        Files.writeString(log, "existing\n");
+        Files.setPosixFilePermissions(log, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        org.junit.Assert.assertThrows(IOException.class,
+            () -> McpCallHistoryFileLog.prepareLog(log));
+        assertEquals("existing\n", Files.readString(log));
+    }
+
+    @Test
     public void doesNotDuplicateHeaderWhenAppendingToAnExistingNonEmptyFile() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
-        com.ditrix.edt.mcp.server.ipc.PrivatePaths.prepareLog(log);
+        McpCallHistoryFileLog.prepareLog(log);
         Files.write(log, List.of("{\"pre\":true}"), StandardCharsets.UTF_8); //$NON-NLS-1$
 
         try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log))

@@ -65,6 +65,7 @@ public class McpCallHistoryFileLogSonarFindingsTest
         Path xFile = tmp.resolve("X").resolve(McpCallHistoryFileLog.LOG_FILE_NAME); //$NON-NLS-1$
         Path yFile = tmp.resolve("Y").resolve(McpCallHistoryFileLog.LOG_FILE_NAME); //$NON-NLS-1$
         Files.createDirectories(xFile.getParent());
+        McpCallHistoryFileLog.prepareLog(xFile);
         String header = McpCallHistoryFileLog.warningHeaderLine();
         Files.writeString(xFile, header + "\n", StandardCharsets.UTF_8); //$NON-NLS-1$
         BlockingWriter output = new BlockingWriter(Files.newBufferedWriter(xFile, StandardCharsets.UTF_8,

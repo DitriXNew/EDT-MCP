@@ -7,10 +7,8 @@ The MCP server is a **local developer tool** and is secured for that model:
 - **Clearing the token does not reopen a remote listener.** Saving preferences does not rebind the running server, so a listener that was opened on all interfaces stays open. Rather than serve the network unauthenticated, it then refuses **every** request until a token is set again or the server is restarted onto loopback. The endpoint line in preferences says so while that is the case, so the URL it shows is never one it knows to be unusable.
 - **No TLS.** The server speaks plain HTTP. With remote access on, the auth token and every request and answer cross the network unencrypted: put the server behind a TLS reverse proxy, an SSH tunnel or a VPN, or keep the loopback bind.
 - **Bounded request bodies.** A `/mcp` request body larger than 4 MiB is refused with `413` instead of being buffered, matching the cap the [proxy](clients.md#multi-edt-proxy) already applies. What the client is still sending is read off and dropped first (up to 16 MiB or 5 s), so the client receives the `413` and keeps its connection; a longer or slower body is answered with `413` and `Connection: close`.
-- **Loopback origins only.** A browser request whose `Origin` is not `localhost` / `127.0.0.1` / `[::1]` (http or https, any port) is refused with `403` before anything runs — a default install has no token. The literal `null` (what a sandboxed iframe, a `data:` URL and a cross-origin redirect all send), `file://` and `vscode-webview://` are **not** accepted: each is producible by a hostile page, and a VS Code extension reaches the server from its extension host, which sends no `Origin` at all. A request with no `Origin` is a non-browser client and is admitted; access control for those is the loopback bind plus the optional token.
-- **HTTP has no TLS.** Remote access sends bearer credentials and data in clear text.
-  Use an SSH tunnel to a loopback listener or a TLS reverse proxy with an isolated upstream.
-  On loopback, send the listener port and `localhost`, `127.0.0.1` or `[::1]` in `Host`.
+- **Loopback origins only.** A browser request whose `Origin` is not `localhost` / `127.0.0.1` / `[::1]` (http or https, any port) is refused with `403` before anything runs — a default install has no token. The literal `null` (what a sandboxed iframe, a `data:` URL and a cross-origin redirect all send), `file://` and `vscode-webview://` are **not** accepted: each is producible by a hostile page, and a VS Code extension reaches the server from its extension host, which sends no `Origin` at all. Requests without `Origin` still undergo host and authentication checks.
+- **Host checks.** On loopback, send the listener port and `localhost`, `127.0.0.1` or `[::1]` in `Host`.
   These checks also cover `/health`, SSE and `/mcp/plaintext`. Remote binds allow other hostnames.
 - **Sessions are validated.** `initialize` issues an `Mcp-Session-Id`; every later `/mcp` POST that is a valid JSON-RPC request must send it back (`400` without one, `404` for an unknown or terminated one), and `DELETE /mcp` terminates it. A message that is not a valid JSON-RPC request is refused first (`-32700` or `-32600`, with `200`), before its session is looked at; a request method without an `id` and a `notifications/*` method with one are valid messages and are refused only after that check. The [Multi-EDT proxy](../proxy/README.md#other-mcp-methods) keeps the same order. A drive-by POST is therefore never a valid first request. The standalone SSE `GET` stream is exempt — it carries no method call, and clients open it before they initialize.
 - **Every connected client can invoke every enabled tool**, including `evaluate_expression` (runs arbitrary BSL in the running 1C app during a debug session) and destructive tools (`update_database`, `infobase_sessions`, `delete_metadata`, `rename_metadata_object`, `cancel_job`). Treat any client that can reach the endpoint as fully trusted.
@@ -158,6 +156,17 @@ user-signal dialogs, and every other dialog, are listed with `answerable:false`.
 returns the title and visible text of every open modal dialog, including the ones only the user can
 answer; editable and password fields are not returned. Treat a client that can call `edt_dialog` as
 able to answer these dialogs for the user.
+
+## Semantic search data
+
+The optional semantic bundle uses its Eclipse state location for the workspace
+index. Its shared vector cache defaults to `~/.edt-mcp/semantic-cache`.
+Restrict access to both locations, including a custom `EDT_MCP_SEMANTIC_CACHE_DIR`.
+With the OpenAI-compatible provider, queries and source-derived text are sent
+to the configured endpoint. The URL is a host setting. Neither `semantic_index`
+nor `semantic_search` accepts it as an argument. Use
+`EDT_MCP_SEMANTIC_PROVIDER=none` for keyword-only operation.
+See [embedding settings](semantic-embeddings.md).
 
 ## Where secrets are stored
 

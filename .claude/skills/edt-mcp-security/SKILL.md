@@ -29,6 +29,22 @@ against each relevant boundary.
    input, effect, missing check and smallest regression test. Label any
    unverified assumption. Keep sensitive details out of public comments.
 
+## Regression checks by boundary
+
+- `BootstrapBuild` packages `StdioEntry` and `PrivatePaths` in the published
+  ABI 1 launcher. Even adding a method changes its bytes. Use the existing
+  API from runtime code and run `BootstrapPackagingTest`. Preserve the
+  published digest unless an explicit ABI migration is part of the task.
+- For consent changes, test each subcommand and its aliases. Check dedicated
+  clone and init suites as well as the main Git suite. Cross-check blocked
+  options against the guide and regenerate tool pages from the actual tool.
+- For filesystem changes, exercise public and private fixtures, a reopen
+  after a delayed writer, foreign-project refusals and the corresponding
+  owner-project success. A success test must reach its intended operation.
+- For transport changes, distinguish proof, admission, send and response.
+  Hold a test peer at each boundary and check the number of operations it
+  received, the client retry guidance and the remaining response budget.
+
 For fixes, update the operator guide and threat model if the trust boundary
 changes. Run affected tests and the ready-to-deploy checklist. Record what
 was tested locally and what needs an EDT stand or hosted CI.

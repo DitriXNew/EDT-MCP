@@ -62,7 +62,7 @@ Real execute()/executeOnUiThread error paths exercised by the negative matrix:
   - module not found     -> "File not found: <src-relative path> in project <name>"
   - line out of range    -> "Invalid line number: <N>"
   - column past line end -> "Position is outside document bounds"
-  - non-BSL file         -> "File is not a BSL module (not an Xtext editor)"
+  - non-BSL file         -> "modulePath accepts only .bsl module files"
 """
 
 from harness import (
@@ -498,20 +498,13 @@ def test_column_past_line_end_errors_out_of_bounds():
 
 
 @e2e_test(tool="get_content_assist", kind="read")
-def test_non_bsl_file_errors_not_an_xtext_editor():
-    """Position the tool at a resolvable but NON-BSL file (Configuration.mdo). It opens,
-    but is not an Xtext (BSL) editor -> "File is not a BSL module (not an Xtext editor)".
-    Confirms the tool rejects non-code files instead of returning garbage proposals.
-    AUDIT: opening a .mdo spins up the metadata-object editor; if IDE.openEditor throws
-    first, the generic catch returns e.getMessage() instead of this clean text. The
-    documented contract (navigation/get_content_assist.md) is the clean message, which
-    we assert; a thrown-exception variant would surface as a real failure to flag, not
-    a silent pass."""
-    r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": "Configuration/Configuration.mdo",
-        "line": 1, "column": 1})
-    e = assert_error(r, "non-BSL file is not an Xtext editor")
-    # Actionable in spirit: it tells the user this path is not a BSL module.
-    assert_error_quality(e, names=["BSL"], suggests=["Xtext"],
-                         ctx="non-BSL file rejected with the not-a-BSL-module message")
+def test_non_bsl_file_is_rejected_by_module_resolver():
+    """Both the canonical selector and its alias reject metadata before the editor is opened."""
+    path = "Configuration/Configuration.mdo"
+    for selector in ("modulePath", "filePath"):
+        result = call("get_content_assist", {
+            "projectName": PROJECT, selector: path, "line": 1, "column": 1})
+        error = assert_error(result, "non-BSL file via " + selector)
+        assert_error_quality(error, names=["modulePath accepts only .bsl module files", path],
+                             suggests=["list_modules"])
     assert_no_diff("an invalid call must not touch the project on disk")

@@ -443,6 +443,9 @@ public class ModulePathCaseRoundTwoTest
         IFile selected = tree.module("source/" + CANONICAL, "// selected foreign module\n");
         IProject foreign = mock(IProject.class);
         when(foreign.getName()).thenReturn("Foreign");
+        when(foreign.exists()).thenReturn(true);
+        when(foreign.isOpen()).thenReturn(true);
+        when(ResourcesPlugin.getWorkspace().getRoot().getProject("Foreign")).thenReturn(foreign);
         when(selected.getProject()).thenReturn(foreign);
         when(selected.getFullPath()).thenReturn(new Path("/Foreign/source/" + CANONICAL));
         when(ResourcesPlugin.getWorkspace().getRoot().findFilesForLocationURI(any(java.net.URI.class)))
@@ -472,6 +475,17 @@ public class ModulePathCaseRoundTwoTest
         });
         Map<String, String> arguments = params(Map.of());
         arguments.put("modulePath", "C:/case550/foreign/Module.bsl");
+        // A path alone must not switch projects or load the foreign model.
+        String refused = new ReadModuleSourceTool().execute(arguments);
+        JsonObject error = JsonParser.parseString(refused).getAsJsonObject();
+        assertFalse(refused, error.get("success").getAsBoolean());
+        assertEquals("Module 'C:/case550/foreign/Module.bsl' not found in this project. Use list_modules.",
+            error.get("error").getAsString());
+        assertFalse(refused, refused.contains("// selected foreign module"));
+        verify(set, org.mockito.Mockito.never()).getResource(any(URI.class), anyBoolean());
+
+        // With the owning project explicitly selected, the footer still uses its BM read.
+        arguments.put("projectName", "Foreign");
         String response = new ReadModuleSourceTool().execute(arguments);
         assertTrue(response, response.contains("// selected foreign module"));
         verify(set).getResource(URI.createPlatformResourceURI("/Foreign/source/" + CANONICAL, true), true);
