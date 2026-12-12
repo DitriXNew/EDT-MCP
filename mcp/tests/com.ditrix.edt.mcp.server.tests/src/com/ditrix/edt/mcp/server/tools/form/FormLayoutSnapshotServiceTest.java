@@ -3,6 +3,9 @@
 package com.ditrix.edt.mcp.server.tools.form;
 import static org.junit.Assert.*;
 import org.junit.Test;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EcoreFactory;
+import com._1c.g5.v8.dt.mcore.McoreFactory;
 
 public class FormLayoutSnapshotServiceTest
 {
@@ -84,6 +87,31 @@ public class FormLayoutSnapshotServiceTest
     {
         public String getOriginalFormEntity(Integer element) { return "entity " + element; }
     }
+    public static class LayoutSession
+    {
+        public EObject getOriginalFormEntity(EObject element) { return element; }
+    }
+
+    @Test public void undefinedIsAbsentBeforeFormEntityLookupButRealMismatchesStillWarn() throws Exception
+    {
+        var service = new FormLayoutSnapshotService();
+        var lookup = FormLayoutSnapshotService.class.getDeclaredMethod("getOriginalFormEntity", Object.class, EObject.class);
+        lookup.setAccessible(true);
+        var failures = FormLayoutSnapshotService.class.getDeclaredField("reflectiveFailures");
+        failures.setAccessible(true);
+        var undefined = McoreFactory.eINSTANCE.createUndefinedValue();
+        var element = EcoreFactory.eINSTANCE.createEClass();
+        var session = new LayoutSession();
+
+        // A broad overload would echo the sentinel. A narrow one would record a failed lookup.
+        assertNull(lookup.invoke(service, session, undefined));
+        assertNull(lookup.invoke(service, new TypedMember(), undefined));
+        assertTrue(((java.util.Set<?>)failures.get(service)).isEmpty());
+        assertSame(element, lookup.invoke(service, session, element));
+        assertNull(lookup.invoke(service, new TypedMember(), element));
+        assertEquals(java.util.Set.of(TypedMember.class.getName() + ".getOriginalFormEntity"), failures.get(service));
+    }
+
     @Test public void oneArgumentMemberIsFoundByItsDeclaredParameterType() throws Exception
     {
         var service = new FormLayoutSnapshotService();

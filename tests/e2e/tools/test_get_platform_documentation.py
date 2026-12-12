@@ -706,3 +706,40 @@ def test_the_builtin_not_found_list_only_holds_names_that_resolve():
         assert_contains(probe.text, "Built-in function",
                         "the listed builtin %r must render a real doc, not a banner" % name)
     assert_no_diff("an invalid lookup must not touch the project on disk")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_missing_named_member_reports_kind_type_and_nearby_names():
+    actual = {"projectName": PROJECT, "typeName": "ОбластьЯчеекТабличногоДокумента",
+              "memberName": "ФорматированнаяСтрока", "memberType": "property",
+              "language": "ru", "responseFormat": "detailed"}
+    err = assert_error(call("get_platform_documentation", actual), "unknown property on SpreadsheetDocumentRange")
+    assert_error_quality(err, names=[actual["memberName"], actual["typeName"], "property"],
+                         suggests=["Omit memberName"])
+    for language, response_format, miss, expected in (
+        ("en", "concise", "Colums", "Columns"),
+        ("ru", "detailed", "Колонко", "Колонки"),
+    ):
+        args = {"projectName": PROJECT, "typeName": "ValueTable", "memberName": miss,
+                "memberType": "property", "language": language, "responseFormat": response_format}
+        err = assert_error(call("get_platform_documentation", args), "missing named property")
+        assert_error_quality(err, names=[miss, "ValueTable", "property"], suggests=["Did you mean", expected])
+        args["memberName"] = expected
+        member = call("get_platform_documentation", args)
+        assert_ok(member, "follow member suggestion")
+        assert_contains(member.text, "### " + expected, "suggested property resolves")
+    assert_no_diff()
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_member_name_excludes_unnamed_constructors_and_filters_enum_values():
+    args = {"projectName": PROJECT, "typeName": "Array", "limit": 1, "memberName": "Добав"}
+    response = call("get_platform_documentation", args)
+    assert_ok(response, "Russian method substring with an English answer")
+    assert_contains(response.text, "### Add", "a constructor cannot use up the limit")
+    error = assert_error(call("get_platform_documentation", dict(args, memberName="AbsentMember")))
+    assert_error_quality(error, names=["AbsentMember", "Array"], suggests=["Omit memberName"])
+    enum_args = dict(args, typeName="DateFractions", memberName="DateTiem", memberType="property")
+    error = assert_error(call("get_platform_documentation", enum_args))
+    assert_error_quality(error, names=["DateTiem", "DateFractions"], suggests=["DateTime"])
+    assert_no_diff()

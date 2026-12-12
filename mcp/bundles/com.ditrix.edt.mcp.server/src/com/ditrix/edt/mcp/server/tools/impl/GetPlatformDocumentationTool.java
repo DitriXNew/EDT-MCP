@@ -160,6 +160,10 @@ public class GetPlatformDocumentationTool implements IMcpTool
         switch (category.toLowerCase(Locale.ROOT))
         {
             case CATEGORY_TYPE:
+                if ("constructor".equalsIgnoreCase(memberType) && memberName != null && !memberName.isBlank())
+                {
+                    return ToolResult.error("Constructors have no names. Omit memberName for memberType=constructor.").toJson();
+                }
                 result = service.getTypeDocumentation(typeName, memberName, memberType, projectName,
                     limit, useRussian, detailed);
                 break;

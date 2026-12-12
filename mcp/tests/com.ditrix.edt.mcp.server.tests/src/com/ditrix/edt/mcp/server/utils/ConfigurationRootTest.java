@@ -26,7 +26,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 /**
  * Tests {@link ConfigurationRoot} (issue #741): which addresses name a project's configuration root,
  * what each resolves to (or why it is refused) per project kind, and that the settable surface is
- * exactly the nine properties - every other assignable property of the root stays closed.
+ * limited to the shared properties and the explicitly allowed settings for each project kind.
  *
  * <p>Russian tokens are built from code points here, independently of the production constant they
  * check, so a non-UTF-8 build cannot corrupt them and a typo in production cannot hide behind the
@@ -329,14 +329,17 @@ public class ConfigurationRootTest
     @Test
     public void testTheRefusalNamesThePropertyAndTheNine()
     {
-        String message = ConfigurationRoot.notSettableMessage("compatibilityMode"); //$NON-NLS-1$
-        assertTrue(message, message.startsWith("'compatibilityMode' is not settable on the configuration root")); //$NON-NLS-1$
+        String message = ConfigurationRoot.notSettableMessage("scriptVariant"); //$NON-NLS-1$
+        assertTrue(message, message.startsWith("'scriptVariant' is not settable on the configuration root")); //$NON-NLS-1$
         assertTrue(message, message.contains("'Configuration'")); //$NON-NLS-1$
         for (String name : NINE)
         {
             assertTrue(name + " in " + message, message.contains(name)); //$NON-NLS-1$
         }
-        assertTrue(message, message.contains("keepMappingToExtendedConfigurationObjectsByIDs")); //$NON-NLS-1$
+        assertTrue(message, message.contains("compatibilityMode"));
+        assertFalse(message, message.contains("namePrefix"));
+        assertFalse(message, message.contains("configurationExtensionCompatibilityMode"));
+        assertFalse(message, message.contains("keepMappingToExtendedConfigurationObjectsByIDs")); //$NON-NLS-1$
         assertTrue(message, message.contains("in EDT")); //$NON-NLS-1$
         assertFalse("the root has no cascading rename to point at", message.contains("rename_metadata_object")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -361,6 +364,20 @@ public class ConfigurationRootTest
         assertTrue(ConfigurationRoot.isSettable("version", false)); //$NON-NLS-1$
     }
 
+    @Test
+    public void testCompatibilityModeIsNativeOnlyIncludingMobileConfigurations()
+    {
+        assertTrue(ConfigurationRoot.nativeSettableProperties().contains("compatibilityMode"));
+        assertFalse(ConfigurationRoot.extensionSettableProperties().contains("compatibilityMode"));
+        for (boolean mobile : new boolean[] { false, true })
+        {
+            assertTrue(ConfigurationRoot.isSettable("COMPATIBILITYMODE", false, mobile));
+            assertFalse(ConfigurationRoot.isSettable("compatibilityMode", true, mobile));
+        }
+        String mobileRefusal = ConfigurationRoot.notSettableMessage("dataLockControlMode", false, true);
+        assertTrue(mobileRefusal, mobileRefusal.contains("compatibilityMode"));
+    }
+
     /** Issue #1152: the data lock control mode is a setting of a native configuration's root only. */
     @Test
     public void testTheDataLockControlModeIsSettableOnANativeRootOnly()
@@ -373,7 +390,7 @@ public class ConfigurationRootTest
         assertFalse(ConfigurationRoot.isSettable("dataLockControlMode", true)); //$NON-NLS-1$
         assertFalse("the nine stay the surface of isSettable(name)", ConfigurationRoot.isSettable("dataLockControlMode")); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> nativeRoot = ConfigurationRoot.nativeSettableProperties();
-        assertEquals(nativeRoot.toString(), 11, nativeRoot.size());
+        assertEquals(nativeRoot.toString(), 12, nativeRoot.size());
         assertTrue(nativeRoot.containsAll(NINE));
         assertTrue(nativeRoot.contains("dataLockControlMode")); //$NON-NLS-1$
         assertTrue(nativeRoot.contains("defaultRoles")); //$NON-NLS-1$
@@ -382,7 +399,7 @@ public class ConfigurationRootTest
         String onExtension = ConfigurationRoot.notSettableMessage("dataLockControlMode", true); //$NON-NLS-1$
         assertTrue(onExtension, onExtension.startsWith("'dataLockControlMode' is a setting of a configuration")); //$NON-NLS-1$
         assertTrue(onExtension, onExtension.contains("namePrefix")); //$NON-NLS-1$
-        String refusal = ConfigurationRoot.notSettableMessage("compatibilityMode", false); //$NON-NLS-1$
+        String refusal = ConfigurationRoot.notSettableMessage("scriptVariant", false); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("dataLockControlMode")); //$NON-NLS-1$
     }
 
@@ -407,8 +424,8 @@ public class ConfigurationRootTest
         assertTrue(ConfigurationRoot.extensionSettableProperties().contains("defaultRoles")); //$NON-NLS-1$
         assertNotNull(MetadataPropertyIntrospector.findFeature(MdClassFactory.eINSTANCE.createConfiguration(),
             "defaultRoles")); //$NON-NLS-1$
-        for (String refusal : new String[] { ConfigurationRoot.notSettableMessage("compatibilityMode", false), //$NON-NLS-1$
-            ConfigurationRoot.notSettableMessage("compatibilityMode", true) }) //$NON-NLS-1$
+        for (String refusal : new String[] { ConfigurationRoot.notSettableMessage("scriptVariant", false), //$NON-NLS-1$
+            ConfigurationRoot.notSettableMessage("scriptVariant", true) }) //$NON-NLS-1$
         {
             assertTrue(refusal, refusal.contains("defaultRoles")); //$NON-NLS-1$
         }
@@ -417,11 +434,11 @@ public class ConfigurationRootTest
     @Test
     public void testTheRefusalsNameWhatTheProjectKindTakes()
     {
-        String onExtension = ConfigurationRoot.notSettableMessage("compatibilityMode", true); //$NON-NLS-1$
+        String onExtension = ConfigurationRoot.notSettableMessage("scriptVariant", true); //$NON-NLS-1$
         assertTrue(onExtension, onExtension.contains("namePrefix") && onExtension.contains("state: None|Checked")); //$NON-NLS-1$ //$NON-NLS-2$
         String onConfiguration = ConfigurationRoot.notSettableMessage("namePrefix", false); //$NON-NLS-1$
         assertTrue(onConfiguration, onConfiguration.contains("not an extension")); //$NON-NLS-1$
-        assertEquals(ConfigurationRoot.notSettableMessage("compatibilityMode"), //$NON-NLS-1$
-            ConfigurationRoot.notSettableMessage("compatibilityMode", false)); //$NON-NLS-1$
+        assertEquals(ConfigurationRoot.notSettableMessage("scriptVariant"), //$NON-NLS-1$
+            ConfigurationRoot.notSettableMessage("scriptVariant", false)); //$NON-NLS-1$
     }
 }

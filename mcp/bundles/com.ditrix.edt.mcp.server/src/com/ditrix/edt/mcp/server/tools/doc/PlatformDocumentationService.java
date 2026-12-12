@@ -170,8 +170,8 @@ public class PlatformDocumentationService
         }
 
         // Build documentation from resolved Type
-        return buildTypeDocumentation(foundType, version, memberName, memberType, limit, useRussian,
-            detailed);
+        return buildTypeDocumentation(foundType, version, new MemberFilter(typeName, memberName),
+            memberType, limit, useRussian, detailed);
     }
 
     /**
@@ -249,7 +249,7 @@ public class PlatformDocumentationService
      * A resolved documentation target: the platform {@link Type} whose members are rendered and,
      * when the caller named a metadata TYPE SET, how it was reached.
      */
-    private static final class DocumentedType
+    static final class DocumentedType
     {
         /** The type the documentation is built from. */
         final Type type;
@@ -639,7 +639,7 @@ public class PlatformDocumentationService
     /**
      * Builds markdown documentation for a Type.
      */
-    private String buildTypeDocumentation(DocumentedType documented, Version version, String memberName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    String buildTypeDocumentation(DocumentedType documented, Version version, MemberFilter filter, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
                                            String memberType, int limit, boolean useRussian,
                                            boolean detailed)
     {
@@ -666,11 +666,12 @@ public class PlatformDocumentationService
         // (rendering an empty constructor under "Created by New: No" was self-contradicting). #299
         if (type.isSysEnum())
         {
-            count = appendSysEnumValuesSection(sb, type, version, memberName, memberType, limit, count,
+            count = appendSysEnumValuesSection(sb, type, version, filter, memberType, limit, count,
                 useRussian);
         }
-        else
+        else if (!filter.active())
         {
+            // Constructors have no names. They must not mask a miss or consume a named result's limit.
             count = appendConstructorsSection(sb, type, memberType, limit, count, useRussian);
         }
 
@@ -678,13 +679,18 @@ public class PlatformDocumentationService
         ContextDef contextDef = type.getContextDef();
         if (contextDef != null)
         {
-            count = appendMethodsSection(sb, contextDef, memberName, memberType, limit, count,
+            count = appendMethodsSection(sb, contextDef, filter, memberType, limit, count,
                 useRussian, help, typeName);
-            count = appendPropertiesSection(sb, contextDef, memberName, memberType, limit, count,
+            count = appendPropertiesSection(sb, contextDef, filter, memberType, limit, count,
                 useRussian, help, typeName);
         }
 
-        count = appendEventsSection(sb, type, memberName, memberType, limit, count, useRussian);
+        count = appendEventsSection(sb, type, filter, memberType, limit, count, useRussian);
+
+        if (filter.active() && count == 0)
+        {
+            return filter.miss(memberType);
+        }
 
         if (count >= limit)
         {
@@ -825,9 +831,9 @@ public class PlatformDocumentationService
      * @return the updated running item count
      */
     private int appendSysEnumValuesSection(StringBuilder sb, Type type, Version version, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        String memberName, String memberType, int limit, int count, boolean useRussian)
+        MemberFilter filter, String memberType, int limit, int count, boolean useRussian)
     {
-        if (!shouldIncludeMemberType(memberType, MEMBER_PROPERTY) && !MEMBER_ALL.equals(memberType))
+        if (!shouldIncludeMemberType(memberType, MEMBER_PROPERTY))
         {
             return count;
         }
@@ -841,6 +847,7 @@ public class PlatformDocumentationService
             // Without this the javadoc above ("the section is simply omitted") was a promise the
             // code did not keep: the exception reached the outer handler and turned the WHOLE type
             // lookup into an error.
+            filter.valuesUnavailable = true;
             Activator.logInfo("System enumeration values could not be read: " + e); //$NON-NLS-1$
             return count;
         }
@@ -848,7 +855,7 @@ public class PlatformDocumentationService
         {
             return count;
         }
-        sb.append("## Values\n\n"); //$NON-NLS-1$
+        int before = count;
         String enumName = useRussian && type.getNameRu() != null ? type.getNameRu() : type.getName();
         for (Property value : values)
         {
@@ -857,10 +864,11 @@ public class PlatformDocumentationService
                 break;
             }
             String valueName = useRussian && value.getNameRu() != null ? value.getNameRu() : value.getName();
-            if (!memberNameMatches(valueName, value.getName(), value.getNameRu(), memberName))
+            if (!filter.matches(value.getName(), value.getNameRu()))
             {
                 continue;
             }
+            if (count == before) { sb.append("## Values\n\n"); } //$NON-NLS-1$
             String altName = useRussian ? value.getName() : value.getNameRu();
             sb.append("- `").append(enumName != null ? enumName : UNKNOWN_LABEL).append('.') //$NON-NLS-1$
                 .append(valueName != null ? valueName : UNKNOWN_LABEL).append('`'); //$NON-NLS-1$
@@ -1005,7 +1013,7 @@ public class PlatformDocumentationService
      * Appends the "Methods" section, honoring the member-name/type filters and the
      * running item limit. Returns the updated running item count.
      */
-    private int appendMethodsSection(StringBuilder sb, ContextDef contextDef, String memberName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    private int appendMethodsSection(StringBuilder sb, ContextDef contextDef, MemberFilter filter, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
                                      String memberType, int limit, int count, boolean useRussian,
                                      PlatformHelpService help, String typeName)
     {
@@ -1018,14 +1026,14 @@ public class PlatformDocumentationService
         {
             return count;
         }
-        sb.append("## Methods\n\n"); //$NON-NLS-1$
+        int before = count;
         for (Method method : methods)
         {
             if (count >= limit)
                 break;
-            String methodName = useRussian ? method.getNameRu() : method.getName();
-            if (memberNameMatches(methodName, method.getName(), method.getNameRu(), memberName))
+            if (filter.matches(method.getName(), method.getNameRu()))
             {
+                if (count == before) { sb.append("## Methods\n\n"); } //$NON-NLS-1$
                 appendMethodDocumentation(sb, method, useRussian, help, typeName);
                 count++;
             }
@@ -1038,7 +1046,7 @@ public class PlatformDocumentationService
      * Appends the "Properties" section, honoring the member-name/type filters and the
      * running item limit. Returns the updated running item count.
      */
-    private int appendPropertiesSection(StringBuilder sb, ContextDef contextDef, String memberName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    private int appendPropertiesSection(StringBuilder sb, ContextDef contextDef, MemberFilter filter, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
                                         String memberType, int limit, int count, boolean useRussian,
                                         PlatformHelpService help, String typeName)
     {
@@ -1051,14 +1059,14 @@ public class PlatformDocumentationService
         {
             return count;
         }
-        sb.append("## Properties\n\n"); //$NON-NLS-1$
+        int before = count;
         for (Property prop : properties)
         {
             if (count >= limit)
                 break;
-            String propName = useRussian ? prop.getNameRu() : prop.getName();
-            if (memberNameMatches(propName, prop.getName(), prop.getNameRu(), memberName))
+            if (filter.matches(prop.getName(), prop.getNameRu()))
             {
+                if (count == before) { sb.append("## Properties\n\n"); } //$NON-NLS-1$
                 appendPropertyDocumentation(sb, prop, useRussian, help, typeName);
                 count++;
             }
@@ -1071,7 +1079,7 @@ public class PlatformDocumentationService
      * Appends the "Events" section, honoring the member-name/type filters and the
      * running item limit. Returns the updated running item count.
      */
-    private int appendEventsSection(StringBuilder sb, Type type, String memberName,
+    private int appendEventsSection(StringBuilder sb, Type type, MemberFilter filter,
                                     String memberType, int limit, int count, boolean useRussian)
     {
         if (!shouldIncludeMemberType(memberType, MEMBER_EVENT))
@@ -1083,14 +1091,14 @@ public class PlatformDocumentationService
         {
             return count;
         }
-        sb.append("## Events\n\n"); //$NON-NLS-1$
+        int before = count;
         for (Event event : events)
         {
             if (count >= limit)
                 break;
-            String eventName = useRussian ? event.getNameRu() : event.getName();
-            if (memberNameMatches(eventName, event.getName(), event.getNameRu(), memberName))
+            if (filter.matches(event.getName(), event.getNameRu()))
             {
+                if (count == before) { sb.append("## Events\n\n"); } //$NON-NLS-1$
                 appendEventDocumentation(sb, event, useRussian);
                 count++;
             }
@@ -1099,21 +1107,60 @@ public class PlatformDocumentationService
     }
 
     /**
-     * Tells whether a member should be emitted given the optional member-name filter.
-     * A {@code null} filter always matches; otherwise the filter is matched (case-insensitive,
-     * partial) against the localized name and the explicit English/Russian names, in that order.
-     *
-     * @param localizedName the name already resolved for the requested language
-     * @param enName the English name of the member
-     * @param ruName the Russian name of the member
-     * @param filter the optional member-name filter ({@code null} to accept all)
-     * @return {@code true} when the member passes the filter
+     * One lookup's filter. Only the requested sections feed it. Keep the aliases seen during the
+     * normal scan and pay the cost of ranking them only on a miss, without reloading enum values.
      */
-    private boolean memberNameMatches(String localizedName, String enName, String ruName, String filter)
+    static final class MemberFilter
     {
-        return filter == null || matchesMemberName(localizedName, filter) ||
-            matchesMemberName(enName, filter) ||
-            matchesMemberName(ruName, filter);
+        private final String typeName;
+        private final String query;
+        private final String folded;
+        private final List<String> candidates = new ArrayList<>();
+        private boolean valuesUnavailable;
+
+        MemberFilter(String typeName, String query)
+        {
+            this.typeName = typeName;
+            this.query = query;
+            folded = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
+        }
+
+        boolean active() { return !folded.isEmpty(); }
+
+        boolean matches(String en, String ru)
+        {
+            if (!active() || contains(en) || contains(ru)) { return true; }
+            candidates.add(en);
+            candidates.add(ru);
+            return false;
+        }
+
+        private boolean contains(String name)
+        {
+            return name != null && name.toLowerCase(Locale.ROOT).contains(folded);
+        }
+
+        String miss(String kind)
+        {
+            String type = PlatformNameIndex.oneLine(typeName);
+            if (valuesUnavailable)
+            {
+                return ToolResult.error("Cannot check memberName on " + type
+                    + " because its enumeration values could not be read. Retry after the platform model loads.").toJson();
+            }
+            String label = kind == null || kind.isBlank() || MEMBER_ALL.equalsIgnoreCase(kind)
+                ? "member" : kind.toLowerCase(Locale.ROOT);
+            String subject = "Member not found on " + type
+                + ("member".equals(label) ? ": " : " (" + label + "): ");
+            String hint = "Omit memberName to list members or change memberType.";
+            PlatformNameIndex names = new PlatformNameIndex(query.strip());
+            candidates.forEach(names::accept);
+            if (names.total() == 0)
+            {
+                return ToolResult.error(subject + PlatformNameIndex.oneLine(query) + ". " + hint).toJson();
+            }
+            return names.buildNotFoundBanner(subject, query, label + " names", hint);
+        }
     }
 
     /**
@@ -1192,23 +1239,11 @@ public class PlatformDocumentationService
      */
     private boolean shouldIncludeMemberType(String memberTypeFilter, String actualType)
     {
-        if (memberTypeFilter == null || memberTypeFilter.isEmpty() || MEMBER_ALL.equals(memberTypeFilter))
+        if (memberTypeFilter == null || memberTypeFilter.isEmpty() || MEMBER_ALL.equalsIgnoreCase(memberTypeFilter))
         {
             return true;
         }
         return memberTypeFilter.equalsIgnoreCase(actualType);
-    }
-
-    /**
-     * Checks if member name matches the filter (case-insensitive partial match).
-     */
-    private boolean matchesMemberName(String actualName, String filter)
-    {
-        if (actualName == null || filter == null)
-        {
-            return false;
-        }
-        return actualName.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT));
     }
 
     /**

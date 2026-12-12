@@ -480,7 +480,7 @@ public class AdoptedPropertyRouterTest
         assertNoTypeExtensionAdvice(routing);
         routing = AdoptedPropertyRouter.route(request(command, "CommonCommand.Print", Version.V8_3_25, reparameter), //$NON-NLS-1$
             new FakePlatform().propertyTypes(parameterType, MdPropertyType.MULTI_STATE));
-        assertRefused(routing, "'commandParameterType' of CommonCommand.Print", "only in its type extension"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused(routing, "'commandParameterType' of CommonCommand.Print", "no extension block"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // What EDT allows cannot be told - the version is not known yet, or the service is missing: the refusal
         // claims nothing about the platform.
@@ -495,6 +495,66 @@ public class AdoptedPropertyRouterTest
             assertFalse(unknown.refusal(), unknown.refusal().contains("platform")); //$NON-NLS-1$
             assertFalse(unknown.refusal(), unknown.refusal().contains("type-extension editor")); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void adoptedCommandRequiresBothVersionAndEdtSupport()
+    {
+        var command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var block = MdClassExtensionFactory.eINSTANCE.createBasicCommandExtension();
+        var original = typeExtension();
+        block.setCommandParameterTypeExtension(original);
+        command.setExtension(block);
+        var parameter = MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
+        var change = new AdoptedPropertyRouter.Change(parameter,
+            description(catalogRefType("Own", ObjectBelonging.NATIVE)), null);
+        String fqn = "CommonCommand.Print";
+        var platform = new FakePlatform().base("CatalogRef.Base").offer("CatalogRef.Base").offer("CatalogRef.Own");
+        assertRefused(route(command, fqn, Version.V8_3_24, platform, change), "commandParameterType", fqn);
+        platform.propertyTypes(parameter, MdPropertyType.CHECKABLE);
+        assertRefused(route(command, fqn, Version.V8_3_25, platform, change), "commandParameterType", "only check");
+        assertEquals(0, platform.baseReads());
+        assertSame(original, block.getCommandParameterTypeExtension());
+    }
+
+    @Test
+    public void commandParameterTypeAt8325ReplacesOnlyTheAdditions()
+    {
+        CommonCommand command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var block = MdClassExtensionFactory.eINSTANCE.createBasicCommandExtension();
+        command.setExtension(block);
+        block.setCommandParameterTypeExtension(typeExtension(type("CatalogRef.Base"), MdPropertyState.CHECKED,
+            type("CatalogRef.Old"), MdPropertyState.EXTENDED));
+        var parameter = MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
+        String fqn = "CommonCommand.Print";
+        FakePlatform platform = new FakePlatform().base("CatalogRef.Base").offer("CatalogRef.Base")
+            .offer("CatalogRef.New");
+        var change = new AdoptedPropertyRouter.Change(parameter,
+            description(catalogRefType("New", ObjectBelonging.NATIVE)), null);
+        Routing routing = route(command, fqn, Version.V8_3_25, platform, change);
+        assertFalse(routing.refusal(), routing.isRefused());
+        assertEquals(Decision.Kind.TYPE_EXTENSION, routing.decision(0).kind());
+        var plan = routing.decision(0).typePlan();
+        assertTrue(plan.consentWarning(), plan.consentWarning().contains("CatalogRef.Old"));
+        AdoptedPropertyRouter.applyTypeExtension(command, plan);
+        var written = block.getCommandParameterTypeExtension();
+        assertEquals(List.of("CatalogRef.Base", "CatalogRef.New"), names(written));
+        assertEquals(MdPropertyState.CHECKED, written.getTypes().get(0).getState());
+        assertEquals(MdPropertyState.EXTENDED, written.getTypes().get(1).getState());
+
+        Routing repeat = route(command, fqn, Version.V8_3_25, platform, change);
+        assertFalse(repeat.refusal(), repeat.isRefused());
+        assertEquals(Decision.Kind.DROP, repeat.decision(0).kind());
+        assertTrue(repeat.notes().get(0), repeat.notes().get(0).contains("commandParameterType"));
+
+        Routing remove = route(command, fqn, Version.V8_3_25, platform,
+            new AdoptedPropertyRouter.Change(parameter, description(type("CatalogRef.Base")), null));
+        assertFalse(remove.refusal(), remove.isRefused());
+        AdoptedPropertyRouter.applyTypeExtension(command, remove.decision(0).typePlan());
+        assertEquals(List.of("CatalogRef.Base"), names(block.getCommandParameterTypeExtension()));
+        assertEquals(MdPropertyState.CHECKED, block.getCommandParameterTypeExtension().getTypes().get(0).getState());
     }
 
     @Test
@@ -856,7 +916,7 @@ public class AdoptedPropertyRouterTest
         assertTrue(plan.outcome().changed());
         assertTrue(plan.outcome().note(), plan.outcome().note().contains("added (Extended): CatalogRef.Own")); //$NON-NLS-1$
         assertTrue(plan.outcome().note(), plan.outcome().note().endsWith(
-            "get_metadata_details shows the defined type's native type, not its type extension")); //$NON-NLS-1$
+            "get_metadata_details shows stored types and their states")); //$NON-NLS-1$
     }
 
     @Test

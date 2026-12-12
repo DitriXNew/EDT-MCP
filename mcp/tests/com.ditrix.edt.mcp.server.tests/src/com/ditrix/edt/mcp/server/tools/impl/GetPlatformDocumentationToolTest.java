@@ -28,6 +28,15 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 public class GetPlatformDocumentationToolTest
 {
     @Test
+    public void constructorsRequireAnUnfilteredName()
+    {
+        String result = new GetPlatformDocumentationTool().execute(Map.of(
+            "typeName", "Array", "memberType", "constructor", "memberName", "Add"));
+        assertTrue(com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(result));
+        assertTrue(result.contains("Omit memberName"));
+    }
+
+    @Test
     public void testName()
     {
         assertEquals("get_platform_documentation", new GetPlatformDocumentationTool().getName()); //$NON-NLS-1$

@@ -151,6 +151,42 @@ public class ModifyMetadataToolAdoptedTest
     }
 
     @Test
+    public void adoptedCommandWritesOnlyTheParameterTypeExtension()
+    {
+        var command = MdClassFactory.eINSTANCE.createCommonCommand();
+        command.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var block = MdClassExtensionFactory.eINSTANCE.createBasicCommandExtension();
+        block.setCommandParameterTypeExtension(typeExtension());
+        command.setExtension(block);
+        TypeDescription nativeType = description(type("CatalogRef.Base"));
+        command.setCommandParameterType(nativeType);
+        TypeItem own = catalogRefType("Own", ObjectBelonging.NATIVE);
+        List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
+        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(
+            MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE, description(own)));
+        FakePlatform platform = new FakePlatform().base("CatalogRef.Base").offer("CatalogRef.Base")
+            .offer("CatalogRef.Own");
+        var routing = route("CommonCommand.Print", command, changes, platform);
+        assertFalse(routing.refusal(), routing.isRefused());
+        var routed = changes.get(0);
+        assertEquals("commandParameterType", routed.featureName());
+        assertTrue(routed.isTypeChange());
+        assertTrue(routed.routedConsentWarning(), routed.routedConsentWarning().contains("adopted command"));
+
+        assertEquals(TypeChangeDefaults.Reset.NONE, MetadataPropertyApplier.applyChanges(command, changes,
+            mock(IBmTransaction.class)));
+        assertSame(nativeType, command.getCommandParameterType());
+        assertEquals(1, block.getCommandParameterTypeExtension().getTypes().size());
+        var added = block.getCommandParameterTypeExtension().getTypes().get(0);
+        assertSame(own, added.getType());
+        assertEquals(MdPropertyState.EXTENDED, added.getState());
+        assertTrue(routed.routedNote(), routed.routedNote().contains("commandParameterTypeExtension"));
+        String details = GetMetadataDetailsTool.formatAssignable("CommonCommand.Print", command);
+        assertTrue(details, details.lines().anyMatch(row -> row.startsWith("| commandParameterType |")
+            && row.contains("CatalogRef.Own (Extended)")));
+    }
+
+    @Test
     public void testTheRoutedSourceIsExtendedInTheWrite()
     {
         TypeItem base = type("CatalogObject.Goods"); //$NON-NLS-1$

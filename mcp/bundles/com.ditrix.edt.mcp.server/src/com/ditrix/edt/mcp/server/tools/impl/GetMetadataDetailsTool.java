@@ -42,6 +42,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.v8.dt.xdto.model.Package;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -757,7 +758,8 @@ public class GetMetadataDetailsTool implements IMcpTool
                 failures.add(new String[] { fqn, root.error });
                 return;
             }
-            sb.append(formatConfigurationRootAssignable((Configuration)root.node.object, ctx.isExtensionProject));
+            sb.append(formatConfigurationRootAssignable((Configuration)root.node.object, ctx.isExtensionProject,
+                ctx.isExtensionProject ? null : ProjectContext.platformVersion(ctx.project)));
             sb.append(SECTION_SEPARATOR);
             return;
         }
@@ -779,7 +781,7 @@ public class GetMetadataDetailsTool implements IMcpTool
             }
             // Only what modify_metadata writes on this FQN: the owned-form rule the write's refusal follows.
             sb.append(formatAssignableSection("## Assignable properties: ", normFqn, mdForm, ctx.project, //$NON-NLS-1$
-                OwnedFormMetadata::isSettable));
+                OwnedFormMetadata::isSettable, null));
             String rootAssignable = ctx.bmModel == null ? null
                 : renderFormRootAssignable(ctx.project, ctx.scope, formRootPath, normFqn);
             if (rootAssignable == null)
@@ -1173,8 +1175,13 @@ public class GetMetadataDetailsTool implements IMcpTool
      */
     static String formatConfigurationRootAssignable(Configuration config, boolean extension)
     {
+        return formatConfigurationRootAssignable(config, extension, null);
+    }
+
+    static String formatConfigurationRootAssignable(Configuration config, boolean extension, Version runtime)
+    {
         return formatAssignableSection("## Assignable properties: ", ConfigurationRoot.FQN, config, null, //$NON-NLS-1$
-            name -> ConfigurationRoot.isSettable(name, extension, ConfigurationRoot.isMobileOnly(config)))
+            name -> ConfigurationRoot.isSettable(name, extension, ConfigurationRoot.isMobileOnly(config)), runtime)
             + "\nOnly these properties of the " //$NON-NLS-1$
             + "configuration root are settable; get_configuration_properties also reads its name, behaviour " //$NON-NLS-1$
             + "settings and languages.\n"; //$NON-NLS-1$
@@ -1188,7 +1195,7 @@ public class GetMetadataDetailsTool implements IMcpTool
 
     private static String formatAssignableSection(String heading, String fqn, EObject obj, IProject project)
     {
-        return formatAssignableSection(heading, fqn, obj, project, null);
+        return formatAssignableSection(heading, fqn, obj, project, null, null);
     }
 
     /**
@@ -1196,7 +1203,7 @@ public class GetMetadataDetailsTool implements IMcpTool
      * (no extInfo, not the configuration root); {@code null} lists every assignable property.
      */
     private static String formatAssignableSection(String heading, String fqn, EObject obj, IProject project,
-        java.util.function.Predicate<String> admit)
+        java.util.function.Predicate<String> admit, Version runtime)
     {
         StringBuilder sb = new StringBuilder();
         sb.append(heading).append(fqn).append("\n\n"); //$NON-NLS-1$
@@ -1264,6 +1271,11 @@ public class GetMetadataDetailsTool implements IMcpTool
                     : p.valueKind == MetadataPropertyIntrospector.ValueKind.EXCLUDED_COMMANDS
                         ? Pagination.boundedListing(p.allowedValues, ExcludedCommandsSupport.MAX_LISTED)
                         : String.join(", ", p.allowedValues); //$NON-NLS-1$
+            if (obj instanceof Configuration config && p.feature == MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE)
+            {
+                List<String> modes = ConfigurationRoot.compatibilityModes(config, runtime);
+                allowed = modes.isEmpty() ? "Runtime-Version unavailable" : String.join(", ", modes);
+            }
             if (obj instanceof Configuration && p.feature == MdClassPackage.Literals.CONFIGURATION__DEFAULT_ROLES
                 && AdoptedPropertyRouter.wouldDrop(obj, p.feature))
             {
@@ -1271,7 +1283,9 @@ public class GetMetadataDetailsTool implements IMcpTool
                 // would drop the value), so the row says what to do first; the Current cell stays a pure value.
                 allowed = DEFAULT_ROLES_STATE_NOTE;
             }
-            String current = p.feature == MdClassPackage.Literals.BASIC_FEATURE__TYPE
+            boolean controlledType = p.feature == MdClassPackage.Literals.BASIC_FEATURE__TYPE
+                || p.feature == MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
+            String current = controlledType
                 ? AdoptedTypeCell.render(obj, p.feature, p.currentValue, project) : p.currentValue;
             sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), current, allowed));
         }

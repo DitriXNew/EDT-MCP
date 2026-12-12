@@ -21,6 +21,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 
+import com._1c.g5.v8.dt.mcore.UndefinedValue;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
@@ -421,7 +422,8 @@ public class FormLayoutSnapshotService
 
     private Object getOriginalFormEntity(Object hippoSession, EObject element)
     {
-        if (hippoSession == null)
+        // The containment walk also visits explicit absence values. These have no HippoLay form entity.
+        if (hippoSession == null || element instanceof UndefinedValue)
         {
             return null;
         }

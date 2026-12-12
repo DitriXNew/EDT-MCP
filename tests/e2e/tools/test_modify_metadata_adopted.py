@@ -1,12 +1,13 @@
 """
-e2e tests for modify_metadata on objects a configuration EXTENSION adopted (issues #709 / #710).
+e2e tests for modify_metadata on objects a configuration EXTENSION adopted (issues #709 / #710 / #1248).
 
 WHAT IT PINS (read AdoptedPropertyRouter.java and ModifyMetadataTool.routeAdopted for the branches):
   EDT's .mdo writer for an extension (MdExtXmlFormatter.shouldSaveFeature) leaves a property of an
   ADOPTED object out of the extension's .mdo while the same-named state in the object's extension
   block is unset or None. modify_metadata used to write such a value into the model and answer
   `persisted: true` while the file did not change. Now:
-  - an adopted defined type's `type` (#709) is ADDED, as Extended, to the type extension in its
+  - an adopted defined type's `type` (#709) or a command's `commandParameterType` (#1248)
+    is ADDED, as Extended, to the type extension in its
     extension block; its base types and the types the extension checks stay as they are, and each
     call states the whole set of additions;
   - an adopted event subscription's `source` (#710) becomes the base sources plus the additions, with
@@ -141,11 +142,11 @@ def _block(root, ctx):
     return _one_or_none(root, "extension", ctx)
 
 
-def _type_extension(root, ctx):
+def _type_extension(root, ctx, field="typeExtension"):
     """The {(type, state)} pairs of the type extension in the extension block (a state EDT does not
-    write - None - reads as None), and the <typeExtension> element itself (None when there is none)."""
+    write - None - reads as None), and the corresponding extension element (None when there is none)."""
     block = _block(root, ctx)
-    tde = None if block is None else _one_or_none(block, "typeExtension", ctx)
+    tde = None if block is None else _one_or_none(block, field, ctx)
     pairs = set()
     if tde is not None:
         for item in _children(tde, "types"):
@@ -292,8 +293,57 @@ def _restoring_on_failure(ctx, body):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# #709: an adopted defined type's type
+# #709 / #1248: additions to a defined type or command parameter
 # ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_adopted_command_parameter_additions_replace_only_extended_types():
+    """#1248: both FQN spellings write the command's extension block and preserve the base."""
+    name = "E2EAdoptCommand1248"
+    fqn = "CommonCommand." + name
+    mdo = _ext_mdo("CommonCommands", name)
+    field = "commandParameterType"
+    extension = field + "Extension"
+    base = {"kind": "CatalogRef", "ref": _BASE_CATALOG}
+    own = "CatalogRef." + _OWN_CATALOG
+
+    def body():
+        _seed_base(fqn, _types(field, base), "seed the base command parameter")
+        _adopt(fqn, "#1248")
+        before = _poll_ext(mdo, "adopted command", needles=[_ADOPTED])
+        initial, _ = _type_extension(before, "adoption", extension)
+        native = _root_types(before, field, "adoption")
+        base_text = read_disk(mdo)
+        additions = _types(field, {"kind": "CatalogRef", "ref": _OWN_CATALOG}, base)
+        result = _modify_ext("ОбщаяКоманда." + name, additions)
+        assert_ok(result, "add a command parameter type")
+        saved, after = _read_ext(mdo, "addition")
+        assert _type_extension(after, "addition", extension)[0] == initial | {(own, _EXTENDED)}, saved
+        assert _root_types(after, field, "addition") == native, saved
+        assert result.structured["applied"] == [field], result.structured
+        assert_contains(_ext_assignable_row(fqn, field), own + " (Extended)", "read back command type")
+
+        repeat = _modify_ext(fqn, additions)
+        assert_ok(repeat, "repeat command parameter types")
+        assert read_fixture_file(TESTS_PROJECT_REL, mdo) == saved
+        assert_contains(repeat.structured["message"], "unchanged", "same command parameter types")
+
+        invalid = _modify_ext(fqn, [{"name": field, "state": "Extended"}])
+        error = assert_error(invalid, "command parameter has no property-wide state")
+        assert_error_quality(error, names=[field], suggests=["per type"])
+        assert read_fixture_file(TESTS_PROJECT_REL, mdo) == saved
+
+        assert_ok(_modify_ext(fqn, _types(field, base)), "remove the addition")
+        text, removed = _read_ext(mdo, "removal")
+        assert _type_extension(removed, "removal", extension)[0] == initial, text
+        assert _root_types(removed, field, "removal") == native, text
+        assert read_disk(mdo) == base_text
+        row = _ext_assignable_row(fqn, field)
+        assert_contains(row, field, "the parameter type is still listed")
+        assert_not_contains(row, own, "removed command parameter type")
+
+    _restoring("an adopted command parameter type", body)
+
+
 @e2e_test(tool="modify_metadata", kind="write-metadata")
 def test_an_adopted_defined_type_adds_a_type_to_its_type_extension():
     """#709, the reporter's case: a base defined type [CatalogRef.Catalog, String(10)], adopted, then the

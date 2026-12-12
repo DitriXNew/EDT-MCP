@@ -475,7 +475,7 @@ final class PlatformNameIndex
      * {@code "- "} line. Echoing the bad value is worth keeping; letting it choose the shape of
      * the answer is not.
      */
-    private static String oneLine(String name)
+    static String oneLine(String name)
     {
         return name == null ? "" : LINE_BREAK.matcher(name).replaceAll(" ").trim(); //$NON-NLS-1$ //$NON-NLS-2$
     }

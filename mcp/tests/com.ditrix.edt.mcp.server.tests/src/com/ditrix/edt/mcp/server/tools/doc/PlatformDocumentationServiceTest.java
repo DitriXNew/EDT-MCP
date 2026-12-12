@@ -19,11 +19,14 @@ import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.mcore.ContextDef;
 import com._1c.g5.v8.dt.mcore.Ctor;
 import com._1c.g5.v8.dt.mcore.Event;
 import com._1c.g5.v8.dt.mcore.Method;
 import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
+import com._1c.g5.v8.dt.mcore.Property;
+import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.platform.doc.PlatformDocPage;
 import com._1c.g5.v8.dt.platform.doc.PlatformDocProvider;
@@ -34,6 +37,61 @@ import com._1c.g5.v8.dt.platform.version.Version;
 /** Renderer regressions for issue #1009; no live platform lookup is needed. */
 public class PlatformDocumentationServiceTest
 {
+    private static String filtered(String query, String kind, boolean russian)
+    {
+        Type type = mock(Type.class);
+        ContextDef context = mock(ContextDef.class);
+        Property property = mock(Property.class);
+        when(type.getName()).thenReturn("ValueTable");
+        when(type.getNameRu()).thenReturn("ТаблицаЗначений");
+        when(type.getContextDef()).thenReturn(context);
+        when(property.getName()).thenReturn("Columns");
+        when(property.getNameRu()).thenReturn("Колонки");
+        EList<Ctor> ctors = list(mock(Ctor.class));
+        EList<Method> methods = list(method());
+        when(type.getCtors()).thenReturn(ctors);
+        when(context.allMethods()).thenReturn(methods);
+        when(context.allProperties()).thenReturn(list(property));
+        return new PlatformDocumentationService().buildTypeDocumentation(
+            new PlatformDocumentationService.DocumentedType(type, null, null), Version.LATEST,
+            new PlatformDocumentationService.MemberFilter("ValueTable", query), kind, 1, russian, false);
+    }
+
+    @Test
+    public void propertyMissSuggestsOnlyPropertiesInEitherLanguage()
+    {
+        for (String[] spelling : new String[][] {{"Colums", "Columns"}, {"Колонко", "Колонки"}})
+        {
+            String result = filtered(spelling[0], "property", true);
+            assertTrue(result, PlatformDocumentationService.isNotFoundBanner(result));
+            assertTrue(result, result.contains("Member not found on ValueTable (property): " + spelling[0]));
+            assertTrue(result, result.contains("Did you mean: " + spelling[1]));
+            assertFalse(result, result.contains("Find"));
+        }
+    }
+
+    @Test
+    public void unnamedConstructorsCannotConsumeFilteredLimitOrHideMiss()
+    {
+        String hit = filtered("аЙт", "all", false);
+        assertTrue(hit, hit.contains("### Find"));
+        assertFalse(hit, hit.contains("## Constructors"));
+        assertFalse(hit, hit.contains("## Properties"));
+        assertTrue(filtered("fIN", "ALL", true).contains("### Найти"));
+        assertTrue(PlatformDocumentationService.isNotFoundBanner(filtered("Missing", "all", true)));
+        assertTrue(filtered(null, "constructor", false).contains("### Constructor 1"));
+        assertTrue(filtered("", "all", false).contains("### Constructor 1"));
+    }
+
+    @Test
+    public void missingKindHasNoSuggestionsFromUnrelatedSections()
+    {
+        String result = filtered("Find", "event", false);
+        assertTrue(result, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(result));
+        assertTrue(result, result.contains("Member not found on ValueTable (event): Find"));
+        assertTrue(result, result.contains("change memberType"));
+    }
+
     @Test
     public void requiredParameterOmitsDirectionForEitherFlagInBothLanguages() throws Exception
     {
