@@ -10,7 +10,9 @@ If unfinished within `waitSeconds`, returns Markdown with `status: running` and 
 
 Project admission is shared with `revalidate_objects`. Destination admission excludes equal, ancestor and descendant paths across projects, resolving symlinks in existing path prefixes. Unrelated destination branches can run concurrently. A conflict returns the existing jobId. Both resources stay reserved until the owner and its platform job end, including native work surviving an owner timeout. Terminal status alone does not prove resources are free.
 
-Success has front matter containing tool, status, project and `outputPath`. It requires a new regular `Configuration.xml` in this attempt's staging directory and successful atomic publication of that directory. An `outsideWorkspace` flag/note warns about paths outside the workspace without rejecting them.
+External-object projects require a new or completely empty destination: they lack the Configuration.xml marker used to recognize a safe previous export. Successful export writes at least one object root XML directly under ExternalDataProcessors or ExternalReports, not Configuration.xml. Use build_external_objects for binary artifacts.
+
+Success has front matter containing tool, status, project and `outputPath`. For configurations, it requires a new regular `Configuration.xml` in this attempt's staging directory and successful atomic publication of that directory. An `outsideWorkspace` flag/note warns about paths outside the workspace without rejecting them.
 
 ## Staging and retry
 Each attempt writes to its own staging directory beside `outputPath`; previous output stays intact until publication. If EDT returns without a root (for example after `clean_project`), the owner pauses, waits up to 20 s for project readiness, then retries once in fresh staging. A root appearing during the wait completes the first attempt. A non-file root is refused without retry. Failed attempts cannot contaminate successful output.

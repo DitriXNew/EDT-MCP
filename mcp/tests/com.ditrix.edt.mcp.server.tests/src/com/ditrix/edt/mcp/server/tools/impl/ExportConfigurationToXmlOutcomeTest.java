@@ -173,12 +173,13 @@ public class ExportConfigurationToXmlOutcomeTest
 
         ScriptedSupport(AtomicLong budget) { this.budget = budget; }
 
-        @Override void requireProject(String name)
+        @Override boolean requireProject(String name)
         {
             if (stage.equals("project")) //$NON-NLS-1$
             {
                 throw new IllegalArgumentException("Project missing. Use list_projects."); //$NON-NLS-1$
             }
+            return false;
         }
 
         @Override Object exportApi() { return api; }
@@ -186,10 +187,10 @@ public class ExportConfigurationToXmlOutcomeTest
         @Override List<Path> workspaceLocations() { return List.of(); }
         @Override Path userHome() { return null; }
 
-        @Override Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected,
+        @Override Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected, boolean emptyOnly,
             java.util.function.Consumer<Path> published) throws java.io.IOException
         {
-            Path retired = super.publish(staging, output, expected, published);
+            Path retired = super.publish(staging, output, expected, emptyOnly, published);
             if (stage.equals("success-publish-throw")) //$NON-NLS-1$
             {
                 throw new java.io.IOException("auxiliary failure after observed publication"); //$NON-NLS-1$
