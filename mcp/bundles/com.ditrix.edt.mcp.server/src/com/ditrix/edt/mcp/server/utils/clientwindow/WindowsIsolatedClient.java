@@ -11,6 +11,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
+import com.ditrix.edt.mcp.server.Activator;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
@@ -96,6 +97,8 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     /** Guarded by this; true while one thread runs {@link #release()}. */
     private boolean closing;
     private Thread diagnosticWorker;
+    /** Guarded by this; threads that may still be attached to {@link #desktop} via SetThreadDesktop. */
+    private final List<Thread> desktopWorkers = new ArrayList<>();
 
     private WindowsIsolatedClient(Jobs jobs, WindowsNative.Desktops desktops, Processes kernel)
     {
@@ -261,6 +264,8 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         Thread worker = new Thread(enumeration, "EDT-MCP isolated desktop windows");
         worker.setDaemon(true);
         if (diagnostics) { diagnosticWorker = worker; }
+        desktopWorkers.removeIf(attached -> !attached.isAlive());
+        desktopWorkers.add(worker);
         worker.start();
         try { return enumeration.get(3, TimeUnit.SECONDS); }
         finally { worker.join(1000); }
@@ -339,12 +344,43 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (kernel.CloseHandle(process)) { process = null; }
             else { failure = combine(failure, WindowsNative.failure("CloseHandle(process)")); }
         }
-        if (desktop != null)
+        desktopWorkers.removeIf(attached -> !attached.isAlive());
+        if (desktop != null && !desktopWorkers.isEmpty())
+        {
+            // CloseDesktop fails while a thread is attached, so a closer waits for the workers to exit.
+            closeWhenDetached(desktop, List.copyOf(desktopWorkers));
+            desktop = null;
+            desktopWorkers.clear();
+        }
+        else if (desktop != null)
         {
             if (desktops.CloseDesktop(desktop)) { desktop = null; }
             else { failure = combine(failure, WindowsNative.failure("CloseDesktop")); }
         }
         if (failure != null) { throw failure; }
+    }
+
+    private void closeWhenDetached(HANDLE owned, List<Thread> attached)
+    {
+        Thread closer = new Thread(() -> {
+            for (Thread worker : attached)
+            {
+                try { worker.join(); }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    Activator.logWarning("Isolated desktop left open: interrupted while an inspection worker ran."); //$NON-NLS-1$
+                    return;
+                }
+            }
+            if (!desktops.CloseDesktop(owned))
+            {
+                Activator.logWarning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
+                    + Native.getLastError() + ")."); //$NON-NLS-1$
+            }
+        }, "EDT-MCP isolated desktop closer"); //$NON-NLS-1$
+        closer.setDaemon(true);
+        closer.start();
     }
 
     private static RuntimeException combine(RuntimeException first, RuntimeException next)

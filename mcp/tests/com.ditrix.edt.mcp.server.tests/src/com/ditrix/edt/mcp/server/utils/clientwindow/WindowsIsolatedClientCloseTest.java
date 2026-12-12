@@ -101,6 +101,36 @@ public class WindowsIsolatedClientCloseTest
         }
     }
 
+    @Test(timeout = 15000)
+    public void closeDefersDesktopTeardownUntilABlockedWorkerExits() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        when(desktops.SetThreadDesktop(desktop)).thenReturn(true);
+        when(desktops.EnumDesktopWindows(eq(desktop), any(), isNull())).thenAnswer(call -> {
+            worker.compareAndSet(null, Thread.currentThread());
+            release.await();
+            return true;
+        });
+        WindowsIsolatedClient client = start(() -> 0);
+        // Windows refuses CloseDesktop while a thread of the process is still attached to the desktop.
+        when(desktops.CloseDesktop(desktop)).thenAnswer(call -> !worker.get().isAlive());
+        try
+        {
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> client.diagnose(null));
+
+            client.close();
+
+            verify(desktops, never()).CloseDesktop(desktop);
+            assertEquals(List.of(), client.windows());
+        }
+        finally { release.countDown(); }
+        worker.get().join(TimeUnit.SECONDS.toMillis(3));
+        verify(desktops, timeout(3000).times(1)).CloseDesktop(desktop);
+        client.close();
+        verify(desktops, times(1)).CloseDesktop(desktop);
+    }
+
     @Test(timeout = 20000)
     public void aliveIsAnsweredWhileCloseWaitsForTheJobToEmpty() throws Exception
     {
