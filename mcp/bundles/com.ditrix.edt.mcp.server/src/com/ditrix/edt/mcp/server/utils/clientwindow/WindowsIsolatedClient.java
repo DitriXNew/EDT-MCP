@@ -363,16 +363,17 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     private void closeWhenDetached(HANDLE owned, List<Thread> attached)
     {
         Thread closer = new Thread(() -> {
+            // The closer is the handle's only owner, so an interrupt must not abandon it.
+            boolean interrupted = false;
             for (Thread worker : attached)
             {
-                try { worker.join(); }
-                catch (InterruptedException e)
+                while (worker.isAlive())
                 {
-                    Thread.currentThread().interrupt();
-                    Activator.logWarning("Isolated desktop left open: interrupted while an inspection worker ran."); //$NON-NLS-1$
-                    return;
+                    try { worker.join(); }
+                    catch (InterruptedException e) { interrupted = true; }
                 }
             }
+            if (interrupted) { Thread.currentThread().interrupt(); }
             if (!desktops.CloseDesktop(owned))
             {
                 Activator.logWarning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$

@@ -131,6 +131,35 @@ public class WindowsIsolatedClientCloseTest
         verify(desktops, times(1)).CloseDesktop(desktop);
     }
 
+    @Test(timeout = 15000)
+    public void anInterruptedCloserStillClosesTheDesktopOnceTheWorkerExits() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        when(desktops.SetThreadDesktop(desktop)).thenReturn(true);
+        when(desktops.EnumDesktopWindows(eq(desktop), any(), isNull())).thenAnswer(call -> {
+            worker.compareAndSet(null, Thread.currentThread());
+            release.await();
+            return true;
+        });
+        WindowsIsolatedClient client = start(() -> 0);
+        when(desktops.CloseDesktop(desktop)).thenAnswer(call -> !worker.get().isAlive());
+        try
+        {
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> client.diagnose(null));
+            client.close();
+            Thread closer = Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().equals("EDT-MCP isolated desktop closer"))
+                .findFirst().orElseThrow();
+            closer.interrupt();
+            closer.join(200);
+            assertTrue("the interrupted closer must keep waiting for the worker", closer.isAlive());
+            verify(desktops, never()).CloseDesktop(desktop);
+        }
+        finally { release.countDown(); }
+        verify(desktops, timeout(3000).times(1)).CloseDesktop(desktop);
+    }
+
     @Test(timeout = 20000)
     public void aliveIsAnsweredWhileCloseWaitsForTheJobToEmpty() throws Exception
     {
