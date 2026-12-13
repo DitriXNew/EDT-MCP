@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 
 import static org.junit.Assert.assertEquals;
@@ -272,6 +273,21 @@ public class GetProjectErrorsPagingTest
         expected.put(MarkerSeverity.TRIVIAL, 1);
         assertEquals(expected, ProblemMarkers.countOtherSeverities(
             MarkerRows.otherSeveritiesScope(index.manager(), "P", p, MarkerSeverity.MAJOR, narrowed), null, context)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnEmptySeverityAnswerCountsTheOtherLevelsThroughTheReport() throws Exception
+    {
+        IProject p = openProject("P"); //$NON-NLS-1$
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(p, MarkerSeverity.MINOR, "SU1"), //$NON-NLS-1$
+            markerIn(p, MarkerSeverity.TRIVIAL, "SU2")); //$NON-NLS-1$
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            // The page is read narrowed to MAJOR by the index; the note must count the other levels anyway.
+            String md = ProjectProblems.getProjectErrors(null, "major", null, Collections.<String> emptyList(), //$NON-NLS-1$
+                100, false, false, Collections.<String> emptyList(), 0);
+            assertTrue(md, md.contains("Nothing has severity MAJOR, but 2 problem(s)")); //$NON-NLS-1$
+        }
     }
 
     @Test

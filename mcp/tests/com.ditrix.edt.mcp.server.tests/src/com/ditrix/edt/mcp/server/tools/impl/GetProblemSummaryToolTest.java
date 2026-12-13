@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 
 import static org.junit.Assert.assertEquals;
@@ -542,6 +543,21 @@ public class GetProblemSummaryToolTest
         assertEquals("Project: P · Severity filter: MAJOR · checkId filter: ql- · " //$NON-NLS-1$
             + "Module paths filter: CommonModules/A/Module.bsl", line); //$NON-NLS-1$
         assertEquals("", GetProblemSummaryTool.filterLine(null, null, null, Collections.<String> emptyList())); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnEmptySeverityAnswerCountsTheOtherLevelsOfTheUnnarrowedScope() throws Exception
+    {
+        IProject p = project("P"); //$NON-NLS-1$
+        when(p.isOpen()).thenReturn(true);
+        MarkerIndexFixture index = new MarkerIndexFixture(marker(p, MarkerSeverity.MAJOR, "SU1"), //$NON-NLS-1$
+            marker(p, MarkerSeverity.MINOR, "SU2")); //$NON-NLS-1$
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            // The rows are read narrowed to CRITICAL by the index; the note must count the other levels anyway.
+            String md = new GetProblemSummaryTool().execute(params("severity", "CRITICAL")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(md, md.contains("Nothing has severity CRITICAL, but 2 problem(s)")); //$NON-NLS-1$
+        }
     }
 
     private static List<SummaryRow> rows(int count, String checkId, MarkerSeverity severity, String modulePath,

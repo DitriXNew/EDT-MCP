@@ -638,16 +638,8 @@ public final class MarkerRows
         {
             return false;
         }
-        String decoded;
-        try
-        {
-            decoded = uriToProblem.indexOf('%') < 0 ? uriToProblem : URI.decode(uriToProblem);
-        }
-        catch (RuntimeException e)
-        {
-            // Not decidable here: the caller's full parse decides, and refuses a malformed URI itself.
-            return true;
-        }
+        // URI.decode leaves a malformed escape as it is instead of throwing.
+        String decoded = uriToProblem.indexOf('%') < 0 ? uriToProblem : URI.decode(uriToProblem);
         String haystack = decoded.toLowerCase(Locale.ROOT).replace('\\', '/');
         for (String key : modulePathKeys)
         {
