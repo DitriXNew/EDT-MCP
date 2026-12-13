@@ -1170,8 +1170,7 @@ public class EdtServices
      * {@code Object}, callers invoke via reflection. Returns null when
      * the underlying CLI API plugin is not installed.
      *
-     * @return import com.ditrix.edt.mcp.server.utils.FormObjectWriter;
-import configuration files API (as Object) or null if not available
+     * @return import configuration files API (as Object) or null if not available
      */
     public Object getImportConfigurationFilesApi()
     {

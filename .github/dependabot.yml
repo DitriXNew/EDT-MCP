@@ -8,6 +8,9 @@ updates:
     directory: /proxy
     schedule:
       interval: weekly
+    ignore:
+      # Pinned to the Gson EDT ships; WireIds models that reader on both sides.
+      - dependency-name: com.google.code.gson:gson
   - package-ecosystem: npm
     directory: /.github/conformance
     schedule:
