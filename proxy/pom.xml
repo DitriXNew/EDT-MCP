@@ -17,6 +17,7 @@
   </properties>
 
   <dependencies>
+    <!-- Kept at the Gson the server sees in EDT: WireIds is mirrored and models that reader. -->
     <dependency>
       <groupId>com.google.code.gson</groupId>
       <artifactId>gson</artifactId>
