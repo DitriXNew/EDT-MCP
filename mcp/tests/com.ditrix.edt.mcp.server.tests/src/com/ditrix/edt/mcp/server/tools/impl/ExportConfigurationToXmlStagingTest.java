@@ -2,6 +2,10 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportDestination;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+
 import static org.junit.Assert.*;
 
 import java.io.IOException;
@@ -410,11 +414,11 @@ public class ExportConfigurationToXmlStagingTest
         for (String name : List.of("Configuration.xml", "ConfigDumpInfo.xml", "Ext", "Catalogs", "CommonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "Languages", "ChartsOfCharacteristicTypes", "XDTOPackages")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            assertTrue(name, ExportConfigurationToXmlTool.EXPORT_ENTRY_NAMES.contains(name));
+            assertTrue(name, ExportDestination.EXPORT_ENTRY_NAMES.contains(name));
         }
         for (String name : List.of(".git", "README.txt", "ExternalDataProcessors", "src", ".metadata")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
-            assertFalse(name, ExportConfigurationToXmlTool.EXPORT_ENTRY_NAMES.contains(name));
+            assertFalse(name, ExportDestination.EXPORT_ENTRY_NAMES.contains(name));
         }
     }
 
@@ -608,7 +612,7 @@ public class ExportConfigurationToXmlStagingTest
     @Test
     public void previousExportWithOsMetadataFilesIsReplaced() throws Exception
     {
-        for (String junk : ExportConfigurationToXmlTool.OS_METADATA_NAMES)
+        for (String junk : ExportDestination.OS_METADATA_NAMES)
         {
             try (Fixture f = new Fixture(30_000))
             {
@@ -763,15 +767,14 @@ public class ExportConfigurationToXmlStagingTest
         {
             tool = new ExportConfigurationToXmlTool(new BackgroundJobAdmission(jobs,
                 ExportConfigurationToXmlTool.NAME, "accepted", timeoutMs, null), //$NON-NLS-1$
-                new ExportConfigurationToXmlTool.Support()
+                new ExportSupport()
                 {
-                    @Override boolean requireProject(String name) { return false; }
-                    @Override Object exportApi() { return new Api(Fixture.this); }
-                    @Override boolean outsideWorkspace(Path path) { return false; }
-                    @Override List<Path> workspaceLocations() { return guarded; }
-                    @Override Path userHome() { return home; }
+                    @Override protected boolean requireProject(String name) { return false; }
+                    @Override protected Object exportApi() { return new Api(Fixture.this); }
+                    @Override protected boolean outsideWorkspace(Path path) { return false; }
+                    @Override protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, guarded, home); }
 
-                    @Override void copyAccess(String attribute, ExportConfigurationToXmlTool.AccessCopy copy)
+                    @Override protected void copyAccess(String attribute, ExportSupport.AccessCopy copy)
                         throws IOException
                     {
                         accessCopies.add(attribute);
@@ -779,7 +782,7 @@ public class ExportConfigurationToXmlStagingTest
                         super.copyAccess(attribute, copy);
                     }
 
-                    @Override Path prepareStage(Path path, Runnable prepared) throws IOException
+                    @Override protected Path prepareStage(Path path, Runnable prepared) throws IOException
                     {
                         if (rejectPreparation) { throw new IOException("mkdir refused"); } //$NON-NLS-1$
                         staging = super.prepareStage(path, prepared);
@@ -788,7 +791,7 @@ public class ExportConfigurationToXmlStagingTest
                         return staging;
                     }
 
-                    @Override Path publish(Path stage, Path path, BasicFileAttributes expected, boolean emptyOnly,
+                    @Override protected Path publish(Path stage, Path path, BasicFileAttributes expected, boolean emptyOnly,
                         java.util.function.Consumer<Path> published)
                         throws IOException
                     {
@@ -802,7 +805,7 @@ public class ExportConfigurationToXmlStagingTest
                         return super.publish(stage, path, expected, emptyOnly, published);
                     }
 
-                    @Override boolean cleanRetired(Path retired)
+                    @Override protected boolean cleanRetired(Path retired)
                     {
                         cleaning.countDown();
                         if (holdCleanup) { awaitIgnoringInterrupt(release); }
@@ -810,7 +813,7 @@ public class ExportConfigurationToXmlStagingTest
                         return !failCleanup && super.cleanRetired(retired);
                     }
 
-                    @Override void moveDirectory(Path source, Path destination) throws IOException
+                    @Override protected void moveDirectory(Path source, Path destination) throws IOException
                     {
                         int step = moves.incrementAndGet();
                         if (source.equals(output)) { previous = destination; }

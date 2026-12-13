@@ -72,7 +72,7 @@ public final class MetadataMemberValues
                     Field field = resolveField(target, entry.address());
                     ChoiceParameterLink link = CommonFactory.eINSTANCE.createChoiceParameterLink();
                     link.setName(entry.name());
-                    link.setField(FieldListSupport.fieldProxy(EcoreUtil.getURI(field)));
+                    link.setField(FieldReferences.fieldProxy(EcoreUtil.getURI(field)));
                     link.setChangeMode(entry.mode());
                     replacement.add(link);
                 }
@@ -149,7 +149,7 @@ public final class MetadataMemberValues
     {
         String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(requested);
         List<String> allowed = new ArrayList<>();
-        for (Field field : FieldListSupport.choiceLinkTargets(member))
+        for (Field field : FieldReferences.choiceLinkTargets(member))
         {
             String address = FieldListSupport.addressOf(field);
             if (address == null) continue;

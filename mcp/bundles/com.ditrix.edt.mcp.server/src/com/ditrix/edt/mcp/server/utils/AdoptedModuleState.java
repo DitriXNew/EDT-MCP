@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.ParserConfigurationException;
 
@@ -35,6 +34,7 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.BmBatchSessionException;
@@ -45,7 +45,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Gives the module of an object ADOPTED into a configuration extension the state EDT's UI gives it when
@@ -619,7 +618,7 @@ public final class AdoptedModuleState
             // Said once per claim: while the claim holds, the poll is refused about once a second.
             if (REFUSAL_LOGGED.add(logKey))
             {
-                Activator.logInfo("A previous .mdo read for " + projectName //$NON-NLS-1$
+                Log.info("A previous .mdo read for " + projectName //$NON-NLS-1$
                     + " has not returned yet; not starting another one"); //$NON-NLS-1$
             }
             return unreadable;
@@ -1105,7 +1104,7 @@ public final class AdoptedModuleState
             BmModelResolver.Resolution resolution = env.model(project);
             if (!resolution.isAvailable())
             {
-                Activator.logInfo("Module state of '" + address.ownerFqn + "' not checked: no BM model for " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Module state of '" + address.ownerFqn + "' not checked: no BM model for " //$NON-NLS-1$ //$NON-NLS-2$
                     + context.projectName + " yet"); //$NON-NLS-1$
                 return Result.modelUnavailable(context, resolution.actionableError(RETRY_OPERATION, STANDS));
             }
@@ -1140,14 +1139,14 @@ public final class AdoptedModuleState
         }
         catch (BmBatchSessionException e)
         {
-            Activator.logInfo("Module state of '" + address.ownerFqn + "' not set: EDT is running a batch " //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Module state of '" + address.ownerFqn + "' not set: EDT is running a batch " //$NON-NLS-1$ //$NON-NLS-2$
                 + "operation on " + projectName(project) + " (" + PlatformFailures.describe(e) + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return Result.batchSession(contextOf(address, projectRelativePath, project, probe),
                 PlatformFailures.describe(e));
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not set the module state of '" + address.ownerFqn //$NON-NLS-1$
+            Log.error("Could not set the module state of '" + address.ownerFqn //$NON-NLS-1$
                 + "' to Extended after writing " + projectRelativePath, e); //$NON-NLS-1$
             return Result.unexpected(contextOf(address, projectRelativePath, project, probe),
                 PlatformFailures.describe(e));
@@ -1270,14 +1269,14 @@ public final class AdoptedModuleState
             {
                 String queueNote = awaited ? "queue: " + queue //$NON-NLS-1$
                     : "queue not awaited: the export request left " + Math.max(left, 0L) + "ms of the budget"; //$NON-NLS-1$ //$NON-NLS-2$
-                Activator.logInfo("Module state line " + probe.line + " not seen in the .mdo of " + topFqn //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Module state line " + probe.line + " not seen in the .mdo of " + topFqn //$NON-NLS-1$ //$NON-NLS-2$
                     + " within " + EXPORT_DEADLINE_MS + "ms of its export request (" + queueNote + "): " + export); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
             return export;
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not export the .mdo of " + topFqn + " after setting a module state", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("Could not export the .mdo of " + topFqn + " after setting a module state", e); //$NON-NLS-1$ //$NON-NLS-2$
             return unscheduled(project, topFqn, probe.line, deadline, env);
         }
     }
@@ -1367,6 +1366,11 @@ public final class AdoptedModuleState
                 pause = Math.min(pause * 2, MDO_POLL_MAX_MS);
             }
         }
+        return confirmSettledExport(queue, seen);
+    }
+
+    private static Export confirmSettledExport(BuildUtils.DiskExportState queue, LineOnDisk seen)
+    {
         if (queue == BuildUtils.DiskExportState.PENDING)
         {
             return Export.PENDING;
@@ -1379,11 +1383,11 @@ public final class AdoptedModuleState
     {
         if (verdict.failure != null)
         {
-            Activator.logError("EDT refused the module state question for '" + context.address.ownerFqn + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("EDT refused the module state question for '" + context.address.ownerFqn + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 verdict.failure);
             return Result.unexpected(context, PlatformFailures.describe(verdict.failure));
         }
-        Activator.logWarning("Module state of '" + context.address.ownerFqn + "' not checked: " + verdict.detail); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.warning("Module state of '" + context.address.ownerFqn + "' not checked: " + verdict.detail); //$NON-NLS-1$ //$NON-NLS-2$
         return Result.serviceUnavailable(context, verdict.detail);
     }
 

@@ -39,7 +39,7 @@ import org.eclipse.debug.core.ILaunchManager;
 import org.junit.Test;
 import org.mockito.Mockito;
 
-import com.ditrix.edt.mcp.server.tools.impl.LaunchTool;
+import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ExecutionContext;
 import com.e1c.g5.dt.applications.IApplication;
@@ -776,11 +776,11 @@ public class StandaloneServerStateRecoveryTest
     public void testRestorationKeepsThePortConfirmerArmedAroundTheStart()
         throws Exception
     {
-        int originalPortArms = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
+        int originalPortArms = LaunchDialogFixtures.portConflictArmsForTest();
         int originalConflictWatches = conflictWatchCount();
         AtomicInteger inFlight = authInFlightCounter();
         int originalAuth = inFlight.get();
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN,
             "Foreign infobase", "Foreign server"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -798,13 +798,13 @@ public class StandaloneServerStateRecoveryTest
                 originalAuth, inFlight.get());
             assertEquals("headless cleanup must not release another invocation's port guard", //$NON-NLS-1$
                 originalPortArms + 1,
-                LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+                LaunchDialogFixtures.portConflictArmsForTest());
         }
         finally
         {
-            while (LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest() > originalPortArms)
+            while (LaunchDialogFixtures.portConflictArmsForTest() > originalPortArms)
             {
-                LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+                LaunchDialogFixtures.disarmPortConflictForTest(
                     StandaloneServerPortConflictPolicy.REASSIGN,
                     "Foreign infobase", "Foreign server"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -821,11 +821,11 @@ public class StandaloneServerStateRecoveryTest
         AtomicReference<Throwable> callerFailure = new AtomicReference<>();
         AtomicInteger inFlight = authInFlightCounter();
         int originalAuth = inFlight.get();
-        int originalPortArms = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
+        int originalPortArms = LaunchDialogFixtures.portConflictArmsForTest();
         int originalConflictWatches = conflictWatchCount();
         // Seed another invocation's port arm; the headless acquisition reports false, so neither
         // eager nor deferred cleanup may consume this marker.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN,
             "Foreign infobase", "Foreign server"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -861,7 +861,7 @@ public class StandaloneServerStateRecoveryTest
                 originalConflictWatches + 1, conflictWatchCount());
             assertEquals("headless cleanup must not release another invocation's port guard", //$NON-NLS-1$
                 originalPortArms + 1,
-                LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+                LaunchDialogFixtures.portConflictArmsForTest());
 
             release.countDown();
             long deadline = System.currentTimeMillis() + 5_000L;
@@ -877,7 +877,7 @@ public class StandaloneServerStateRecoveryTest
                 originalConflictWatches, conflictWatchCount());
             assertEquals("Job completion must leave another invocation's port guard armed", //$NON-NLS-1$
                 originalPortArms + 1,
-                LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+                LaunchDialogFixtures.portConflictArmsForTest());
         }
         finally
         {
@@ -890,9 +890,9 @@ public class StandaloneServerStateRecoveryTest
             {
                 Thread.sleep(10L);
             }
-            while (LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest() > originalPortArms)
+            while (LaunchDialogFixtures.portConflictArmsForTest() > originalPortArms)
             {
-                LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+                LaunchDialogFixtures.disarmPortConflictForTest(
                     StandaloneServerPortConflictPolicy.REASSIGN,
                     "Foreign infobase", "Foreign server"); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -1059,7 +1059,7 @@ public class StandaloneServerStateRecoveryTest
                 logs.add(status);
             }
         };
-        Method job = LaunchTool.class.getDeclaredMethod("runLaunchJobBody",
+        Method job = Class.forName(LaunchTool.class.getPackageName() + ".ClientLaunchJob").getDeclaredMethod("runLaunchJobBody",
             ILaunchConfiguration.class, boolean.class, ExternalInfobaseChangesPolicy.class,
             IProgressMonitor.class);
         job.setAccessible(true);
@@ -2287,6 +2287,31 @@ public class StandaloneServerStateRecoveryTest
     }
 
     @Test
+    public void testPreDispatchErrorReleasesStopRecordAndRollsBackTheHold()
+    {
+        ServerApp app = new ServerApp("PreDispatchErrorProject", new FakeServer(2, launch(false))); //$NON-NLS-1$
+        AssertionError failure = new AssertionError("pre-dispatch read"); //$NON-NLS-1$
+        try
+        {
+            StandaloneServerStateRecovery.stopGuarded(app.project, app.application, APPLICATION_ID,
+                app.manager, 10_000L, StandaloneServerStateRecovery.StopPolicy.RUNNING, server -> {
+                    assertSame(app.server, server);
+                    assertNotNull(StandaloneServerStateRecovery.stopInFlightSeconds(app.project, APPLICATION_ID));
+                    assertNotNull(StandaloneServerStateRecovery.heldSince(app.project, APPLICATION_ID));
+                    throw failure;
+                });
+            org.junit.Assert.fail("the pre-dispatch error must reach the caller"); //$NON-NLS-1$
+        }
+        catch (AssertionError actual)
+        {
+            assertSame(failure, actual);
+        }
+        assertEquals(0, app.cleanups.get());
+        assertNull(StandaloneServerStateRecovery.stopInFlightSeconds(app.project, APPLICATION_ID));
+        assertNull(StandaloneServerStateRecovery.heldSince(app.project, APPLICATION_ID));
+    }
+
+    @Test
     public void testAStopWhosePreDispatchReadSpendsTheDeadlineIsNotDispatched()
     {
         ServerApp app = new ServerApp("SpentDeadlineStopProject", new FakeServer(2, launch(false))); //$NON-NLS-1$
@@ -2569,7 +2594,7 @@ public class StandaloneServerStateRecoveryTest
     {
         public IStatus startServer(Object server, String launchMode, Object monitor)
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest(
+            LaunchDialogFixtures.recordPortConflictForTest(
                 "8429 - HTTP gate port"); //$NON-NLS-1$
             return new Status(IStatus.ERROR, PLUGIN,
                 "starting it did not finish within 60s"); //$NON-NLS-1$

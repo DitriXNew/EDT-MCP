@@ -23,6 +23,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
@@ -30,7 +31,6 @@ import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
 import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.google.gson.JsonArray;
@@ -428,7 +428,7 @@ public final class WrittenObjectMarkers
                 count += read.total;
                 rows.addAll(read.rows);
                 // The timing line the validation budget is tuned from.
-                Activator.logInfo("Written-object validation in " + projectName + ": " + state + " after " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Written-object validation in " + projectName + ": " + state + " after " //$NON-NLS-1$ //$NON-NLS-2$
                     + waitedMs + "ms (budget " + budgetMs + "ms, " + ids.size() + " object(s), " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + read.total + " marker(s))"); //$NON-NLS-1$
             }
@@ -436,14 +436,14 @@ public final class WrittenObjectMarkers
             {
                 // The model is busy (a service operation holds new transactions): not confirmed.
                 pending = true;
-                Activator.logInfo("Markers of the objects written in " + projectName + " not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Markers of the objects written in " + projectName + " not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage());
             }
             catch (RuntimeException e)
             {
                 // A degraded report, not a failed write: never an ERROR, never propagated.
                 readFailed = true;
-                Activator.logWarning("Could not read the markers of the objects written in " + projectName //$NON-NLS-1$
+                Log.warning("Could not read the markers of the objects written in " + projectName //$NON-NLS-1$
                     + ": " + e); //$NON-NLS-1$
             }
         }
@@ -651,6 +651,11 @@ public final class WrittenObjectMarkers
         {
             return "EDT validation of the written object(s) finished: no markers."; //$NON-NLS-1$
         }
+        return summarizeRows(report, truncation);
+    }
+
+    private static String summarizeRows(Report report, String truncation)
+    {
         long errors = 0;
         for (Row row : report.rows)
         {
@@ -730,7 +735,7 @@ public final class WrittenObjectMarkers
         private ProjectMarkers readNow(String projectName, Map<String, Long> topObjectIds, int maxRows)
         {
             ProjectContext context = ProjectContext.of(projectName);
-            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
             if (!context.exists() || markerManager == null)
             {
                 throw new IllegalStateException("marker manager or project unavailable"); //$NON-NLS-1$
@@ -766,7 +771,7 @@ public final class WrittenObjectMarkers
                 {
                     Marker marker = markers.get(i);
                     MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.emptySet(),
-                        Activator.getDefault().getCheckRepository(), Activator.getDefault().getFixRepository(),
+                        EdtAccess.validation().getCheckRepository(), EdtAccess.validation().getFixRepository(),
                         new int[1], new int[1], false, MarkerRows.Row::new);
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     built.add(new Row(owners.get(i), marker.getSeverity(), checkId, row.message,

@@ -17,7 +17,7 @@ import java.util.Map;
 
 import org.eclipse.core.runtime.jobs.Job;
 
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.BmActivity.ThreadFacts;
 
 /**

@@ -6,13 +6,13 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.DcsPointerSegments.escape;
+import static com.ditrix.edt.mcp.server.utils.DcsPointerSegments.parseIndex;
+
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.OptionalInt;
-import java.util.Set;
 
 /**
  * Immutable address of a DCS root or one of its nodes. The part before the first {@code #} is the
@@ -21,25 +21,21 @@ import java.util.Set;
  */
 public final class DcsAddress
 {
-    private static final Set<String> NATURAL_KEY_COLLECTIONS = naturalKeyCollections();
-
-    private static final Set<String> STRICT_INDEX_CONTEXTS = strictIndexContexts();
-
     private final String rootFqn;
     private final List<String> segments;
-    private final List<SegmentKind> segmentKinds;
+    private final DcsPointerSegments selectors;
     private final String canonical;
 
-    private DcsAddress(String rootFqn, List<String> segments, List<SegmentKind> segmentKinds)
+    DcsAddress(String rootFqn, List<String> segments, List<SegmentKind> segmentKinds)
     {
         this.rootFqn = rootFqn;
         this.segments = Collections.unmodifiableList(new ArrayList<>(segments));
-        this.segmentKinds = Collections.unmodifiableList(new ArrayList<>(segmentKinds));
+        this.selectors = new DcsPointerSegments(this.segments, segmentKinds);
         this.canonical = render(rootFqn, segments);
     }
 
     /** Classification of one decoded pointer segment in its address context. */
-    private enum SegmentKind
+    enum SegmentKind
     {
         STRUCTURAL,
         NATURAL_KEY,
@@ -67,84 +63,7 @@ public final class DcsAddress
      */
     public static ParseResult parse(String raw)
     {
-        if (raw == null || raw.isEmpty())
-        {
-            return failure(FailureCode.MISSING_ADDRESS, raw,
-                "DCS address is missing. Pass an existing root FQN such as 'Report.Sales'."); //$NON-NLS-1$
-        }
-
-        int hash = raw.indexOf('#');
-        String root = hash < 0 ? raw : raw.substring(0, hash);
-        if (root.isEmpty())
-        {
-            return failure(FailureCode.MISSING_ROOT, root,
-                "DCS address '" + raw + "' has an empty root FQN. Put the existing metadata FQN " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "before '#'."); //$NON-NLS-1$
-        }
-        if (!root.equals(root.trim()))
-        {
-            return failure(FailureCode.ROOT_WHITESPACE, root,
-                "Root FQN '" + root + "' contains leading or trailing whitespace. Remove the " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "whitespace and pass the exact metadata FQN."); //$NON-NLS-1$
-        }
-        if (hash < 0)
-        {
-            return ParseResult.success(new DcsAddress(root, Collections.<String> emptyList(),
-                Collections.<SegmentKind> emptyList()));
-        }
-
-        String pointer = raw.substring(hash + 1);
-        if (!pointer.startsWith("/")) //$NON-NLS-1$
-        {
-            return failure(FailureCode.INVALID_POINTER, pointer,
-                "Pointer '" + pointer + "' in DCS address '" + raw + "' must start with '/'. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "Use '#/...' for a node, or omit '#' for the root."); //$NON-NLS-1$
-        }
-
-        String[] encoded = pointer.substring(1).split("/", -1); //$NON-NLS-1$
-        List<String> decoded = new ArrayList<>(encoded.length);
-        for (int i = 0; i < encoded.length; i++)
-        {
-            if (encoded[i].isEmpty())
-            {
-                return failure(FailureCode.EMPTY_SEGMENT, encoded[i],
-                    "Pointer '" + pointer + "' contains an empty segment at position " + i //$NON-NLS-1$ //$NON-NLS-2$
-                        + ". Remove the doubled '/', and do not end a pointer with '/'."); //$NON-NLS-1$
-            }
-            String badEscape = invalidEscape(encoded[i]);
-            if (badEscape != null)
-            {
-                return failure(FailureCode.INVALID_ESCAPE, encoded[i],
-                    "Pointer segment '" + encoded[i] + "' contains invalid escape '" + badEscape //$NON-NLS-1$ //$NON-NLS-2$
-                        + "'. Escape '~' as '~0' and '/' as '~1'."); //$NON-NLS-1$
-            }
-            // RFC 6901 requires this order: an encoded "~01" denotes the literal segment "~1".
-            decoded.add(encoded[i].replace("~1", "/").replace("~0", "~")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        }
-
-        List<SegmentKind> kinds = new ArrayList<>(decoded.size());
-        for (int i = 0; i < decoded.size(); i++)
-        {
-            boolean strictIndex = isStrictIndexPosition(decoded, i);
-            OptionalInt index = parseIndex(decoded.get(i));
-            if (strictIndex && !index.isPresent())
-            {
-                return invalidIndex(raw, decoded, i);
-            }
-            if (strictIndex || isFlexibleIndexPosition(decoded, i) && index.isPresent())
-            {
-                kinds.add(SegmentKind.INDEX);
-            }
-            else if (isNaturalKeyPosition(decoded, i))
-            {
-                kinds.add(SegmentKind.NATURAL_KEY);
-            }
-            else
-            {
-                kinds.add(SegmentKind.STRUCTURAL);
-            }
-        }
-        return ParseResult.success(new DcsAddress(root, decoded, kinds));
+        return DcsAddressParser.parse(raw);
     }
 
     /** @return the metadata FQN before the pointer fragment */
@@ -165,45 +84,16 @@ public final class DcsAddress
         return !segments.isEmpty();
     }
 
-    /**
-     * Tests whether the segment at {@code position} addresses a named node by its natural key. A
-     * numeric data-set or field name is still a natural key because classification uses its collection
-     * context, not only the segment's characters.
-     *
-     * @param position zero-based position in {@link #segments()}
-     * @return whether the segment is a natural key; {@code false} for an invalid position
-     */
-    public boolean isNaturalKeySegment(int position)
+    /** @return selectors classified using their enclosing DCS collections */
+    public DcsPointerSegments selectors()
     {
-        return kindAt(position) == SegmentKind.NATURAL_KEY;
-    }
-
-    /**
-     * Tests whether the segment at {@code position} is a zero-based index into an ordered collection.
-     *
-     * @param position zero-based position in {@link #segments()}
-     * @return whether the segment is an index; {@code false} for an invalid position
-     */
-    public boolean isIndexSegment(int position)
-    {
-        return kindAt(position) == SegmentKind.INDEX;
-    }
-
-    /**
-     * Returns an index segment's integer value.
-     *
-     * @param position zero-based position in {@link #segments()}
-     * @return the index, or empty when the segment is not index-addressed
-     */
-    public OptionalInt indexAt(int position)
-    {
-        return isIndexSegment(position) ? parseIndex(segments.get(position)) : OptionalInt.empty();
+        return selectors;
     }
 
     /** @return whether any node in this address is selected by a positional index */
     public boolean isIndexAddressed()
     {
-        return segmentKinds.contains(SegmentKind.INDEX);
+        return selectors.isIndexAddressed();
     }
 
     /**
@@ -268,138 +158,6 @@ public final class DcsAddress
         return Objects.hash(rootFqn, segments);
     }
 
-    private SegmentKind kindAt(int position)
-    {
-        return position >= 0 && position < segmentKinds.size()
-            ? segmentKinds.get(position) : SegmentKind.STRUCTURAL;
-    }
-
-    private static ParseResult invalidIndex(String raw, List<String> segments, int position)
-    {
-        String value = segments.get(position);
-        String collection = position == 0 ? "ordered collection" : "'" + segments.get(position - 1) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return failure(FailureCode.INVALID_INDEX, value,
-            "Pointer segment '" + value + "' in DCS address '" + raw + "' must be a zero-based " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "index after " + collection + ". Use a non-negative integer from 0 to " //$NON-NLS-1$ //$NON-NLS-2$
-                + Integer.MAX_VALUE + "."); //$NON-NLS-1$
-    }
-
-    private static ParseResult failure(FailureCode code, String badValue, String message)
-    {
-        return ParseResult.failure(new ParseFailure(code, badValue, message));
-    }
-
-    private static String invalidEscape(String encoded)
-    {
-        for (int i = 0; i < encoded.length(); i++)
-        {
-            if (encoded.charAt(i) == '~'
-                && (i + 1 >= encoded.length()
-                    || encoded.charAt(i + 1) != '0' && encoded.charAt(i + 1) != '1'))
-            {
-                return i + 1 < encoded.length() ? encoded.substring(i, i + 2) : "~"; //$NON-NLS-1$
-            }
-        }
-        return null;
-    }
-
-    private static String escape(String decoded)
-    {
-        return decoded == null ? "" : decoded.replace("~", "~0").replace("/", "~1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-    }
-
-    private static OptionalInt parseIndex(String segment)
-    {
-        if (segment == null || segment.isEmpty())
-        {
-            return OptionalInt.empty();
-        }
-        for (int i = 0; i < segment.length(); i++)
-        {
-            if (!Character.isDigit(segment.charAt(i)))
-            {
-                return OptionalInt.empty();
-            }
-        }
-        try
-        {
-            return OptionalInt.of(Integer.parseInt(segment));
-        }
-        catch (NumberFormatException e)
-        {
-            return OptionalInt.empty();
-        }
-    }
-
-    private static boolean isNaturalKeyPosition(List<String> segments, int position)
-    {
-        if (position <= 0)
-        {
-            return false;
-        }
-        String collection = segments.get(position - 1);
-        return NATURAL_KEY_COLLECTIONS.contains(collection)
-            || "items".equals(collection) && !isStrictIndexPosition(segments, position); //$NON-NLS-1$
-    }
-
-    private static boolean isFlexibleIndexPosition(List<String> segments, int position)
-    {
-        return position > 0 && "items".equals(segments.get(position - 1)) //$NON-NLS-1$
-            && !isStrictIndexPosition(segments, position);
-    }
-
-    private static boolean isStrictIndexPosition(List<String> segments, int position)
-    {
-        if (position <= 0)
-        {
-            return false;
-        }
-        String collection = segments.get(position - 1);
-        if ("dataSetLinks".equals(collection) || "rows".equals(collection) //$NON-NLS-1$ //$NON-NLS-2$
-            || "columns".equals(collection)) //$NON-NLS-1$
-        {
-            return true;
-        }
-        if (!"items".equals(collection)) //$NON-NLS-1$
-        {
-            return false;
-        }
-        for (int i = position - 2; i >= 0; i--)
-        {
-            String ancestor = segments.get(i);
-            if (STRICT_INDEX_CONTEXTS.contains(ancestor))
-            {
-                return true;
-            }
-            if ("groupFields".equals(ancestor) || "dataParameters".equals(ancestor) //$NON-NLS-1$ //$NON-NLS-2$
-                || "outputParameters".equals(ancestor) || "userFields".equals(ancestor)) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                return false;
-            }
-            if ("settings".equals(ancestor) || "defaultSettings".equals(ancestor) //$NON-NLS-1$ //$NON-NLS-2$
-                || "listSettings".equals(ancestor)) //$NON-NLS-1$
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Set<String> naturalKeyCollections()
-    {
-        Set<String> result = new HashSet<>();
-        Collections.addAll(result, "dataSources", "dataSets", "fields", "parameters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "calculatedFields", "totalFields", "variants"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return Collections.unmodifiableSet(result);
-    }
-
-    private static Set<String> strictIndexContexts()
-    {
-        Set<String> result = new HashSet<>();
-        Collections.addAll(result, "selection", "filter", "order", "conditionalAppearance"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        return Collections.unmodifiableSet(result);
-    }
-
     /** A structured, non-throwing parse outcome. */
     public static final class ParseResult
     {
@@ -412,12 +170,12 @@ public final class DcsAddress
             this.failure = failure;
         }
 
-        private static ParseResult success(DcsAddress address)
+        static ParseResult success(DcsAddress address)
         {
             return new ParseResult(address, null);
         }
 
-        private static ParseResult failure(ParseFailure failure)
+        static ParseResult failure(ParseFailure failure)
         {
             return new ParseResult(null, failure);
         }
@@ -448,7 +206,7 @@ public final class DcsAddress
         private final String badValue;
         private final String message;
 
-        private ParseFailure(FailureCode code, String badValue, String message)
+        ParseFailure(FailureCode code, String badValue, String message)
         {
             this.code = code;
             this.badValue = badValue;

@@ -14,7 +14,7 @@ import java.util.Locale;
  *
  * <h2>Why it is one statement and not one per caller</h2>
  * Two different doors ask the same question about two different vocabularies: a merge-rule node
- * key ({@link MergeRulesDocument#firstPaddedNameCharacter(String)}, whose names are separated by
+ * key ({@link MergeRulesDocument.Keys#firstPaddedNameCharacter(String)}, whose names are separated by
  * {@code :}) and a metadata address ({@link ComparisonScopeBuilder#paddedNameCharacter(String)},
  * whose names are separated by {@code .}). What they share is the JUDGEMENT - which characters
  * count, where they are looked for, and which are deliberately out of scope - and that judgement
@@ -119,7 +119,7 @@ public final class PaddedNames
      * <h2>Why this is a second question and not a wider first one</h2>
      * {@link #firstPaddedCharacter(String, char)} SKIPS such a component, and that skip is only
      * safe where something else reports it. In a merge-rule key something does -
-     * {@code MergeRulesDocument.emptyTopObjectKeySides} names the side to fill in - so the skip
+     * {@code MergeRulesDocument.Keys.emptyTopObjectKeySides} names the side to fill in - so the skip
      * there is a division of labour. A caller with no such second predicate has a hole instead:
      * {@code Catalog..Products} and {@code Catalog.Products.} would pass every check and build a
      * name that matches nothing, which is the exact failure the padding rule exists to stop.

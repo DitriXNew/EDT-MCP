@@ -287,12 +287,12 @@ public class CommandInterfaceMainSectionVisibilityTest
         Group target = new Group("CommandGroup.Navigation", null, Panel.NAVIGATION, //$NON-NLS-1$
             true, navigation, false);
         AdjustableBoolean natural = CmiModelUtil.getDefaultCommandVisible(command);
-        Visibility value = CommandInterfaceSupport.visibilityOf(present ? visible(ci) : natural);
+        Visibility value = CommandPanels.visibilityOf(present ? visible(ci) : natural);
         Item item = new Item(FQN, null, command, value, present, false, true);
         CommandInterfaceSection section = new CommandInterfaceSection("Configuration", MAIN, //$NON-NLS-1$
             Arrays.asList(group, target));
         section.defaultGroups.put(item, group);
-        section.defaultVisibility.put(item, CommandInterfaceSupport.visibilityOf(natural));
+        section.defaultVisibility.put(item, CommandPanels.visibilityOf(natural));
         if (present)
         {
             group.items.add(item);
@@ -309,9 +309,9 @@ public class CommandInterfaceMainSectionVisibilityTest
     {
         JsonObject json = JsonParser.parseString(entry).getAsJsonObject();
         PlanResult result = section.plan(Collections.singletonList(json),
-            ref -> CommandInterfaceSupport.canonicalRole(config, ref), Policy.extensionChanges(MAIN, null));
+            ref -> CommandPlanning.canonicalRole(config, ref), Policy.extensionChanges(MAIN, null));
         assertNull(result.error, result.error);
-        CommandInterfaceSupport.applyCustomizations(tx, null, config, ci, result.plan);
+        CommandCustomization.applyCustomizations(tx, null, config, ci, result.plan);
     }
 
     private AdjustableBoolean visible(CommandInterface source)

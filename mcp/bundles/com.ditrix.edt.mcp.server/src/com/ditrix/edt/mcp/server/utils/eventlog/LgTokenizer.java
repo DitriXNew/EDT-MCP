@@ -36,23 +36,18 @@ import java.util.List;
  */
 public final class LgTokenizer
 {
-    private final Reader in;
-    private int peeked = NONE;
-    private long pos;
+    private final LgInput input;
     private boolean endedInsideRecord;
-
-    /** Sentinel for "nothing peeked yet" ({@code -2}, distinct from {@code -1} = EOF). */
-    private static final int NONE = -2;
 
     public LgTokenizer(Reader in)
     {
-        this.in = in;
+        input = new LgInput(in);
     }
 
     /** @return the number of characters consumed so far (for diagnostics). */
     public long pos()
     {
-        return this.pos;
+        return input.pos();
     }
 
     /**
@@ -112,8 +107,8 @@ public final class LgTokenizer
     {
         while (true)
         {
-            skipWhitespaceAndCommas();
-            int c = peek();
+            input.skipWhitespace(true);
+            int c = input.peek();
             if (c < 0)
             {
                 return null;
@@ -124,19 +119,19 @@ public final class LgTokenizer
             }
             // Tolerate stray bytes between records (e.g. a partial header line or a
             // torn separator from a concurrent writer): skip and resynchronise on '{'.
-            read();
+            input.read();
         }
     }
 
     private LgToken readList() throws IOException
     {
         // Caller guarantees the next char is '{'.
-        read();
+        input.read();
         List<LgToken> items = new ArrayList<>();
         while (true)
         {
-            skipWhitespace();
-            int c = peek();
+            input.skipWhitespace(false);
+            int c = input.peek();
             if (c < 0)
             {
                 // EOF inside a list - tolerate a truncated trailing record.
@@ -145,32 +140,15 @@ public final class LgTokenizer
             }
             if (c == '}')
             {
-                read();
+                input.read();
                 return LgToken.list(items);
             }
-            LgToken t;
-            if (c == '{')
-            {
-                t = readList();
-            }
-            else if (c == '"')
-            {
-                t = readString();
-            }
-            else
-            {
-                t = readAtom();
-            }
-            items.add(t);
-            skipWhitespace();
-            int n = read();
+            items.add(readValue(c));
+            input.skipWhitespace(false);
+            int n = input.read();
             if (n == ',')
             {
                 continue;
-            }
-            if (n == '}')
-            {
-                return LgToken.list(items);
             }
             // EOF or an unexpected separator on a live-write boundary: close the list
             // gracefully with what we have rather than crashing the whole read.
@@ -182,14 +160,24 @@ public final class LgTokenizer
         }
     }
 
+    private LgToken readValue(int c) throws IOException
+    {
+        return switch (c)
+        {
+            case '{' -> readList();
+            case '"' -> readString();
+            default -> readAtom();
+        };
+    }
+
     private LgToken readString() throws IOException
     {
         // Caller guarantees the next char is '"'.
-        read();
+        input.read();
         StringBuilder sb = new StringBuilder();
         while (true)
         {
-            int c = read();
+            int c = input.read();
             if (c < 0)
             {
                 // EOF inside a string - return the partial body (truncated trailing record).
@@ -198,9 +186,9 @@ public final class LgTokenizer
             }
             if (c == '"')
             {
-                if (peek() == '"')
+                if (input.peek() == '"')
                 {
-                    read();
+                    input.read();
                     sb.append('"');
                     continue;
                 }
@@ -215,74 +203,14 @@ public final class LgTokenizer
         StringBuilder sb = new StringBuilder();
         while (true)
         {
-            int c = peek();
+            int c = input.peek();
             if (c < 0 || c == ',' || c == '}' || c == '{' || c == '"'
-                || c == ' ' || c == '\r' || c == '\n' || c == '\t')
+                || LgInput.whitespace(c))
             {
                 break;
             }
-            sb.append((char)read());
+            sb.append((char)input.read());
         }
         return LgToken.atom(sb.toString());
-    }
-
-    private void skipWhitespace() throws IOException
-    {
-        while (true)
-        {
-            int c = peek();
-            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
-            {
-                read();
-            }
-            else
-            {
-                return;
-            }
-        }
-    }
-
-    private void skipWhitespaceAndCommas() throws IOException
-    {
-        while (true)
-        {
-            int c = peek();
-            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',')
-            {
-                read();
-            }
-            else
-            {
-                return;
-            }
-        }
-    }
-
-    private int peek() throws IOException
-    {
-        if (this.peeked == NONE)
-        {
-            this.peeked = this.in.read();
-        }
-        return this.peeked;
-    }
-
-    private int read() throws IOException
-    {
-        int c;
-        if (this.peeked == NONE)
-        {
-            c = this.in.read();
-        }
-        else
-        {
-            c = this.peeked;
-            this.peeked = NONE;
-        }
-        if (c >= 0)
-        {
-            this.pos++;
-        }
-        return c;
     }
 }

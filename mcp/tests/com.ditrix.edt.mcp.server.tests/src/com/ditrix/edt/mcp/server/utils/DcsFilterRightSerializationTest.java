@@ -91,7 +91,7 @@ public class DcsFilterRightSerializationTest
         var filterItems = restored.getDefaultSettings().getItems().get(0);
         for (int i = 0; i < bodies.length; i++)
         {
-            DcsSettingsWriter.ValueResult built = DcsSettingsWriter.buildValue(
+            DcsSettingsWriter.ValueResult built = DcsSettingsValues.buildValue(
                 com.google.gson.JsonParser.parseString(bodies[i]), "right");
             assertNull(bodies[i], built.error);
             var stored = ((com._1c.g5.v8.dt.dcs.model.settings.DataCompositionGroup)filterItems).getFilter()

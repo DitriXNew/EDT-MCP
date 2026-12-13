@@ -410,10 +410,10 @@ public class UniversalMetadataFormatterTest
         TypeDescription composite = McoreFactory.eINSTANCE.createTypeDescription();
         composite.getTypes().add(newType("String")); //$NON-NLS-1$
         composite.getTypes().add(newType("Number")); //$NON-NLS-1$
-        assertEquals("String(unlimited), Number", f.formatType(composite)); //$NON-NLS-1$
+        assertEquals("String(unlimited), Number", MetadataScalarValues.formatType(composite)); //$NON-NLS-1$
 
-        assertEquals("-", f.formatType(McoreFactory.eINSTANCE.createTypeDescription())); //$NON-NLS-1$
-        assertEquals("-", f.formatType(null)); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatType(McoreFactory.eINSTANCE.createTypeDescription())); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatType(null)); //$NON-NLS-1$
     }
 
     // ==================== StyleItem value branches via format() ====================
@@ -662,10 +662,10 @@ public class UniversalMetadataFormatterTest
         attribute.setPasswordMode(true); attribute.setMultiLine(true);
         catalog.getAttributes().add(attribute);
         var flags = new StringBuilder();
-        var method = UniversalMetadataFormatter.class.getDeclaredMethod("formatAttributesExtended",
+        var method = MetadataAttributes.class.getDeclaredMethod("formatAttributesExtended",
             StringBuilder.class, java.util.Collection.class, boolean.class, String.class);
         method.setAccessible(true);
-        method.invoke(f, flags, catalog.getAttributes(), false, EN);
+        method.invoke(new MetadataAttributes(f), flags, catalog.getAttributes(), false, EN);
         assertTrue(flags.toString(), flags.toString().contains("| Yes | Yes |"));
         var section = MdClassFactory.eINSTANCE.createCatalogTabularSection(); section.setName("Lines");
         section.setLineNumberLength(7); catalog.getTabularSections().add(section);

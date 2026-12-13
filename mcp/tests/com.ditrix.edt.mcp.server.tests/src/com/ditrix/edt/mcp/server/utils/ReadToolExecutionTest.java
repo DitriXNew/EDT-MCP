@@ -3,10 +3,13 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
+
 import java.nio.charset.StandardCharsets;
+
 import org.junit.After;
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.HostKind;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 public class ReadToolExecutionTest
 {
@@ -37,7 +40,7 @@ public class ReadToolExecutionTest
                         assertEquals(HostKind.current() == HostKind.WINDOWED, onSwt[0]);
                         workspace.run(monitor -> {
                             assertNotNull(org.eclipse.core.runtime.jobs.Job.getJobManager().currentRule());
-                            com.ditrix.edt.mcp.server.tools.base.WriteScope.recordWrite("WriteTarget");
+                            com.ditrix.edt.mcp.server.utils.WriteScope.recordWrite("WriteTarget");
                         }, workspace.getRoot(), org.eclipse.core.resources.IWorkspace.AVOID_UPDATE, null);
                         return com.ditrix.edt.mcp.server.protocol.ToolResult.error("Later dependency failed").toJson();
                     }
@@ -115,7 +118,7 @@ public class ReadToolExecutionTest
         try (var first = new ReadTestWorkbench())
         {
             System.setProperty("eclipse.application", "org.eclipse.ui.ide.workbench");
-            var method = com.ditrix.edt.mcp.server.tools.impl.GetMethodCallHierarchyTool.class
+            var method = com.ditrix.edt.mcp.server.tools.hierarchy.CallHierarchyService.class
                 .getDeclaredMethod("transitiveExecutor", String.class);
             method.setAccessible(true);
             @SuppressWarnings("unchecked")
@@ -144,7 +147,7 @@ public class ReadToolExecutionTest
         try (var fixture = new HeadlessReadFixture())
         {
             var manager = com.ditrix.edt.mcp.server.Activator.getDefault().getBmModelManager();
-            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model, null);
+            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model).thenReturn(null);
             String result = ReadToolExecution.readOnHost(fixture.project(), "outer read", () ->
                 ReadToolExecution.readOnHost(fixture.project(), "nested preparation", () -> {
                     assertEquals(1, fixture.depth);
@@ -166,7 +169,7 @@ public class ReadToolExecutionTest
         try (var fixture = new HeadlessReadFixture())
         {
             var manager = com.ditrix.edt.mcp.server.Activator.getDefault().getBmModelManager();
-            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model, null);
+            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model).thenReturn(null);
             var failure = new IllegalArgumentException("failed preparation");
             assertSame(failure, assertThrows(IllegalArgumentException.class, () ->
                 ReadToolExecution.readOnHost(fixture.project(), "outer read", () ->

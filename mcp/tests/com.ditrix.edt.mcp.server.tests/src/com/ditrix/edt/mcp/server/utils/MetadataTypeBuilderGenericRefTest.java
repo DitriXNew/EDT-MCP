@@ -151,13 +151,13 @@ public class MetadataTypeBuilderGenericRefTest
     @Test
     public void testWhichRefNamesTheMetamodelDeclares()
     {
-        assertTrue(MetadataTypeBuilder.hasRefType("DocumentRef")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasRefType("CatalogRef")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasRefType("ChartOfCharacteristicTypesRef")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasRefType("InformationRegisterRef")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasRefType("AnyRef")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasRefType("Document")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasRefType(null));
+        assertTrue(MetadataTypePlatform.hasRefType("DocumentRef")); //$NON-NLS-1$
+        assertTrue(MetadataTypePlatform.hasRefType("CatalogRef")); //$NON-NLS-1$
+        assertTrue(MetadataTypePlatform.hasRefType("ChartOfCharacteristicTypesRef")); //$NON-NLS-1$
+        assertFalse(MetadataTypePlatform.hasRefType("InformationRegisterRef")); //$NON-NLS-1$
+        assertFalse(MetadataTypePlatform.hasRefType("AnyRef")); //$NON-NLS-1$
+        assertFalse(MetadataTypePlatform.hasRefType("Document")); //$NON-NLS-1$
+        assertFalse(MetadataTypePlatform.hasRefType(null));
     }
 
     @Test
@@ -246,19 +246,19 @@ public class MetadataTypeBuilderGenericRefTest
     @Test
     public void testTheGenericKindClassification()
     {
-        assertTrue(MetadataTypeBuilder.isTypedRefKind("DocumentRef")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isTypedRefKind(RU_DOCUMENT + RU_REF));
-        assertTrue(MetadataTypeBuilder.isTypedRefKind("AnyRef")); //$NON-NLS-1$
-        assertFalse("the literal Ref kind needs its ref", MetadataTypeBuilder.isTypedRefKind("Ref")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(MetadataTypeBuilder.isTypedRefKind(RU_REF));
-        assertFalse(MetadataTypeBuilder.isTypedRefKind("DefinedType")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind(RU_CATALOG + RU_REF));
+        assertTrue(MetadataTypeNames.isTypedRefKind("DocumentRef")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isTypedRefKind(RU_DOCUMENT + RU_REF));
+        assertTrue(MetadataTypeNames.isTypedRefKind("AnyRef")); //$NON-NLS-1$
+        assertFalse("the literal Ref kind needs its ref", MetadataTypeNames.isTypedRefKind("Ref")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(MetadataTypeNames.isTypedRefKind(RU_REF));
+        assertFalse(MetadataTypeNames.isTypedRefKind("DefinedType")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind(RU_CATALOG + RU_REF));
 
-        assertEquals("DocumentRef", MetadataTypeBuilder.canonicalGenericReferenceName(RU_DOCUMENT + RU_REF)); //$NON-NLS-1$
+        assertEquals("DocumentRef", MetadataTypeGenericRef.canonicalGenericReferenceName(RU_DOCUMENT + RU_REF)); //$NON-NLS-1$
         assertEquals("ChartOfCharacteristicTypesRef", //$NON-NLS-1$
-            MetadataTypeBuilder.canonicalGenericReferenceName("chartofcharacteristictypesref")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.canonicalGenericReferenceName("AnyRef")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.canonicalGenericReferenceName("Ref")); //$NON-NLS-1$
+            MetadataTypeGenericRef.canonicalGenericReferenceName("chartofcharacteristictypesref")); //$NON-NLS-1$
+        assertNull(MetadataTypeGenericRef.canonicalGenericReferenceName("AnyRef")); //$NON-NLS-1$
+        assertNull(MetadataTypeGenericRef.canonicalGenericReferenceName("Ref")); //$NON-NLS-1$
     }
 
     @Test

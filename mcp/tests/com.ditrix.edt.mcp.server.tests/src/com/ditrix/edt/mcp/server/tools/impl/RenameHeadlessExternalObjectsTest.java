@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.rename.HeadlessRename;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -56,15 +57,15 @@ public class RenameHeadlessExternalObjectsTest
     public void testAConfigurationProjectExportsTheConfiguration()
     {
         assertEquals("Configuration", //$NON-NLS-1$
-            RenameMetadataObjectTool.headlessExportFqn("Catalog.Goods.Attribute.Weight", "Mass", false, top -> top)); //$NON-NLS-1$ //$NON-NLS-2$
+            HeadlessRename.headlessExportFqn("Catalog.Goods.Attribute.Weight", "Mass", false, top -> top)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testAnExternalObjectsProjectExportsTheRootOfTheMember()
     {
-        assertEquals("ExternalDataProcessor.Import", RenameMetadataObjectTool.headlessExportFqn( //$NON-NLS-1$
+        assertEquals("ExternalDataProcessor.Import", HeadlessRename.headlessExportFqn( //$NON-NLS-1$
             "ExternalDataProcessor.Import.Attribute.Path", "Folder", true, top -> top)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("ExternalDataProcessor.Import", RenameMetadataObjectTool.headlessExportFqn( //$NON-NLS-1$
+        assertEquals("ExternalDataProcessor.Import", HeadlessRename.headlessExportFqn( //$NON-NLS-1$
             RU_EXTERNAL_DATA_PROCESSOR + ".Import." + RU_ATTRIBUTE + ".Path", "Folder", true, top -> top)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -72,14 +73,14 @@ public class RenameHeadlessExternalObjectsTest
     public void testARenamedRootIsExportedUnderItsNewName()
     {
         assertEquals("ExternalReport.Totals", //$NON-NLS-1$
-            RenameMetadataObjectTool.headlessExportFqn("ExternalReport.Sums", "Totals", true, top -> "unused")); //$NON-NLS-1$ //$NON-NLS-2$
+            HeadlessRename.headlessExportFqn("ExternalReport.Sums", "Totals", true, top -> "unused")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testAMemberOfACaseDifferentRootIsExportedUnderTheStoredRootFqn()
     {
         // The address resolves the root's Name ignoring case; BM's top-object lookup does not.
-        assertEquals("ExternalDataProcessor.Import", RenameMetadataObjectTool.headlessExportFqn( //$NON-NLS-1$
+        assertEquals("ExternalDataProcessor.Import", HeadlessRename.headlessExportFqn( //$NON-NLS-1$
             "ExternalDataProcessor.import.Attribute.Path", "Folder", true, //$NON-NLS-1$ //$NON-NLS-2$
             top -> "ExternalDataProcessor.import".equals(top) ? "ExternalDataProcessor.Import" : "WRONG " + top)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -89,9 +90,9 @@ public class RenameHeadlessExternalObjectsTest
         try (SearchFixtureProject files = SearchFixtureProject.create())
         {
             assertEquals("the root's drained export is the confirmation", "success", //$NON-NLS-1$ //$NON-NLS-2$
-                RenameMetadataObjectTool.finishHeadlessRename(files.name(), "ExternalDataProcessor.Import", //$NON-NLS-1$
+                HeadlessRename.finishHeadlessRename(files.name(), "ExternalDataProcessor.Import", //$NON-NLS-1$
                     "Loader", "success", true, true, true)); //$NON-NLS-1$ //$NON-NLS-2$
-            String configurationPath = RenameMetadataObjectTool.finishHeadlessRename(files.name(),
+            String configurationPath = HeadlessRename.finishHeadlessRename(files.name(),
                 "ExternalDataProcessor.Import", "Loader", "success", true, true, false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue("control: the configuration path looks for Configuration.mdo and finds none",
                 ToolResult.isErrorPayload(configurationPath));
@@ -101,9 +102,9 @@ public class RenameHeadlessExternalObjectsTest
     @Test
     public void testAnUnconfirmedExternalExportIsStillReportedAfterTheMutation()
     {
-        String notQueued = RenameMetadataObjectTool.finishHeadlessRename("ExternalObjects", //$NON-NLS-1$
+        String notQueued = HeadlessRename.finishHeadlessRename("ExternalObjects", //$NON-NLS-1$
             "ExternalDataProcessor.Import", "Loader", "success", false, false, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String notDrained = RenameMetadataObjectTool.finishHeadlessRename("ExternalObjects", //$NON-NLS-1$
+        String notDrained = HeadlessRename.finishHeadlessRename("ExternalObjects", //$NON-NLS-1$
             "ExternalDataProcessor.Import", "Loader", "success", true, false, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         for (String result : new String[] { notQueued, notDrained })

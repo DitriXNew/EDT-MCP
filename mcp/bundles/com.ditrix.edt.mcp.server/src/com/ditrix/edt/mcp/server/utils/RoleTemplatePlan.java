@@ -43,6 +43,11 @@ final class RoleTemplatePlan
             return ToolResult.error("Template 'fromRole' and 'condition' are mutually exclusive; " //$NON-NLS-1$
                 + "supply only one.").toJson(); //$NON-NLS-1$
         }
+        return validateCopyOrigin(entry);
+    }
+
+    private static String validateCopyOrigin(JsonObject entry)
+    {
         if ((entry.has("fromProject") || entry.has("fromName")) && !entry.has("fromRole")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             return ToolResult.error("Template 'fromProject' / 'fromName' requires 'fromRole'; " //$NON-NLS-1$

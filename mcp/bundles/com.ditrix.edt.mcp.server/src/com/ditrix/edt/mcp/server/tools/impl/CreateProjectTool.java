@@ -36,6 +36,8 @@ import org.eclipse.emf.ecore.EClass;
 import org.osgi.framework.Bundle;
 import org.osgi.service.prefs.BackingStoreException;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProjectManager;
@@ -56,7 +58,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -73,7 +74,6 @@ import com.ditrix.edt.mcp.server.utils.ExternalObjectRoots;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectLocation;
@@ -634,6 +634,11 @@ public class CreateProjectTool implements IMcpTool
         {
             return ToolResult.error("'prefix' is only valid for projectKind=extension.").toJson(); //$NON-NLS-1$
         }
+        return validateExtensionPurpose(in);
+    }
+
+    private static String validateExtensionPurpose(KindConstraintInputs in)
+    {
         if (!in.isExtension && in.purposeStr != null && !in.purposeStr.isEmpty())
         {
             return ToolResult.error("'purpose' is only valid for projectKind=extension.").toJson(); //$NON-NLS-1$
@@ -888,12 +893,12 @@ public class CreateProjectTool implements IMcpTool
         // Check for creation errors reported via errorHolder
         if (error != null)
         {
-            Activator.logError("create_project (extension) failed", error); //$NON-NLS-1$
+            Log.error("create_project (extension) failed", error); //$NON-NLS-1$
             return creationFailure(projectName,
                 "Failed to create extension project: " + error.getMessage()); //$NON-NLS-1$
         }
 
-        Activator.logInfo(LOG_PREFIX + "created extension '" + projectName //$NON-NLS-1$
+        Log.info(LOG_PREFIX + "created extension '" + projectName //$NON-NLS-1$
             + "' extending '" + baseProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Wait for lifecycle STARTED (create() started the context itself, so this is normally immediate)
@@ -941,7 +946,7 @@ public class CreateProjectTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError(LOG_PREFIX + "the command interfaces of '" + project.getName() //$NON-NLS-1$
+            Log.error(LOG_PREFIX + "the command interfaces of '" + project.getName() //$NON-NLS-1$
                 + "' were not created", e); //$NON-NLS-1$
             facts.commandInterfaceFailure = e.getMessage() != null && !e.getMessage().isEmpty() ? e.getMessage()
                 : e.getClass().getSimpleName();
@@ -1004,7 +1009,7 @@ public class CreateProjectTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError(LOG_PREFIX + "the save of the new root and command interfaces of '" //$NON-NLS-1$
+            Log.error(LOG_PREFIX + "the save of the new root and command interfaces of '" //$NON-NLS-1$
                 + project.getName() + "' could not be queued", e); //$NON-NLS-1$
             refused = e.getMessage() != null && !e.getMessage().isEmpty() ? e.getMessage()
                 : e.getClass().getSimpleName();
@@ -1201,12 +1206,12 @@ public class CreateProjectTool implements IMcpTool
 
         if (errorHolder[0] != null)
         {
-            Activator.logError("create_project (configuration) failed", errorHolder[0]); //$NON-NLS-1$
+            Log.error("create_project (configuration) failed", errorHolder[0]); //$NON-NLS-1$
             return creationFailure(finalEffectiveProjectName,
                 "Failed to create configuration project: " + errorHolder[0].getMessage()); //$NON-NLS-1$
         }
 
-        Activator.logInfo(LOG_PREFIX + "created configuration '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.info(LOG_PREFIX + "created configuration '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Wait for lifecycle STARTED
         String projectState = waitForLifecycle(finalEffectiveProjectName, createdHolder[0], KIND_CONFIGURATION);
@@ -1468,7 +1473,7 @@ public class CreateProjectTool implements IMcpTool
         Version version = versionResolution.version;
 
         // Resolve IExternalObjectProjectManager
-        IExternalObjectProjectManager extObjMgr = Activator.getDefault().getExternalObjectProjectManager();
+        IExternalObjectProjectManager extObjMgr = EdtAccess.projects().getExternalObjectProjectManager();
         if (extObjMgr == null)
         {
             return ToolResult.error(
@@ -1478,7 +1483,7 @@ public class CreateProjectTool implements IMcpTool
         MdObject externalObject = null;
         if (req.externalObject != null)
         {
-            IModelObjectFactory factory = Activator.getDefault().getModelObjectFactory();
+            IModelObjectFactory factory = EdtAccess.projects().getModelObjectFactory();
             if (factory == null)
             {
                 return ToolResult.error("IModelObjectFactory service not available; cannot seed externalObject '" //$NON-NLS-1$
@@ -1544,12 +1549,12 @@ public class CreateProjectTool implements IMcpTool
 
         if (errorHolder[0] != null)
         {
-            Activator.logError("create_project (externalObjects) failed", errorHolder[0]); //$NON-NLS-1$
+            Log.error("create_project (externalObjects) failed", errorHolder[0]); //$NON-NLS-1$
             return creationFailure(finalEffectiveProjectName,
                 "Failed to create external objects project: " + errorHolder[0].getMessage()); //$NON-NLS-1$
         }
 
-        Activator.logInfo(LOG_PREFIX + "created externalObjects '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.info(LOG_PREFIX + "created externalObjects '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Wait for lifecycle STARTED
         String projectState = waitForLifecycle(finalEffectiveProjectName, createdHolder[0], KIND_EXTERNAL_OBJECTS);
@@ -1847,7 +1852,7 @@ public class CreateProjectTool implements IMcpTool
         String scriptVariantNote = null;
         try
         {
-            IV8ProjectManager v8ProjectManager = Activator.getDefault().getV8ProjectManager();
+            IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
             IProject newIProject = createdProject != null ? createdProject
                 : ProjectContext.of(effectiveProjectName).project();
             if (v8ProjectManager != null && newIProject != null && newIProject.exists())
@@ -1867,7 +1872,7 @@ public class CreateProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("create_project (externalObjects): setScriptVariant failed", e); //$NON-NLS-1$
+            Log.error("create_project (externalObjects): setScriptVariant failed", e); //$NON-NLS-1$
             scriptVariantNote = "setScriptVariant failed (non-fatal): " + e.getMessage(); //$NON-NLS-1$
         }
         return scriptVariantNote;
@@ -1906,14 +1911,14 @@ public class CreateProjectTool implements IMcpTool
      */
     private static ConfigurationServices resolveConfigurationServices()
     {
-        IModelObjectFactory factory = Activator.getDefault().getModelObjectFactory();
+        IModelObjectFactory factory = EdtAccess.projects().getModelObjectFactory();
         if (factory == null)
         {
             return ConfigurationServices.failure(
                 ToolResult.error("IModelObjectFactory (MD) not available. MdPlugin may not be ready.").toJson()); //$NON-NLS-1$
         }
 
-        IConfigurationProjectManager configMgr = Activator.getDefault().getConfigurationProjectManager();
+        IConfigurationProjectManager configMgr = EdtAccess.projects().getConfigurationProjectManager();
         if (configMgr == null)
         {
             return ConfigurationServices.failure(ToolResult.error(
@@ -2418,7 +2423,7 @@ public class CreateProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError(LOG_PREFIX + "error checking nature for " + baseProjectName, e); //$NON-NLS-1$
+            Log.error(LOG_PREFIX + "error checking nature for " + baseProjectName, e); //$NON-NLS-1$
             return BaseProjectResolution.failure(
                 ToolResult.error("Failed to inspect base project nature: " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
@@ -2437,14 +2442,14 @@ public class CreateProjectTool implements IMcpTool
      */
     private ExtensionServices resolveExtensionServices(IProject baseIProject, String baseProjectName)
     {
-        IExtensionProjectManager extMgr = Activator.getDefault().getExtensionProjectManager();
+        IExtensionProjectManager extMgr = EdtAccess.projects().getExtensionProjectManager();
         if (extMgr == null)
         {
             return ExtensionServices.failure(ToolResult.error(
                 "IExtensionProjectManager service not available. The EDT platform may not be ready.").toJson()); //$NON-NLS-1$
         }
 
-        IV8ProjectManager v8ProjectManager = Activator.getDefault().getV8ProjectManager();
+        IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
         if (v8ProjectManager == null)
         {
             return ExtensionServices.failure(ToolResult.error("IV8ProjectManager service not available.").toJson()); //$NON-NLS-1$
@@ -2489,7 +2494,7 @@ public class CreateProjectTool implements IMcpTool
         catch (RuntimeException e)
         {
             // The call is refused with an actionable error; the platform condition is a warning, not a failure.
-            Activator.logWarning(LOG_PREFIX + "model object adopter service not available: " + e); //$NON-NLS-1$
+            Log.warning(LOG_PREFIX + "model object adopter service not available: " + e); //$NON-NLS-1$
             return null;
         }
     }
@@ -2795,6 +2800,12 @@ public class CreateProjectTool implements IMcpTool
             return null;
         }
         StringBuilder note = new StringBuilder(files);
+        return describeAttachment(facts, notSeen, refused, note);
+    }
+
+    private static String describeAttachment(ExtensionFacts facts, List<String> notSeen,
+        boolean refused, StringBuilder note)
+    {
         if (refused)
         {
             note.append(" were attached but not queued for saving: ") //$NON-NLS-1$
@@ -2987,7 +2998,7 @@ public class CreateProjectTool implements IMcpTool
     {
         try
         {
-            IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+            IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
             IProject resolvedProject = (newIProject != null) ? newIProject
                 : ProjectContext.of(effectiveProjectName).project();
             if (dtProjectManager != null && resolvedProject != null && resolvedProject.exists())
@@ -3002,7 +3013,7 @@ public class CreateProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError(LOG_PREFIX + "lifecycle wait error (" + kindLabel + ")", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error(LOG_PREFIX + "lifecycle wait error (" + kindLabel + ")", e); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return false;
     }
@@ -3041,7 +3052,7 @@ public class CreateProjectTool implements IMcpTool
             }
             catch (BackingStoreException e)
             {
-                Activator.logError(LOG_PREFIX + "failed to write v8codestyle prefs", e); //$NON-NLS-1$
+                Log.error(LOG_PREFIX + "failed to write v8codestyle prefs", e); //$NON-NLS-1$
                 codestyleNote = "v8codestyle prefs write failed: " + e.getMessage(); //$NON-NLS-1$
             }
         }

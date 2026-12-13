@@ -15,7 +15,8 @@ import java.util.Map;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.impl.DebugPauseTool;
@@ -93,9 +94,9 @@ public class ToolWaitBudgetTest
             MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS);
         assertEquals(MetadataCascadeBudget.Path.DEBUG.maxSeconds(), ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS);
         assertEquals(MetadataCascadeBudget.Path.CONSENT_STANDALONE.maxSeconds(),
-            PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
-        assertTrue(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS
-            >= PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+            ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        assertTrue(ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS
+            >= ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
         assertTrue(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS > 301);
         assertTrue(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS > 301);
         // Read-only/preview variants are never longer than the confirm path that bounds the shared parameter.

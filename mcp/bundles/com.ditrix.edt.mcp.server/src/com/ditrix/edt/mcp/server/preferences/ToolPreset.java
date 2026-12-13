@@ -10,6 +10,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /**
  * Predefined tool presets for quick configuration.
  * Each preset defines a set of tools to disable.

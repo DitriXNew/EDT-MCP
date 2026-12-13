@@ -28,7 +28,7 @@ re-invented most often:
 | Time left on a deadline | `BoundedJob.Deadline.remainingMs()` |
 | A bounded, cancellable background run | `BoundedJob.run` / `runWithDeadline`; `ConsentOperationBudget.run` for operations behind a consent preview (it owns the default preview budget) |
 | A wait that honours an interrupt | `InterruptiblePause` |
-| Exact integer from JSON text | `JsonUtils.parseIntegralInt` / `parseIntegralLong`; parameters via `JsonUtils.extract*` / `extractStrictInt` |
+| Exact integer from JSON text | `JsonNumbers.parseIntegralInt` / `parseIntegralLong`; parameters via `JsonUtils.extractIntArgument`, `JsonNumbers.extractLongArgument` or `JsonNumbers.extractStrictInt` |
 | Recognising a platform exception signature (unwrap reflective wrappers, type, top frame) | `PlatformFailures` — add an `isXxx(Throwable)` there, keep the decision in the caller |
 | "Our own validation refused the input" | an exception implementing `Refusals.Marker`, not a message match |
 | Credentials in text | `SecretScrubber` |
@@ -38,6 +38,8 @@ re-invented most often:
 A near-copy counts too: a second "once" guard, a second remaining-time formula, or a fallback such as
 `budget != null ? budget : new …` that repeats what the owner already does. Name the owner and the
 line in the finding. A finding that only says "duplicate" gives the author nothing to act on.
+
+For a Java API move, search direct calls, method references, reflective lookups and tests that inspect sources. Verify the MCP name, schema, errors and transaction boundaries remain intact. Include all callers and extracted classes in the [architecture and PMD comparison](../edt-mcp-architecture/references/checks.md).
 
 ## 2. One contract, one validator
 

@@ -67,12 +67,12 @@ public final class ModuleQueryExtractor
         // The EDT resource's syntax diagnostics, not the raw grammar's: EDT drops the grammar's "expected ';'"
         // after the last statement of a block before a preprocessor end (#EndRegion/#КонецОбласти, #EndIf, ...),
         // as the platform does. Refusing on raw errors rejected modules EDT itself accepts (#921).
-        Method methodScope = methodName == null ? null : BslModuleUtils.findMethod(module, methodName);
+        Method methodScope = methodName == null ? null : BslMethodDescription.findMethod(module, methodName);
         String missingScope = null;
         if (methodName != null && methodScope == null)
         {
             var scan = BslMethodRecovery.scan(source.lines().toList());
-            List<String> modelNames = BslModuleUtils.methodNames(module);
+            List<String> modelNames = BslMethodDescription.methodNames(module);
             if (scan.find(methodName) != null || !scan.availableNames(modelNames).equals(modelNames))
             {
                 missingScope = BslMethodRecovery.missingMethodForAnalysis(module, "the stored BSL module", methodName, scan);

@@ -11,6 +11,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -118,13 +119,13 @@ public class GetMetadataDetailsOwnedTemplatesTest
 
     private static String render(MetadataScope scope, String fqn, boolean full, String language)
     {
-        var context = new GetMetadataDetailsTool.RenderContext(null, scope, null, language, full, false, false, 0);
+        var context = new MetadataDetailsRead.RenderContext(null, scope, null, language, full, false, false, 0);
         StringBuilder markdown = new StringBuilder();
         List<String[]> failures = new ArrayList<>();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, markdown, failures, context);
+            MetadataDetailsRead.processFqn(fqn, markdown, failures, context);
         }
         finally
         {

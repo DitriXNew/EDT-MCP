@@ -18,8 +18,8 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
-import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
 /** A guide larger than the cap: default answer is the core plus topics, mode=full is cut with advice. */
 public class GetToolGuideToolTopicsTest

@@ -17,6 +17,7 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EEnum;
 import org.eclipse.emf.ecore.EEnumLiteral;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
@@ -27,7 +28,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlanContentItem;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -211,7 +211,7 @@ public final class ExchangePlanContentWriter
             }
             catch (RuntimeException e)
             {
-                Activator.logError("Failed to modify exchange plan content for " //$NON-NLS-1$
+                Log.error("Failed to modify exchange plan content for " //$NON-NLS-1$
                     + planName, e);
                 return Result.failed(ToolResult.error("Failed to modify exchange plan content: " //$NON-NLS-1$
                     + e.getMessage()).toJson());
@@ -416,6 +416,11 @@ public final class ExchangePlanContentWriter
         {
             return EntryPlan.failed(ToolResult.error(memberRefusal).toJson());
         }
+        return planNormalizedEntry(config, entry, op, fqn);
+    }
+
+    private static EntryPlan planNormalizedEntry(Configuration config, JsonObject entry, String op, String fqn)
+    {
         String normFqn = MetadataTypeUtils.normalizeFqn(fqn);
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(config, normFqn);
         if (node == null || node.object == null)

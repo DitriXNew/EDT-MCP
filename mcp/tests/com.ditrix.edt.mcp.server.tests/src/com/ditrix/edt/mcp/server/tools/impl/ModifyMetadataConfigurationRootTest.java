@@ -21,6 +21,8 @@ import java.util.function.Function;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ConfigurationModification;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
 import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
@@ -57,7 +59,7 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testTheSettablePropertiesAreAcceptedInAnyCase()
     {
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(props(
+        assertNull(ConfigurationModification.configurationRootPropertiesError(props(
             "{name:'version', value:'1.0.17.14'}", "{name:'Synonym', value:'S', language:'en'}", //$NON-NLS-1$ //$NON-NLS-2$
             "{name:'COPYRIGHT', value:'C'}", "{name:'vendorInformationAddress', value:'https://v'}"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -65,7 +67,7 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testABehaviourSettingIsRefusedWithTheSettableList()
     {
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(props(
+        String refusal = ConfigurationModification.configurationRootPropertiesError(props(
             "{name:'scriptVariant', value:'English'}")); //$NON-NLS-1$
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("'scriptVariant'")); //$NON-NLS-1$
@@ -79,9 +81,9 @@ public class ModifyMetadataConfigurationRootTest
     public void testCompatibilityModeIsAValueOnNativeRootsAndAStateOnExtensions()
     {
         List<JsonObject> mode = props("{name:'compatibilityMode', value:'8.3.10'}");
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false, true));
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, true);
+        assertNull(ConfigurationModification.configurationRootPropertiesError(mode, false));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(mode, false, true));
+        String refusal = ConfigurationModification.configurationRootPropertiesError(mode, true);
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("compatibilityMode"));
         assertTrue(refusal, refusal.contains("state"));
@@ -92,10 +94,10 @@ public class ModifyMetadataConfigurationRootTest
     public void testTheDataLockControlModeIsAcceptedOnANativeRootOnly()
     {
         List<JsonObject> mode = props("{name:'dataLockControlMode', value:'AutomaticAndManaged'}"); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(
+        assertNull(ConfigurationModification.configurationRootPropertiesError(mode));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(
             props("{name:'DataLockControlMode', value:'Managed'}"), false)); //$NON-NLS-1$
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, true);
+        String refusal = ConfigurationModification.configurationRootPropertiesError(mode, true);
         assertNotNull(refusal);
         assertTrue(refusal, refusal.startsWith("'dataLockControlMode' is a setting of a configuration")); //$NON-NLS-1$
     }
@@ -113,15 +115,15 @@ public class ModifyMetadataConfigurationRootTest
         assertFalse(ConfigurationRoot.isMobileOnly(null));
 
         List<JsonObject> mode = props("{name:'dataLockControlMode', value:'Managed'}"); //$NON-NLS-1$
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(mode, false,
+        String refusal = ConfigurationModification.configurationRootPropertiesError(mode, false,
             ConfigurationRoot.isMobileOnly(mobile));
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("EDT disables this property for a configuration used only on mobile devices")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("version")); //$NON-NLS-1$
-        assertEquals(refusal, ModifyMetadataTool.configurationRootRefusal(null, false, false, mode, false, true));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(mode, false,
+        assertEquals(refusal, ConfigurationModification.configurationRootRefusal(null, false, false, mode, false, true));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(mode, false,
             ConfigurationRoot.isMobileOnly(desktop)));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(
+        assertNull(ConfigurationModification.configurationRootPropertiesError(
             props("{name:'version', value:'1.0'}"), false, true)); //$NON-NLS-1$
     }
 
@@ -130,14 +132,14 @@ public class ModifyMetadataConfigurationRootTest
     public void testTheDefaultRolesAreAcceptedOnEveryRoot()
     {
         List<JsonObject> roles = props("{name:'defaultRoles', value:['Role.Admin']}"); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, false));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, true));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(roles, false, true));
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(props("{name:'DefaultRoles', value:[]}"), true)); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false,
+        assertNull(ConfigurationModification.configurationRootPropertiesError(roles, false));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(roles, true));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(roles, false, true));
+        assertNull(ConfigurationModification.configurationRootPropertiesError(props("{name:'DefaultRoles', value:[]}"), true)); //$NON-NLS-1$
+        assertNull(ConfigurationModification.configurationRootRefusal(null, false, false,
             props("{name:'version', value:'1.0'}", "{name:'defaultRoles', value:['Role.Admin']}"), true)); //$NON-NLS-1$ //$NON-NLS-2$
         // the sibling role list stays closed
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(
+        String refusal = ConfigurationModification.configurationRootPropertiesError(
             props("{name:'standaloneConfigurationRestrictionRoles', value:[]}"), false); //$NON-NLS-1$
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("defaultRoles")); //$NON-NLS-1$
@@ -146,7 +148,7 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testTheNameIsRefusedWithoutARenamePointer()
     {
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(props("{name:'name', value:'X'}")); //$NON-NLS-1$
+        String refusal = ConfigurationModification.configurationRootPropertiesError(props("{name:'name', value:'X'}")); //$NON-NLS-1$
         assertNotNull(refusal);
         assertTrue(refusal, refusal.startsWith("'name' is not settable on the configuration root")); //$NON-NLS-1$
         assertFalse("the root has no cascading rename: " + refusal, refusal.contains("rename_metadata_object")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -158,7 +160,7 @@ public class ModifyMetadataConfigurationRootTest
         for (String name : new String[] { "keepMappingToExtendedConfigurationObjectsByIDs", "namePrefix", //$NON-NLS-1$ //$NON-NLS-2$
             "configurationExtensionCompatibilityMode" }) //$NON-NLS-1$
         {
-            String refusal = ModifyMetadataTool.configurationRootPropertiesError(
+            String refusal = ConfigurationModification.configurationRootPropertiesError(
                 props("{name:'" + name + "', value:'x'}")); //$NON-NLS-1$ //$NON-NLS-2$
             assertNotNull(name, refusal);
             assertTrue(refusal, refusal.startsWith("'" + name + "' is a setting of an extension")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -166,7 +168,7 @@ public class ModifyMetadataConfigurationRootTest
         // the purpose stays closed everywhere, an extension's root included
         for (boolean extension : new boolean[] { false, true })
         {
-            String refusal = ModifyMetadataTool.configurationRootPropertiesError(
+            String refusal = ConfigurationModification.configurationRootPropertiesError(
                 props("{name:'configurationExtensionPurpose', value:'x'}"), extension); //$NON-NLS-1$
             assertNotNull(refusal);
             assertTrue(refusal, refusal.startsWith("'configurationExtensionPurpose' is not settable")); //$NON-NLS-1$
@@ -176,13 +178,13 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testNamePrefixAndKeepMappingOffCarryAWarning()
     {
-        List<String> warnings = ModifyMetadataTool.rootWarnings(props("{name:'namePrefix', value:'p_'}", //$NON-NLS-1$
+        List<String> warnings = ConfigurationModification.rootWarnings(props("{name:'namePrefix', value:'p_'}", //$NON-NLS-1$
             "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:false}")); //$NON-NLS-1$
         assertEquals(warnings.toString(), 2, warnings.size());
         assertTrue(warnings.get(0), warnings.get(0).contains("renames nothing") //$NON-NLS-1$
             && warnings.get(0).contains("no longer match")); //$NON-NLS-1$
         assertTrue(warnings.get(1), warnings.get(1).contains("without one after it is turned on again")); //$NON-NLS-1$
-        List<String> enabling = ModifyMetadataTool.rootWarnings(props(
+        List<String> enabling = ConfigurationModification.rootWarnings(props(
             "{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:true}", "{name:'version', value:'1'}")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(enabling.toString(), 1, enabling.size());
         assertTrue(enabling.get(0), enabling.get(0).contains("does not backfill extendedConfigurationObject") //$NON-NLS-1$
@@ -192,7 +194,7 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testOneClosedEntryRefusesTheWholeBatch()
     {
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(props(
+        String refusal = ConfigurationModification.configurationRootPropertiesError(props(
             "{name:'version', value:'1.0'}", "{name:'scriptVariant', value:'English'}")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a settable first entry must not let the closed second one through", refusal); //$NON-NLS-1$
         assertTrue(refusal, refusal.startsWith("'scriptVariant' is not settable")); //$NON-NLS-1$
@@ -203,7 +205,7 @@ public class ModifyMetadataConfigurationRootTest
     {
         for (String entry : new String[] { "{value:'x'}", "{name:'', value:'x'}", "{name:null, value:'x'}" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            String refusal = ModifyMetadataTool.configurationRootPropertiesError(props(entry));
+            String refusal = ConfigurationModification.configurationRootPropertiesError(props(entry));
             assertNotNull(entry, refusal);
             assertTrue(refusal, refusal.contains("non-empty 'name'")); //$NON-NLS-1$
         }
@@ -212,12 +214,12 @@ public class ModifyMetadataConfigurationRootTest
     @Test
     public void testOnlyPropertiesAreAcceptedOnTheRoot()
     {
-        assertNull(ModifyMetadataTool.configurationRootPayloadError(false, false));
-        String role = ModifyMetadataTool.configurationRootPayloadError(true, false);
+        assertNull(ConfigurationModification.configurationRootPayloadError(false, false));
+        String role = ConfigurationModification.configurationRootPayloadError(true, false);
         assertNotNull(role);
         assertTrue(role, role.contains("'rights'")); //$NON-NLS-1$
         assertTrue(role, role.contains("accepts only 'properties'")); //$NON-NLS-1$
-        String content = ModifyMetadataTool.configurationRootPayloadError(false, true);
+        String content = ConfigurationModification.configurationRootPayloadError(false, true);
         assertNotNull(content);
         assertTrue(content, content.contains("'content'")); //$NON-NLS-1$
         for (String refusal : new String[] { role, content })
@@ -239,16 +241,16 @@ public class ModifyMetadataConfigurationRootTest
         List<JsonObject> settable = props("{name:'version', value:'1.0'}"); //$NON-NLS-1$
 
         assertEquals("the address error", //$NON-NLS-1$
-            ModifyMetadataTool.configurationRootRefusal("the address error", true, true, closed)); //$NON-NLS-1$
-        String payload = ModifyMetadataTool.configurationRootRefusal(null, false, true, closed);
+            ConfigurationModification.configurationRootRefusal("the address error", true, true, closed)); //$NON-NLS-1$
+        String payload = ConfigurationModification.configurationRootRefusal(null, false, true, closed);
         assertNotNull(payload);
         assertTrue(payload, payload.contains("'content'")); //$NON-NLS-1$
-        String property = ModifyMetadataTool.configurationRootRefusal(null, false, false, closed);
+        String property = ConfigurationModification.configurationRootRefusal(null, false, false, closed);
         assertNotNull(property);
         assertTrue(property, property.startsWith("'scriptVariant' is not settable")); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, settable));
+        assertNull(ConfigurationModification.configurationRootRefusal(null, false, false, settable));
         assertNull("a call with no properties at all is refused before the dispatch (properties is required)", //$NON-NLS-1$
-            ModifyMetadataTool.configurationRootRefusal(null, false, false, Collections.emptyList()));
+            ConfigurationModification.configurationRootRefusal(null, false, false, Collections.emptyList()));
     }
 
     /**
@@ -319,27 +321,27 @@ public class ModifyMetadataConfigurationRootTest
         RecordingWrite write = new RecordingWrite();
         List<JsonObject> settable = props("{name:'version', value:'1.0'}"); //$NON-NLS-1$
 
-        String closed = errorOf(ModifyMetadataTool.dispatchConfigurationRoot(scope, "Configuration", false, //$NON-NLS-1$
+        String closed = errorOf(ConfigurationModification.dispatchConfigurationRoot(scope, "Configuration", false, //$NON-NLS-1$
             false, props("{name:'version', value:'1.0'}", "{name:'catalogs', value:[]}"), write)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(closed, closed.startsWith("'catalogs' is not settable on the configuration root")); //$NON-NLS-1$
-        String payload = errorOf(ModifyMetadataTool.dispatchConfigurationRoot(scope, "Configuration", false, //$NON-NLS-1$
+        String payload = errorOf(ConfigurationModification.dispatchConfigurationRoot(scope, "Configuration", false, //$NON-NLS-1$
             true, settable, write));
         assertTrue(payload, payload.contains("accepts only 'properties'")); //$NON-NLS-1$
-        String otherName = errorOf(ModifyMetadataTool.dispatchConfigurationRoot(scope, "Configuration.Other", //$NON-NLS-1$
+        String otherName = errorOf(ConfigurationModification.dispatchConfigurationRoot(scope, "Configuration.Other", //$NON-NLS-1$
             false, false, settable, write));
         assertTrue(otherName, otherName.contains("'Cfg'")); //$NON-NLS-1$
-        String external = errorOf(ModifyMetadataTool.dispatchConfigurationRoot(
+        String external = errorOf(ConfigurationModification.dispatchConfigurationRoot(
             MetadataScopeTestFixtures.externalObjectsWithBase(config), "Configuration", false, false, //$NON-NLS-1$
             settable, write));
         assertTrue(external, external.contains("external-objects")); //$NON-NLS-1$
         assertTrue("nothing refused may reach the write: " + write.written, write.written.isEmpty()); //$NON-NLS-1$
 
         assertNull("not a root address: the caller goes on down the normal path", //$NON-NLS-1$
-            ModifyMetadataTool.dispatchConfigurationRoot(scope, "Catalog.Goods", false, false, settable, //$NON-NLS-1$
+            ConfigurationModification.dispatchConfigurationRoot(scope, "Catalog.Goods", false, false, settable, //$NON-NLS-1$
                 write));
         assertTrue(write.written.toString(), write.written.isEmpty());
 
-        assertEquals("WRITTEN", ModifyMetadataTool.dispatchConfigurationRoot(scope, "Configuration.Cfg", false, //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("WRITTEN", ConfigurationModification.dispatchConfigurationRoot(scope, "Configuration.Cfg", false, //$NON-NLS-1$ //$NON-NLS-2$
             false, props("{name:'version', value:'1.0'}", "{name:'Synonym', value:'S', language:'en'}"), //$NON-NLS-1$ //$NON-NLS-2$
             write));
         assertEquals(1, write.written.size());
@@ -353,7 +355,7 @@ public class ModifyMetadataConfigurationRootTest
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         config.setName("Cfg"); //$NON-NLS-1$
-        String message = ModifyMetadataTool.nodeNotFoundMessage(MetadataScope.ofConfiguration(config),
+        String message = ModificationTarget.nodeNotFoundMessage(MetadataScope.ofConfiguration(config),
             "Catalog.Missing", "Catalog.Missing"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(message, message.startsWith("Node not found: Catalog.Missing. Use 'Type.Name' for a top " //$NON-NLS-1$
             + "object, 'Type.Name.Kind.Name' for a member, or 'Configuration' for the configuration root. Use " //$NON-NLS-1$
@@ -365,15 +367,15 @@ public class ModifyMetadataConfigurationRootTest
     {
         List<JsonObject> own = props("{name:'keepMappingToExtendedConfigurationObjectsByIDs', value:false}", //$NON-NLS-1$
             "{name:'namePrefix', value:'p_'}", "{name:'configurationExtensionCompatibilityMode', value:'8.3.27'}"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(ModifyMetadataTool.configurationRootPropertiesError(own, true));
-        String refusal = ModifyMetadataTool.configurationRootPropertiesError(own, false);
+        assertNull(ConfigurationModification.configurationRootPropertiesError(own, true));
+        String refusal = ConfigurationModification.configurationRootPropertiesError(own, false);
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("not an extension")); //$NON-NLS-1$
-        String closed = ModifyMetadataTool.configurationRootPropertiesError(
+        String closed = ConfigurationModification.configurationRootPropertiesError(
             props("{name:'configurationExtensionPurpose', value:'Patch'}"), true); //$NON-NLS-1$
         assertNotNull(closed);
         assertTrue(closed, closed.contains("state: None|Checked")); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own, true));
-        assertNotNull(ModifyMetadataTool.configurationRootRefusal(null, false, false, own));
+        assertNull(ConfigurationModification.configurationRootRefusal(null, false, false, own, true));
+        assertNotNull(ConfigurationModification.configurationRootRefusal(null, false, false, own));
     }
 }

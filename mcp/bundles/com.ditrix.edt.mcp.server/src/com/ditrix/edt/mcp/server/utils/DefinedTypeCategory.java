@@ -95,6 +95,11 @@ final class DefinedTypeCategory
         {
             throw new Unavailable(NO_CATEGORY, e);
         }
+        return requireCategory(version, found);
+    }
+
+    private static DefinedTypeCategory requireCategory(Version version, ITypeInfoCategory found) throws Unavailable
+    {
         if (found == null)
         {
             throw new Unavailable(NO_CATEGORY, null);

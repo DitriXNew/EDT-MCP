@@ -15,12 +15,13 @@ import java.util.function.Consumer;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.execution.ToolsChangedListeners;
 import com.ditrix.edt.mcp.server.Hooked;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 
 /**
  * A change of the tool list is handed to each connection, which writes the notification on its own: a client that

@@ -108,7 +108,7 @@ public class ControlledMetadataPropertiesTest
         var refreshed = block(owner).getTypeExtension();
         assertEquals(15, refreshed.getStringQualifiers().getLength());
         assertEquals(List.of("String:CHECKED", "Number:CHECKED", "Boolean:EXTENDED"), refreshed.getTypes().stream()
-            .map(item -> AdoptedPropertyRouter.typeName(item.getType()) + ":" + item.getState().name()).toList());
+            .map(item -> AdoptedTypes.typeName(item.getType()) + ":" + item.getState().name()).toList());
         assertTrue(owner.getType() == null || owner.getType().getTypes().isEmpty());
         assertEquals(AdoptedPropertyRouter.Decision.Kind.DROP, route(owner, Version.V8_5_1, platform).decision(0).kind());
     }
@@ -176,7 +176,7 @@ public class ControlledMetadataPropertiesTest
         var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
         assertNull(MetadataPropertyApplierTest.prepare(owner, "type", "fromBase", changes));
         var change = changes.get(0);
-        return AdoptedPropertyRouter.route(new AdoptedPropertyRouter.Request(owner, FQN, null, null, null, version,
+        return AdoptedBatchRouting.route(new AdoptedPropertyRouter.Request(owner, FQN, null, null, null, version,
             List.of(new AdoptedPropertyRouter.Change(change.feature(), change.value(), null))), platform);
     }
 
@@ -195,7 +195,7 @@ public class ControlledMetadataPropertiesTest
 
     private static BaseValue<BaseRead> base(TypeDescription type)
     {
-        return new BaseValue<>(BaseRead.Status.FOUND, null, AdoptedPropertyRouter.snapshotType(type));
+        return new BaseValue<>(BaseRead.Status.FOUND, null, AdoptedBaseReads.snapshotType(type));
     }
 
     private static TypeDescription number(int precision)

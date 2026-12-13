@@ -15,19 +15,27 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.model.Function;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslPreamble;
+import com.ditrix.edt.mcp.server.utils.BslRegions;
+import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
@@ -201,7 +209,7 @@ public class ReadMethodSourceTool implements IMcpTool
                     resultRef.set(ToolResult.error(refusal).toJson());
                     return;
                 }
-                Activator.logError("Error reading method via EMF", e); //$NON-NLS-1$
+                Log.error("Error reading method via EMF", e); //$NON-NLS-1$
                 resultRef.set(null); // Signal to try fallback
             }
         });
@@ -226,7 +234,7 @@ public class ReadMethodSourceTool implements IMcpTool
     static List<String> listedNames(Map<String, String> params)
     {
         List<String> names = new ArrayList<>();
-        List<String> raw = JsonUtils.extractArrayArgument(params, KEY_METHOD_NAMES);
+        List<String> raw = JsonArrayArguments.extractArrayArgument(params, KEY_METHOD_NAMES);
         if (raw != null)
         {
             for (String name : raw)
@@ -244,7 +252,7 @@ public class ReadMethodSourceTool implements IMcpTool
      * The names to read: {@code methodName} (when given) followed by {@code methodNames}, in
      * request order, with duplicates dropped by the lookup's own rule: a name is a duplicate
      * when it {@link String#equalsIgnoreCase equalsIgnoreCase} a name already kept - the very
-     * comparison {@link BslModuleUtils#findMethod} and the text scan use - so it would only
+     * comparison {@link BslMethodDescription#findMethod} and the text scan use - so it would only
      * render the same method twice. (Lower-casing is NOT that rule: a capital I with a dot
      * above and a plain i are equal ignoring case yet lower-case differently.) At most
      * {@link #MAX_METHOD_NAMES} names, so the quadratic check is cheap.
@@ -315,7 +323,7 @@ public class ReadMethodSourceTool implements IMcpTool
         boolean needsText = false;
         for (String name : names)
         {
-            Method method = BslModuleUtils.findMethod(module, name);
+            Method method = BslMethodDescription.findMethod(module, name);
             modelMethods.add(method);
             needsText |= method == null;
         }
@@ -329,7 +337,7 @@ public class ReadMethodSourceTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logWarning("readMethodViaEmf: failed to read file, using getText(): " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("readMethodViaEmf: failed to read file, using getText(): " + e.getMessage()); //$NON-NLS-1$
             if (multi)
             {
                 // Several sections need real line numbers: let the text path report the read.
@@ -371,8 +379,8 @@ public class ReadMethodSourceTool implements IMcpTool
         }
         if (located.isEmpty())
         {
-            return ToolResult.error(BslModuleUtils.buildMethodsNotFoundResponse(names, modulePath,
-                text.availableNames(BslModuleUtils.methodNames(module)))).toJson();
+            return ToolResult.error(BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath,
+                text.availableNames(BslMethodDescription.methodNames(module)))).toJson();
         }
 
         // Whole-MODULE revision token (not just this method) so the caller can round-trip
@@ -387,17 +395,17 @@ public class ReadMethodSourceTool implements IMcpTool
     private LocatedMethod locateFromModel(Module module, Method method, List<String> allLines)
     {
         int startLine = access.startLine(method);
-        int from = Math.max(1, BslModuleUtils.findDocCommentStartLine(allLines, startLine));
+        int from = Math.max(1, BslPreamble.findDocCommentStartLine(allLines, startLine));
         int to = Math.min(allLines.size(), access.endLine(method));
         return new LocatedMethod(method.getName(), method instanceof Function, method.isExport(),
-            from, to, BslModuleUtils.findRegionForLine(allLines, startLine), access.footer(module, method));
+            from, to, BslRegions.findRegionForLine(allLines, startLine), access.footer(module, method));
     }
 
     private static LocatedMethod locateFromText(BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span,
         String name, boolean recovered)
     {
         String region = recovered ? text.region(span)
-            : BslModuleUtils.findRegionForLine(text.lines(), span.startLine + 1);
+            : BslRegions.findRegionForLine(text.lines(), span.startLine + 1);
         String notice = recovered ? "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n" : null; //$NON-NLS-1$ //$NON-NLS-2$
         return new LocatedMethod(name, span.isFunction, text.exported(span), span.startLine + 1,
             span.endLine + 1, region, notice);
@@ -427,7 +435,7 @@ public class ReadMethodSourceTool implements IMcpTool
             IFile file = access.resolve(project, modulePath);
             if (file == null)
             {
-                return ToolResult.error(BslModuleUtils.missingModule(modulePath)).toJson();
+                return ToolResult.error(BslModuleFiles.missingModule(modulePath)).toJson();
             }
             if (!file.exists())
             {
@@ -453,7 +461,7 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             if (located.isEmpty())
             {
-                return ToolResult.error(BslModuleUtils.buildMethodsNotFoundResponse(names, modulePath, text.names())).toJson();
+                return ToolResult.error(BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath, text.names())).toJson();
             }
 
             // Whole-MODULE revision token (see readViaEmf) for the expectedHash
@@ -516,30 +524,7 @@ public class ReadMethodSourceTool implements IMcpTool
         List<BslDuplicateMethods.Group> repeated = BslDuplicateMethods.find(allLines);
         if (!multi)
         {
-            LocatedMethod method = located.get(0);
-            fm.put(KEY_METHOD, method.name)
-                .put("type", typeOf(method)) //$NON-NLS-1$
-                .put(KEY_EXPORT, method.export)
-                .put(KEY_START_LINE, method.from)
-                .put(KEY_END_LINE, method.to)
-                .put(KEY_TOTAL_LINES, allLines.size());
-            if (method.region != null)
-            {
-                fm.put(KEY_REGION, method.region);
-            }
-            BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name);
-            if (group != null)
-            {
-                List<String> ranges = new ArrayList<>();
-                for (BslDuplicateMethods.Declaration declaration : group.declarations)
-                {
-                    ranges.add(declaration.range());
-                }
-                fm.putList(KEY_DUPLICATE_DECLARATIONS, ranges);
-                appendDuplicateNotice(sb, group, method);
-            }
-            appendBody(sb, allLines, method);
-            return fm.wrapContent(sb.toString());
+            return renderLocatedMethod(allLines, located, fm, sb, repeated);
         }
 
         fm.put(KEY_TOTAL_LINES, allLines.size())
@@ -574,6 +559,35 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             appendBody(sb, allLines, method);
         }
+        return fm.wrapContent(sb.toString());
+    }
+
+    private static String renderLocatedMethod(List<String> allLines, List<LocatedMethod> located, FrontMatter fm,
+        StringBuilder sb, List<BslDuplicateMethods.Group> repeated)
+    {
+        LocatedMethod method = located.get(0);
+        fm.put(KEY_METHOD, method.name)
+            .put("type", typeOf(method)) //$NON-NLS-1$
+            .put(KEY_EXPORT, method.export)
+            .put(KEY_START_LINE, method.from)
+            .put(KEY_END_LINE, method.to)
+            .put(KEY_TOTAL_LINES, allLines.size());
+        if (method.region != null)
+        {
+            fm.put(KEY_REGION, method.region);
+        }
+        BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name);
+        if (group != null)
+        {
+            List<String> ranges = new ArrayList<>();
+            for (BslDuplicateMethods.Declaration declaration : group.declarations)
+            {
+                ranges.add(declaration.range());
+            }
+            fm.putList(KEY_DUPLICATE_DECLARATIONS, ranges);
+            appendDuplicateNotice(sb, group, method);
+        }
+        appendBody(sb, allLines, method);
         return fm.wrapContent(sb.toString());
     }
 
@@ -645,11 +659,11 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         try
         {
-            return ContentHash.of(BslModuleUtils.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            return ContentHash.of(BslModuleText.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
         }
         catch (Exception e)
         {
-            Activator.logWarning("read_method_source: contentHash unavailable: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("read_method_source: contentHash unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
     }
@@ -661,7 +675,7 @@ public class ReadMethodSourceTool implements IMcpTool
     private String readMethodFromEmfText(Method method, String projectName, String modulePath,
         int startLine, int endLine)
     {
-        String sourceText = BslModuleUtils.getSourceText(method);
+        String sourceText = BslSourceLocations.getSourceText(method);
         String typeStr = method instanceof Function ? TYPE_FUNCTION : TYPE_PROCEDURE; //$NON-NLS-1$ //$NON-NLS-2$
 
         FrontMatter fm = FrontMatter.create()
@@ -725,19 +739,19 @@ public class ReadMethodSourceTool implements IMcpTool
         @Override
         public Module load(IProject project, String modulePath)
         {
-            return BslModuleUtils.loadModule(project, modulePath);
+            return BslModuleModels.loadModule(project, modulePath);
         }
 
         @Override
         public IFile resolve(IProject project, String modulePath)
         {
-            return BslModuleUtils.resolveModuleFile(project, modulePath);
+            return BslModuleFiles.resolveModuleFile(project, modulePath);
         }
 
         @Override
         public List<String> readLines(IFile file) throws Exception
         {
-            return BslModuleUtils.readFileLines(file);
+            return BslModuleText.readFileLines(file);
         }
 
         @Override
@@ -749,13 +763,13 @@ public class ReadMethodSourceTool implements IMcpTool
         @Override
         public int startLine(Method method)
         {
-            return BslModuleUtils.getStartLine(method);
+            return BslSourceLocations.getStartLine(method);
         }
 
         @Override
         public int endLine(Method method)
         {
-            return BslModuleUtils.getEndLine(method);
+            return BslSourceLocations.getEndLine(method);
         }
 
         @Override

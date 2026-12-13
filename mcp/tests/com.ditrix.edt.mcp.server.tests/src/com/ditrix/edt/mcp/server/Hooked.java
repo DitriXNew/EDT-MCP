@@ -12,7 +12,8 @@ import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
-import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 
 /**
  * A server whose steps the test holds or changes: the registration of a call (the window between the transport

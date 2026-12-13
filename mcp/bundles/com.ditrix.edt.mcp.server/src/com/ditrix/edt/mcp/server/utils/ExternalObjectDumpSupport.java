@@ -10,13 +10,13 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumpSupport;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumper;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.e1c.g5.dt.applications.ApplicationException;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Shared backend for {@code build_external_objects} (issue #122): resolves the
@@ -44,7 +44,7 @@ public final class ExternalObjectDumpSupport
     /** Mirrors EDT's AbstractExternalObjectOperator before it reads the default application. */
     public static IProject infobaseProject(IProject project)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         return infobaseProject(project, activator == null ? null : activator.getDtProjectManager());
     }
 
@@ -128,7 +128,7 @@ public final class ExternalObjectDumpSupport
         }
         catch (Exception e) // NOSONAR probe must never crash the tool
         {
-            Activator.logError("external object dump: could not resolve " + service.getSimpleName() //$NON-NLS-1$
+            Log.error("external object dump: could not resolve " + service.getSimpleName() //$NON-NLS-1$
                 + " (the EDT platform-services plugin may not be ready)", e); //$NON-NLS-1$
             return null;
         }

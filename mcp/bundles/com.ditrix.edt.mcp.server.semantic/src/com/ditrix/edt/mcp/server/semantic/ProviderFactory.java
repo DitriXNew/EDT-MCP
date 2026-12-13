@@ -14,6 +14,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 
 final class ProviderFactory {
     static final class ProxyConfigurationException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+
         ProxyConfigurationException(String message) { super(message); }
     }
     record Selection(EmbeddingProvider provider, String reason) { }

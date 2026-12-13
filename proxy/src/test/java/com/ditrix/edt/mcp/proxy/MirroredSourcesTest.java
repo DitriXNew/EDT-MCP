@@ -47,6 +47,7 @@ public class MirroredSourcesTest
 
     private static final Path PLUGIN_TRANSPORT = PLUGIN_MAIN.resolve("transport/HttpTransport.java"); //$NON-NLS-1$
     private static final Path PLUGIN_SERVER = PLUGIN_MAIN.resolve("McpServer.java"); //$NON-NLS-1$
+    private static final Path PLUGIN_TIMING = PLUGIN_MAIN.resolve("utils/ServerTiming.java"); //$NON-NLS-1$
     private static final Path PROXY_HANDLER = PROXY_MAIN.resolve("McpProxyHandler.java"); //$NON-NLS-1$
     private static final String REGION_START = "// <mirrored region: request body read>"; //$NON-NLS-1$
     private static final String REGION_END = "// </mirrored region>"; //$NON-NLS-1$
@@ -60,7 +61,7 @@ public class MirroredSourcesTest
     @Test
     public void cancellationSlotsIsThePluginsCancellationSlots() throws IOException
     {
-        assertMirrors(PLUGIN_MAIN.resolve("transport/CancellationSlots.java"), //$NON-NLS-1$
+        assertMirrors(PLUGIN_MAIN.resolve("execution/CancellationSlots.java"), //$NON-NLS-1$
             PROXY_MAIN.resolve("CancellationSlots.java")); //$NON-NLS-1$
     }
 
@@ -73,7 +74,7 @@ public class MirroredSourcesTest
     @Test
     public void cancellationSlotsIsPinnedByThePluginsCases() throws IOException
     {
-        assertMirrors(PLUGIN_TEST.resolve("transport/CancellationSlotsTest.java"), //$NON-NLS-1$
+        assertMirrors(PLUGIN_TEST.resolve("execution/CancellationSlotsTest.java"), //$NON-NLS-1$
             PROXY_TEST.resolve("CancellationSlotsTest.java")); //$NON-NLS-1$
     }
 
@@ -100,8 +101,13 @@ public class MirroredSourcesTest
     public void theProxyWaitsForTheBackendsOwnResponseDeadline() throws IOException
     {
         assumePluginSources(PLUGIN_SERVER);
-        long timeoutSeconds = Long.parseLong(initialiser(PLUGIN_SERVER, "RESPONSE_TIMEOUT_S").replace("L", "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String deadline = initialiser(PLUGIN_SERVER, "DEFERRED_RESPONSE_DEADLINE_MS"); //$NON-NLS-1$
+        assumePluginSources(PLUGIN_TIMING);
+        for (String constant : List.of("RESPONSE_TIMEOUT_S", "DEFERRED_RESPONSE_DEADLINE_MS", "TOOL_QUEUE_WAIT_MS")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertEquals("ServerTiming." + constant, initialiser(PLUGIN_SERVER, constant)); //$NON-NLS-1$
+        }
+        long timeoutSeconds = Long.parseLong(initialiser(PLUGIN_TIMING, "RESPONSE_TIMEOUT_S").replace("L", "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String deadline = initialiser(PLUGIN_TIMING, "DEFERRED_RESPONSE_DEADLINE_MS"); //$NON-NLS-1$
         Matcher margin = Pattern.compile("\\(RESPONSE_TIMEOUT_S - (\\d+)L?\\) \\* 1000L?").matcher(deadline); //$NON-NLS-1$
         assertTrue("the plugin's response deadline is no longer (RESPONSE_TIMEOUT_S - margin) * 1000: " + deadline //$NON-NLS-1$
             + " - check it against ProxyConfig.BACKEND_RESPONSE_DEADLINE_SECONDS and update this test", //$NON-NLS-1$
@@ -127,7 +133,7 @@ public class MirroredSourcesTest
     @Test
     public void daemonThreadsIsThePluginsDaemonThreads() throws IOException
     {
-        assertMirrors(PLUGIN_MAIN.resolve("utils/DaemonThreads.java"), PROXY_MAIN.resolve("DaemonThreads.java")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertMirrors(PLUGIN_MAIN.resolve("host/DaemonThreads.java"), PROXY_MAIN.resolve("DaemonThreads.java")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -163,8 +169,8 @@ public class MirroredSourcesTest
     private static final Path PLUGIN_CONSTANTS = PLUGIN_MAIN.resolve("protocol/McpConstants.java"); //$NON-NLS-1$
     private static final Path PLUGIN_KEYS = PLUGIN_MAIN.resolve("protocol/McpKeys.java"); //$NON-NLS-1$
     private static final Path PLUGIN_REQUEST = PLUGIN_MAIN.resolve("protocol/jsonrpc/JsonRpcRequest.java"); //$NON-NLS-1$
-    private static final Path PLUGIN_JSON_UTILS = PLUGIN_MAIN.resolve("protocol/JsonUtils.java"); //$NON-NLS-1$
-    private static final Path PLUGIN_OUTPUT_GUARD = PLUGIN_MAIN.resolve("utils/OutputSizeGuard.java"); //$NON-NLS-1$
+    private static final Path PLUGIN_SERVER_RESPONSES = PLUGIN_MAIN.resolve("protocol/ServerResponses.java"); //$NON-NLS-1$
+    private static final Path PLUGIN_OUTPUT_GUARD = PLUGIN_MAIN.resolve("protocol/OutputSizeGuard.java"); //$NON-NLS-1$
     private static final Path PROXY_WIRE = PROXY_MAIN.resolve("McpWire.java"); //$NON-NLS-1$
     private static final Path PLUGIN_LIST_PROJECTS = PLUGIN_MAIN.resolve("tools/impl/ListProjectsTool.java"); //$NON-NLS-1$
 
@@ -225,13 +231,13 @@ public class MirroredSourcesTest
         { PROXY_MAIN.resolve("McpRequests.java"), "MAX_RELAYED_REASON_CHARS", PLUGIN_CONSTANTS, "MAX_RELAYED_REASON_CHARS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Backend.java"), "PROTOCOL_VERSION", PLUGIN_CONSTANTS, "PROTOCOL_VERSION" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Backend.java"), "HEADER_PROTOCOL_VERSION", PLUGIN_CONSTANTS, "HEADER_PROTOCOL_VERSION" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_KEY_STATUS", PLUGIN_JSON_UTILS, "KEY_STATUS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_OK", PLUGIN_JSON_UTILS, "HEALTH_STATUS_OK" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_STARTING", PLUGIN_JSON_UTILS, "HEALTH_STATUS_STARTING" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_DEGRADED", PLUGIN_JSON_UTILS, "HEALTH_STATUS_DEGRADED" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_KEY_STATUS", PLUGIN_SERVER_RESPONSES, "KEY_STATUS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_OK", PLUGIN_SERVER_RESPONSES, "HEALTH_STATUS_OK" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_STARTING", PLUGIN_SERVER_RESPONSES, "HEALTH_STATUS_STARTING" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "HEALTH_STATUS_DEGRADED", PLUGIN_SERVER_RESPONSES, "HEALTH_STATUS_DEGRADED" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "MAX_CONTENT_CHARS", PLUGIN_OUTPUT_GUARD, "MAX_CONTENT_CHARS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "TRUNCATION_NOTICE", PLUGIN_OUTPUT_GUARD, "TRUNCATION_NOTICE" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("Backend.java"), "TOOL_QUEUE_WAIT_MS", PLUGIN_SERVER, "TOOL_QUEUE_WAIT_MS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "TOOL_QUEUE_WAIT_MS", PLUGIN_TIMING, "TOOL_QUEUE_WAIT_MS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Main.java"), "REQUEST_READ_TIMEOUT_S", PLUGIN_SERVER, "REQUEST_READ_TIMEOUT_S" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // The list_projects the proxy asks every EDT for, and the members of the payload it reads.
         { PROXY_MAIN.resolve("ProjectRouter.java"), "TOOL_LIST_PROJECTS", PLUGIN_LIST_PROJECTS, "NAME" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

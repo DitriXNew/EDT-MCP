@@ -31,7 +31,7 @@ public final class MetadataPathResolver
      * </ul>
      *
      * <p>The form segment accepts the same token set as
-     * {@link FormElementWriter#isFormToken(String)} - {@code Form} / {@code Forms} and their Russian
+     * {@link FormMemberAddress#isFormToken(String)} - {@code Form} / {@code Forms} and their Russian
      * equivalents, case-insensitive - so a form FQN accepted by create_metadata resolves here too.
      * Russian type names are also supported (e.g. "Справочник.Товары.Forms.ФормаЭлемента").
      *
@@ -73,7 +73,7 @@ public final class MetadataPathResolver
 
             // ONE shared predicate with the FQN parsers (Form/Forms + Russian, case-insensitive), so
             // every form path create_metadata accepts is addressable by screenshot/snapshot too.
-            if (!FormElementWriter.isFormToken(formsKeyword))
+            if (!FormMemberAddress.isFormToken(formsKeyword))
             {
                 return null;
             }

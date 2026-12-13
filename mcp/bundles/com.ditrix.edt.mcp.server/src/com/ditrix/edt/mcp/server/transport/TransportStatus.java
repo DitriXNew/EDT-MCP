@@ -8,19 +8,18 @@ package com.ditrix.edt.mcp.server.transport;
 
 import java.util.function.BooleanSupplier;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 
 /** Shared listener snapshot for diagnostics and workbench UI. */
 public record TransportStatus(boolean http, boolean ipc)
 {
     public static TransportStatus read()
     {
-        Activator plugin = Activator.getDefault();
-        return read(plugin == null ? null : plugin.getMcpServer(), StdioPluginSupport::isIpcRunning);
+        return read(ServerAccess.current(), StdioPluginSupport::isIpcRunning);
     }
 
-    public static TransportStatus read(McpServer server, BooleanSupplier ipcRunning)
+    public static TransportStatus read(ServerRuntime server, BooleanSupplier ipcRunning)
     {
         return new TransportStatus(server != null && server.isRunning(), ipcRunning.getAsBoolean());
     }

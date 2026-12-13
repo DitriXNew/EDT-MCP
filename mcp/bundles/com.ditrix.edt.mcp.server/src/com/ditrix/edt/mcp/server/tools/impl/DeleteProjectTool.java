@@ -21,7 +21,7 @@ import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -355,12 +355,12 @@ public class DeleteProjectTool implements IMcpTool
             String message = "Failed to prepare EDT context release verification for project '" + projectName //$NON-NLS-1$
                 + "': " + e.getMessage() + ". Nothing was deleted; retry delete_project when lifecycle " //$NON-NLS-1$ //$NON-NLS-2$
                 + "services are available."; //$NON-NLS-1$
-            Activator.logWarning(message);
+            Log.warning(message);
             return ToolResult.error(message).toJson();
         }
         try
         {
-            Activator.logInfo("Delete project: name=" + projectName //$NON-NLS-1$
+            Log.info("Delete project: name=" + projectName //$NON-NLS-1$
                 + ", deleteContent=" + deleteContent); //$NON-NLS-1$
             String refusal = deleter.delete();
             if (refusal != null)
@@ -372,7 +372,7 @@ public class DeleteProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error deleting project: " + projectName, e); //$NON-NLS-1$
+            Log.error("Error deleting project: " + projectName, e); //$NON-NLS-1$
             String message = "Failed to delete project '" + projectName //$NON-NLS-1$
                 + "': " + e.getMessage(); //$NON-NLS-1$
             // Derive the strongest honest answer from the workspace. Absence proves the delete
@@ -413,7 +413,7 @@ public class DeleteProjectTool implements IMcpTool
                 + "the deleted project and fail. list_projects shows workspace resources, so absence there " //$NON-NLS-1$
                 + "does not prove context release. Let EDT finish its background work; if release cannot be " //$NON-NLS-1$
                 + "verified, restart EDT before retrying."; //$NON-NLS-1$
-            Activator.logWarning(message);
+            Log.warning(message);
         }
         return ToolResult.success()
             .put(McpKeys.ACTION, "deleted") //$NON-NLS-1$

@@ -4,8 +4,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.function.BooleanSupplier;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 
 /**
  * Read-only probe of the tool call executing on the MCP server. Shared by the tools that must
@@ -48,8 +48,7 @@ public final class ExecutingToolCall
     /** @return the call executing on the calling thread, or {@code null} when none is (null-safe) */
     static ActiveToolCall current()
     {
-        var activator = Activator.getDefault();
-        var server = activator == null ? null : activator.getMcpServer();
+        var server = ServerAccess.current();
         return server == null ? null : server.getExecutingToolCall();
     }
 

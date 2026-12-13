@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.pictures;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -18,12 +17,14 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesHtmlGenerator.GalleryPage;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesHtmlGenerator.PicturePageEntry;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesHtmlGenerator.Variant;
@@ -112,8 +113,8 @@ public final class CommonPicturesGalleryRenderer
                 }
                 catch (Exception e) // NOSONAR any model/reader/UI failure must be logged, never crash the Job
                 {
-                    Activator.logError("Failed to build the Common Pictures overview for " + projectName, e); //$NON-NLS-1$
-                    return new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+                    Log.error("Failed to build the Common Pictures overview for " + projectName, e); //$NON-NLS-1$
+                    return new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                         "Could not build the Common Pictures overview: " + e.getMessage(), e); //$NON-NLS-1$
                 }
             }
@@ -142,23 +143,23 @@ public final class CommonPicturesGalleryRenderer
         ProjectContext.ConfigurationResult resolved = ProjectContext.resolveConfiguration(projectName);
         if (!resolved.ok())
         {
-            Activator.logWarning("Show Common Pictures Overview: could not resolve the configuration for " //$NON-NLS-1$
+            Log.warning("Show Common Pictures Overview: could not resolve the configuration for " //$NON-NLS-1$
                 + projectName);
             return null;
         }
         IProject project = resolved.project();
         Configuration config = resolved.configuration();
 
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         if (bmModelManager == null)
         {
-            Activator.logWarning("Show Common Pictures Overview: IBmModelManager is not available."); //$NON-NLS-1$
+            Log.warning("Show Common Pictures Overview: IBmModelManager is not available."); //$NON-NLS-1$
             return null;
         }
         IBmModel bmModel = BmModelResolver.resolve(project, bmModelManager).getModel();
         if (bmModel == null)
         {
-            Activator.logWarning("Show Common Pictures Overview: BM model is not available for " //$NON-NLS-1$
+            Log.warning("Show Common Pictures Overview: BM model is not available for " //$NON-NLS-1$
                 + project.getName());
             return null;
         }
@@ -295,7 +296,7 @@ public final class CommonPicturesGalleryRenderer
         }
         catch (Exception e) // NOSONAR a corrupt densest raster only drops the inline 'best' thumbnail
         {
-            Activator.logError("Could not decode the 'best' thumbnail of common picture " //$NON-NLS-1$
+            Log.error("Could not decode the 'best' thumbnail of common picture " //$NON-NLS-1$
                 + (entry.name != null ? entry.name : UNNAMED), e);
         }
 
@@ -311,7 +312,7 @@ public final class CommonPicturesGalleryRenderer
         }
         catch (Exception e) // NOSONAR one unreadable/corrupt Picture.zip is surfaced per-picture, never aborts the page
         {
-            Activator.logError("Could not read variants of common picture " //$NON-NLS-1$
+            Log.error("Could not read variants of common picture " //$NON-NLS-1$
                 + (entry.name != null ? entry.name : UNNAMED), e);
             entry.error = e.getMessage() != null ? e.getMessage() : e.toString();
         }
@@ -338,7 +339,7 @@ public final class CommonPicturesGalleryRenderer
         }
         catch (Exception e) // NOSONAR one undecodable variant is logged and surfaced per-variant, never aborts the picture
         {
-            Activator.logError("Could not decode variant " //$NON-NLS-1$
+            Log.error("Could not decode variant " //$NON-NLS-1$
                 + (variant.name != null ? variant.name : UNNAMED)
                 + " of CommonPicture " + (picture.getName() != null ? picture.getName() : UNNAMED), e); //$NON-NLS-1$
             Variant thumb = new Variant();
@@ -396,7 +397,7 @@ public final class CommonPicturesGalleryRenderer
         }
         catch (Exception e) // NOSONAR a missing injector/plugin degrades every picture to an error, never aborts
         {
-            Activator.logError("Could not create the common-picture content reader", e); //$NON-NLS-1$
+            Log.error("Could not create the common-picture content reader", e); //$NON-NLS-1$
             return null;
         }
     }

@@ -16,7 +16,8 @@ import org.eclipse.ui.navigator.ICommonContentExtensionSite;
 import org.eclipse.ui.navigator.ICommonLabelProvider;
 import org.osgi.framework.Bundle;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 
 /**
@@ -30,14 +31,14 @@ public class GroupLabelProvider extends LabelProvider implements ICommonLabelPro
     public void init(ICommonContentExtensionSite aConfig) {
         // Initialize folder icon
         try {
-            Bundle bundle = Activator.getDefault().getBundle();
+            Bundle bundle = PluginState.current().getBundle();
             URL url = bundle.getEntry("icons/group.png");
             if (url != null) {
                 ImageDescriptor desc = ImageDescriptor.createFromURL(url);
                 folderImage = desc.createImage();
             }
         } catch (Exception e) {
-            Activator.logError("Failed to load folder icon", e);
+            Log.error("Failed to load folder icon", e);
         }
     }
     

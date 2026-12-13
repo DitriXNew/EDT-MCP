@@ -15,7 +15,6 @@ import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.derived.operations.OperationType;
 import com._1c.g5.v8.derived.operations.WrappingOperation;
 import com._1c.g5.v8.derived.pipeline.DerivedDataSegmentBucket;
-import com.ditrix.edt.mcp.server.Activator;
 
 /** Root-rule isolation for native BM writes; callers must drain exports after leaving SWT. */
 public final class WorkspaceModelWrite
@@ -32,14 +31,47 @@ public final class WorkspaceModelWrite
     public static <T> T run(IWorkspace workspace, IBmModel model, String name, Supplier<T> write,
         Consumer<T> onCommitted) throws CoreException
     {
-        var provider = Activator.getDefault().getDerivedDataManagerProvider();
-        IDerivedDataManager manager = provider == null ? null : provider.get(model);
+        return run(workspace, model, name, write, onCommitted, EdtAccess::projects);
+    }
+
+    static <T> T run(IWorkspace workspace, IBmModel model, String name, Supplier<T> write,
+        Consumer<T> onCommitted, Supplier<EdtAccess.Projects> projects) throws CoreException
+    {
+        IDerivedDataManager manager = managerFor(projects.get(), model);
         if (manager == null)
         {
-            throw Refusals.state("Derived-data services are unavailable. Wait for the project to finish loading "
-                + "and retry " + name + ". Nothing was changed.");
+            throw unavailable(name);
         }
-        return run(workspace, manager, name, write, onCommitted);
+        return run(workspace, manager, name, () -> {
+            // Acquiring the root rule can block across a project reload. The closure still
+            // targets the original BM model and the operation belongs to the original manager.
+            if (managerFor(projects.get(), model) != manager)
+            {
+                throw unavailable(name);
+            }
+            return write.get();
+        }, onCommitted);
+    }
+
+    private static IDerivedDataManager managerFor(EdtAccess.Projects projects, IBmModel model)
+    {
+        if (projects == null || model == null) return null;
+        var provider = projects.getDerivedDataManagerProvider();
+        var models = projects.getBmModelManager();
+        if (provider == null || models == null) return null;
+        var project = models.getDtProject(model);
+        if (project == null) return null;
+        IDerivedDataManager manager = provider.get(project);
+        // The model and DD registries are independent. Check the reverse mapping after lookup.
+        if (manager == null) return null;
+        var current = BmModelResolver.resolveDtProject(project, models);
+        return current.isAvailable() && current.getModel() == model ? manager : null;
+    }
+
+    private static IllegalStateException unavailable(String name)
+    {
+        return Refusals.state("Derived-data services are unavailable. Wait for the project to finish loading "
+            + "and retry " + name + ". Nothing was changed.");
     }
 
     static <T> T run(IWorkspace workspace, IDerivedDataManager manager, String name, Supplier<T> write)

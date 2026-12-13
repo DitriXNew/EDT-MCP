@@ -43,8 +43,11 @@ import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.Toolsets;
@@ -191,7 +194,7 @@ public class ToolsTab
         Button checkAllButton = new Button(bar, SWT.PUSH);
         checkAllButton.setToolTipText(Messages.ToolsTab_EnableAllTools);
         ImageDescriptor checkAllIcon = AbstractUIPlugin.imageDescriptorFromPlugin(
-            Activator.PLUGIN_ID, "icons/check_all.png"); //$NON-NLS-1$
+            PluginContext.PLUGIN_ID, "icons/check_all.png"); //$NON-NLS-1$
         if (checkAllIcon != null)
         {
             Image img = checkAllIcon.createImage();
@@ -215,7 +218,7 @@ public class ToolsTab
         Button uncheckAllButton = new Button(bar, SWT.PUSH);
         uncheckAllButton.setToolTipText(Messages.ToolsTab_DisableAllTools);
         ImageDescriptor uncheckAllIcon = AbstractUIPlugin.imageDescriptorFromPlugin(
-            Activator.PLUGIN_ID, "icons/uncheck_all.png"); //$NON-NLS-1$
+            PluginContext.PLUGIN_ID, "icons/uncheck_all.png"); //$NON-NLS-1$
         if (uncheckAllIcon != null)
         {
             Image img = uncheckAllIcon.createImage();
@@ -918,7 +921,7 @@ public class ToolsTab
                 if (groupImage == null)
                 {
                     ImageDescriptor desc = AbstractUIPlugin.imageDescriptorFromPlugin(
-                        Activator.PLUGIN_ID, "icons/group.png"); //$NON-NLS-1$
+                        PluginContext.PLUGIN_ID, "icons/group.png"); //$NON-NLS-1$
                     if (desc != null)
                     {
                         groupImage = desc.createImage();

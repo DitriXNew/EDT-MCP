@@ -1,6 +1,9 @@
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.protocol.*;
 import static org.junit.Assert.*;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -9,10 +12,14 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.*;
 import java.util.regex.Pattern;
+
 import org.junit.*;
-import com.ditrix.edt.mcp.server.ipc.*;
-import com.ditrix.edt.mcp.server.protocol.*;
-import com.ditrix.edt.mcp.server.tools.*;
+
+import com.ditrix.edt.mcp.server.dispatch.McpCatalog;
+import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
+import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
+import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.google.gson.*;
 
 public class BootstrapPackagingTest extends StdioTestSupport
@@ -532,7 +539,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
             }
         }
         assertNotNull(generated);
-        assertEquals(GsonProvider.get().toJsonTree(McpProtocolHandler.toolCatalog(
+        assertEquals(GsonProvider.get().toJsonTree(McpCatalog.toolCatalog(
             McpToolRegistry.getInstance().getAllTools(), ClientCapabilities.ABSENT)), generated.get("tools"));
     }
 

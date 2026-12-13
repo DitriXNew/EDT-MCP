@@ -14,9 +14,9 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -105,7 +105,7 @@ public class GetTranslationProjectInfoTool implements IMcpTool
                 return ToolResult.error(building).toJson();
             }
 
-            IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+            IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
             IDtProject dtProject = dtProjectManager != null ? dtProjectManager.getDtProject(project) : null;
             if (dtProject == null)
             {
@@ -113,7 +113,7 @@ public class GetTranslationProjectInfoTool implements IMcpTool
                     "Not an EDT project: " + projectName)).toJson(); //$NON-NLS-1$
             }
 
-            Object api = Activator.getDefault().getProjectInformationApi();
+            Object api = EdtAccess.projects().getProjectInformationApi();
             if (api == null)
             {
                 return ToolResult.error(

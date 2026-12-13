@@ -18,7 +18,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.part.FileEditorInput;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Best-effort, unattended-safe refresh of an ALREADY-OPEN EDT form editor after an MCP form write.
@@ -96,7 +96,7 @@ public final class FormEditorRefreshUtils
         }
         catch (Exception e) // NOSONAR best-effort refresh must never propagate
         {
-            Activator.logWarning("Could not schedule form editor refresh for " + formPath //$NON-NLS-1$
+            Log.warning("Could not schedule form editor refresh for " + formPath //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
         }
     }
@@ -114,7 +114,7 @@ public final class FormEditorRefreshUtils
         }
         catch (Exception e) // NOSONAR best-effort refresh must never propagate
         {
-            Activator.logWarning("Could not refresh open form editor for " + formPath //$NON-NLS-1$
+            Log.warning("Could not refresh open form editor for " + formPath //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
         }
     }

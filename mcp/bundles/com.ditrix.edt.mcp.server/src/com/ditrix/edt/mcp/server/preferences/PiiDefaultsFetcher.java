@@ -15,14 +15,12 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.RegexBudget;
-
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
@@ -211,7 +209,7 @@ public final class PiiDefaultsFetcher
         catch (Exception e)
         {
             // Network / protocol errors are never fatal — log meta only and shape an error.
-            Activator.logInfo("PII defaults update failed: " + e.getClass().getSimpleName() //$NON-NLS-1$
+            Log.info("PII defaults update failed: " + e.getClass().getSimpleName() //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
             return FetchResult.error("Could not fetch the PII defaults: " //$NON-NLS-1$
                 + e.getClass().getSimpleName() + ": " + e.getMessage()); //$NON-NLS-1$
@@ -412,7 +410,7 @@ public final class PiiDefaultsFetcher
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("PII defaults update result callback failed: " //$NON-NLS-1$
+            Log.info("PII defaults update result callback failed: " //$NON-NLS-1$
                 + e.getClass().getSimpleName() + ": " + e.getMessage()); //$NON-NLS-1$
         }
     }

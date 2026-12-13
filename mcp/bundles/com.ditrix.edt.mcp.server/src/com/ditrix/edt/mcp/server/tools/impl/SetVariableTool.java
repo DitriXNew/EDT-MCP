@@ -15,8 +15,9 @@ import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IVariable;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -130,8 +131,8 @@ public class SetVariableTool implements IMcpTool
             return argErr;
         }
 
-        long frameRef = JsonUtils.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
-        long threadId = JsonUtils.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
+        long frameRef = JsonNumbers.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
+        long threadId = JsonNumbers.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
         int frameIndex = JsonUtils.extractIntArgument(params, "frameIndex", 0); //$NON-NLS-1$
         String variableName = JsonUtils.extractStringArgument(params, KEY_VARIABLE_NAME);
         String value = JsonUtils.extractStringArgument(params, KEY_VALUE);
@@ -181,7 +182,7 @@ public class SetVariableTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in set_variable", e); //$NON-NLS-1$
+            Log.error("Error in set_variable", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }

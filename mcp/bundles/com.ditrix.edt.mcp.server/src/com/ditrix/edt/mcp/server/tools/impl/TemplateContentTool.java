@@ -9,6 +9,8 @@ import java.util.Set;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -23,13 +25,13 @@ import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.textdocument.model.FileAwareTextDocument;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
@@ -39,7 +41,7 @@ import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateReader;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetContentTarget;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateWriter;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -305,7 +307,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         {
             return defaultValue;
         }
-        Integer result = JsonUtils.parseIntegralInt(value);
+        Integer result = JsonNumbers.parseIntegralInt(value);
         if (result != null && result >= min && result <= max)
         {
             return result;
@@ -340,7 +342,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String normFqn = MetadataTypeUtils.normalizeFqn(JsonUtils.extractStringArgument(params, KEY_FQN));
-        if (FormElementWriter.parse(normFqn) != null)
+        if (FormMemberAddress.parse(normFqn) != null)
         {
             return formSpreadsheetContent(projectName, normFqn, params);
         }
@@ -378,20 +380,20 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         {
             var target = readPreparation(ctx.project,
                 () -> SpreadsheetContentTarget.resolve(preparationScope(ctx), fqn));
-            IBmModelManager manager = Activator.getDefault().getBmModelManager();
+            IBmModelManager manager = EdtAccess.projects().getBmModelManager();
             if (manager == null) return ToolResult.error(ERR_NO_BM_MANAGER).toJson();
             IBmModel model = BmModelResolver.resolve(ctx.project, manager).getModel();
             if (model == null) return ToolResult.error(ERR_NO_BM_MODEL + projectName).toJson();
-            IDtProjectManager projects = Activator.getDefault().getDtProjectManager();
+            IDtProjectManager projects = EdtAccess.projects().getDtProjectManager();
             IDtProject project = projects == null ? null : projects.getDtProject(ctx.project);
-            ITopObjectFqnGenerator names = Activator.getDefault().getTopObjectFqnGenerator();
+            ITopObjectFqnGenerator names = EdtAccess.projects().getTopObjectFqnGenerator();
             if (read)
             {
                 return readFormSpreadsheetContent(model, target, params, project, names);
             }
             Version version = com.ditrix.edt.mcp.server.utils.ProjectContext.platformVersion(ctx.project);
             List<String> languages = TemplateContentSupport.spreadsheetLanguageCodes(
-                Activator.getDefault().getV8ProjectManager(), ctx.project);
+                EdtAccess.projects().getV8ProjectManager(), ctx.project);
             JsonObject spec = parseTemplateSpec(params.get(KEY_TEMPLATE));
             List<String> exports = new ArrayList<>();
             var applied = BmTransactions.write(model, "Modify form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
@@ -592,7 +594,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             // An extension can have no local Language objects yet. Resolve the project and base
             // language snapshot before acquiring the template's write lock.
             List<String> languageCodes = containsSpreadsheetText(templateSpec)
-                ? TemplateContentSupport.spreadsheetLanguageCodes(Activator.getDefault().getV8ProjectManager(),
+                ? TemplateContentSupport.spreadsheetLanguageCodes(EdtAccess.projects().getV8ProjectManager(),
                     ctx.project)
                 : List.of();
             result = BmTransactions.write(writeCtx.bmModel, "ModifyTemplateContent", //$NON-NLS-1$
@@ -605,7 +607,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error modifying template content", e); //$NON-NLS-1$
+            Log.error("Error modifying template content", e); //$NON-NLS-1$
             return ToolResult.error("Failed to modify template content: " //$NON-NLS-1$
                 + unwrapCauseMessage(e)).toJson();
         }
@@ -783,7 +785,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         writeCtx.exportFqn = topObject.bmGetFqn();
 
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         if (bmModelManager == null)
         {
             writeCtx.error = ToolResult.error(ERR_NO_BM_MANAGER).toJson();
@@ -802,7 +804,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         // best-effort with the SAME manager the force-export below uses; a null project still yields a
         // templateMode=true document (only the languageSettings block is skipped, which the platform's
         // moxel reader null-guards). Carried on the write context captured by the write lambda.
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
         writeCtx.dtProject =
             dtProjectManager == null ? null : dtProjectManager.getDtProject(ctx.project);
 
@@ -814,12 +816,12 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
 
         // The moxel content is a transient @ExternalProperty of the template - its own .mxlx resource, NOT
         // an inline BM reference. A freshly-materialized content doc must be ATTACHED as a BM top object
-        // under its generated external-property FQN (the same machinery FormElementWriter uses for a form's
+        // under its generated external-property FQN (the same machinery FormObjectWriter uses for a form's
         // content), else committing the write fails with "Failed to persist reference value". Carried on
         // the write context captured by the write lambda.
         if (attachSpreadsheet)
         {
-            writeCtx.fqnGenerator = Activator.getDefault().getTopObjectFqnGenerator();
+            writeCtx.fqnGenerator = EdtAccess.projects().getTopObjectFqnGenerator();
             if (writeCtx.fqnGenerator == null)
             {
                 writeCtx.error = ToolResult.error("ITopObjectFqnGenerator not available").toJson(); //$NON-NLS-1$

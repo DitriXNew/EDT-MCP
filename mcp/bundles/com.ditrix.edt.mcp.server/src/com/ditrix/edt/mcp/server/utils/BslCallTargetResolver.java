@@ -52,7 +52,7 @@ public final class BslCallTargetResolver
         {
             // Preserve source-relative input, including roots other than src. For an absolute
             // input use the declaration's project/source-folder boundary, not a /src/ substring.
-            modulePath = BslModuleUtils.looksLikeAbsolutePath(modulePath) && uri.isPlatformResource()
+            modulePath = BslModuleFiles.looksLikeAbsolutePath(modulePath) && uri.isPlatformResource()
                 && uri.segmentCount() > 3
                 ? String.join("/", uri.segmentsList().subList(3, uri.segmentCount())) //$NON-NLS-1$
                 : modulePath.replace('\\', '/');

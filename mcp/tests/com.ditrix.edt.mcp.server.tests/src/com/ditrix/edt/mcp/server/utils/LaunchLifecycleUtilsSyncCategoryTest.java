@@ -12,7 +12,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.SyncCategory;
+import com.ditrix.edt.mcp.server.utils.LaunchSyncStates.SyncCategory;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 
 /**
@@ -28,57 +28,57 @@ public class LaunchLifecycleUtilsSyncCategoryTest
     public void testUpdatedIsSynced()
     {
         assertEquals(SyncCategory.SYNCED,
-            LaunchLifecycleUtils.classify(ApplicationUpdateState.UPDATED));
-        assertTrue(LaunchLifecycleUtils.isSynced(ApplicationUpdateState.UPDATED));
-        assertFalse(LaunchLifecycleUtils.needsUpdate(ApplicationUpdateState.UPDATED));
-        assertFalse(LaunchLifecycleUtils.isInProgress(ApplicationUpdateState.UPDATED));
+            LaunchSyncStates.classify(ApplicationUpdateState.UPDATED));
+        assertTrue(LaunchSyncStates.isSynced(ApplicationUpdateState.UPDATED));
+        assertFalse(LaunchSyncStates.needsUpdate(ApplicationUpdateState.UPDATED));
+        assertFalse(LaunchSyncStates.isInProgress(ApplicationUpdateState.UPDATED));
     }
 
     @Test
     public void testIncrementalRequiredNeedsUpdate()
     {
         assertEquals(SyncCategory.NEEDS_UPDATE,
-            LaunchLifecycleUtils.classify(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
-        assertTrue(LaunchLifecycleUtils.needsUpdate(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
-        assertFalse(LaunchLifecycleUtils.isSynced(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
+            LaunchSyncStates.classify(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
+        assertTrue(LaunchSyncStates.needsUpdate(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
+        assertFalse(LaunchSyncStates.isSynced(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED));
     }
 
     @Test
     public void testFullRequiredNeedsUpdate()
     {
         assertEquals(SyncCategory.NEEDS_UPDATE,
-            LaunchLifecycleUtils.classify(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
-        assertTrue(LaunchLifecycleUtils.needsUpdate(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
-        assertFalse(LaunchLifecycleUtils.isSynced(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
+            LaunchSyncStates.classify(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
+        assertTrue(LaunchSyncStates.needsUpdate(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
+        assertFalse(LaunchSyncStates.isSynced(ApplicationUpdateState.FULL_UPDATE_REQUIRED));
     }
 
     @Test
     public void testBeingUpdatedIsInProgress()
     {
         assertEquals(SyncCategory.IN_PROGRESS,
-            LaunchLifecycleUtils.classify(ApplicationUpdateState.BEING_UPDATED));
-        assertTrue(LaunchLifecycleUtils.isInProgress(ApplicationUpdateState.BEING_UPDATED));
-        assertFalse(LaunchLifecycleUtils.isSynced(ApplicationUpdateState.BEING_UPDATED));
-        assertFalse(LaunchLifecycleUtils.needsUpdate(ApplicationUpdateState.BEING_UPDATED));
+            LaunchSyncStates.classify(ApplicationUpdateState.BEING_UPDATED));
+        assertTrue(LaunchSyncStates.isInProgress(ApplicationUpdateState.BEING_UPDATED));
+        assertFalse(LaunchSyncStates.isSynced(ApplicationUpdateState.BEING_UPDATED));
+        assertFalse(LaunchSyncStates.needsUpdate(ApplicationUpdateState.BEING_UPDATED));
     }
 
     @Test
     public void testUnknownIsUnknown()
     {
         assertEquals(SyncCategory.UNKNOWN,
-            LaunchLifecycleUtils.classify(ApplicationUpdateState.UNKNOWN));
+            LaunchSyncStates.classify(ApplicationUpdateState.UNKNOWN));
         // UNKNOWN is conservatively NOT synced — we must never claim a stale green.
-        assertFalse(LaunchLifecycleUtils.isSynced(ApplicationUpdateState.UNKNOWN));
-        assertFalse(LaunchLifecycleUtils.needsUpdate(ApplicationUpdateState.UNKNOWN));
-        assertFalse(LaunchLifecycleUtils.isInProgress(ApplicationUpdateState.UNKNOWN));
+        assertFalse(LaunchSyncStates.isSynced(ApplicationUpdateState.UNKNOWN));
+        assertFalse(LaunchSyncStates.needsUpdate(ApplicationUpdateState.UNKNOWN));
+        assertFalse(LaunchSyncStates.isInProgress(ApplicationUpdateState.UNKNOWN));
     }
 
     @Test
     public void testNullIsUnknownAndNotSynced()
     {
-        assertEquals(SyncCategory.UNKNOWN, LaunchLifecycleUtils.classify(null));
+        assertEquals(SyncCategory.UNKNOWN, LaunchSyncStates.classify(null));
         assertFalse("null must never be treated as synced",
-            LaunchLifecycleUtils.isSynced(null));
+            LaunchSyncStates.isSynced(null));
     }
 
     @Test
@@ -89,7 +89,7 @@ public class LaunchLifecycleUtilsSyncCategoryTest
         for (ApplicationUpdateState state : ApplicationUpdateState.values())
         {
             assertTrue("state " + state + " must classify to a non-null category",
-                LaunchLifecycleUtils.classify(state) != null);
+                LaunchSyncStates.classify(state) != null);
         }
     }
 }

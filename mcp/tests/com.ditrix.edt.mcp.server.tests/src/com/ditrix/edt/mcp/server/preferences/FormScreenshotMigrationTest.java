@@ -11,6 +11,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** The v15 opt-in applies once to every saved profile, after the frozen v14 step. */
 public class FormScreenshotMigrationTest
 {

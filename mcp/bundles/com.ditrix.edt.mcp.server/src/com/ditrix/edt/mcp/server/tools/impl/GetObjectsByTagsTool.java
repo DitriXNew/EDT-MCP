@@ -13,8 +13,9 @@ import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -85,7 +86,7 @@ public class GetObjectsByTagsTool implements IMcpTool
 
         // Tags list: accepts a JSON array (["Important","NeedsReview"]) or a
         // comma-separated string, via the shared extractArrayArgument helper.
-        List<String> tagNames = JsonUtils.extractArrayArgument(params, "tags"); //$NON-NLS-1$
+        List<String> tagNames = JsonArrayArguments.extractArrayArgument(params, "tags"); //$NON-NLS-1$
         if (tagNames == null || tagNames.isEmpty())
         {
             return ToolResult.error("Tags array is required. Example: [\"Important\", \"NeedsReview\"]").toJson(); //$NON-NLS-1$
@@ -107,7 +108,7 @@ public class GetObjectsByTagsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting objects by tags for project: " + projectName, e); //$NON-NLS-1$
+            Log.error("Error getting objects by tags for project: " + projectName, e); //$NON-NLS-1$
             return ToolResult.error("Error getting objects by tags: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

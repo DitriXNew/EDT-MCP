@@ -29,7 +29,7 @@ public class DcsNumberPlatformLimitTest
     {
         assertRefused(new DcsNumberExpansionProbe(BigInteger.ONE, 100000000));
         // The probe must pass before exercising an ordinary request on any supported Gson version.
-        assertLimit(DcsSettingsWriter.buildValue(number("1e-100000000"), "sample").error,
+        assertLimit(DcsSettingsValues.buildValue(number("1e-100000000"), "sample").error,
             "1e-100000000", "sample");
     }
 
@@ -46,7 +46,7 @@ public class DcsNumberPlatformLimitTest
         DcsNumberExpansionProbe decimal = new DcsNumberExpansionProbe(BigInteger.ONE, 100000000);
         NumberValue stored = McoreFactory.eINSTANCE.createNumberValue();
         stored.setValue(decimal);
-        assertLimit(DcsSettingsWriter.untypedValueRefusal(stored), decimal.toString(), "value");
+        assertLimit(DcsSettingsValues.untypedValueRefusal(stored), decimal.toString(), "value");
         decimal.assertNotExpanded();
         assertSame(decimal, stored.getValue());
     }
@@ -80,7 +80,7 @@ public class DcsNumberPlatformLimitTest
     {
         for (String literal : List.of("1e-38", "-1e-38", "0.12345678901234567890123456789012345678"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "sample");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "sample");
             assertNull(literal + ": " + result.error, result.error);
             BigDecimal stored = ((NumberValue)result.value).getValue();
             assertEquals(new BigDecimal(literal), stored);
@@ -93,7 +93,7 @@ public class DcsNumberPlatformLimitTest
     {
         for (String literal : List.of("1e-39", "-1e-39", "1e-9999"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "sample");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "sample");
             assertLimit(result.error, literal, "sample");
             assertNull("a refused number must not be constructed", result.value);
         }
@@ -105,7 +105,7 @@ public class DcsNumberPlatformLimitTest
         for (String literal : List.of("1234567890123456789.1234567890123456789",
             "-1234567890123456789.1234567890123456789"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "sample");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "sample");
             assertNull(result.error, result.error);
             assertEquals(new BigDecimal(literal), ((NumberValue)result.value).getValue());
         }
@@ -117,7 +117,7 @@ public class DcsNumberPlatformLimitTest
         for (String literal : List.of("12345678901234567890.1234567890123456789",
             "-12345678901234567890.1234567890123456789"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "sample");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "sample");
             assertLimit(result.error, literal, "sample");
             assertNull(result.value);
         }
@@ -129,7 +129,7 @@ public class DcsNumberPlatformLimitTest
         BigDecimal decimal = new BigDecimal("12345678901234567890.1234567890123456780");
         assertEquals(39, decimal.precision());
         assertEquals(38, decimal.stripTrailingZeros().precision());
-        ValueResult result = DcsSettingsWriter.buildValue(number(decimal), "sample");
+        ValueResult result = DcsSettingsValues.buildValue(number(decimal), "sample");
         assertNull(result.error, result.error);
         assertSame("supported fractional spelling and scale must be preserved", decimal,
             ((NumberValue)result.value).getValue());
@@ -141,7 +141,7 @@ public class DcsNumberPlatformLimitTest
         for (int scale : new int[] {100000000, Integer.MAX_VALUE, -100000000, Integer.MIN_VALUE})
         {
             DcsNumberExpansionProbe zero = new DcsNumberExpansionProbe(BigInteger.ZERO, scale);
-            ValueResult result = DcsSettingsWriter.buildValue(number(zero), "sample");
+            ValueResult result = DcsSettingsValues.buildValue(number(zero), "sample");
             assertNull(result.error, result.error);
             assertEquals(BigDecimal.ZERO, ((NumberValue)result.value).getValue());
             zero.assertNotExpanded();
@@ -153,7 +153,7 @@ public class DcsNumberPlatformLimitTest
     {
         assertRefused(new DcsNumberExpansionProbe(BigInteger.ONE, -38));
         assertRefused(new DcsNumberExpansionProbe(BigInteger.ONE, Integer.MIN_VALUE));
-        ValueResult boundary = DcsSettingsWriter.buildValue(number("1e37"), "sample");
+        ValueResult boundary = DcsSettingsValues.buildValue(number("1e37"), "sample");
         assertNull(boundary.error, boundary.error);
         assertEquals(new BigDecimal("10000000000000000000000000000000000000"),
             ((NumberValue)boundary.value).getValue());
@@ -163,20 +163,20 @@ public class DcsNumberPlatformLimitTest
     public void testTypedOutputAndAppearanceWritersShareTheFractionalLimit()
     {
         var declared = McoreFactory.eINSTANCE.createNumberValue();
-        assertLimit(DcsSettingsWriter.buildTypedParameterValue(number("1e-39"), declared,
+        assertLimit(DcsSettingsValues.buildTypedParameterValue(number("1e-39"), declared,
             null, "sample").error, "1e-39", "sample");
         var available = DcsReplaceTestCatalogues.available("Known", "KnownAlias", declared);
         var item = DcsFactory.eINSTANCE.createSettingsParameterValue();
         var previous = McoreFactory.eINSTANCE.createNumberValue();
         previous.setValue(BigDecimal.ONE);
         item.getValues().add(previous);
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{parameter:{kind:'parameter',value:'Known'},value:{kind:'number',value:1e-39}}"),
             null, available);
         assertLimit(error, "1e-39", "outputParameters.items[0].value");
         assertEquals(1, item.getValues().size());
         assertSame(previous, item.getValues().get(0));
-        var appearance = DcsSettingsWriter.buildAppearanceForTest(
+        var appearance = DcsParameterFixtures.buildAppearanceForTest(
             json("{Known:{kind:'number',value:1e-39}}"), null, null, available);
         assertLimit(appearance.error, "1e-39", "Known");
     }
@@ -188,7 +188,7 @@ public class DcsNumberPlatformLimitTest
         var result = DcsStandardValueKindsTest.writeDataParameter(
             "{values:[{kind:'number',value:1},{kind:'number',value:" + literal + "}]}");
         assertLimit(result.error(), literal, "values[1]");
-        ValueResult list = DcsSettingsWriter.buildValue(JsonParser.parseString(
+        ValueResult list = DcsSettingsValues.buildValue(JsonParser.parseString(
             "{kind:'valueList',value:{items:[{value:{kind:'number',value:" + literal + "}}]}}"), "sample");
         assertLimit(list.error, literal, "items[0].value");
         assertNull(list.value);
@@ -219,7 +219,7 @@ public class DcsNumberPlatformLimitTest
 
     private static void assertRefused(DcsNumberExpansionProbe decimal)
     {
-        ValueResult result = DcsSettingsWriter.buildValue(number(decimal), "sample");
+        ValueResult result = DcsSettingsValues.buildValue(number(decimal), "sample");
         assertLimit(result.error, decimal.toString(), "sample");
         assertNull("a refused NumberValue must never be attached", result.value);
         decimal.assertNotExpanded();

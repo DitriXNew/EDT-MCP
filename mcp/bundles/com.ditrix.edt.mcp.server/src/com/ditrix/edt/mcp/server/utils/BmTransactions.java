@@ -14,6 +14,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.core.event.BmEvent;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
@@ -22,8 +23,6 @@ import com._1c.g5.v8.bm.integration.event.IBmSyncEventListener;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
 /**
  * Runs work against the 1C BM (business model) inside an explicit read or write
@@ -287,8 +286,8 @@ public final class BmTransactions
         WriteScope.recordExportSubmission(project, topObjectFqns);
         try
         {
-            IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
-            IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+            IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
+            IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
             if (dtProjectManager == null || bmModelManager == null)
             {
                 return false;
@@ -302,7 +301,7 @@ public final class BmTransactions
         }
         catch (RuntimeException e)
         {
-            Activator.logError("forceExport to disk failed for " + topObjectFqns, e); //$NON-NLS-1$
+            Log.error("forceExport to disk failed for " + topObjectFqns, e); //$NON-NLS-1$
             return false;
         }
     }

@@ -16,6 +16,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
@@ -36,7 +37,6 @@ import com._1c.g5.v8.dt.form.service.item.IFormItemCommand;
 import com._1c.g5.v8.dt.form.util.DatapathUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * EDT's own delete of a form attribute or attribute column - the one the form designer runs
@@ -160,6 +160,11 @@ public final class FormAttributeDeletion
             new FormItemVisitor(newCollector(removed, info.getDataPath(ScriptVariant.ENGLISH), form)).visit(form);
             plan.bound.addAll(removed);
         }
+        return planFormAttribute(attribute, plan, info);
+    }
+
+    private Plan planFormAttribute(AbstractFormAttribute attribute, Plan plan, PropertyInfo info)
+    {
         if (info != null && !(attribute instanceof FormAttribute))
         {
             // FormAttributeService.removeAllColumnsOfAttribute(column, true): the nearest FormAttribute
@@ -258,7 +263,7 @@ public final class FormAttributeDeletion
         }
         catch (RuntimeException e)
         {
-            Activator.logError("delete_metadata: EDT's resource lookup failed for a detached extInfo object", e); //$NON-NLS-1$
+            Log.error("delete_metadata: EDT's resource lookup failed for a detached extInfo object", e); //$NON-NLS-1$
             return null;
         }
     }

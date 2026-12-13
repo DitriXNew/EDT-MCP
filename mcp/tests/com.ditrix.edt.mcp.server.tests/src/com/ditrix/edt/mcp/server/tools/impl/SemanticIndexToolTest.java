@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
 import java.util.Map;
+
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+
+import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
-import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 public class SemanticIndexToolTest
 {
@@ -27,7 +29,7 @@ public class SemanticIndexToolTest
     {
         for (String action : List.of("start", "status", "reindex", "clearIndex")) {
             String result = new SemanticIndexTool().execute(Map.of("action", action));
-            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, ServerResponses.isErrorResponse(result));
             assertTrue(result, result.contains("optional semantic-search feature"));
         }
     }
@@ -119,27 +121,27 @@ public class SemanticIndexToolTest
         long last = java.time.Instant.parse("2026-12-09T15:40:00Z").toEpochMilli();
         long now = java.time.Instant.parse("2026-12-09T17:00:00Z").toEpochMilli();
         assertEquals("Index: no changes seen since 2026-12-09 15:40 +00:00; changes made while EDT was closed are not detected: run semantic_index action=start after an external update.",
-            com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+            com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(withFreshness(
                 new Freshness(FreshnessState.upToDate, last, null, false, null, List.of()), null, null), now, utc));
-        String stale = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(new Freshness(FreshnessState.needsIndexing,
+        String stale = com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(withFreshness(new Freshness(FreshnessState.needsIndexing,
             last, null, false, null, List.of("settings changed since the last pass: documentation folders")), null, null), now, utc);
         assertTrue(stale, stale.startsWith("Index: needs indexing (settings changed since the last pass: documentation folders); last completed 2026-12-09 15:40 +00:00."));
         assertTrue(stale, stale.contains("call semantic_index action=start: it returns a jobId; poll get_job_status"));
-        String running = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+        String running = com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(withFreshness(
             new Freshness(FreshnessState.indexing, last, "job-1", true, "job-2", List.of()),
             new PhaseProgress("Indexing", 5.0, 100L, 600L), new PhaseProgress("Embedding", 4.0, 400L, 5_400L)), now, utc);
         assertTrue(running, running.startsWith("Index: indexing now, job `job-1` (an automatic refresh after a change); "
             + "an explicit pass `job-2` is queued after it; estimated finish about 2026-12-09 18:30 +00:00 (in 1 h 30 min)."));
         assertTrue(running, running.contains("Results come from the last published index (completed 2026-12-09 15:40 +00:00) until it ends."));
         assertTrue(running, running.contains("Do not start another pass"));
-        String warming = com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+        String warming = com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(withFreshness(
             new Freshness(FreshnessState.indexing, null, "job-1", false, null, List.of()),
             new PhaseProgress("Warming up", null, null, null), null), now, utc);
         assertTrue(warming, warming.contains("(an explicit start: the user, or a semantic_index call); estimated finish not known yet."));
-        assertTrue(com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(withFreshness(
+        assertTrue(com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(withFreshness(
             new Freshness(FreshnessState.notIndexed, null, null, false, null, List.of()), null, null), now, utc)
             .startsWith("Index: not indexed yet; call semantic_index action=start"));
-        assertNull("No verdict from an older provider", com.ditrix.edt.mcp.server.utils.SemanticToolSupport.indexLine(
+        assertNull("No verdict from an older provider", com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport.indexLine(
             new Coverage(Readiness.ready, List.of(), "m", Map.of()), now, utc));
     }
 
@@ -147,9 +149,9 @@ public class SemanticIndexToolTest
     {
         var service = mock(SemanticSearchService.class);
         var tool = new SemanticIndexTool(() -> service);
-        assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of())));
+        assertTrue(ServerResponses.isErrorResponse(tool.execute(Map.of())));
         String result = tool.execute(Map.of("action", "bogus"));
-        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("bogus"));
         verifyZeroInteractions(service);
     }
@@ -158,7 +160,7 @@ public class SemanticIndexToolTest
         var tool = new SemanticIndexTool(() -> mock(SemanticSearchService.class));
         assertEquals("# Semantic index: clearIndex\n\nWorkspace index cleared.", tool.execute(Map.of("action", "clearIndex")));
         for (String action : List.of("start", "reindex")) {
-            assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("action", action))));
+            assertTrue(ServerResponses.isErrorResponse(tool.execute(Map.of("action", action))));
         }
     }
 
@@ -174,7 +176,7 @@ public class SemanticIndexToolTest
     {
         var tool = new SemanticIndexTool(() -> { throw new IllegalStateException(); });
         String result = tool.execute(Map.of("action", "status"));
-        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("IllegalStateException"));
     }
 }

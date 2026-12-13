@@ -28,6 +28,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.PropertyChangePlan;
 import com._1c.g5.v8.dt.core.model.EditingMode;
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
@@ -44,6 +45,7 @@ import com._1c.g5.v8.dt.xdto.model.XdtoFactory;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScopeTestFixtures;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.XdtoMembers;
 import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 
 /**
@@ -138,7 +140,7 @@ public class VendorSupportBypassTest
         Import dependency = XdtoFactory.eINSTANCE.createImport();
         dependency.setNamespace(OLD_NS);
         content.getDependencies().add(dependency);
-        Property property = XdtoWriter.createProperty(content.getProperties(), "P"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(content.getProperties(), "P"); //$NON-NLS-1$
         property.setType(qname(OLD_NS, "T")); //$NON-NLS-1$
 
         assertTrue(XdtoWriter.referencesNamespace(content, OLD_NS));
@@ -151,7 +153,7 @@ public class VendorSupportBypassTest
     public void testReferencesNamespaceSeesAQNameOnlyReference()
     {
         Package content = XdtoFactory.eINSTANCE.createPackage();
-        Property property = XdtoWriter.createProperty(content.getProperties(), "P"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(content.getProperties(), "P"); //$NON-NLS-1$
         property.setRef(qname(OLD_NS, "R")); //$NON-NLS-1$
 
         assertTrue("a ref QName alone is a reference the cascade would rewrite", //$NON-NLS-1$
@@ -171,7 +173,7 @@ public class VendorSupportBypassTest
         contents.put(lockedUnrelated, importing("http://third/ns")); //$NON-NLS-1$
         List<XDTOPackage> locked = Arrays.asList(lockedReferrer, lockedUnrelated, noContent);
 
-        List<String> names = ModifyMetadataTool.lockedReferrers(
+        List<String> names = PropertyChangePlan.lockedReferrers(
             Arrays.asList(lockedReferrer, openReferrer, lockedUnrelated, noContent), OLD_NS, contents::get,
             pkg -> !locked.contains(pkg));
 

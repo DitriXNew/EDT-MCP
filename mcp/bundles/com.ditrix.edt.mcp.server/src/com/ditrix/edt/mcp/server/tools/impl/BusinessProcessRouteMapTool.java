@@ -1,7 +1,6 @@
 /** Copyright (c) 2026 DitriX */
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +11,8 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -25,14 +26,13 @@ import com._1c.g5.v8.dt.md.MdPlugin;
 import com._1c.g5.v8.dt.metadata.mdclass.BusinessProcess;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.utils.ExtensionServices;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -171,6 +171,12 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
         {
             throw Refusals.argument("Unknown action '" + action + "'. Use get, replace or remove.");
         }
+        return validateReplacementInputs(projectName, fqn, action, points, connections, language);
+    }
+
+    private static Inputs validateReplacementInputs(String projectName, String fqn, String action,
+        String points, String connections, String language)
+    {
         if (!action.equals("replace") && (points != null || connections != null))
         {
             throw Refusals.argument("Action '" + action + "' does not accept points or connections. "
@@ -223,7 +229,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
         {
             return ctx.error;
         }
-        var plugin = Activator.getDefault();
+        EdtAccess.Projects plugin = EdtAccess.projects();
         if (plugin == null || plugin.getBmModelManager() == null || plugin.getTopObjectFqnGenerator() == null
             || MdPlugin.getDefault() == null || MdPlugin.getDefault().getInjector() == null)
         {
@@ -251,7 +257,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                     throw Refusals.argument(refusal);
                 }
             }
-            Content content = readContent(tx, owner, Activator.getDefault().getTopObjectFqnGenerator());
+            Content content = readContent(tx, owner, EdtAccess.projects().getTopObjectFqnGenerator());
             String schemeFqn = content.fqn();
             var filesystem = MdPlugin.getDefault().getInjector().getInstance(IProjectFileSystemSupportProvider.class)
                 .getProjectFileSystemSupport(ctx.project);
@@ -313,7 +319,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                     {
                         if (scheme == null)
                         {
-                            var manager = Activator.getDefault().getV8ProjectManager();
+                            var manager = EdtAccess.projects().getV8ProjectManager();
                             var project = manager == null ? null : manager.getProject(ctx.project);
                             if (project == null)
                             {

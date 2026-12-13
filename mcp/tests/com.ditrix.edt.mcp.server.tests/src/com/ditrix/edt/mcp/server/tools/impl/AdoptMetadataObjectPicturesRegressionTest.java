@@ -23,6 +23,10 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionTransaction;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionMapping;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.UUID;
@@ -66,7 +70,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com.ditrix.edt.mcp.server.utils.FormPictureDependencies;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -141,7 +145,7 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
         when(adopter.getAdopted(source, target)).thenReturn(null);
         when(adopter.adoptAndAttach(anyList(), eq(target), any())).thenReturn(List.of(copy));
         workspaceRule = true;
-        var result = AdoptMetadataObjectTool.adoptWithChanges(extensionModel, adopter, source, target);
+        var result = AdoptionTransaction.adoptWithChanges(extensionModel, adopter, source, target);
         assertEquals(Long.valueOf(2002L), result.copyId);
         assertEquals(1, commits);
         assertEquals(List.of("Catalog.Goods", "Configuration"), result.changes.dirty);
@@ -175,7 +179,7 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
                 return state;
             });
             assertEquals(List.of("tests"), awaited);
-            JsonObject expected = JsonParser.parseString(ToolResult.markErrorAfterMutation(rawResponse))
+            JsonObject expected = JsonParser.parseString(MutationMarkers.markErrorAfterMutation(rawResponse))
                 .getAsJsonObject();
             if (state != DiskExportState.DRAINED)
             {
@@ -512,7 +516,7 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
             return copies.containsKey(mdForm) ? lookup : null;
         });
         when(adopter.adoptAndAttach(anyList(), eq(target), any())).thenAnswer(inv -> {
-            EObject candidate = ((List<EObject>)inv.getArgument(0)).get(0);
+            EObject candidate = inv.<List<EObject>>getArgument(0).get(0);
             if (candidate != mdForm)
             {
                 return List.of(adoptSource(candidate));
@@ -965,7 +969,7 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
         form.getItems().add(field("First", logo));
         form.getItems().add(field("Second", other));
         when(adopter.adoptAndAttach(anyList(), eq(target), any())).thenAnswer(inv -> {
-            EObject candidate = ((List<EObject>)inv.getArgument(0)).get(0);
+            EObject candidate = inv.<List<EObject>>getArgument(0).get(0);
             if (candidate == other)
             {
                 throw new IllegalStateException("Later picture adoption failed");
@@ -995,9 +999,9 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
         baseReadRoot = goods;
 
         run("Catalog.Goods", null); //$NON-NLS-1$
-        assertEquals(AdoptMetadataObjectTool.adoptedResult(
-            AdoptMetadataObjectTool.AdoptionSource.resolve(MetadataScope.ofConfiguration(config), "Catalog.Goods"), //$NON-NLS-1$
-            "tests", true, AdoptMetadataObjectTool.mappingNote("tests", extensionModel, copies.get(goods),
+        assertEquals(AdoptionResults.adoptedResult(
+            AdoptionSource.resolve(MetadataScope.ofConfiguration(config), "Catalog.Goods"), //$NON-NLS-1$
+            "tests", true, AdoptionMapping.mappingNote("tests", extensionModel, copies.get(goods),
                 null, false, false)), rawResponse); //$NON-NLS-1$
         assertEquals(List.of(goods), adoptedSources);
         verify(baseModel, never()).executeReadonlyTask(any());
@@ -1020,8 +1024,8 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
         copies.put(module, exportedCopy("CommonModule.Calc")); //$NON-NLS-1$
 
         run("CommonModule.Calc", false); //$NON-NLS-1$
-        assertEquals(AdoptMetadataObjectTool.alreadyAdoptedResult(
-            AdoptMetadataObjectTool.AdoptionSource.resolve(MetadataScope.ofConfiguration(config), "CommonModule.Calc"), //$NON-NLS-1$
+        assertEquals(AdoptionResults.alreadyAdoptedResult(
+            AdoptionSource.resolve(MetadataScope.ofConfiguration(config), "CommonModule.Calc"), //$NON-NLS-1$
             "tests", null), rawResponse); //$NON-NLS-1$
         assertTrue(scope.statedNothingQueued());
         assertEquals(List.of(), scope.writtenProjects());
@@ -1090,7 +1094,7 @@ public class AdoptMetadataObjectPicturesRegressionTest extends AdoptMetadataObje
         form.getItems().add(field("First", logo));
         form.getItems().add(field("Second", other));
         when(adopter.adoptAndAttach(anyList(), eq(target), any())).thenAnswer(inv -> {
-            EObject candidate = ((List<EObject>)inv.getArgument(0)).get(0);
+            EObject candidate = inv.<List<EObject>>getArgument(0).get(0);
             if (candidate == logo)
             {
                 copies.put(logo, exportedPicture("CommonPicture.Logo"));

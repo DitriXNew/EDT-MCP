@@ -9,7 +9,10 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.atomic.AtomicBoolean;
-import com.ditrix.edt.mcp.server.Activator;
+
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /** Bundle-owned listener cleanup, in reverse registration order. */
 public final class ListenerDisposables
@@ -17,11 +20,11 @@ public final class ListenerDisposables
     private static ListenerDisposables shared = new ListenerDisposables();
     private final Deque<Runnable> disposables = new ArrayDeque<>();
     private boolean stopped;
-    private final Activator bundle = Activator.getDefault();
+    private final PluginContext bundle = PluginState.current();
 
     public static synchronized Runnable register(Runnable cleanup)
     {
-        Activator current = Activator.getDefault();
+        PluginContext current = PluginState.current();
         if (shared.stopped && current != null && current != shared.bundle)
         {
             shared = new ListenerDisposables();
@@ -48,7 +51,7 @@ public final class ListenerDisposables
         while (!disposables.isEmpty())
         {
             try { disposables.pop().run(); }
-            catch (RuntimeException e) { Activator.logWarning("Listener disposal failed: " + e); }
+            catch (RuntimeException e) { Log.warning("Listener disposal failed: " + e); }
         }
     }
 }

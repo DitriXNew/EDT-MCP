@@ -39,6 +39,8 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -48,14 +50,13 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumper;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
+import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -68,7 +69,7 @@ import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.ExternalObjectDumpSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
-import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
+import com.ditrix.edt.mcp.server.utils.LaunchDialogDefaults;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -432,7 +433,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         catch (RuntimeException e)
         {
             // Resolution only read state: nothing was handed to EDT yet.
-            Activator.logError(NAME + ": resolution failed for project " + projectName, e); //$NON-NLS-1$
+            Log.error(NAME + ": resolution failed for project " + projectName, e); //$NON-NLS-1$
             return ToolResult.error(noRun(PlatformFailures.describe(e))).toJson();
         }
         if (prepared.errorJson != null)
@@ -461,7 +462,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         boolean outsideWorkspace = support.outsideWorkspace(outputDir);
         if (outsideWorkspace)
         {
-            Activator.logWarning(NAME + ": outputDir is OUTSIDE the EDT workspace: " + outputDir //$NON-NLS-1$
+            Log.warning(NAME + ": outputDir is OUTSIDE the EDT workspace: " + outputDir //$NON-NLS-1$
                 + " (trusted-caller-only — see docs/security.md)."); //$NON-NLS-1$
         }
         BuildContext bc = new BuildContext(prepared.project, prepared.bmModel, prepared.dumper, prepared.targets,
@@ -531,7 +532,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         IProject project = ctx.project();
 
-        IV8ProjectManager v8ProjectManager = Activator.getDefault().getV8ProjectManager();
+        IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
         if (v8ProjectManager == null)
         {
             return ResolvedProject.failure(ToolResult.error(
@@ -590,7 +591,7 @@ public class BuildExternalObjectsTool implements IMcpTool
      */
     private static EnumerationResult enumerateTargets(ResolvedProject resolved, String objectName)
     {
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         if (bmModelManager == null)
         {
             return EnumerationResult.failure(ToolResult.error("IBmModelManager not available").toJson()); //$NON-NLS-1$
@@ -837,7 +838,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning(NAME + ": could not observe the stamped .mdo export of project " //$NON-NLS-1$
+            Log.warning(NAME + ": could not observe the stamped .mdo export of project " //$NON-NLS-1$
                 + bc.project.getName() + ": " + PlatformFailures.describe(e)); //$NON-NLS-1$
             bc.stampExportState = DiskExportState.UNOBSERVABLE;
         }
@@ -876,7 +877,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         {
             return ToolResult.error(noRun(PlatformFailures.describe(failure))).toJson();
         }
-        Activator.logError(NAME + ": lost track of the native build for project " + bc.project.getName(), failure); //$NON-NLS-1$
+        Log.error(NAME + ": lost track of the native build for project " + bc.project.getName(), failure); //$NON-NLS-1$
         ToolResult result = ToolResult.errorWithUnknownMutationOutcome("Lost track of the external object build: " //$NON-NLS-1$
             + PlatformFailures.describe(failure) + ". Outputs and Comments may still change; the project and " //$NON-NLS-1$
             + "outputDir stay reserved until the native build ends. Inspect outputDir and the objects before " //$NON-NLS-1$
@@ -969,13 +970,13 @@ public class BuildExternalObjectsTool implements IMcpTool
      */
     static boolean armLaunchDialogs()
     {
-        return LaunchUpdateDialogAutoConfirmer.arm(true, true, true);
+        return LaunchDialogDefaults.arm(true, true, true);
     }
 
     /** Releases the arm {@link #armLaunchDialogs()} took: the same three matchers. */
     static void disarmLaunchDialogs()
     {
-        LaunchUpdateDialogAutoConfirmer.disarm(true, true, true);
+        LaunchDialogDefaults.disarm(true, true, true);
     }
 
     /**
@@ -1053,12 +1054,12 @@ public class BuildExternalObjectsTool implements IMcpTool
             {
                 // An environment precondition (no developing infobase application), not a server fault: the
                 // answer below already carries the platform's text, so the log gets a warning, not an error.
-                Activator.logWarning(NAME + ": cannot build external object '" + target.name //$NON-NLS-1$
+                Log.warning(NAME + ": cannot build external object '" + target.name //$NON-NLS-1$
                     + "': " + t.getMessage()); //$NON-NLS-1$
             }
             else
             {
-                Activator.logError(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.error(NAME + ": failed to build external object '" + target.name + "'", t); //$NON-NLS-1$ //$NON-NLS-2$
             }
             result.put(RES_SUCCESS, false);
             result.put(RES_ERROR,
@@ -1152,7 +1153,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         String message;
         if (bc.fatal != null)
         {
-            Activator.logError(NAME + " failed for project " + bc.project.getName(), bc.fatal); //$NON-NLS-1$
+            Log.error(NAME + " failed for project " + bc.project.getName(), bc.fatal); //$NON-NLS-1$
             message = "External object build failed: " + bc.fatal.getMessage() + authHint(bc.fatal); //$NON-NLS-1$
             if (!results.isEmpty())
             {
@@ -1163,6 +1164,12 @@ public class BuildExternalObjectsTool implements IMcpTool
         {
             message = failureMessage(results, built, failed, elapsedMs);
         }
+        return appendBuildFailures(bc, results, notBuilt, message);
+    }
+
+    private static String appendBuildFailures(BuildContext bc, List<Map<String, Object>> results,
+        List<String> notBuilt, String message)
+    {
         if (!notBuilt.isEmpty())
         {
             message += bc.fatal != null

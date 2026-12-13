@@ -21,7 +21,9 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.EnumSet;
 import java.util.Set;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 
 /**
@@ -58,7 +60,7 @@ public final class DesignerBatchFiles
      */
     static Path defaultDirectory() throws IOException
     {
-        Activator plugin = Activator.getDefault();
+        PluginContext plugin = PluginState.current();
         if (plugin == null)
         {
             throw new IOException("The EDT MCP plugin is not active, so it has no state location."); //$NON-NLS-1$
@@ -177,7 +179,7 @@ public final class DesignerBatchFiles
         }
         catch (IOException | RuntimeException e)
         {
-            Activator.logWarning("Could not delete the Designer batch file " + file.getFileName() //$NON-NLS-1$
+            Log.warning("Could not delete the Designer batch file " + file.getFileName() //$NON-NLS-1$
                 + "; it is removed at the next EDT start: " + e.getClass().getSimpleName()); //$NON-NLS-1$
             return false;
         }
@@ -220,12 +222,12 @@ public final class DesignerBatchFiles
             int deleted = cleanLeftovers(defaultDirectory());
             if (deleted > 0)
             {
-                Activator.logInfo("Removed " + deleted + " Designer batch file(s) left by an earlier EDT session."); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Removed " + deleted + " Designer batch file(s) left by an earlier EDT session."); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         catch (IOException | RuntimeException e)
         {
-            Activator.logWarning("Could not clean the Designer batch directory: " + e); //$NON-NLS-1$
+            Log.warning("Could not clean the Designer batch directory: " + e); //$NON-NLS-1$
         }
     }
 }

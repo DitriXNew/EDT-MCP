@@ -2,6 +2,9 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+
 import static org.junit.Assert.*;
 
 import java.io.IOException;
@@ -500,10 +503,10 @@ public class ExportConfigurationToXmlJobTest
         {
             admission = new BackgroundJobAdmission(jobs, ExportConfigurationToXmlTool.NAME,
                 "accepted", budgetMs, null); //$NON-NLS-1$
-            tool = new ExportConfigurationToXmlTool(admission, new ExportConfigurationToXmlTool.Support()
+            tool = new ExportConfigurationToXmlTool(admission, new ExportSupport()
             {
                 @Override
-                boolean requireProject(String name)
+                protected boolean requireProject(String name)
                 {
                     resolutions.incrementAndGet();
                     resolving.countDown();
@@ -519,16 +522,13 @@ public class ExportConfigurationToXmlJobTest
                 }
 
                 @Override
-                Object exportApi() { return api; }
+                protected Object exportApi() { return api; }
 
                 @Override
-                boolean outsideWorkspace(Path path) { return false; }
+                protected boolean outsideWorkspace(Path path) { return false; }
 
                 @Override
-                List<Path> workspaceLocations() { return List.of(); }
-
-                @Override
-                Path userHome() { return null; }
+                protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, List.of(), null); }
             }, (name, budget) -> {
                 assertEquals(20_000L, budget.longValue());
                 settling.countDown();

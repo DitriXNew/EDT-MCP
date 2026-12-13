@@ -320,15 +320,30 @@ def test_nested_heading_accepts_pasted_markers_and_unquoted_title():
 
 @e2e_test(tool="get_tool_guide", kind="read")
 def test_query_reaches_the_body_h1_introduction():
-    """Text after the deprecated guide's H1 remains searchable outside all H2 spans."""
-    r = call("get_tool_guide", {"toolName": "debug_yaxunit_tests",
-                               "query": "The job resolves and prepares the application"})
+    """The tool description is searchable under its H1 before the Parameters table."""
+    r = call("get_tool_guide", {"toolName": "run_yaxunit_tests",
+                               "query": "Run YAXUnit tests as a named background job"})
     assert_ok(r, "query outside H2 sections")
     assert_contains(r.text, "1 matching line in 1 section;", "one introduction line matches")
-    assert_contains(r.text, "debug_yaxunit_tests (deprecated) (#debug_yaxunit_tests-deprecated)",
-                    "the enclosing H1 identifies the hit")
-    assert_not_contains(r.text, "## Parameter details", "query excludes the next H2")
+    assert_contains(r.text, "run_yaxunit_tests (#run_yaxunit_tests)", "the enclosing H1 identifies the hit")
+    assert_not_contains(r.text, "## Parameters", "query excludes the next H2")
     assert_no_diff("searching a guide introduction must not change the fixture")
+
+
+@e2e_test(tool="get_tool_guide", kind="read")
+def test_yaxunit_debug_anchor_selects_the_breakpoint_workflow():
+    """The debug instructions are a directly addressable section of the run guide."""
+    tool = "run_yaxunit_tests"
+    summary = call("get_tool_guide", {"toolName": tool, "mode": "summary"})
+    assert_ok(summary, "YAXUnit guide contents")
+    assert_contains(summary.text, "| Debug mode (debug=true) | #debug-mode-debugtrue |",
+                    "the summary links to the debug workflow")
+    section = call("get_tool_guide", {"toolName": tool, "section": "#debug-mode-debugtrue"})
+    assert_ok(section, "YAXUnit debug section")
+    assert_contains(section.text, "set_breakpoint -> run_yaxunit_tests(debug=true) -> wait_for_break",
+                    "debug mode documents how to reach the breakpoint")
+    assert_not_contains(section.text, "## Examples", "debug section excludes its sibling")
+    assert_no_diff("reading debug instructions must not change the fixture")
 
 
 @e2e_test(tool="get_tool_guide", kind="read")

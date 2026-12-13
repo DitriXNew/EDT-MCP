@@ -83,7 +83,6 @@ public class BslReferenceSearchTest
         when(index.getAllResourceDescriptions()).thenReturn(Arrays.asList(baseDescription,
             extension1Description, extension2Description, erpDescription, externalObjectsDescription,
             serversDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -105,7 +104,7 @@ public class BslReferenceSearchTest
         ProjectStateResult ready = state(ProjectState.READY);
         when(environment.getProjectState(any(IProject.class))).thenReturn(ready);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         @SuppressWarnings({ "rawtypes", "unchecked" })
@@ -130,7 +129,6 @@ public class BslReferenceSearchTest
             Arrays.asList(baseDescription, extensionDescription);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(indexedDescriptions);
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/adopted-target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -153,7 +151,7 @@ public class BslReferenceSearchTest
         when(environment.isExtensionProject(extension)).thenReturn(true);
         when(environment.getProjectState(any(IProject.class))).thenReturn(ready);
 
-        boolean stable = BslReferenceSearch.findReferences(resourceServiceProvider, finder, base,
+        boolean stable = search(index, finder).findReferences(base,
             targets, acceptor, monitor, before, environment);
 
         @SuppressWarnings({ "rawtypes", "unchecked" })
@@ -177,7 +175,6 @@ public class BslReferenceSearchTest
         IProject base = project("Base"); //$NON-NLS-1$
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(Collections.emptyList());
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -185,7 +182,7 @@ public class BslReferenceSearchTest
 
         CascadeEnvironment environment = stableEnvironment(base);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         @SuppressWarnings({ "rawtypes", "unchecked" })
@@ -209,7 +206,6 @@ public class BslReferenceSearchTest
 
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(() -> iterator);
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -217,7 +213,7 @@ public class BslReferenceSearchTest
 
         CascadeEnvironment environment = stableEnvironment(base);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -239,14 +235,13 @@ public class BslReferenceSearchTest
         List<IResourceDescription> secondPass = Collections.singletonList(baseDescription);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(firstPass).thenReturn(secondPass);
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
         NullProgressMonitor monitor = new NullProgressMonitor();
         CascadeEnvironment environment = stableEnvironment(base, dependency);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(index, times(2)).getAllResourceDescriptions();
@@ -263,7 +258,6 @@ public class BslReferenceSearchTest
         IResourceDescription baseDescription = description(baseURI);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(Collections.singletonList(baseDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -274,7 +268,7 @@ public class BslReferenceSearchTest
             .thenReturn(Collections.singletonList(unregisteredExternalObjects));
         when(environment.getOpenExtensionNatureProjects()).thenReturn(Collections.emptyList());
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -290,14 +284,13 @@ public class BslReferenceSearchTest
         IResourceDescription baseDescription = description(baseURI);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(Collections.singletonList(baseDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
         NullProgressMonitor monitor = new NullProgressMonitor();
         CascadeEnvironment environment = stableEnvironment(base, dependency);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         @SuppressWarnings({ "rawtypes", "unchecked" })
@@ -316,7 +309,6 @@ public class BslReferenceSearchTest
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         IResourceDescription baseDescription = description(baseURI);
         when(index.getAllResourceDescriptions()).thenReturn(Collections.singletonList(baseDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -331,7 +323,7 @@ public class BslReferenceSearchTest
         ProjectStateResult building = state(ProjectState.BUILDING);
         when(environment.getProjectState(base)).thenReturn(ready);
         when(environment.getProjectState(externalObjects)).thenReturn(building);
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -351,14 +343,13 @@ public class BslReferenceSearchTest
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(Arrays.asList(platformTypeDescription,
             pluginDescription, baseDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
         NullProgressMonitor monitor = new NullProgressMonitor();
         CascadeEnvironment environment = stableEnvironment(base);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         @SuppressWarnings({ "rawtypes", "unchecked" })
@@ -379,14 +370,13 @@ public class BslReferenceSearchTest
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(Arrays.asList(baseDescription,
             unknownDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
         NullProgressMonitor monitor = new NullProgressMonitor();
         CascadeEnvironment environment = stableEnvironment(base);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -404,7 +394,6 @@ public class BslReferenceSearchTest
             Collections.singletonList(baseDescription);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(indexedDescriptions);
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -422,7 +411,7 @@ public class BslReferenceSearchTest
         when(environment.resolveBaseProject(externalObjects)).thenReturn(base);
         when(environment.getProjectState(any(IProject.class))).thenReturn(ready);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -439,7 +428,6 @@ public class BslReferenceSearchTest
             Collections.singletonList(baseDescription);
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions()).thenReturn(indexedDescriptions);
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -454,7 +442,7 @@ public class BslReferenceSearchTest
         when(environment.getOpenExtensionNatureProjects()).thenReturn(Collections.emptyList());
         when(environment.getProjectState(base)).thenReturn(ready).thenReturn(building);
 
-        BslReferenceSearch.findReferences(resourceServiceProvider, finder, base, targets, acceptor,
+        search(index, finder).findReferences(base, targets, acceptor,
             monitor, environment);
 
         verify(finder, never()).findReferences(any(), any(), any(), any(), any());
@@ -504,11 +492,12 @@ public class BslReferenceSearchTest
         return description;
     }
 
-    private static IResourceServiceProvider provider(IResourceDescriptions index)
+    private static BslReferenceSearch search(IResourceDescriptions index, IReferenceFinder finder)
     {
         IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
         when(provider.get(IResourceDescriptions.class)).thenReturn(index);
-        return provider;
+        when(provider.get(IReferenceFinder.class)).thenReturn(finder);
+        return BslReferenceSearch.from(provider);
     }
 
     private static Set<URI> asSet(Iterable<URI> uris)
@@ -538,7 +527,6 @@ public class BslReferenceSearchTest
         IResourceDescriptions index = mock(IResourceDescriptions.class);
         when(index.getAllResourceDescriptions())
             .thenReturn(Collections.singletonList(baseDescription));
-        IResourceServiceProvider resourceServiceProvider = provider(index);
         IReferenceFinder finder = mock(IReferenceFinder.class);
         Iterable<URI> targets = Collections.singletonList(URI.createURI("bm:/target")); //$NON-NLS-1$
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
@@ -556,18 +544,21 @@ public class BslReferenceSearchTest
         // Sample 1 (after enumeration) still sees the original scope; sample 2 (after the finder
         // has run) sees the latecomer, which is precisely the window this test exists for.
         when(environment.getOpenDtProjects())
-            .thenReturn(searchProjects, Arrays.asList(base, extension, latecomer));
+            .thenReturn(searchProjects)
+            .thenReturn(Arrays.asList(base, extension, latecomer));
         when(environment.getOpenDependentNatureProjects())
-            .thenReturn(extensionProjects, Arrays.asList(extension, latecomer));
+            .thenReturn(extensionProjects)
+            .thenReturn(Arrays.asList(extension, latecomer));
         when(environment.getOpenExtensionNatureProjects())
-            .thenReturn(extensionProjects, Arrays.asList(extension, latecomer));
+            .thenReturn(extensionProjects)
+            .thenReturn(Arrays.asList(extension, latecomer));
         when(environment.resolveBaseProject(extension)).thenReturn(base);
         when(environment.resolveBaseProject(latecomer)).thenReturn(base);
         when(environment.isExtensionProject(extension)).thenReturn(true);
         when(environment.isExtensionProject(latecomer)).thenReturn(true);
         when(environment.getProjectState(any(IProject.class))).thenReturn(state(ProjectState.READY));
 
-        boolean stable = BslReferenceSearch.findReferences(resourceServiceProvider, finder, base,
+        boolean stable = search(index, finder).findReferences(base,
             targets, acceptor, monitor, before, environment);
 
         assertFalse(stable);

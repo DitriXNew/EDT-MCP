@@ -33,7 +33,7 @@ import com._1c.g5.v8.dt.bsl.model.BslPackage;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * The optional object/manager module is an EDT external BSL resource, not a BM
@@ -90,7 +90,7 @@ public final class EmptyModuleRemoval
 
     static String sourceOwnerFqn(IFile file)
     {
-        return VendorSupportGuard.moduleOwnerFqn(BslModuleUtils.sourceRelativePath(file), true);
+        return VendorSupportGuard.moduleOwnerFqn(BslModuleFiles.sourceRelativePath(file), true);
     }
 
     private static String moduleFeature(String name)
@@ -120,7 +120,7 @@ public final class EmptyModuleRemoval
             throw Refusals.argument("deleteModule requires a local, unlinked file inside the EDT project. "
                 + "Nothing was deleted.");
         }
-        requireEmptyRevision(BslModuleUtils.readFileText(file, true), expectedHash);
+        requireEmptyRevision(BslModuleText.readFileText(file, true), expectedHash);
     }
 
     static void requireEmptyRevision(String text, String expectedHash)

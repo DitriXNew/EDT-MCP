@@ -58,6 +58,11 @@ public final class MetadataOrdering
                 return collectionLevel(config, parts[1], fqn);
             }
         }
+        return resolveMetadataCollections(config, fqn, parts);
+    }
+
+    private static Level resolveMetadataCollections(Configuration config, String fqn, String[] parts)
+    {
         String normalized = MetadataTypeUtils.normalizeFqn(fqn);
         if (parts.length % 2 == 1 && parts.length > 2)
         {

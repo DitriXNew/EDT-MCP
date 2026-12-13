@@ -304,7 +304,7 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("threadId", "42");
-        assertEquals(42L, JsonUtils.extractLongArgument(params, "threadId", -1L));
+        assertEquals(42L, JsonNumbers.extractLongArgument(params, "threadId", -1L));
     }
 
     @Test
@@ -313,7 +313,7 @@ public class JsonUtilsTest
         // Gson may serialize a JSON integer as "42.0".
         Map<String, String> params = new HashMap<>();
         params.put("threadId", "42.0");
-        assertEquals(42L, JsonUtils.extractLongArgument(params, "threadId", -1L));
+        assertEquals(42L, JsonNumbers.extractLongArgument(params, "threadId", -1L));
     }
 
     @Test
@@ -321,7 +321,7 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("threadId", "42.5");
-        assertEquals(-1L, JsonUtils.extractLongArgument(params, "threadId", -1L));
+        assertEquals(-1L, JsonNumbers.extractLongArgument(params, "threadId", -1L));
     }
 
     @Test
@@ -329,17 +329,17 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("threadId", "abc");
-        assertEquals(-1L, JsonUtils.extractLongArgument(params, "threadId", -1L));
+        assertEquals(-1L, JsonNumbers.extractLongArgument(params, "threadId", -1L));
     }
 
     @Test
     public void testExtractLongArgumentMissingNullEmpty()
     {
-        assertEquals(-1L, JsonUtils.extractLongArgument(new HashMap<>(), "threadId", -1L));
-        assertEquals(-1L, JsonUtils.extractLongArgument(null, "threadId", -1L));
+        assertEquals(-1L, JsonNumbers.extractLongArgument(new HashMap<>(), "threadId", -1L));
+        assertEquals(-1L, JsonNumbers.extractLongArgument(null, "threadId", -1L));
         Map<String, String> params = new HashMap<>();
         params.put("threadId", "");
-        assertEquals(-1L, JsonUtils.extractLongArgument(params, "threadId", -1L));
+        assertEquals(-1L, JsonNumbers.extractLongArgument(params, "threadId", -1L));
     }
 
     @Test
@@ -349,7 +349,7 @@ public class JsonUtilsTest
         // is parsed as a long, not truncated to int (frameRef/threadId can be large).
         Map<String, String> params = new HashMap<>();
         params.put("frameRef", "3000000000");
-        assertEquals(3000000000L, JsonUtils.extractLongArgument(params, "frameRef", -1L));
+        assertEquals(3000000000L, JsonNumbers.extractLongArgument(params, "frameRef", -1L));
     }
 
     // --- extractArrayArgument ---
@@ -359,7 +359,7 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("objects", "[\"Catalog.Products\",\"Document.SalesOrder\"]");
-        List<String> result = JsonUtils.extractArrayArgument(params, "objects");
+        List<String> result = JsonArrayArguments.extractArrayArgument(params, "objects");
         assertNotNull(result);
         assertEquals(2, result.size());
         assertEquals("Catalog.Products", result.get(0));
@@ -371,7 +371,7 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("objects", "Catalog.Products, Document.SalesOrder");
-        List<String> result = JsonUtils.extractArrayArgument(params, "objects");
+        List<String> result = JsonArrayArguments.extractArrayArgument(params, "objects");
         assertNotNull(result);
         assertEquals(2, result.size());
         assertEquals("Catalog.Products", result.get(0));
@@ -381,8 +381,8 @@ public class JsonUtilsTest
     @Test
     public void testExtractArrayArgumentNull()
     {
-        assertNull(JsonUtils.extractArrayArgument(null, "key"));
-        assertNull(JsonUtils.extractArrayArgument(new HashMap<>(), null));
+        assertNull(JsonArrayArguments.extractArrayArgument(null, "key"));
+        assertNull(JsonArrayArguments.extractArrayArgument(new HashMap<>(), null));
     }
 
     @Test
@@ -390,14 +390,14 @@ public class JsonUtilsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("objects", "");
-        assertNull(JsonUtils.extractArrayArgument(params, "objects"));
+        assertNull(JsonArrayArguments.extractArrayArgument(params, "objects"));
     }
 
     @Test
     public void testExtractArrayArgumentMissing()
     {
         Map<String, String> params = new HashMap<>();
-        assertNull(JsonUtils.extractArrayArgument(params, "missing"));
+        assertNull(JsonArrayArguments.extractArrayArgument(params, "missing"));
     }
 
     @Test
@@ -409,7 +409,7 @@ public class JsonUtilsTest
         // own null-guard.
         Map<String, String> params = new HashMap<>();
         params.put("objects", "[]");
-        List<String> result = JsonUtils.extractArrayArgument(params, "objects");
+        List<String> result = JsonArrayArguments.extractArrayArgument(params, "objects");
         assertNotNull(result);
         assertEquals(0, result.size());
     }
@@ -419,7 +419,7 @@ public class JsonUtilsTest
     @Test
     public void testBuildSimpleError()
     {
-        String error = JsonUtils.buildSimpleError("Something failed");
+        String error = ServerResponses.buildSimpleError("Something failed");
         assertNotNull(error);
         assertTrue(error.contains("\"error\":\"Something failed\""));
     }
@@ -427,7 +427,7 @@ public class JsonUtilsTest
     @Test
     public void testBuildSimpleErrorNull()
     {
-        String error = JsonUtils.buildSimpleError(null);
+        String error = ServerResponses.buildSimpleError(null);
         assertTrue(error.contains("\"error\":\"Unknown error\""));
     }
 
@@ -439,9 +439,9 @@ public class JsonUtilsTest
         // The transport asks this before minting a session: JSON-RPC reports failure in the body,
         // so a 200 alone cannot say whether the handshake it just answered succeeded.
         assertTrue("an error member means the call failed",
-            JsonUtils.isErrorResponse(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(1, -32603, "Session limit reached")));
+            ServerResponses.isErrorResponse(com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse.errorEnvelope(1, -32603, "Session limit reached")));
         assertFalse("a result is a success",
-            JsonUtils.isErrorResponse("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\"}}"));
+            ServerResponses.isErrorResponse("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\"}}"));
     }
 
     @Test
@@ -449,13 +449,13 @@ public class JsonUtilsTest
     {
         // It gates the mint of a session, so guessing "error" from something it cannot read would
         // refuse legitimate handshakes. Anything that is not a JSON-RPC response answers false.
-        assertFalse(JsonUtils.isErrorResponse(null));
-        assertFalse(JsonUtils.isErrorResponse(""));
-        assertFalse(JsonUtils.isErrorResponse("   "));
-        assertFalse(JsonUtils.isErrorResponse("not json at all"));
-        assertFalse("a JSON array is not a response object", JsonUtils.isErrorResponse("[1,2,3]"));
+        assertFalse(ServerResponses.isErrorResponse(null));
+        assertFalse(ServerResponses.isErrorResponse(""));
+        assertFalse(ServerResponses.isErrorResponse("   "));
+        assertFalse(ServerResponses.isErrorResponse("not json at all"));
+        assertFalse("a JSON array is not a response object", ServerResponses.isErrorResponse("[1,2,3]"));
         assertFalse("and neither is a bare string that merely contains the word",
-            JsonUtils.isErrorResponse("\"error\""));
+            ServerResponses.isErrorResponse("\"error\""));
     }
 
     // --- buildHealthResponse ---
@@ -463,7 +463,7 @@ public class JsonUtilsTest
     @Test
     public void testBuildHealthResponse()
     {
-        String response = JsonUtils.buildHealthResponse("2025.2.0");
+        String response = ServerResponses.buildHealthResponse("2025.2.0");
         assertNotNull(response);
         assertTrue(response.contains("\"status\":\"ok\""));
         assertTrue(response.contains("\"edt_version\":\"2025.2.0\""));
@@ -472,17 +472,17 @@ public class JsonUtilsTest
     @Test
     public void strictIntegerDistinguishesAbsentFromInvalidAndChecksExactBounds()
     {
-        org.junit.Assert.assertEquals(7, JsonUtils.extractStrictInt(Map.of(), "count", 7, 1, 10));
+        org.junit.Assert.assertEquals(7, JsonNumbers.extractStrictInt(Map.of(), "count", 7, 1, 10));
         for (String raw : java.util.List.of("1", "1.0", "1e0", "10.0"))
         {
             int expected = raw.startsWith("10") ? 10 : 1;
-            org.junit.Assert.assertEquals(expected, JsonUtils.extractStrictInt(Map.of("count", raw), "count", 7, 1, 10));
+            org.junit.Assert.assertEquals(expected, JsonNumbers.extractStrictInt(Map.of("count", raw), "count", 7, 1, 10));
         }
         for (String raw : java.util.List.of("", "1.2", "NaN", "Infinity", "2147483648", "0", "11", "null"))
         {
             try
             {
-                JsonUtils.extractStrictInt(Map.of("count", raw), "count", 7, 1, 10);
+                JsonNumbers.extractStrictInt(Map.of("count", raw), "count", 7, 1, 10);
                 org.junit.Assert.fail(raw);
             }
             catch (IllegalArgumentException e)
@@ -494,6 +494,6 @@ public class JsonUtilsTest
         Map<String, String> explicitNull = new java.util.HashMap<>();
         explicitNull.put("count", null);
         org.junit.Assert.assertThrows(IllegalArgumentException.class,
-            () -> JsonUtils.extractStrictInt(explicitNull, "count", 7, 1, 10));
+            () -> JsonNumbers.extractStrictInt(explicitNull, "count", 7, 1, 10));
     }
 }

@@ -390,7 +390,7 @@ public class MetadataRenameDisableIndicesTest
         DisableRequest disableRequest) throws Exception
     {
         Object outcome = newOutcome(disableRequest);
-        Method method = MetadataRenameService.class.getDeclaredMethod(
+        Method method = RenameSelection.class.getDeclaredMethod(
             "applyDisableIndices", Collection.class, Set.class, outcomeClass()); //$NON-NLS-1$
         method.setAccessible(true);
         method.invoke(new MetadataRenameService(), refactorings, disableRequest.indices(), outcome);
@@ -408,7 +408,7 @@ public class MetadataRenameDisableIndicesTest
     private static String renderExecutedReport(Object outcome, List<String> performed,
         List<String> errors) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod("renderExecutedReport", //$NON-NLS-1$
+        Method method = RenameReport.class.getDeclaredMethod("renderExecutedReport", //$NON-NLS-1$
             String.class, String.class, outcomeClass(), List.class, List.class);
         method.setAccessible(true);
         return (String)method.invoke(null, "CommonModule.Old", "New", outcome, performed, errors); //$NON-NLS-1$ //$NON-NLS-2$

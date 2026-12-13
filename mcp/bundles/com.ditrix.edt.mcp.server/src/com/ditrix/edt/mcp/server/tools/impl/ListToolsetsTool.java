@@ -11,7 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -108,7 +108,7 @@ public class ListToolsetsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in list_toolsets", e); //$NON-NLS-1$
+            Log.error("Error in list_toolsets", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }

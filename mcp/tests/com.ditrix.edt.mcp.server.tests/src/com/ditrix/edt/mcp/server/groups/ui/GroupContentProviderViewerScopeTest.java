@@ -77,20 +77,20 @@ public class GroupContentProviderViewerScopeTest
     public void testNavigatorViewerIsServed()
     {
         assertTrue("The Navigator view's own viewer is the one place group nodes belong", //$NON-NLS-1$
-            GroupContentProvider.isNavigatorViewer(CommonViewer.class));
+            GroupFolderChildren.isNavigatorViewer(CommonViewer.class));
     }
 
     @Test
     public void testOtherViewersAreNotServed()
     {
         assertFalse("A plain TreeViewer is a dialog or an editor page, not the Navigator view", //$NON-NLS-1$
-            GroupContentProvider.isNavigatorViewer(TreeViewer.class));
+            GroupFolderChildren.isNavigatorViewer(TreeViewer.class));
         assertFalse("EDT drives its editor-page trees with an AbstractTreeViewer stand-in", //$NON-NLS-1$
-            GroupContentProvider.isNavigatorViewer(AbstractTreeViewer.class));
+            GroupFolderChildren.isNavigatorViewer(AbstractTreeViewer.class));
         assertFalse("A StructuredViewer alone says nothing about being the Navigator", //$NON-NLS-1$
-            GroupContentProvider.isNavigatorViewer(StructuredViewer.class));
+            GroupFolderChildren.isNavigatorViewer(StructuredViewer.class));
         assertFalse("No viewer at all is not the Navigator view either", //$NON-NLS-1$
-            GroupContentProvider.servesNavigatorView(null));
+            GroupFolderChildren.servesNavigatorView(null));
     }
 
     /**

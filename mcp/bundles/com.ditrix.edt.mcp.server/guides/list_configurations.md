@@ -1,7 +1,7 @@
 Lists EDT launch configurations — runtime client, Attach (RemoteRuntime / LocalRuntime), and any other config in the 1C/EDT namespace — together with their current running state. Once the client knows the exact `name`, it can target that configuration by name without juggling applicationId/project pairs.
 
 ## When to use
-- Discovery step before `launch`, `run_yaxunit_tests`, `debug_yaxunit_tests` and `update_database` — copy the returned `name` into their `launchConfigurationName`.
+- Discovery step before `launch`, `run_yaxunit_tests` and `update_database` — copy the returned `name` into their `launchConfigurationName`.
 - See whether a configuration is already running (and whether it is paused on a breakpoint) before launching a second client.
 
 ## Server-side debug workflow

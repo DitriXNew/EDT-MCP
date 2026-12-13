@@ -10,7 +10,7 @@ import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.jface.dialogs.MessageDialog;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 
 /**
@@ -49,11 +49,11 @@ public class DeleteGroupHandler extends AbstractGroupHandler {
             boolean deleted = getGroupService().deleteGroup(sel.project, group.getFullPath());
             
             if (!deleted) {
-                Activator.logInfo("Failed to delete group: " + group.getFullPath());
+                Log.info("Failed to delete group: " + group.getFullPath());
             }
             
         } catch (Exception e) {
-            Activator.logError("Error deleting group", e);
+            Log.error("Error deleting group", e);
             throw new ExecutionException("Failed to delete group", e);
         }
         

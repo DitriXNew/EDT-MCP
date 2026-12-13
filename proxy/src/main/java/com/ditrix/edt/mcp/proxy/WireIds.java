@@ -11,7 +11,6 @@ package com.ditrix.edt.mcp.proxy;
 import java.math.BigDecimal;
 import java.util.regex.Pattern;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
 /**

@@ -1,6 +1,9 @@
 /** Copyright (c) 2026 DitriX. Licensed under AGPL-3.0-or-later. */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataBatchValidation;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeChanges;
+import com.ditrix.edt.mcp.server.utils.MetadataValueChanges;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static org.junit.Assert.*;
@@ -144,7 +147,7 @@ public class ModifyMetadataMemberValuesTest
                 plan.apply(target, target.eClass().getEStructuralFeature("choiceParameterLinks"), null);
                 assertEquals(1, target.getChoiceParameterLinks().size());
             }
-            assertEquals(1, FieldListSupport.choiceLinkTargets(target).size());
+            assertEquals(1, FieldReferences.choiceLinkTargets(target).size());
         }
         finally { singleton.set(null, saved); }
     }
@@ -152,9 +155,9 @@ public class ModifyMetadataMemberValuesTest
     @Test public void writesWithoutFillValueDoNotReadTheMemberType()
     {
         CatalogAttribute target = org.mockito.Mockito.mock(CatalogAttribute.class);
-        var list = MetadataPropertyApplier.PreparedChange.memberValues(MdClassPackage.Literals.BASIC_FEATURE__CHOICE_PARAMETERS,
+        var list = MetadataValueChanges.memberValues(MdClassPackage.Literals.BASIC_FEATURE__CHOICE_PARAMETERS,
             new MetadataMemberValues.Plan("choiceParameters", null, List.of()));
-        assertNull(MetadataPropertyApplier.memberValueTypeError(target, List.of(list)));
+        assertNull(MetadataBatchValidation.memberValueTypeError(target, List.of(list)));
         org.mockito.Mockito.verifyZeroInteractions(target);
     }
 
@@ -203,14 +206,14 @@ public class ModifyMetadataMemberValuesTest
         CatalogAttribute member = member(catalog(), "A");
         TypeDescription string = McoreFactory.eINSTANCE.createTypeDescription();
         Type s = McoreFactory.eINSTANCE.createType(); s.setName("String"); string.getTypes().add(s); member.setType(string);
-        var fill = MetadataPropertyApplier.PreparedChange.memberValues(member.eClass().getEStructuralFeature("fillValue"),
+        var fill = MetadataValueChanges.memberValues(member.eClass().getEStructuralFeature("fillValue"),
             MetadataMemberValues.prepare(null, member, "fillValue", json("{kind:'number',value:8}")));
-        assertTrue(MetadataPropertyApplier.memberValueTypeError(member, List.of(fill)).contains("does not match"));
+        assertTrue(MetadataBatchValidation.memberValueTypeError(member, List.of(fill)).contains("does not match"));
         TypeDescription number = McoreFactory.eINSTANCE.createTypeDescription();
         Type n = McoreFactory.eINSTANCE.createType(); n.setName("Number"); number.getTypes().add(n);
-        var type = MetadataPropertyApplier.PreparedChange.typeDescription(member.eClass().getEStructuralFeature("type"), number);
-        assertNull(MetadataPropertyApplier.memberValueTypeError(member, List.of(fill, type)));
-        assertNull(MetadataPropertyApplier.memberValueTypeError(member, List.of(type, fill)));
+        var type = MetadataTypeChanges.typeDescription(member.eClass().getEStructuralFeature("type"), number);
+        assertNull(MetadataBatchValidation.memberValueTypeError(member, List.of(fill, type)));
+        assertNull(MetadataBatchValidation.memberValueTypeError(member, List.of(type, fill)));
         // The unchanged type uses the plain-set branch, allowing the actual apply pipeline headlessly.
         member.setType(number);
         MetadataPropertyApplier.applyChanges(member, List.of(fill, type), null, "Catalog.Товары.Attribute.A");

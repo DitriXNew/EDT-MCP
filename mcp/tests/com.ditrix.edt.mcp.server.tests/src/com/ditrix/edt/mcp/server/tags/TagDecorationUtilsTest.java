@@ -13,7 +13,7 @@ import java.util.Set;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 
 /**

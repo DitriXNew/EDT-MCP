@@ -5,7 +5,6 @@ import static org.junit.Assert.*;
 import static org.mockito.Mockito.mock;
 
 import java.lang.reflect.Proxy;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.FutureTask;
@@ -13,11 +12,12 @@ import java.util.concurrent.TimeUnit;
 
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
-
 import org.junit.Test;
 import org.osgi.framework.FrameworkUtil;
-import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
 
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.LifetimeFixture;
+import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 
@@ -84,8 +84,8 @@ public class CoreSemanticHostTest
         var timers = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
         var warnings = new java.util.concurrent.CopyOnWriteArrayList<String>();
         HeadlessLifetime.Timer timer = (task, delay) -> { timers.add(task); return () -> { }; };
-        try (var lifetime = new HeadlessLifetime(java.time.Duration.ZERO, timer, () -> { }, true,
-                 java.time.Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE, warnings::add);
+        try (var lifetime = LifetimeFixture.withCallbackBudget(timer,
+                 java.time.Duration.ofMillis(30), warnings::add);
              var host = new CoreSemanticHost(context, lifetime)) {
             host.publish(context);
             var lease = host.acquireLease(() -> fail("Unexpected expiry"));
@@ -323,7 +323,7 @@ public class CoreSemanticHostTest
                 assertSame(moduleAst, host.loadModule(external.getName(), externalPath));
                 assertNotNull(host.moduleFingerprint(external.getName(), externalPath));
                 assertTrue("Index loads must not log per module", logs.isEmpty());
-                assertSame(moduleAst, com.ditrix.edt.mcp.server.utils.BslModuleUtils.loadModule(base, path));
+                assertSame(moduleAst, com.ditrix.edt.mcp.server.utils.BslModuleModels.loadModule(base, path));
                 assertEquals("Interactive load still reports INFO", 1, logs.size());
             } finally { log.removeLogListener(listener); }
         } finally {

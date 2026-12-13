@@ -17,6 +17,7 @@ import org.eclipse.core.runtime.IConfigurationElement;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.emf.ecore.EClass;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -24,7 +25,6 @@ import com._1c.g5.v8.dt.core.provider.IBmObjectExporter;
 import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Top-object FQN snapshots of a project's BM model: the metadata objects with their own .mdo, and
@@ -141,7 +141,7 @@ public final class MetadataTopObjects
                         }
                         catch (CoreException | RuntimeException e)
                         {
-                            Activator.logError("Could not create the BM exporter " //$NON-NLS-1$
+                            Log.error("Could not create the BM exporter " //$NON-NLS-1$
                                 + element.getAttribute("class"), e); //$NON-NLS-1$
                         }
                     }

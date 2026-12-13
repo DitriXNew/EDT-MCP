@@ -259,8 +259,6 @@ public final class InputSchemaCompactor
         keep.put("launch", //$NON-NLS-1$
             asSet("mode", "updateBeforeLaunch", KEY_EXTERNAL_CHANGES, KEY_PORT_CONFLICT, //$NON-NLS-1$
                 "restartIfRunning", "screen")); //$NON-NLS-1$
-        keep.put("debug_yaxunit_tests", //$NON-NLS-1$
-            asSet("updateBeforeLaunch", KEY_EXTERNAL_CHANGES, KEY_PORT_CONFLICT)); //$NON-NLS-1$
         // ignoreBranchBinding=true writes an infobase the current branch does not bind; the default
         // (false) lives only in the prose.
         keep.put("update_database", //$NON-NLS-1$
@@ -317,6 +315,12 @@ public final class InputSchemaCompactor
         // unless projectName is also given. Compacted, projectName reads as independently
         // optional, so the most typical call shape fails before setting anything.
         keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
+        keepProjectAndMetadataParameters(keep);
+        return Collections.unmodifiableMap(keep);
+    }
+
+    private static void keepProjectAndMetadataParameters(Map<String, Set<String>> keep)
+    {
         // scriptVariant is REJECTED outright for an extension - it is always inherited
         // from the base configuration - and the enum alone cannot say "except for this
         // project kind". One put() per tool, or the
@@ -411,7 +415,6 @@ public final class InputSchemaCompactor
         // The value is EVALUATED on the suspended target as a BSL expression, so it can
         // call application code - it is not an inert literal being stored.
         keep.put("set_variable", asSet("value")); //$NON-NLS-1$ //$NON-NLS-2$
-        return Collections.unmodifiableMap(keep);
     }
 
     private static Set<String> asSet(String... names)
@@ -458,16 +461,20 @@ public final class InputSchemaCompactor
             {
                 continue;
             }
-            JsonObject target = param.getAsJsonObject();
-            JsonElement items = target.get(KEY_ITEMS);
-            if (items != null && items.isJsonObject())
-            {
-                target = items.getAsJsonObject();
-            }
-            for (String keyword : Arrays.asList(KEY_PROPERTIES, "required", "additionalProperties")) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                target.remove(keyword);
-            }
+            hideMembers(param.getAsJsonObject());
+        }
+    }
+
+    private static void hideMembers(JsonObject target)
+    {
+        JsonElement items = target.get(KEY_ITEMS);
+        if (items != null && items.isJsonObject())
+        {
+            target = items.getAsJsonObject();
+        }
+        for (String keyword : Arrays.asList(KEY_PROPERTIES, "required", "additionalProperties")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            target.remove(keyword);
         }
     }
 
@@ -551,38 +558,32 @@ public final class InputSchemaCompactor
             {
                 continue;
             }
-            // Recurse into the VALUES only: a key here is a property name, which may
-            // legitimately be "description", "type" or "items".
-            JsonObject entries = map.getAsJsonObject();
-            for (String name : entries.keySet())
-            {
-                JsonElement child = entries.get(name);
-                if (KEY_PROPERTIES.equals(keyword) && child.isJsonObject()
-                    && (keepTopLevel.contains(name) || isOpaquePayload(child.getAsJsonObject())))
-                {
-                    // Allowlisted parameter: keep its own description, strip anything
-                    // nested below it.
-                    JsonObject kept = child.getAsJsonObject();
-                    JsonElement own = kept.get(KEY_DESCRIPTION);
-                    stripSchema(kept, Collections.emptySet());
-                    if (own != null)
-                    {
-                        kept.add(KEY_DESCRIPTION, own);
-                    }
-                }
-                else
-                {
-                    stripSchema(child, Collections.emptySet());
-                }
-            }
+            stripEntries(map.getAsJsonObject(), keyword, keepTopLevel);
         }
 
         for (String keyword : SCHEMA_VALUE_KEYWORDS)
         {
             JsonElement value = schema.get(keyword);
-            if (value != null && (value.isJsonObject() || value.isJsonArray()))
+            if (value != null)
             {
                 stripSchema(value, Collections.emptySet());
+            }
+        }
+    }
+
+    private static void stripEntries(JsonObject entries, String keyword, Set<String> keepTopLevel)
+    {
+        // Only values are schemas. Property names may themselves look like keywords.
+        for (String name : entries.keySet())
+        {
+            JsonElement child = entries.get(name);
+            boolean preserve = KEY_PROPERTIES.equals(keyword) && child.isJsonObject()
+                && (keepTopLevel.contains(name) || isOpaquePayload(child.getAsJsonObject()));
+            JsonElement description = preserve ? child.getAsJsonObject().get(KEY_DESCRIPTION) : null;
+            stripSchema(child, Collections.emptySet());
+            if (description != null)
+            {
+                child.getAsJsonObject().add(KEY_DESCRIPTION, description);
             }
         }
     }

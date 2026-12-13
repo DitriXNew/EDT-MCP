@@ -33,7 +33,7 @@ import com._1c.g5.v8.dt.md.compare.UserSupportModeComparisonNode;
  * {@code Locale.getDefault()}.</p>
  *
  * <p>Every accessor here touches comparison-tree nodes, so the caller MUST already be inside the
- * comparison's own read boundary ({@code ComparisonEngine.read(...)}); this class opens none of its
+ * comparison's own read boundary ({@code ComparisonEngine.inspection().read(...)}); this class opens none of its
  * own.</p>
  */
 public final class SupportStateReader

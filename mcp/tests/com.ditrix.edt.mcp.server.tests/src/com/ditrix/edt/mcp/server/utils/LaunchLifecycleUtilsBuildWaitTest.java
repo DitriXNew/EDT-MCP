@@ -24,10 +24,10 @@ import org.junit.Test;
 
 /**
  * Tests for the pre-launch build/derived-data settle step
- * ({@link LaunchLifecycleUtils#waitForLaunchBuildSettled} /
- * {@link LaunchLifecycleUtils#collectLaunchAndExtensionProjects} /
- * {@link LaunchLifecycleUtils#resolveUpdateScope} /
- * {@link LaunchLifecycleUtils#recomputeAndSettle}).
+ * ({@link LaunchBuildPreparation#waitForLaunchBuildSettled} /
+ * {@link LaunchExtensionProjects#collectLaunchAndExtensionProjects} /
+ * {@link LaunchUpdateScope#resolveUpdateScope} /
+ * {@link LaunchBuildPreparation#recomputeAndSettle}).
  *
  * <p>These run outside the Eclipse OSGi runtime, so {@code Activator.getDefault()}
  * is {@code null} and the extension discovery degrades gracefully to "just the
@@ -51,7 +51,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testCollectIncludesLaunchProjectFirst()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.collectLaunchAndExtensionProjects(launch);
+        List<IProject> projects = LaunchExtensionProjects.collectLaunchAndExtensionProjects(launch);
         assertFalse("result must not be empty", projects.isEmpty());
         assertSame("launch project must always be first", launch, projects.get(0));
     }
@@ -63,7 +63,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // discovery, but the launch project must still be returned so its own
         // build/derived data is waited on.
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.collectLaunchAndExtensionProjects(launch);
+        List<IProject> projects = LaunchExtensionProjects.collectLaunchAndExtensionProjects(launch);
         assertEquals("only the launch project is expected without a project manager",
             1, projects.size());
         assertSame(launch, projects.get(0));
@@ -74,7 +74,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     {
         // Must not throw on a null project (defensive: callers derive the project
         // from a launch config that could, in theory, be missing).
-        LaunchLifecycleUtils.waitForLaunchBuildSettled(null);
+        LaunchBuildPreparation.waitForLaunchBuildSettled(null);
     }
 
     @Test
@@ -84,7 +84,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         when(closed.exists()).thenReturn(true);
         when(closed.isOpen()).thenReturn(false);
         // Closed project short-circuits before any build join — no exception.
-        LaunchLifecycleUtils.waitForLaunchBuildSettled(closed);
+        LaunchBuildPreparation.waitForLaunchBuildSettled(closed);
     }
 
     @Test
@@ -93,7 +93,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // With no OSGi services available the build join and derived-data wait are
         // best-effort no-ops; the call must complete cleanly rather than throw.
         IProject launch = mockOpenProject("MyConfig");
-        LaunchLifecycleUtils.waitForLaunchBuildSettled(launch);
+        LaunchBuildPreparation.waitForLaunchBuildSettled(launch);
         assertTrue(true);
     }
 
@@ -111,7 +111,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeNullIsAllAndConfigFirst()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch, null);
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch, null);
         assertFalse("null scope must resolve to a non-empty list", projects.isEmpty());
         assertSame("configuration must always be first", launch, projects.get(0));
     }
@@ -120,7 +120,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeEmptyIsAll()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch, "   ");
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch, "   ");
         assertFalse(projects.isEmpty());
         assertSame(launch, projects.get(0));
     }
@@ -129,7 +129,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeAllKeywordCaseInsensitive()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch, "ALL");
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch, "ALL");
         assertFalse(projects.isEmpty());
         assertSame(launch, projects.get(0));
     }
@@ -138,7 +138,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeConfigurationIsLaunchProjectOnly()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch, "configuration");
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch, "configuration");
         assertEquals("configuration scope is exactly the launch project", 1, projects.size());
         assertSame(launch, projects.get(0));
     }
@@ -147,7 +147,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeConfigurationCaseInsensitive()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch, "Configuration");
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch, "Configuration");
         assertEquals(1, projects.size());
         assertSame(launch, projects.get(0));
     }
@@ -160,7 +160,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // extension is not discoverable, so the result is exactly the launch project.
         IProject launch = mockOpenProject("MyConfig");
         List<IProject> projects =
-            LaunchLifecycleUtils.resolveUpdateScope(launch, "extension:yaxunit");
+            LaunchUpdateScope.resolveUpdateScope(launch, "extension:yaxunit");
         assertFalse("extension scope must always include the configuration", projects.isEmpty());
         assertSame("configuration must be first", launch, projects.get(0));
         assertEquals("headless: only the configuration is resolvable", 1, projects.size());
@@ -170,7 +170,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeMultipleExtensionsIncludesConfigFirst()
     {
         IProject launch = mockOpenProject("MyConfig");
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(launch,
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(launch,
             "extension:yaxunit, extension:other");
         assertFalse(projects.isEmpty());
         assertSame(launch, projects.get(0));
@@ -185,7 +185,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // which prepareForFreshLaunch runs first.
         IProject launch = mockOpenProject("MyConfig");
         List<IProject> projects =
-            LaunchLifecycleUtils.resolveUpdateScope(launch, "extension:doesNotExist");
+            LaunchUpdateScope.resolveUpdateScope(launch, "extension:doesNotExist");
         assertEquals(1, projects.size());
         assertSame(launch, projects.get(0));
     }
@@ -202,21 +202,21 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testValidateUpdateScopeStandardValuesAreValid()
     {
         IProject launch = mockOpenProject("MyConfig");
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, null));
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, "   "));
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, "all"));
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, "ALL"));
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, "configuration"));
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(launch, "Configuration"));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, null));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, "   "));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, "all"));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, "ALL"));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, "configuration"));
+        assertNull(LaunchUpdateScope.validateUpdateScope(launch, "Configuration"));
         // A null project is reported separately by prepareForFreshLaunch.
-        assertNull(LaunchLifecycleUtils.validateUpdateScope(null, "extension:whatever"));
+        assertNull(LaunchUpdateScope.validateUpdateScope(null, "extension:whatever"));
     }
 
     @Test
     public void testValidateUpdateScopeUnknownNameIsHardError()
     {
         IProject launch = mockOpenProject("MyConfig");
-        String error = LaunchLifecycleUtils.validateUpdateScope(launch, "extension:doesNotExist");
+        String error = LaunchUpdateScope.validateUpdateScope(launch, "extension:doesNotExist");
         assertNotNull("an unknown extension name must be a hard error", error);
         assertTrue("error must name the unknown extension", error.contains("doesNotExist"));
         assertTrue("error must state that no extension projects are available",
@@ -229,7 +229,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // "extension:" carries no name — previously this silently degraded to a
         // configuration-only recompute; now the caller is told.
         IProject launch = mockOpenProject("MyConfig");
-        String error = LaunchLifecycleUtils.validateUpdateScope(launch, "extension:");
+        String error = LaunchUpdateScope.validateUpdateScope(launch, "extension:");
         assertNotNull("a scope with no usable extension name must be a hard error", error);
         assertTrue("error must list the valid values", error.contains("'all'"));
     }
@@ -237,7 +237,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     @Test
     public void testUnknownExtensionNamesErrorListsUnknownAndAvailable()
     {
-        String error = LaunchLifecycleUtils.unknownExtensionNamesError(
+        String error = LaunchUpdateScope.unknownExtensionNamesError(
             Arrays.asList("Typo1", "Typo2"), Arrays.asList("RealExt", "OtherExt"));
         assertTrue("error must list every unknown name",
             error.contains("Typo1") && error.contains("Typo2"));
@@ -248,7 +248,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     @Test
     public void testParseRequestedExtensionNamesGrammar()
     {
-        Set<String> names = LaunchLifecycleUtils.parseRequestedExtensionNames(
+        Set<String> names = LaunchUpdateScope.parseRequestedExtensionNames(
             "extension:Ext1, BareName, foo:Bar, extension: , ,Extension:Ext2");
         assertTrue(names.contains("Ext1"));
         assertTrue("a bare name is tolerated as an extension name", names.contains("BareName"));
@@ -263,7 +263,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testResolveUpdateScopeNullProjectIsEmpty()
     {
         // Defensive: a null launch project must not throw and yields an empty scope.
-        List<IProject> projects = LaunchLifecycleUtils.resolveUpdateScope(null, "all");
+        List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(null, "all");
         assertTrue("null project yields an empty scope", projects.isEmpty());
     }
 
@@ -271,8 +271,8 @@ public class LaunchLifecycleUtilsBuildWaitTest
     public void testRecomputeAndSettleNullCollectionIsNoOp()
     {
         // Must not throw on a null/empty collection (defensive launch hot path).
-        LaunchLifecycleUtils.recomputeAndSettle(null);
-        LaunchLifecycleUtils.recomputeAndSettle(java.util.Collections.emptyList());
+        LaunchBuildPreparation.recomputeAndSettle(null);
+        LaunchBuildPreparation.recomputeAndSettle(java.util.Collections.emptyList());
         assertTrue(true);
     }
 
@@ -282,7 +282,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // With no OSGi services the per-project recompute degrades to a no-op and
         // the build/derived-data drain is best-effort; the call must not throw.
         IProject launch = mockOpenProject("MyConfig");
-        LaunchLifecycleUtils.recomputeAndSettle(java.util.Arrays.asList(launch));
+        LaunchBuildPreparation.recomputeAndSettle(java.util.Arrays.asList(launch));
         assertTrue(true);
     }
 
@@ -303,7 +303,7 @@ public class LaunchLifecycleUtilsBuildWaitTest
             assertNull("precondition: no dirty entry yet",
                 PreLaunchChangeTracker.getDirtyGenerationForTest("RecomputeFailureProject"));
 
-            LaunchLifecycleUtils.recomputeAndSettle(java.util.Arrays.asList(launch));
+            LaunchBuildPreparation.recomputeAndSettle(java.util.Arrays.asList(launch));
 
             assertNotNull("a recompute that never ran must keep the project dirty",
                 PreLaunchChangeTracker.getDirtyGenerationForTest("RecomputeFailureProject"));

@@ -56,7 +56,7 @@ public class DcsKeyRepresentabilityGuardTest
                 assertTrue(refusal, refusal.contains("#/defaultSettings/conditionalAppearance/items/0/appearance"));
             }
             assertTrue(EcoreUtil.equals(snapshot, schema));
-            var written = DcsSettingsWriter.buildAppearanceForTest(
+            var written = DcsParameterFixtures.buildAppearanceForTest(
                 json("{Known:{kind:'string',value:'a'},Alias:{kind:'string',value:'b'}}"), null, null,
                 DcsReplaceTestCatalogues.available("Known", "Alias", McoreFactory.eINSTANCE.createStringValue()));
             assertNull(written.error, written.error);
@@ -225,7 +225,7 @@ public class DcsKeyRepresentabilityGuardTest
         for (var holder : holders)
         {
             var blank = DcsFactory.eINSTANCE.createSettingsParameterValue();
-            String writer = DcsSettingsWriter.applyOutputParameterItemForTest(blank, json("{}"), null,
+            String writer = DcsParameterFixtures.applyOutputParameterItemForTest(blank, json("{}"), null,
                 DcsReplaceTestCatalogues.available("Known", "Alias", McoreFactory.eINSTANCE.createStringValue()));
             assertNull(writer, writer);
             holder.getItems().add(blank);

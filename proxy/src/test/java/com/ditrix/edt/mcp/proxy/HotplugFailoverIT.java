@@ -12,7 +12,6 @@ import static com.ditrix.edt.mcp.proxy.McpTestClient.projectArgs;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_A;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.PROJECT_B;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.TOOL_ECHO_PORT;
-import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.reserveFreePorts;
 import static com.ditrix.edt.mcp.proxy.ProxyRoutingIT.stopQuietly;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -54,18 +53,20 @@ public class HotplugFailoverIT
     private McpTestClient client;
 
     /**
-     * Starts ONLY backend A on the lower reserved port; the higher port stays free for the
-     * hot-plug scenario but is inside the proxy's scan range. Then starts the proxy and
-     * performs the client handshake.
+     * Holds both ports until the proxy binds. Only backend A is present during the
+     * initial scan and client handshake.
      */
     @Before
     public void setUp() throws Exception
     {
-        ports = reserveFreePorts(2);
-        backendA = new FakeBackend(ports[0], List.of(PROJECT_A));
-        backendA.start();
+        List<FakeBackend> started = FakeBackend.startAdjacent(
+            port -> new FakeBackend(port, List.of(PROJECT_A)),
+            port -> new FakeBackend(port, List.of(PROJECT_B)));
+        backendA = started.get(0);
+        backendB = started.get(1);
+        ports = new int[] {backendA.getPort(), backendB.getPort()};
         proxy = new ProxyFixture(ports[0], ports[1]);
-        proxy.start();
+        proxy.start(backendB::stop);
         client = new McpTestClient(proxy.port());
         client.handshake();
     }
@@ -99,7 +100,6 @@ public class HotplugFailoverIT
             missText.contains("router_refresh")); //$NON-NLS-1$
 
         // Hot-plug: the "AI agent" starts the missing EDT instance inside the scan range.
-        backendB = new FakeBackend(ports[1], List.of(PROJECT_B));
         backendB.start();
 
         // The very next call must succeed - the router rescans on a project miss.

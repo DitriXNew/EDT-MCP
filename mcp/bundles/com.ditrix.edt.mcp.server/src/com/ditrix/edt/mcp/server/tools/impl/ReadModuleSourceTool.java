@@ -17,9 +17,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -27,7 +27,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -131,10 +133,10 @@ public class ReadModuleSourceTool implements IMcpTool
         try
         {
             // Get file
-            IFile file = BslModuleUtils.resolveReadableFile(project, modulePath);
+            IFile file = BslModuleFiles.resolveReadableFile(project, modulePath);
             if (file == null)
             {
-                return ToolResult.error(BslModuleUtils.missingModule(modulePath)).toJson();
+                return ToolResult.error(BslModuleFiles.missingModule(modulePath)).toJson();
             }
             if (!file.exists())
             {
@@ -144,10 +146,10 @@ public class ReadModuleSourceTool implements IMcpTool
             }
 
             // Canonicalize the display path; the footer uses this same resolved file.
-            String canonicalModulePath = BslModuleUtils.sourceRelativePath(file);
+            String canonicalModulePath = BslModuleFiles.sourceRelativePath(file);
 
             // Read file content with UTF-8 BOM detection
-            List<String> allLines = BslModuleUtils.readFileLines(file);
+            List<String> allLines = BslModuleText.readFileLines(file);
 
             int totalLines = allLines.size();
 
@@ -156,7 +158,7 @@ public class ReadModuleSourceTool implements IMcpTool
             // recomputes (readFileText, \n-normalized), so a write with this exact
             // expectedHash matches when nothing changed. Whole-file even on a range read,
             // because a write targets the whole module.
-            String contentHash = ContentHash.of(BslModuleUtils.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            String contentHash = ContentHash.of(BslModuleText.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
             // Handle empty file
             if (totalLines == 0)
@@ -278,7 +280,7 @@ public class ReadModuleSourceTool implements IMcpTool
             try
             {
                 ref.set(ReadToolExecution.read(file.getProject(), NAME,
-                    () -> InterceptionUtils.moduleFooter(BslModuleUtils.loadModule(file))));
+                    () -> InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file))));
             }
             catch (RuntimeException e)
             {
@@ -297,14 +299,14 @@ public class ReadModuleSourceTool implements IMcpTool
                         ? "waiting was interrupted" //$NON-NLS-1$
                         : "the UI thread did not respond within " //$NON-NLS-1$
                             + INTERCEPTION_FOOTER_TIMEOUT_SECONDS + " seconds"; //$NON-NLS-1$
-                    Activator.logWarning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+                    Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
                         + reason + "; returning the source without it"); //$NON-NLS-1$
                     return null;
                 }
                 RuntimeException taskFailure = failure.get();
                 if (taskFailure != null)
                 {
-                    Activator.logWarning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+                    Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
                         + taskFailure.getMessage());
                 }
                 return result;
@@ -312,12 +314,12 @@ public class ReadModuleSourceTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("read_module_source: interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("read_module_source: interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
         }
         RuntimeException taskFailure = failure.get();
         if (taskFailure != null)
         {
-            Activator.logWarning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+            Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
                 + taskFailure.getMessage());
         }
         return ref.get();

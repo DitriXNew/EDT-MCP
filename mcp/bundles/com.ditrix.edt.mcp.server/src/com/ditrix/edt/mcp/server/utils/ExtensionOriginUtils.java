@@ -20,6 +20,7 @@ import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.library.LibraryUtils;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -30,7 +31,6 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Resolves the ORIGIN of a metadata object: is it a native object of the base
@@ -77,6 +77,11 @@ public final class ExtensionOriginUtils
     /** The nature that makes a project a configuration extension - a fact of {@code .project}. */
     private static final String NATURE_EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature"; //$NON-NLS-1$
 
+    // Legacy PROJECT.PMF headers still parsed by EDT 2026.1 and 2026.2. New manifests may omit
+    // them, but a malformed value in an existing file must still make its base unreadable.
+    private static final String LEGACY_PRODUCT_VERSION = "Product-Version"; //$NON-NLS-1$
+    private static final String LEGACY_STORE_VERSION = "Store-Version"; //$NON-NLS-1$
+
     private ExtensionOriginUtils()
     {
         // Utility class
@@ -119,7 +124,7 @@ public final class ExtensionOriginUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error resolving base project for: " //$NON-NLS-1$
+            Log.error("Error resolving base project for: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
             return null;
         }
@@ -151,7 +156,7 @@ public final class ExtensionOriginUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error checking whether a project is dependent: " //$NON-NLS-1$
+            Log.error("Error checking whether a project is dependent: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
         }
         return isDependentProject(project, v8Project);
@@ -200,7 +205,7 @@ public final class ExtensionOriginUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error checking whether a project can be classified: " //$NON-NLS-1$
+            Log.error("Error checking whether a project can be classified: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
         }
         return isClassificationUnknown(project, v8Project);
@@ -221,7 +226,7 @@ public final class ExtensionOriginUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
+            Log.error("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
             return null;
         }
     }
@@ -255,7 +260,7 @@ public final class ExtensionOriginUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
+            Log.error("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
                 + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
         }
         return isExternalObjectsProject(project, v8Project);
@@ -276,7 +281,7 @@ public final class ExtensionOriginUtils
         {
             // Fail closed: the callers refuse a destructive redirect for an external-objects project, and a
             // project that cannot be classified must not be treated as an extension.
-            Activator.logError("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
+            Log.error("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
             return true;
         }
     }
@@ -408,7 +413,7 @@ public final class ExtensionOriginUtils
             {
                 return DeclaredBase.UNREADABLE; // Deleted on disk before Eclipse refreshed its resource tree.
             }
-            Activator.logError("Error reading project manifest for: " //$NON-NLS-1$
+            Log.error("Error reading project manifest for: " //$NON-NLS-1$
                 + project.getName(), e);
             return DeclaredBase.UNREADABLE;
         }
@@ -457,8 +462,8 @@ public final class ExtensionOriginUtils
     public static DeclaredBaseProject classifyManifestAsEdt(Map<String, String> headers)
     {
         if (headers == null || !isVersionEdtAccepts(headers.get(ProjectManifest.RUNTIME_VERSION), true)
-            || !isVersionEdtAccepts(headers.get(ProjectManifest.PRODUCT_VERSION), false)
-            || !isVersionEdtAccepts(headers.get(ProjectManifest.STORE_VERSION), false)
+            || !isVersionEdtAccepts(headers.get(LEGACY_PRODUCT_VERSION), false)
+            || !isVersionEdtAccepts(headers.get(LEGACY_STORE_VERSION), false)
             || !libraryDependenciesParseAsInEdt(headers.get(ProjectManifest.LIBRARY_DEPENDENCY)))
         {
             return DeclaredBaseProject.UNREADABLE;
@@ -649,7 +654,7 @@ public final class ExtensionOriginUtils
         {
             return null;
         }
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null)
         {
             return null;

@@ -251,6 +251,11 @@ public final class GuideSections
                 byAnchor = section;
             }
         }
+        return chooseExactMatch(explicitAnchor, byTitle, byAnchor, exactAnchor);
+    }
+
+    private Section chooseExactMatch(boolean explicitAnchor, Section byTitle, Section byAnchor, Section exactAnchor)
+    {
         byAnchor = exactAnchor != null ? exactAnchor : byAnchor;
         if (explicitAnchor && byAnchor != null)
         {

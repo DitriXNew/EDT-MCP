@@ -298,7 +298,6 @@ public class ReadMethodSourceToolTest
     public void testDescriptionSteersToReadModuleSource()
     {
         // The single-method tool advertises its whole-module sibling.
-        String desc = new ReadMethodSourceTool().getDescription();
         assertTrue("description must point to read_module_source", //$NON-NLS-1$
             new ReadMethodSourceTool().getGuide().contains("read_module_source")); //$NON-NLS-1$
     }

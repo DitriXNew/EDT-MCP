@@ -637,7 +637,7 @@ public class CleanProjectToolHonestCompletionTest
         assertEquals("fields of a superclass are found", List.of("Target"),
             List.copyOf(RestartSupport.queuedNames(new QueueShape()
             {
-                { ((java.util.Map<Object, String>)fieldMap(this)).put(identity("Target"), "clean"); }
+                { fieldMap(this).put(identity("Target"), "clean"); }
             })));
         bootstrap.projectRestartQueue.put("not a project", "clean");
         assertNull("another shape is unreadable, not empty", RestartSupport.queuedNames(bootstrap));
@@ -645,7 +645,7 @@ public class CleanProjectToolHonestCompletionTest
         assertNull(RestartSupport.queuedNames(null));
     }
 
-    private static Object fieldMap(QueueShape shape)
+    private static java.util.Map<Object, String> fieldMap(QueueShape shape)
     {
         return shape.projectRestartQueue;
     }

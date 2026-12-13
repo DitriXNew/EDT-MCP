@@ -18,6 +18,8 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EReference;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberInitialization;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -194,10 +196,10 @@ public class CreateMetadataTextTemplateTest
         DataProcessor owner = MdClassFactory.eINSTANCE.createDataProcessor();
         owner.setName("Owner730");
         EReference feature = (EReference)owner.eClass().getEStructuralFeature("templates");
-        CreateMetadataTool.MemberChildSpec spec = new CreateMetadataTool.MemberChildSpec(
+        MemberInitialization.MemberChildSpec spec = new MemberInitialization.MemberChildSpec(
             mock(IModelObjectFactory.class), feature.getEReferenceType(), owner, Version.LATEST,
             "Contract730", props, null, feature, null);
-        BasicTemplate created = (BasicTemplate)CreateMetadataTool.createMemberChild(spec);
+        BasicTemplate created = (BasicTemplate)MemberInitialization.createMemberChild(spec);
         assertSame(expected, created.getTemplateType());
         assertSame(created, owner.getTemplates().get(0));
     }
@@ -216,7 +218,7 @@ public class CreateMetadataTextTemplateTest
         JsonObject property = new JsonObject();
         property.addProperty("name", "templateType");
         property.addProperty("value", value);
-        Method parse = CreateMetadataTool.class.getDeclaredMethod("parseProperties", List.class,
+        Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
             CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
         parse.setAccessible(true);
         return (String)parse.invoke(new CreateMetadataTool(), List.of(property), props,

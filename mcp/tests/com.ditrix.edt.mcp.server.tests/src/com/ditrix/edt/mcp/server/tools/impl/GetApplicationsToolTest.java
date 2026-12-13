@@ -116,7 +116,6 @@ public class GetApplicationsToolTest
     public void testDescriptionMentionsConsumingTools()
     {
         // The description must steer callers to the tools that consume the application id.
-        String desc = new GetApplicationsTool().getDescription();
         assertTrue("description must point at update_database", new GetApplicationsTool().getGuide().contains("update_database")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("description must point at launch", new GetApplicationsTool().getGuide().contains("launch")); //$NON-NLS-1$ //$NON-NLS-2$
     }

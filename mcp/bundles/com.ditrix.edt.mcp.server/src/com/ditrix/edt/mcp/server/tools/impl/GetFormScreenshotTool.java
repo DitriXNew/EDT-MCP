@@ -8,9 +8,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.swt.graphics.ImageData;
-import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -199,7 +199,7 @@ public class GetFormScreenshotTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            Activator.logError("Failed to capture form screenshot", e); //$NON-NLS-1$
+            Log.error("Failed to capture form screenshot", e); //$NON-NLS-1$
             return CaptureResult.error(
                 ToolResult.error("Failed to capture form screenshot: " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
@@ -253,7 +253,7 @@ public class GetFormScreenshotTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            Activator.logError("Failed to capture form screenshot", e); //$NON-NLS-1$
+            Log.error("Failed to capture form screenshot", e); //$NON-NLS-1$
             failure = "Failed to capture form screenshot: " + e.getMessage(); //$NON-NLS-1$
         }
         finally

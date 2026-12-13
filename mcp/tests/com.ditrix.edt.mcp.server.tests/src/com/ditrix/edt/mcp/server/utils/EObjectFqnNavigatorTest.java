@@ -8,7 +8,7 @@ import org.junit.Test;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /** The Navigator's persisted addresses use EClass tokens, unlike CRUD kind aliases. */
 public class EObjectFqnNavigatorTest
@@ -35,7 +35,7 @@ public class EObjectFqnNavigatorTest
         var catalog = named(FACTORY.createCatalog(), "Files");
         var attribute = named(FACTORY.createCatalogAttribute(), "Width");
         catalog.getAttributes().add(attribute);
-        String stored = TagUtils.extractFqn((EObject)attribute);
+        String stored = NavigatorObjects.extractFqn((EObject)attribute);
         assertSame(attribute, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(EObjectFqnNavigator.resolveNestedObject(catalog, (stored + ".Attribute").split("\\."), 2));
     }
@@ -46,7 +46,7 @@ public class EObjectFqnNavigatorTest
         var catalog = named(FACTORY.createCatalog(), "Товары");
         var section = named(FACTORY.createCatalogTabularSection(), "Строки");
         catalog.getTabularSections().add(section);
-        String stored = TagUtils.extractFqn((EObject)section);
+        String stored = NavigatorObjects.extractFqn((EObject)section);
         assertSame(section, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(EObjectFqnNavigator.resolveNestedObject(catalog,
             (stored + ".TabularSectionAttribute").split("\\."), 2));
@@ -60,7 +60,7 @@ public class EObjectFqnNavigatorTest
         var attribute = named(FACTORY.createCatalogAttribute(), "Width");
         config.getCatalogs().add(catalog);
         catalog.getAttributes().add(attribute);
-        String stored = TagUtils.extractFqn((EObject)attribute);
+        String stored = NavigatorObjects.extractFqn((EObject)attribute);
         assertEquals("Catalog.Files.CatalogAttribute.Width", stored);
         assertSame(attribute, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(MetadataNodeResolver.resolveExisting(config, stored));
@@ -77,7 +77,7 @@ public class EObjectFqnNavigatorTest
         config.getCatalogs().add(catalog);
         catalog.getTabularSections().add(section);
         section.getAttributes().add(attribute);
-        String stored = TagUtils.extractFqn((EObject)attribute);
+        String stored = NavigatorObjects.extractFqn((EObject)attribute);
         assertEquals("Catalog.Files.CatalogTabularSection.Rows.TabularSectionAttribute.Width", stored);
         assertSame(attribute, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(MetadataNodeResolver.resolveExisting(config, stored));
@@ -93,7 +93,7 @@ public class EObjectFqnNavigatorTest
         var form = named(FACTORY.createCatalogForm(), "ItemForm");
         config.getCatalogs().add(catalog);
         catalog.getForms().add(form);
-        String stored = TagUtils.extractFqn((EObject)form);
+        String stored = NavigatorObjects.extractFqn((EObject)form);
         assertEquals("Catalog.Files.CatalogForm.ItemForm", stored);
         assertSame(form, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(MetadataNodeResolver.resolveExisting(config, stored));
@@ -110,7 +110,7 @@ public class EObjectFqnNavigatorTest
         attribute.getSynonym().put("ru", "Ширина товара");
         config.getCatalogs().add(catalog);
         catalog.getAttributes().add(attribute);
-        String stored = TagUtils.extractFqn((EObject)attribute);
+        String stored = NavigatorObjects.extractFqn((EObject)attribute);
         assertEquals("Catalog.Товары.CatalogAttribute.Ширина", stored);
         assertSame(attribute, EObjectFqnNavigator.resolveNestedObject(catalog, stored.split("\\."), 2));
         assertNull(EObjectFqnNavigator.resolveNestedObject(catalog,
@@ -128,7 +128,7 @@ public class EObjectFqnNavigatorTest
         var value = named(FACTORY.createEnumValue(), "Red");
         config.getEnums().add(enumeration);
         enumeration.getEnumValues().add(value);
-        String stored = TagUtils.extractFqn((EObject)value);
+        String stored = NavigatorObjects.extractFqn((EObject)value);
         assertEquals("Enum.Colors.EnumValue.Red", stored);
         assertSame(value, EObjectFqnNavigator.resolveNestedObject(enumeration, stored.split("\\."), 2));
         assertSame(value, MetadataNodeResolver.resolveExisting(config, stored).object);

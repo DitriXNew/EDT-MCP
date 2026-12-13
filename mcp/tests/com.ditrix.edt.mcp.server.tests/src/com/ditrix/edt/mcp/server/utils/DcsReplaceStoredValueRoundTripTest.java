@@ -153,7 +153,7 @@ public class DcsReplaceStoredValueRoundTripTest
             "{\"kind\":\"parameter\",\"value\":\"Period\"}", "{\"kind\":\"expression\",\"value\":\"&Period\"}"};
         for (String body : bodies)
         {
-            DcsSettingsWriter.ValueResult built = DcsSettingsWriter.buildValue(JsonParser.parseString(body), "value");
+            DcsSettingsWriter.ValueResult built = DcsSettingsValues.buildValue(JsonParser.parseString(body), "value");
             assertNull(body, built.error);
             DataCompositionSchema read = deserialize(serialize(dataSchema(built.value)));
             if (body.contains("1E+3"))
@@ -234,7 +234,7 @@ public class DcsReplaceStoredValueRoundTripTest
         assertNull(guard(read));
 
         SettingsParameterValue written = SETTINGS.createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(written,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(written,
             json("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"},\"value\":{}}"), languages(),
             DcsReplaceTestCatalogues.load(OutputParameterCatalogue.SETTINGS, VERSION, "en"));
         assertNull(error);
@@ -247,11 +247,11 @@ public class DcsReplaceStoredValueRoundTripTest
         assertTrue(rewrittenXml, rewrittenXml.contains("<dcscor:value xsi:type=\"v8:LocalStringType\"/>"));
 
         // An empty plain string is a text in the call's language, not the empty localized text.
-        DcsSettingsWriter.ValueResult plain = DcsSettingsWriter.buildTypedParameterValue(
+        DcsSettingsWriter.ValueResult plain = DcsSettingsValues.buildTypedParameterValue(
             JsonParser.parseString("\"\""), stored, languages(), "value");
         assertNull(plain.error);
         assertFalse(EcoreUtil.equals(reread, plain.value));
-        String missing = DcsSettingsWriter.buildTypedParameterValue(com.google.gson.JsonNull.INSTANCE, stored,
+        String missing = DcsSettingsValues.buildTypedParameterValue(com.google.gson.JsonNull.INSTANCE, stored,
             languages(), "value").error;
         assertNotNull(missing);
         assertTrue(missing, missing.contains("or {} for an empty localized text"));
@@ -271,7 +271,7 @@ public class DcsReplaceStoredValueRoundTripTest
         assertNull("EDT reads 'auto' as a color value with no color", stored.getValue());
         assertNull(guard(read));
 
-        DcsSettingsWriter.ValueResult auto = DcsSettingsWriter.buildTypedParameterValue(
+        DcsSettingsWriter.ValueResult auto = DcsSettingsValues.buildTypedParameterValue(
             JsonParser.parseString("{\"color\":\"auto\"}"), VALUES.createColorValue(), languages(), "value");
         assertNull(auto.error);
         assertTrue(EcoreUtil.equals(stored, auto.value));
@@ -323,7 +323,7 @@ public class DcsReplaceStoredValueRoundTripTest
                     JsonObject spec = new JsonObject();
                     spec.add("parameter", json("{\"kind\":\"parameter\",\"value\":\"" + item.key(0) + "\"}"));
                     spec.add("value", JsonParser.parseString(body));
-                    String error = DcsSettingsWriter.applyOutputParameterItemForTest(written, spec, languages(), catalogue);
+                    String error = DcsParameterFixtures.applyOutputParameterItemForTest(written, spec, languages(), catalogue);
                     if ("ChartType.ScaleColor".equals(item.key(0)) && "{\"color\":\"auto\"}".equals(body))
                     {
                         assertNotNull("the writer must refuse the unstorable ScaleColor", error);
@@ -335,7 +335,7 @@ public class DcsReplaceStoredValueRoundTripTest
                 }
                 else
                 {
-                    built = DcsSettingsWriter.buildTypedParameterValue(
+                    built = DcsSettingsValues.buildTypedParameterValue(
                         JsonParser.parseString(body), declared, languages(), "value");
                 }
                 if (built.error != null)
@@ -504,7 +504,7 @@ public class DcsReplaceStoredValueRoundTripTest
         List<String> result = new ArrayList<>();
         if (declared instanceof com._1c.g5.v8.dt.mcore.LineValue)
         {
-            result.add(DcsSettingsWriter.valueSpec(declared).toString());
+            result.add(DcsSettingsValues.valueSpec(declared).toString());
         }
         else if (declared instanceof LocalString)
         {

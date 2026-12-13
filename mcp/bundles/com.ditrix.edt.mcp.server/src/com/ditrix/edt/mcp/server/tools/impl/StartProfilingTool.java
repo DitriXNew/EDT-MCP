@@ -10,7 +10,7 @@ import java.util.Map;
 
 import org.eclipse.debug.core.model.IDebugTarget;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -140,7 +140,7 @@ public class StartProfilingTool implements IMcpTool
             if (target == null)
             {
                 return ToolResult.error("No active debug target for applicationId: " + applicationId //$NON-NLS-1$
-                    + ". Start a debug session first (launch or debug_yaxunit_tests).").toJson(); //$NON-NLS-1$
+                    + ". Start a debug session first (launch or run_yaxunit_tests with debug=true).").toJson(); //$NON-NLS-1$
             }
 
             // Resolve the profiling service + profile target and flip profiling on.
@@ -154,7 +154,7 @@ public class StartProfilingTool implements IMcpTool
 
             ProfilingSessionRegistry.markActive(applicationId, target);
 
-            Activator.logInfo("Profiling started via IProfilingService for applicationId=" + applicationId); //$NON-NLS-1$
+            Log.info("Profiling started via IProfilingService for applicationId=" + applicationId); //$NON-NLS-1$
 
             return ToolResult.success()
                 .put(KEY_ACTIVE, true)
@@ -166,7 +166,7 @@ public class StartProfilingTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in start_profiling", e); //$NON-NLS-1$
+            Log.error("Error in start_profiling", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

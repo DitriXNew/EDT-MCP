@@ -67,27 +67,7 @@ public final class EdtClientCommand extends AbstractRuntimeComponentExecutor
         IInfobaseAccessSettings settings, Path execute, boolean technicalSpecialist) throws CoreException
     {
         RuntimeExecutionArguments result = new RuntimeExecutionArguments();
-        boolean stored = config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS, false);
-        if (stored)
-        {
-            if (settings == null)
-            {
-                throw new IllegalArgumentException("Infobase access settings are unavailable; configure them in EDT and retry.");
-            }
-            result.setAccess(settings.access());
-            result.setUsername(settings.userName());
-            result.setPassword(settings.password());
-        }
-        else
-        {
-            boolean os = config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_OS_INFOBASE_ACCESS, true);
-            result.setAccess(os ? InfobaseAccess.OS : InfobaseAccess.INFOBASE);
-            if (!os)
-            {
-                result.setUsername(config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_NAME, (String)null));
-                result.setPassword(config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_PASSWORD, (String)null));
-            }
-        }
+        configureAccess(result, config, settings);
         result.setAdditionalInfobaseParameters(infobase.getAdditionalParameters());
         result.setDataSeparation(text(config, "DATA_SEPARATION"));
         result.setStartupOption(text(config, "STARTUP_OPTION"));
@@ -118,6 +98,32 @@ public final class EdtClientCommand extends AbstractRuntimeComponentExecutor
         }
         result.setExternalObjectDumpPath(execute);
         return result;
+    }
+
+    private static void configureAccess(RuntimeExecutionArguments result, ILaunchConfiguration config,
+        IInfobaseAccessSettings settings) throws CoreException
+    {
+        boolean stored = config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_USE_INFOBASE_ACCESS, false);
+        if (stored)
+        {
+            if (settings == null)
+            {
+                throw new IllegalArgumentException("Infobase access settings are unavailable; configure them in EDT and retry.");
+            }
+            result.setAccess(settings.access());
+            result.setUsername(settings.userName());
+            result.setPassword(settings.password());
+        }
+        else
+        {
+            boolean os = config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_OS_INFOBASE_ACCESS, true);
+            result.setAccess(os ? InfobaseAccess.OS : InfobaseAccess.INFOBASE);
+            if (!os)
+            {
+                result.setUsername(config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_NAME, (String)null));
+                result.setPassword(config.getAttribute(LaunchConfigUtils.ATTR_LAUNCH_USER_PASSWORD, (String)null));
+            }
+        }
     }
 
     private static String text(ILaunchConfiguration config, String name) throws CoreException

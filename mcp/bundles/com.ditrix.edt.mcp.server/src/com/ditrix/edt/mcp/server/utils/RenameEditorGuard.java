@@ -11,8 +11,7 @@ import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /** Prevents EDT's native rename planner from saving unrelated, unfinished editor changes. */
 public final class RenameEditorGuard
@@ -27,7 +26,7 @@ public final class RenameEditorGuard
 
     static Collection<IProject> dependents(IProject project)
     {
-        var activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         return activator == null || activator.getV8ProjectManager() == null ? null
             : IDependentProject.getDependent(project, activator.getV8ProjectManager().getProjects());
     }

@@ -8,7 +8,11 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
-import java.util.HashMap;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneVerification;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.ClonePreview;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneResources;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneValidation;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -62,7 +66,7 @@ public class CloneMetadataObjectToolTest
         assertThrows(UnsupportedOperationException.class, () -> preview.files.clear());
         // Inventory and revision recheck streamed it; the actual preview text scan must never open it.
         verify(blob, times(2)).getContents(true);
-        assertTrue(CloneMetadataObjectTool.sourceTextReferences(fixture.project, preview).isEmpty());
+        assertTrue(ClonePreview.sourceTextReferences(fixture.project, preview).isEmpty());
         verify(blob, times(2)).getContents(true);
         verify(fixture.project, never()).getFile(preview.folder + "/Picture.zip");
 
@@ -71,10 +75,10 @@ public class CloneMetadataObjectToolTest
             new ByteArrayInputStream("// Catalog.Source".getBytes(StandardCharsets.UTF_8)));
         MetadataClonePlan textPreview = fixture.preview();
         when(fixture.project.getFile(textPreview.folder + "/ManagerModule.bsl")).thenReturn(fixture.managerModule);
-        assertFalse(CloneMetadataObjectTool.sourceTextReferences(fixture.project, textPreview).isEmpty());
+        assertFalse(ClonePreview.sourceTextReferences(fixture.project, textPreview).isEmpty());
         when(fixture.managerModule.getContents(true)).thenAnswer(call -> new ByteArrayInputStream(new byte[] {1}));
         assertThrows(IllegalStateException.class,
-            () -> CloneMetadataObjectTool.sourceTextReferences(fixture.project, textPreview));
+            () -> ClonePreview.sourceTextReferences(fixture.project, textPreview));
     }
 
     @Test
@@ -88,7 +92,7 @@ public class CloneMetadataObjectToolTest
         IBmModel model = mock(IBmModel.class);
         when(model.executeReadonlyTask(any())).thenAnswer(call ->
             ((IBmTask<?>)call.getArgument(0)).execute(null, null));
-        CloneMetadataObjectTool.Verification verification = new CloneMetadataObjectTool.Verification()
+        CloneVerification.Verification verification = new CloneVerification.Verification()
         {
             @Override public IBmModel model() { return model; }
             @Override public IFile file(String path) { return file; }
@@ -109,14 +113,14 @@ public class CloneMetadataObjectToolTest
             resources.add(resource);
             JsonObject response = new JsonObject();
             response.add("resources", resources);
-            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, null,
+            assertNull(CloneVerification.verifyCommittedClone(response, Map.of(), null, null, null,
                 reason -> { throw new AssertionError(reason); }, verification));
             assertTrue(resource.get("verified").getAsBoolean());
             // Binary formats also skip decoding when the caller does request references.
-            assertNull(CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null, new JsonArray(),
+            assertNull(CloneVerification.verifyCommittedClone(response, Map.of(), null, null, new JsonArray(),
                 reason -> { throw new AssertionError(reason); }, verification));
             resource.addProperty("expectedRoot", true);
-            String refusal = CloneMetadataObjectTool.verifyCommittedClone(response, Map.of(), null, null,
+            String refusal = CloneVerification.verifyCommittedClone(response, Map.of(), null, null,
                 new JsonArray(), reason -> reason, verification);
             assertTrue(refusal, refusal.contains("root was planned as binary"));
             resource.remove("expectedRoot");
@@ -135,28 +139,28 @@ public class CloneMetadataObjectToolTest
             return new String(content, StandardCharsets.UTF_8);
         };
         JsonArray references = new JsonArray();
-        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", null, decode);
+        CloneVerification.scanResourceReferences(resource, bytes, "Catalog.Source", null, decode);
         assertEquals(0, decodes.get());
         resource.addProperty("pictureContent", true);
-        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        CloneVerification.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
         assertEquals(0, decodes.get());
         resource.remove("pictureContent");
         resource.addProperty("expectedRoot", true);
-        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        CloneVerification.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
         assertEquals(0, decodes.get());
         resource.remove("expectedRoot");
         resource.addProperty("copied", false);
-        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        CloneVerification.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
         assertEquals(0, decodes.get());
         resource.addProperty("copied", true);
-        CloneMetadataObjectTool.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
+        CloneVerification.scanResourceReferences(resource, bytes, "Catalog.Source", references, decode);
         assertEquals(1, decodes.get());
         assertFalse(references.isEmpty());
         resource.addProperty("copied", false);
         resource.addProperty("file", "Role.rights");
         resource.addProperty("rlsObject", "Catalog.Copy");
         byte[] rights = "<Rights><object><name>Catalog.Copy</name></object></Rights>".getBytes(StandardCharsets.UTF_8);
-        CloneMetadataObjectTool.scanResourceReferences(resource, rights, "Catalog.Source", references, decode);
+        CloneVerification.scanResourceReferences(resource, rights, "Catalog.Source", references, decode);
         assertEquals(2, decodes.get());
         assertFalse(resource.has("rlsObject"));
     }
@@ -167,7 +171,7 @@ public class CloneMetadataObjectToolTest
         MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
         MetadataClonePlan preview = fixture.preview();
         assertEquals(preview.hash(), fixture.preview().hash());
-        JsonArray manifest = CloneMetadataObjectTool.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
+        JsonArray manifest = CloneResources.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
         assertEquals(1, manifest.size());
         JsonObject root = manifest.get(0).getAsJsonObject();
         assertEquals("src/Catalogs/Copy/Copy.mdo", root.get("file").getAsString());
@@ -185,9 +189,9 @@ public class CloneMetadataObjectToolTest
         files.put("ManagerModule.bsl", new MetadataClonePlan.Resource(
             files.get("ManagerModule.bsl").hash(), MetadataCloneContent.BINARY));
         var opaque = MetadataCloneFilesFixture.withFiles(preview, files);
-        assertTrue(CloneMetadataObjectTool.sourceTextReferences(fixture.project, opaque).isEmpty());
+        assertTrue(ClonePreview.sourceTextReferences(fixture.project, opaque).isEmpty());
         verify(fixture.project, never()).getFile(preview.folder + "/ManagerModule.bsl");
-        var resources = CloneMetadataObjectTool.resourceManifest(opaque, fixture.source, fixture.clone, fixture.fs);
+        var resources = CloneResources.resourceManifest(opaque, fixture.source, fixture.clone, fixture.fs);
         assertEquals(2, resources.size());
         for (var element : resources)
         {
@@ -206,12 +210,12 @@ public class CloneMetadataObjectToolTest
         MetadataClonePlan preview = fixture.preview();
         when(fixture.copiedObjectModule.exists()).thenReturn(true);
         when(fixture.copiedManagerModule.exists()).thenReturn(true);
-        JsonArray manifest = CloneMetadataObjectTool.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
+        JsonArray manifest = CloneResources.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
         assertEquals(3, manifest.size());
         assertTrue(manifest.toString().contains("src/Catalogs/Copy/ObjectModule.bsl"));
         assertTrue(manifest.toString().contains("src/Catalogs/Copy/ManagerModule.bsl"));
         when(fixture.copiedManagerModule.exists()).thenReturn(false);
-        JsonArray pending = CloneMetadataObjectTool.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
+        JsonArray pending = CloneResources.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
         assertEquals("Destination paths must be planned even while files await export", 3, pending.size());
         try
         {
@@ -262,7 +266,7 @@ public class CloneMetadataObjectToolTest
         when(fixture.fs.getFile(copiedForm,
             com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.BASIC_FORM__FORM)).thenReturn(destination);
 
-        JsonArray manifest = CloneMetadataObjectTool.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
+        JsonArray manifest = CloneResources.resourceManifest(preview, fixture.source, fixture.clone, fixture.fs);
         JsonObject form = java.util.stream.StreamSupport.stream(manifest.spliterator(), false)
             .map(value -> value.getAsJsonObject()).filter(row -> row.get("file").getAsString().endsWith("Form.form"))
             .findFirst().orElseThrow();
@@ -287,7 +291,7 @@ public class CloneMetadataObjectToolTest
     @Test
     public void partialApplyUsesCloneRecoveryWordingWithoutDoublePeriod()
     {
-        String response = CloneMetadataObjectTool.partial("Catalog.Copy", "Missing clone file 'Form.form' after export.");
+        String response = CloneProblems.partial("Catalog.Copy", "Missing clone file 'Form.form' after export.");
         assertTrue(response.contains("Clone apply"));
         assertTrue(response.contains("Catalog.Copy"));
         assertTrue(response.contains("resync_to_disk"));
@@ -355,7 +359,7 @@ public class CloneMetadataObjectToolTest
         when(clone.getUuid()).thenReturn(uuid);
         try
         {
-            CloneMetadataObjectTool.validateClone(source, clone, null);
+            CloneValidation.validateClone(source, clone, null);
             fail("A shared UUID must fail the postcondition");
         }
         catch (IllegalStateException expected)
@@ -377,11 +381,11 @@ public class CloneMetadataObjectToolTest
         {
             clone.setThisNode(invalid);
             var error = assertThrows(IllegalStateException.class,
-                () -> CloneMetadataObjectTool.validateClone(source, clone, "Copy"));
+                () -> CloneValidation.validateClone(source, clone, "Copy"));
             assertTrue(error.getMessage(), error.getMessage().contains("has no fresh thisNode UUID"));
         }
         clone.setThisNode(UUID.randomUUID());
-        CloneMetadataObjectTool.validateClone(source, clone, "Copy");
+        CloneValidation.validateClone(source, clone, "Copy");
     }
 
     @Test
@@ -394,7 +398,7 @@ public class CloneMetadataObjectToolTest
         when(clone.getName()).thenReturn("Source1");
         try
         {
-            CloneMetadataObjectTool.validateClone(source, clone, "Requested");
+            CloneValidation.validateClone(source, clone, "Requested");
             fail("An auto-name must fail the named-copy postcondition");
         }
         catch (IllegalStateException expected)

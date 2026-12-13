@@ -3,17 +3,21 @@
 package com.ditrix.edt.mcp.server.tools;
 
 import static org.junit.Assert.*;
+
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.google.gson.JsonParser;
 
@@ -22,10 +26,10 @@ public class HostToolCapabilitiesTest
     @Test public void everyMovedToolDispatchesOnBothHostsWithBilingualAddresses() throws Exception {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture()) {
             var store = new org.eclipse.jface.preference.PreferenceStore();
-            store.setDefault(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_DISABLED_TOOLS, "sentinel");
-            store.setValue(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_DISABLED_TOOLS, "");
-            store.setValue(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_TOOL_PREFS_MIGRATION,
-                com.ditrix.edt.mcp.server.preferences.PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
+            store.setDefault(com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_DISABLED_TOOLS, "sentinel");
+            store.setValue(com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_DISABLED_TOOLS, "");
+            store.setValue(com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_TOOL_PREFS_MIGRATION,
+                com.ditrix.edt.mcp.server.settings.PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION);
             org.mockito.Mockito.when(com.ditrix.edt.mcp.server.Activator.getDefault().getPreferenceStore()).thenReturn(store);
             for (String name : List.of("semantic_search", "semantic_index", "read_method_source", "get_module_structure", "get_symbol_info",
                 "go_to_definition", "find_references", "get_method_call_hierarchy", "validate_query",
@@ -72,6 +76,8 @@ public class HostToolCapabilitiesTest
         Set<String> registered = McpToolRegistry.getInstance().getAllTools().stream().map(IMcpTool::getName).collect(Collectors.toSet());
         assertEquals(registered, HostToolCapabilities.entries().keySet());
         assertTrue(registered.size() > 100);
+        assertTrue(registered.contains("run_yaxunit_tests"));
+        assertFalse(registered.contains("debug_yaxunit_tests"));
         HostToolCapabilities.entries().forEach((name, entry) -> {
             assertNotNull(name, entry.capability()); assertFalse(name, entry.reason().isBlank());
         });

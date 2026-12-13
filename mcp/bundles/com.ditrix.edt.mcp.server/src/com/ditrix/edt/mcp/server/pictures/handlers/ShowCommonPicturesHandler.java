@@ -18,10 +18,8 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.handlers.HandlerUtil;
 
-import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesGalleryRenderer;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesGalleryRenderer.RenderedPage;
 import com.ditrix.edt.mcp.server.pictures.editor.StringHtmlEditorInput;
@@ -104,7 +102,7 @@ public class ShowCommonPicturesHandler extends AbstractHandler
         IProject project = getProjectFromAdapter(selected);
         if (project == null)
         {
-            Activator.logWarning("Show Common Pictures Overview: could not resolve the project from the " //$NON-NLS-1$
+            Log.warning("Show Common Pictures Overview: could not resolve the project from the " //$NON-NLS-1$
                 + "selected Common Pictures folder."); //$NON-NLS-1$
             return null;
         }
@@ -114,7 +112,7 @@ public class ShowCommonPicturesHandler extends AbstractHandler
         ProjectContext.ConfigurationResult resolved = ProjectContext.of(project.getName()).resolveConfiguration();
         if (!resolved.ok())
         {
-            Activator.logWarning("Show Common Pictures Overview: could not resolve the configuration for " //$NON-NLS-1$
+            Log.warning("Show Common Pictures Overview: could not resolve the configuration for " //$NON-NLS-1$
                 + project.getName());
             return null;
         }
@@ -153,7 +151,7 @@ public class ShowCommonPicturesHandler extends AbstractHandler
                 IWorkbenchPage page = EditorScreenshotHelper.getWorkbenchPage();
                 if (page == null)
                 {
-                    Activator.logWarning("Show Common Pictures Overview: no active workbench page to open the " //$NON-NLS-1$
+                    Log.warning("Show Common Pictures Overview: no active workbench page to open the " //$NON-NLS-1$
                         + "gallery editor."); //$NON-NLS-1$
                     return;
                 }
@@ -163,7 +161,7 @@ public class ShowCommonPicturesHandler extends AbstractHandler
             }
             catch (Exception e) // NOSONAR opening the editor can fail (part init); log and do not crash the UI thread
             {
-                Activator.logError("Could not open the Common Pictures gallery editor", e); //$NON-NLS-1$
+                Log.error("Could not open the Common Pictures gallery editor", e); //$NON-NLS-1$
             }
         });
     }

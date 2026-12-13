@@ -35,7 +35,7 @@ import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
 /**
- * Mock-driven tests for {@link LaunchLifecycleUtils#updateApplicationIfNeeded}
+ * Mock-driven tests for {@link LaunchApplicationUpdate#updateApplicationIfNeeded}
  * and the supporting infobase-sync gate.
  *
  * <p>Covers:
@@ -61,13 +61,13 @@ public class LaunchLifecycleUtilsUpdateTest
     {
         // settleWindow=40ms, applyTimeout=200ms, pollInterval=5ms — enough iterations
         // to exercise the settle/poll loops without slowing the suite.
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 200L, 5L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 200L, 5L);
     }
 
     @After
     public void restoreTimings()
     {
-        LaunchLifecycleUtils.resetSyncTimingsForTest();
+        LaunchSyncStates.resetSyncTimingsForTest();
     }
 
     private static IProject mockOpenProject()
@@ -109,7 +109,7 @@ public class LaunchLifecycleUtilsUpdateTest
     @Test
     public void testNullAppManagerReturnsError()
     {
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, null);
         assertTrue(result.isPresent());
         assertTrue("error must mention IApplicationManager",
@@ -120,7 +120,7 @@ public class LaunchLifecycleUtilsUpdateTest
     public void testNullProjectReturnsError()
     {
         IApplicationManager mgr = mock(IApplicationManager.class);
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             null, APP_ID, mgr);
         assertTrue(result.isPresent());
         assertTrue("error must mention project availability",
@@ -134,7 +134,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.getApplication(any(IProject.class), eq(APP_ID)))
             .thenReturn(Optional.empty());
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertTrue(result.isPresent());
         assertTrue("error must mention applicationId",
@@ -153,7 +153,7 @@ public class LaunchLifecycleUtilsUpdateTest
             .thenReturn(Optional.of(app));
         when(mgr.getUpdateState(app)).thenReturn(ApplicationUpdateState.UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr, true);
         assertFalse("stable UPDATED across the settle window must be a no-op", result.isPresent());
         verify(mgr, never()).update(any(), any(), any(), any());
@@ -173,7 +173,7 @@ public class LaunchLifecycleUtilsUpdateTest
             .thenReturn(Optional.of(app));
         when(mgr.getUpdateState(app)).thenReturn(ApplicationUpdateState.UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertFalse("an UPDATED IB on the no-recompute path must be an immediate no-op",
             result.isPresent());
@@ -200,7 +200,7 @@ public class LaunchLifecycleUtilsUpdateTest
                 : ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED;
         });
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertFalse("no-recompute path returns on the first UPDATED, ignoring a later flip",
             result.isPresent());
@@ -239,7 +239,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.update(eq(app), eq(ApplicationUpdateType.INCREMENTAL),
             any(ExecutionContext.class), any())).thenReturn(ApplicationUpdateState.UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr, true);
         assertFalse("a lagging UPDATED that flips must still update and succeed",
             result.isPresent());
@@ -263,7 +263,7 @@ public class LaunchLifecycleUtilsUpdateTest
             return n == 0 ? ApplicationUpdateState.BEING_UPDATED : ApplicationUpdateState.UPDATED;
         });
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertFalse("polling to UPDATED must yield success", result.isPresent());
         verify(mgr, never()).update(any(), any(), any(), any());
@@ -280,7 +280,7 @@ public class LaunchLifecycleUtilsUpdateTest
             .thenReturn(Optional.of(app));
         when(mgr.getUpdateState(app)).thenReturn(ApplicationUpdateState.BEING_UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertTrue("a never-applying in-progress update must abort", result.isPresent());
         assertTrue("error must say the IB is out of sync",
@@ -299,7 +299,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.update(eq(app), eq(ApplicationUpdateType.INCREMENTAL),
             any(ExecutionContext.class), any())).thenReturn(ApplicationUpdateState.UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertFalse("update returning UPDATED must yield success", result.isPresent());
         verify(mgr, times(1)).update(eq(app), eq(ApplicationUpdateType.INCREMENTAL),
@@ -322,7 +322,7 @@ public class LaunchLifecycleUtilsUpdateTest
             when(mgr.update(eq(app), eq(ApplicationUpdateType.INCREMENTAL),
                 any(ExecutionContext.class), any())).thenReturn(ApplicationUpdateState.UPDATED);
 
-            Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+            Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
                 mockOpenProject(), APP_ID, mgr, false, null);
 
             assertFalse("update returning UPDATED must yield success", result.isPresent()); //$NON-NLS-1$
@@ -349,7 +349,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.update(eq(app), any(), any(), any()))
             .thenReturn(ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertTrue("an IB that never applies must yield an error", result.isPresent());
         assertTrue("error must surface the final state",
@@ -378,9 +378,9 @@ public class LaunchLifecycleUtilsUpdateTest
 
         // Generous apply timeout so a fast return proves the early exit, not a
         // shrunken timeout.
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 5000L, 5L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 5000L, 5L);
         long start = System.currentTimeMillis();
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         long elapsed = System.currentTimeMillis() - start;
 
@@ -421,7 +421,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.update(eq(app), any(), any(), any()))
             .thenReturn(ApplicationUpdateState.BEING_UPDATED);
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertFalse("post-update poll to UPDATED must yield success", result.isPresent());
     }
@@ -437,7 +437,7 @@ public class LaunchLifecycleUtilsUpdateTest
         when(mgr.update(eq(app), any(), any(), any()))
             .thenThrow(new ApplicationException("update boom"));
 
-        Optional<String> result = LaunchLifecycleUtils.updateApplicationIfNeeded(
+        Optional<String> result = LaunchApplicationUpdate.updateApplicationIfNeeded(
             mockOpenProject(), APP_ID, mgr);
         assertTrue(result.isPresent());
         assertNotNull(result.get());

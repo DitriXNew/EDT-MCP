@@ -46,6 +46,17 @@ import org.eclipse.emf.ecore.EReference;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateExternalRoot;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateTopObject;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationCompatibility;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationPropertyTargets;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberMessage;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModuleInspection;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModuleLocation;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberInitialization;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberTypeDefaults;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
@@ -67,9 +78,10 @@ import com._1c.g5.v8.dt.metadata.mdclass.ReturnValuesReuse;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
-import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool.CommonModuleFlags;
-import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool.CommonModuleKind;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.CommonModuleFlags;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.CommonModuleKind;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
@@ -160,7 +172,7 @@ public class CreateMetadataToolTest
         String writerMessage = "The registration is stale; run clean_project and retry the same call."; //$NON-NLS-1$
 
         JsonObject result = JsonParser.parseString(
-            CreateMetadataTool.roleCreationFailure("Reader", writerMessage)).getAsJsonObject(); //$NON-NLS-1$
+            CreateTopObject.roleCreationFailure("Reader", writerMessage)).getAsJsonObject(); //$NON-NLS-1$
 
         assertEquals("Role 'Reader' was not created. " + writerMessage, //$NON-NLS-1$
             result.get("error").getAsString()); //$NON-NLS-1$
@@ -168,7 +180,7 @@ public class CreateMetadataToolTest
 
     private static String privateStringConstant(String name) throws Exception
     {
-        Field field = CreateMetadataTool.class.getDeclaredField(name);
+        Field field = CreateMetadataService.class.getDeclaredField(name);
         field.setAccessible(true);
         return (String)field.get(null);
     }
@@ -184,7 +196,7 @@ public class CreateMetadataToolTest
         MdObject catalog = MdClassFactory.eINSTANCE.createCatalog();
         doReturn(catalog).when(factory).create(eClass, project);
 
-        MdObject created = CreateMetadataTool.newTopObject(factory, eClass, project, "Goods", null); //$NON-NLS-1$
+        MdObject created = CreationModel.newTopObject(factory, eClass, project, "Goods", null); //$NON-NLS-1$
 
         assertSame("the object the project-aware overload built must be returned", catalog, created); //$NON-NLS-1$
         verify(factory).create(eClass, project);
@@ -195,24 +207,24 @@ public class CreateMetadataToolTest
     public void testExternalRootAddressIsRecognizedOnlyInAnExternalObjectsProject()
     {
         assertEquals(MdClassPackage.Literals.EXTERNAL_DATA_PROCESSOR,
-            CreateMetadataTool.externalRootEClass(true, "ExternalDataProcessor.MyProc")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "ExternalDataProcessor.MyProc")); //$NON-NLS-1$
         assertEquals(MdClassPackage.Literals.EXTERNAL_REPORT,
-            CreateMetadataTool.externalRootEClass(true, "ExternalReport.MyReport")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "ExternalReport.MyReport")); //$NON-NLS-1$
         assertNull("a configuration project never takes this branch", //$NON-NLS-1$
-            CreateMetadataTool.externalRootEClass(false, "ExternalDataProcessor.MyProc")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(false, "ExternalDataProcessor.MyProc")); //$NON-NLS-1$
         assertNull("a member address is not a new root", //$NON-NLS-1$
-            CreateMetadataTool.externalRootEClass(true, "ExternalDataProcessor.MyProc.Attribute.A")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "ExternalDataProcessor.MyProc.Attribute.A")); //$NON-NLS-1$
         assertNull("a configuration type is not an external root", //$NON-NLS-1$
-            CreateMetadataTool.externalRootEClass(true, "Catalog.Products")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "Catalog.Products")); //$NON-NLS-1$
     }
 
     @Test
     public void testExternalRootAddressAcceptsTheRussianTypeTokens()
     {
         assertEquals(MdClassPackage.Literals.EXTERNAL_DATA_PROCESSOR,
-            CreateMetadataTool.externalRootEClass(true, "\u0412\u043D\u0435\u0448\u043D\u044F\u044F\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0430.MyProc")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "\u0412\u043D\u0435\u0448\u043D\u044F\u044F\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0430.MyProc")); //$NON-NLS-1$
         assertEquals(MdClassPackage.Literals.EXTERNAL_REPORT,
-            CreateMetadataTool.externalRootEClass(true, "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u041E\u0442\u0447\u0435\u0442.MyReport")); //$NON-NLS-1$
+            CreateExternalRoot.externalRootEClass(true, "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u041E\u0442\u0447\u0435\u0442.MyReport")); //$NON-NLS-1$
     }
 
     @Test
@@ -225,20 +237,20 @@ public class CreateMetadataToolTest
         List<MdObject> roots = Arrays.asList(proc, report);
         EClass edp = MdClassPackage.Literals.EXTERNAL_DATA_PROCESSOR;
 
-        assertNull("a free name must pass", CreateMetadataTool.externalRootNameClash(roots, edp, //$NON-NLS-1$
+        assertNull("a free name must pass", CreateExternalRoot.externalRootNameClash(roots, edp, //$NON-NLS-1$
             "Fresh", "ExternalDataProcessor.Fresh", "P", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        String sameType = CreateMetadataTool.externalRootNameClash(roots, edp, "LOADER", //$NON-NLS-1$
+        String sameType = CreateExternalRoot.externalRootNameClash(roots, edp, "LOADER", //$NON-NLS-1$
             "ExternalDataProcessor.LOADER", "P", false); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("the same name in another case is a duplicate", sameType); //$NON-NLS-1$
         assertTrue(sameType, sameType.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(sameType, sameType.contains("already exists: ExternalDataProcessor.LOADER")); //$NON-NLS-1$
 
-        String stale = CreateMetadataTool.externalRootNameClash(roots, edp, "Loader", //$NON-NLS-1$
+        String stale = CreateExternalRoot.externalRootNameClash(roots, edp, "Loader", //$NON-NLS-1$
             "ExternalDataProcessor.Loader", "P", true); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(stale, stale.contains("Precondition failed")); //$NON-NLS-1$
 
-        String otherType = CreateMetadataTool.externalRootNameClash(roots, edp, "Summary", //$NON-NLS-1$
+        String otherType = CreateExternalRoot.externalRootNameClash(roots, edp, "Summary", //$NON-NLS-1$
             "ExternalDataProcessor.Summary", "P", false); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a report of the same name blocks a data processor too", otherType); //$NON-NLS-1$
         assertTrue(otherType, otherType.contains("ExternalReport.Summary")); //$NON-NLS-1$
@@ -259,13 +271,13 @@ public class CreateMetadataToolTest
         doReturn(Collections.singletonList(report).iterator()).when(tx)
             .getTopObjectsByFqnIgnoreCase("ExternalReport.LOADER"); //$NON-NLS-1$
 
-        assertEquals("ExternalReport.Loader", CreateMetadataTool.takenRootFqn(tx, "LOADER")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("ExternalReport.Loader", CreateExternalRoot.takenRootFqn(tx, "LOADER")); //$NON-NLS-1$ //$NON-NLS-2$
         verify(tx).getTopObjectsByFqnIgnoreCase("ExternalDataProcessor.LOADER"); //$NON-NLS-1$
         verify(tx).getTopObjectsByFqnIgnoreCase("ExternalReport.LOADER"); //$NON-NLS-1$
 
         IBmTransaction empty = mock(IBmTransaction.class);
         doReturn(Collections.emptyIterator()).when(empty).getTopObjectsByFqnIgnoreCase(any(String.class));
-        assertNull("a free name must pass", CreateMetadataTool.takenRootFqn(empty, "Fresh")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("a free name must pass", CreateExternalRoot.takenRootFqn(empty, "Fresh")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -307,7 +319,6 @@ public class CreateMetadataToolTest
         // say so - modify_metadata already documents the same chain, and the two must not disagree
         // about what is addressable. Both texts are checked: the tool description is what a client
         // reads in tools/list, the fqn schema is what a schema-driven client builds its input from.
-        String desc = new CreateMetadataTool().getDescription();
         assertTrue("the description must advertise the nested-subsystem address", //$NON-NLS-1$
             new CreateMetadataTool().getGuide().contains("Subsystem.Sales.Subsystem.Orders")); //$NON-NLS-1$
         String schema = new CreateMetadataTool().getInputSchema();
@@ -653,7 +664,7 @@ public class CreateMetadataToolTest
     // ===== XDTO package member creation (issue #183 stream 1) - schema/description contract ==========
     //
     // create_metadata's execute() needs a live workbench + BM model, so the ObjectType/Property write
-    // path itself (XdtoWriter.createObjectType / createProperty / applyObjectTypeProperties /
+    // path itself (XdtoMembers.createObjectType / createProperty / applyObjectTypeProperties /
     // applyPropertyProperties, the FQN grammar XdtoWriter.parseMemberRef) is unit-tested headlessly in
     // XdtoWriterTest; the live materialize + attach + force-export is covered by the E2E suite. Here:
     // the wire-contract surface (description / schema) documents the new FQN shapes and vocabulary.
@@ -661,7 +672,6 @@ public class CreateMetadataToolTest
     @Test
     public void testDescriptionDocumentsXdtoPackageMembers()
     {
-        String desc = new CreateMetadataTool().getDescription();
         assertTrue("description should mention the ObjectType member FQN shape", //$NON-NLS-1$
             new CreateMetadataTool().getGuide().contains("ObjectType")); //$NON-NLS-1$
         assertTrue("description should mention a nested Property member FQN shape", //$NON-NLS-1$
@@ -711,7 +721,7 @@ public class CreateMetadataToolTest
     public void testCreateMemberOwnerLookupToleratesYoSpelledObjectTypeName()
     {
         // issue #183 P2 #4: createXdtoMemberInTx's OBJECT_TYPE_PROPERTY branch (creating a nested
-        // Property) looks up its OWNER ObjectType via XdtoWriter.findObjectType, using the FQN's OWNER
+        // Property) looks up its OWNER ObjectType via XdtoMembers.findObjectType, using the FQN's OWNER
         // segment - which, unlike the FQN LEAF, is NEVER yo-normalized on the way in
         // (CreateMetadataTool#normalizeLeafName only touches the trailing leaf segment). When the
         // ObjectType itself was created earlier from a yo-spelled name (and is therefore stored
@@ -730,7 +740,7 @@ public class CreateMetadataToolTest
         // owner segment might still be.
         String yoSpelledOwnerName = MetadataLanguageUtils.cp(0x0417, 0x0430, 0x043a, 0x0430, 0x0437, 0x0451);
         assertEquals("the OBJECT_TYPE_PROPERTY owner lookup must tolerate a yo-spelled owner segment", //$NON-NLS-1$
-            owner, com.ditrix.edt.mcp.server.utils.XdtoWriter.findObjectType(pkg, yoSpelledOwnerName));
+            owner, com.ditrix.edt.mcp.server.utils.XdtoMembers.findObjectType(pkg, yoSpelledOwnerName));
     }
 
     @Test
@@ -766,7 +776,6 @@ public class CreateMetadataToolTest
     @Test
     public void testDescriptionMentionsPredefinedItems()
     {
-        String desc = new CreateMetadataTool().getDescription();
         assertTrue("description should mention predefined items", new CreateMetadataTool().getGuide().contains("Predefined")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -822,10 +831,10 @@ public class CreateMetadataToolTest
         // feature and its declared element type.
         EReference feature = (EReference)owner.eClass().getEStructuralFeature(featureName);
         assertNotNull(owner.eClass().getName() + " must have a '" + featureName + "' collection", feature); //$NON-NLS-1$ //$NON-NLS-2$
-        CreateMetadataTool.MemberChildSpec spec = new CreateMetadataTool.MemberChildSpec(factory,
+        MemberInitialization.MemberChildSpec spec = new MemberInitialization.MemberChildSpec(factory,
             feature.getEReferenceType(), owner, Version.LATEST, MEMBER, props, synonymLanguage, feature,
             provider);
-        return CreateMetadataTool.createMemberChild(spec);
+        return MemberInitialization.createMemberChild(spec);
     }
 
     private static MdObject createMember(MdObject owner, String featureName, IModelObjectFactory factory,
@@ -1005,7 +1014,7 @@ public class CreateMetadataToolTest
         // SequenceDimension carries its own 'contains TypeDescription[1] type' outside BasicFeature, so
         // a selector keyed on BasicFeature would leave it untyped.
         assertFalse(MdClassPackage.Literals.BASIC_FEATURE.isSuperTypeOf(MdClassPackage.Literals.SEQUENCE_DIMENSION));
-        assertTrue(CreateMetadataTool.carriesMandatoryType(MdClassPackage.Literals.SEQUENCE_DIMENSION));
+        assertTrue(MemberTypeDefaults.carriesMandatoryType(MdClassPackage.Literals.SEQUENCE_DIMENSION));
 
         Platform platform = new Platform();
         IModelObjectFactory factory = mock(IModelObjectFactory.class);
@@ -1046,16 +1055,16 @@ public class CreateMetadataToolTest
     {
         // A command's parameter type is OPTIONAL (and its own 'Type'-coded feature), an enum value has
         // no type at all: neither is routed through the factory nor given a default type.
-        assertFalse(CreateMetadataTool.carriesMandatoryType(MdClassPackage.Literals.CATALOG_COMMAND));
-        assertFalse(CreateMetadataTool.carriesMandatoryType(MdClassPackage.Literals.ENUM_VALUE));
-        assertFalse(CreateMetadataTool.carriesMandatoryType(MdClassPackage.Literals.CATALOG_TABULAR_SECTION));
+        assertFalse(MemberTypeDefaults.carriesMandatoryType(MdClassPackage.Literals.CATALOG_COMMAND));
+        assertFalse(MemberTypeDefaults.carriesMandatoryType(MdClassPackage.Literals.ENUM_VALUE));
+        assertFalse(MemberTypeDefaults.carriesMandatoryType(MdClassPackage.Literals.CATALOG_TABULAR_SECTION));
         for (EClass typed : new EClass[] {MdClassPackage.Literals.CATALOG_ATTRIBUTE,
             MdClassPackage.Literals.TABULAR_SECTION_ATTRIBUTE, MdClassPackage.Literals.ADDRESSING_ATTRIBUTE,
             MdClassPackage.Literals.INFORMATION_REGISTER_DIMENSION, MdClassPackage.Literals.ACCOUNTING_FLAG,
             MdClassPackage.Literals.DATA_PROCESSOR_TABULAR_SECTION_ATTRIBUTE})
         {
             assertTrue(typed.getName() + " carries a mandatory type", //$NON-NLS-1$
-                CreateMetadataTool.carriesMandatoryType(typed));
+                MemberTypeDefaults.carriesMandatoryType(typed));
         }
 
         Platform platform = new Platform();
@@ -1109,11 +1118,11 @@ public class CreateMetadataToolTest
         MdObject catalog = MdClassFactory.eINSTANCE.createCatalog();
         EReference commands = (EReference)catalog.eClass().getEStructuralFeature("commands"); //$NON-NLS-1$
 
-        CreateMetadataTool.MemberChildSpec dimension = new CreateMetadataTool.MemberChildSpec(factory,
+        MemberInitialization.MemberChildSpec dimension = new MemberInitialization.MemberChildSpec(factory,
             dimensions.getEReferenceType(), register, Version.LATEST, MEMBER, props, null, dimensions);
-        CreateMetadataTool.MemberChildSpec command = new CreateMetadataTool.MemberChildSpec(factory,
+        MemberInitialization.MemberChildSpec command = new MemberInitialization.MemberChildSpec(factory,
             commands.getEReferenceType(), catalog, Version.LATEST, MEMBER, props, null, commands);
-        CreateMetadataTool.MemberChildSpec unknownVersion = new CreateMetadataTool.MemberChildSpec(factory,
+        MemberInitialization.MemberChildSpec unknownVersion = new MemberInitialization.MemberChildSpec(factory,
             dimensions.getEReferenceType(), register, null, MEMBER, props, null, dimensions);
 
         assertNotNull("a member with a value type needs the platform type provider", dimension.typeProvider); //$NON-NLS-1$
@@ -1190,7 +1199,7 @@ public class CreateMetadataToolTest
 
     /** The source read to pin the one call site no headless test can drive. */
     private static final String TOOL_SOURCE = "mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/" //$NON-NLS-1$
-        + "server/tools/impl/CreateMetadataTool.java"; //$NON-NLS-1$
+        + "server/tools/metadata/write/CreateFormMember.java"; //$NON-NLS-1$
 
     /** The generated page that mirrors the guide. */
     private static final String GENERATED_PAGE = "docs/tools/create_metadata.md"; //$NON-NLS-1$
@@ -1201,15 +1210,15 @@ public class CreateMetadataToolTest
         + "`Handler.Action` address and names that procedure when it finds one."; //$NON-NLS-1$
 
     /** What the look into a module made of {@code lines} finds for {@code name}. */
-    private static CreateMetadataTool.FormModuleLook look(String name, String... lines)
+    private static FormModuleInspection.FormModuleLook look(String name, String... lines)
     {
-        return CreateMetadataTool.lookInto(Arrays.asList(lines), name);
+        return FormModuleInspection.lookInto(Arrays.asList(lines), name);
     }
 
     /** The message for the COMMAND {@link #COMMAND_FQN} after {@code look}, its form owned by {@link #OWNER}. */
-    private static String commandMessage(CreateMetadataTool.FormModuleLook look)
+    private static String commandMessage(FormModuleInspection.FormModuleLook look)
     {
-        return CreateMetadataTool.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND, COMMAND_FQN, "Go", //$NON-NLS-1$
+        return FormMemberMessage.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND, COMMAND_FQN, "Go", //$NON-NLS-1$
             look.ownedBy(OWNER));
     }
 
@@ -1219,7 +1228,7 @@ public class CreateMetadataToolTest
         // No module (or a lookup that failed) and a module whose methods are all named otherwise read
         // alike: nothing is there to bind, so both the action and its procedure are still owed - the
         // action first, so the procedure is written for a form that already names it.
-        assertEquals(ROUTE + ".", commandMessage(CreateMetadataTool.FormModuleLook.NOTHING)); //$NON-NLS-1$
+        assertEquals(ROUTE + ".", commandMessage(FormModuleInspection.FormModuleLook.NOTHING)); //$NON-NLS-1$
         assertEquals(ROUTE + ".", commandMessage(look("Go", "Procedure Other()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -1241,7 +1250,7 @@ public class CreateMetadataToolTest
     {
         // The model gives the owner whenever it gives the module, so this is the defensive branch: the
         // step is still there, on the object that owns the form.
-        String message = CreateMetadataTool.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND,
+        String message = FormMemberMessage.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND,
             COMMAND_FQN, "Go", look("Go", "Procedure Go(Command)", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
         assertTrue(message, message.endsWith(" binds it in one call. Then run revalidate_objects on the " //$NON-NLS-1$
@@ -1273,10 +1282,10 @@ public class CreateMetadataToolTest
     {
         // The marker report is appended to the message as a sentence of its own.
         List<String> messages = Arrays.asList(
-            commandMessage(CreateMetadataTool.FormModuleLook.NOTHING),
+            commandMessage(FormModuleInspection.FormModuleLook.NOTHING),
             commandMessage(look("Go", "&AtClient Procedure Go(Command)", "EndProcedure")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             commandMessage(look("Go", "Procedure Go()", "EndProcedure")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            CreateMetadataTool.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND, COMMAND_FQN, "Go", //$NON-NLS-1$
+            FormMemberMessage.formMemberCreatedMessage(FormElementWriter.Kind.COMMAND, COMMAND_FQN, "Go", //$NON-NLS-1$
                 look("Go", "Procedure Go()", "EndProcedure")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             commandMessage(look("Go", "Function Go()", "EndFunction"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (String message : messages)
@@ -1290,13 +1299,13 @@ public class CreateMetadataToolTest
     public void testEveryOtherMemberKindKeepsThePlainCreatedMessage()
     {
         String fqn = "Catalog.Products.Form.ItemForm.Attribute.Go"; //$NON-NLS-1$
-        CreateMetadataTool.FormModuleLook go = look("Go", "Procedure Go()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        FormModuleInspection.FormModuleLook go = look("Go", "Procedure Go()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (FormElementWriter.Kind kind : FormElementWriter.Kind.values())
         {
             if (kind != FormElementWriter.Kind.COMMAND)
             {
                 assertEquals(kind + " has no action to report on", "Created " + fqn, //$NON-NLS-1$ //$NON-NLS-2$
-                    CreateMetadataTool.formMemberCreatedMessage(kind, fqn, "Go", go.ownedBy(OWNER))); //$NON-NLS-1$
+                    FormMemberMessage.formMemberCreatedMessage(kind, fqn, "Go", go.ownedBy(OWNER))); //$NON-NLS-1$
             }
         }
         // The control: the same module, on a COMMAND, is answered with the action it lacks.
@@ -1307,13 +1316,13 @@ public class CreateMetadataToolTest
     public void testTheLookupMatchesTheCommandNameIgnoringCaseInBothLanguages()
     {
         // &НаКлиенте / Процедура go(Команда) / КонецПроцедуры
-        BslModuleUtils.TextMethod russian = CreateMetadataTool.sameNamedMethod(Arrays.asList(
+        BslModuleUtils.TextMethod russian = FormModuleInspection.sameNamedMethod(Arrays.asList(
             "&\u041D\u0430\u041A\u043B\u0438\u0435\u043D\u0442\u0435", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 go(\u041A\u043E\u043C\u0430\u043D\u0434\u0430)", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B"), "Go"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull("a Russian declaration of the command's name, in another case", russian); //$NON-NLS-1$
         assertEquals("go", russian.matchedName); //$NON-NLS-1$
         assertFalse(russian.isFunction);
 
-        BslModuleUtils.TextMethod english = CreateMetadataTool.sameNamedMethod(Arrays.asList(
+        BslModuleUtils.TextMethod english = FormModuleInspection.sameNamedMethod(Arrays.asList(
             "Procedure GO()", "EndProcedure"), "Go"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull("an English declaration of the command's name, in another case", english); //$NON-NLS-1$
         assertEquals("GO", english.matchedName); //$NON-NLS-1$
@@ -1324,12 +1333,12 @@ public class CreateMetadataToolTest
     public void testTheLookupTellsAFunctionFromAProcedure()
     {
         // Функция Go() / Возврат 1; / КонецФункции
-        BslModuleUtils.TextMethod function = CreateMetadataTool.sameNamedMethod(Arrays.asList(
+        BslModuleUtils.TextMethod function = FormModuleInspection.sameNamedMethod(Arrays.asList(
             "\u0424\u0443\u043D\u043A\u0446\u0438\u044F Go()", "    \u0412\u043E\u0437\u0432\u0440\u0430\u0442 1;", "\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438"), "Go"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull(function);
         assertTrue("a function must be reported as one", function.isFunction); //$NON-NLS-1$
 
-        BslModuleUtils.TextMethod procedure = CreateMetadataTool.sameNamedMethod(Arrays.asList(
+        BslModuleUtils.TextMethod procedure = FormModuleInspection.sameNamedMethod(Arrays.asList(
             "Procedure Go()", "EndProcedure"), "Go"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull(procedure);
         assertFalse("a procedure must not be reported as a function", procedure.isFunction); //$NON-NLS-1$
@@ -1352,9 +1361,9 @@ public class CreateMetadataToolTest
             "    Message(\"Procedure Go()\");", //$NON-NLS-1$
             "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B"); //$NON-NLS-1$
         assertNull("a commented-out or quoted declaration is not a method of the module", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Go")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Go")); //$NON-NLS-1$
         assertNotNull("the control: the module's real declaration is found", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Other")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Other")); //$NON-NLS-1$
     }
 
     @Test
@@ -1364,22 +1373,22 @@ public class CreateMetadataToolTest
         List<String> module = Arrays.asList("\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 Go2()", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B", //$NON-NLS-1$ //$NON-NLS-2$
             "Procedure GoBack()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a longer name that starts with the command's is another method", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Go")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Go")); //$NON-NLS-1$
         assertNotNull("the control: that longer name is found by its own name", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Go2")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Go2")); //$NON-NLS-1$
     }
 
     @Test
     public void testTheLookupToleratesAMissingOrEmptyModule()
     {
         List<String> module = Arrays.asList("Procedure Go()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(CreateMetadataTool.sameNamedMethod(null, "Go")); //$NON-NLS-1$
-        assertNull(CreateMetadataTool.sameNamedMethod(Collections.<String> emptyList(), "Go")); //$NON-NLS-1$
-        assertNull(CreateMetadataTool.sameNamedMethod(Arrays.asList("", "   "), "Go")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertNull(CreateMetadataTool.sameNamedMethod(module, null));
-        assertNull(CreateMetadataTool.sameNamedMethod(module, "")); //$NON-NLS-1$
+        assertNull(FormModuleInspection.sameNamedMethod(null, "Go")); //$NON-NLS-1$
+        assertNull(FormModuleInspection.sameNamedMethod(Collections.<String> emptyList(), "Go")); //$NON-NLS-1$
+        assertNull(FormModuleInspection.sameNamedMethod(Arrays.asList("", "   "), "Go")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormModuleInspection.sameNamedMethod(module, null));
+        assertNull(FormModuleInspection.sameNamedMethod(module, "")); //$NON-NLS-1$
         assertNotNull("the control: the same module answers for the name it declares", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Go")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Go")); //$NON-NLS-1$
     }
 
     @Test
@@ -1391,9 +1400,9 @@ public class CreateMetadataToolTest
         // advice, with the caveat and the line that earns it.
         List<String> module = Arrays.asList("&AtClient Procedure Go(Command)", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("the scan cannot see a declaration behind its pragma", //$NON-NLS-1$
-            CreateMetadataTool.sameNamedMethod(module, "Go")); //$NON-NLS-1$
+            FormModuleInspection.sameNamedMethod(module, "Go")); //$NON-NLS-1$
 
-        CreateMetadataTool.FormModuleLook look = CreateMetadataTool.lookInto(module, "Go"); //$NON-NLS-1$
+        FormModuleInspection.FormModuleLook look = FormModuleInspection.lookInto(module, "Go"); //$NON-NLS-1$
         assertNull(look.sameNamed);
         assertEquals("a pragma sharing its line with the declaration (line 1)", look.unscanned); //$NON-NLS-1$
         assertEquals(ROUTE + " unless the form module already declares it: the module has a pragma " //$NON-NLS-1$
@@ -1405,13 +1414,13 @@ public class CreateMetadataToolTest
     public void testAModuleTheScanReadsWholeCarriesNoCaveat()
     {
         // The usual shape - the pragma on a line of its own - is read whole: nothing to qualify.
-        assertSame(CreateMetadataTool.FormModuleLook.NOTHING,
+        assertSame(FormModuleInspection.FormModuleLook.NOTHING,
             look("Go", "&AtClient", "Procedure Other(Command)", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertNull(CreateMetadataTool.unscannedLine(null));
-        assertNull(CreateMetadataTool.unscannedLine(Collections.<String> emptyList()));
+        assertNull(FormModuleInspection.unscannedLine(null));
+        assertNull(FormModuleInspection.unscannedLine(Collections.<String> emptyList()));
         // The control: the same module, the pragma moved onto the declaration's line, is qualified.
         assertEquals("a pragma sharing its line with the declaration (line 2)", //$NON-NLS-1$
-            CreateMetadataTool.unscannedLine(Arrays.asList("", "&AtClient Procedure Other(Command)", //$NON-NLS-1$ //$NON-NLS-2$
+            FormModuleInspection.unscannedLine(Arrays.asList("", "&AtClient Procedure Other(Command)", //$NON-NLS-1$ //$NON-NLS-2$
                 "EndProcedure"))); //$NON-NLS-1$
     }
 
@@ -1432,8 +1441,8 @@ public class CreateMetadataToolTest
         // The model resolves 'PRODUCTS' and 'itemform' ignoring case; the workspace path does not, so
         // the spelling the caller typed would miss the folder EDT wrote.
         FormElementWriter.FormMemberRef ref =
-            FormElementWriter.parse("Catalog.PRODUCTS.Form.itemform.Command.Go"); //$NON-NLS-1$
-        assertEquals(ITEM_FORM_MODULE, CreateMetadataTool.formModulePath(ref.formPath, resolvedItemForm()));
+            FormMemberAddress.parse("Catalog.PRODUCTS.Form.itemform.Command.Go"); //$NON-NLS-1$
+        assertEquals(ITEM_FORM_MODULE, FormModuleLocation.formModulePath(ref.formPath, resolvedItemForm()));
     }
 
     @Test
@@ -1441,11 +1450,11 @@ public class CreateMetadataToolTest
     {
         CommonForm picker = MdClassFactory.eINSTANCE.createCommonForm();
         picker.setName("Picker"); //$NON-NLS-1$
-        assertEquals("src/CommonForms/Picker/Module.bsl", CreateMetadataTool.formModulePath( //$NON-NLS-1$
-            FormElementWriter.parse("CommonForm.picker.Command.Go").formPath, picker)); //$NON-NLS-1$
+        assertEquals("src/CommonForms/Picker/Module.bsl", FormModuleLocation.formModulePath( //$NON-NLS-1$
+            FormMemberAddress.parse("CommonForm.picker.Command.Go").formPath, picker)); //$NON-NLS-1$
         // ОбщаяФорма.picker.Команда.Go - both tokens Russian
-        assertEquals("src/CommonForms/Picker/Module.bsl", CreateMetadataTool.formModulePath( //$NON-NLS-1$
-            FormElementWriter.parse("\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430.picker.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, picker)); //$NON-NLS-1$
+        assertEquals("src/CommonForms/Picker/Module.bsl", FormModuleLocation.formModulePath( //$NON-NLS-1$
+            FormMemberAddress.parse("\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430.picker.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, picker)); //$NON-NLS-1$
 
         ExternalDataProcessor proc = MdClassFactory.eINSTANCE.createExternalDataProcessor();
         proc.setName("ExtProc"); //$NON-NLS-1$
@@ -1453,28 +1462,28 @@ public class CreateMetadataToolTest
         main.setName("MainForm"); //$NON-NLS-1$
         proc.getForms().add(main);
         assertEquals("src/ExternalDataProcessors/ExtProc/Forms/MainForm/Module.bsl", //$NON-NLS-1$
-            CreateMetadataTool.formModulePath(
-                FormElementWriter.parse("ExternalDataProcessor.extproc.Form.mainform.Command.Go").formPath, //$NON-NLS-1$
+            FormModuleLocation.formModulePath(
+                FormMemberAddress.parse("ExternalDataProcessor.extproc.Form.mainform.Command.Go").formPath, //$NON-NLS-1$
                 main));
     }
 
     @Test
     public void testAFormWhoseNamesTheModelCannotGiveHasNoModuleOrOwnerAddress()
     {
-        String formPath = FormElementWriter.parse(COMMAND_FQN).formPath;
+        String formPath = FormMemberAddress.parse(COMMAND_FQN).formPath;
         CatalogForm detached = MdClassFactory.eINSTANCE.createCatalogForm();
         detached.setName("ItemForm"); //$NON-NLS-1$
         assertNull("an owned form outside its owner names no folder", //$NON-NLS-1$
-            CreateMetadataTool.formModulePath(formPath, detached));
-        assertNull("no form, no folder", CreateMetadataTool.formModulePath(formPath, null)); //$NON-NLS-1$
-        assertNull("no form path, no folder", CreateMetadataTool.formModulePath(null, resolvedItemForm())); //$NON-NLS-1$
+            FormModuleLocation.formModulePath(formPath, detached));
+        assertNull("no form, no folder", FormModuleLocation.formModulePath(formPath, null)); //$NON-NLS-1$
+        assertNull("no form path, no folder", FormModuleLocation.formModulePath(null, resolvedItemForm())); //$NON-NLS-1$
         assertNull("an owned form outside its owner names no owner", //$NON-NLS-1$
-            CreateMetadataTool.formOwnerAddress(formPath, detached));
-        assertNull("no form, no owner", CreateMetadataTool.formOwnerAddress(formPath, null)); //$NON-NLS-1$
-        assertNull("no form path, no owner", CreateMetadataTool.formOwnerAddress(null, resolvedItemForm())); //$NON-NLS-1$
+            FormModuleLocation.formOwnerAddress(formPath, detached));
+        assertNull("no form, no owner", FormModuleLocation.formOwnerAddress(formPath, null)); //$NON-NLS-1$
+        assertNull("no form path, no owner", FormModuleLocation.formOwnerAddress(null, resolvedItemForm())); //$NON-NLS-1$
         // The control: the same path, with the form inside its owner, is addressed both ways.
-        assertEquals(ITEM_FORM_MODULE, CreateMetadataTool.formModulePath(formPath, resolvedItemForm()));
-        assertEquals(OWNER, CreateMetadataTool.formOwnerAddress(formPath, resolvedItemForm()));
+        assertEquals(ITEM_FORM_MODULE, FormModuleLocation.formModulePath(formPath, resolvedItemForm()));
+        assertEquals(OWNER, FormModuleLocation.formOwnerAddress(formPath, resolvedItemForm()));
     }
 
     @Test
@@ -1483,25 +1492,25 @@ public class CreateMetadataToolTest
         // revalidate_objects takes the owner by its FQN. The model resolved 'PRODUCTS' and 'itemform'
         // ignoring case, so the owner is spelled the way the model holds it, under the English TYPE
         // token - in whichever language and case the caller typed the address.
-        assertEquals(OWNER, CreateMetadataTool.formOwnerAddress(
-            FormElementWriter.parse("Catalog.PRODUCTS.Form.itemform.Command.Go").formPath, resolvedItemForm())); //$NON-NLS-1$
+        assertEquals(OWNER, FormModuleLocation.formOwnerAddress(
+            FormMemberAddress.parse("Catalog.PRODUCTS.Form.itemform.Command.Go").formPath, resolvedItemForm())); //$NON-NLS-1$
         // Справочник.PRODUCTS.Форма.itemform.Команда.Go
-        assertEquals(OWNER, CreateMetadataTool.formOwnerAddress(
-            FormElementWriter.parse("\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A.PRODUCTS.\u0424\u043E\u0440\u043C\u0430.itemform.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, resolvedItemForm())); //$NON-NLS-1$
+        assertEquals(OWNER, FormModuleLocation.formOwnerAddress(
+            FormMemberAddress.parse("\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A.PRODUCTS.\u0424\u043E\u0440\u043C\u0430.itemform.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, resolvedItemForm())); //$NON-NLS-1$
 
         // A common form is its own owner: ОбщаяФорма.picker.Команда.Go
         CommonForm picker = MdClassFactory.eINSTANCE.createCommonForm();
         picker.setName("Picker"); //$NON-NLS-1$
-        assertEquals("CommonForm.Picker", CreateMetadataTool.formOwnerAddress( //$NON-NLS-1$
-            FormElementWriter.parse("\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430.picker.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, picker)); //$NON-NLS-1$
+        assertEquals("CommonForm.Picker", FormModuleLocation.formOwnerAddress( //$NON-NLS-1$
+            FormMemberAddress.parse("\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430.picker.\u041A\u043E\u043C\u0430\u043D\u0434\u0430.Go").formPath, picker)); //$NON-NLS-1$
 
         ExternalDataProcessor proc = MdClassFactory.eINSTANCE.createExternalDataProcessor();
         proc.setName("ExtProc"); //$NON-NLS-1$
         DataProcessorForm main = MdClassFactory.eINSTANCE.createDataProcessorForm();
         main.setName("MainForm"); //$NON-NLS-1$
         proc.getForms().add(main);
-        assertEquals("ExternalDataProcessor.ExtProc", CreateMetadataTool.formOwnerAddress( //$NON-NLS-1$
-            FormElementWriter.parse("ExternalDataProcessor.extproc.Form.mainform.Command.Go").formPath, main)); //$NON-NLS-1$
+        assertEquals("ExternalDataProcessor.ExtProc", FormModuleLocation.formOwnerAddress( //$NON-NLS-1$
+            FormMemberAddress.parse("ExternalDataProcessor.extproc.Form.mainform.Command.Go").formPath, main)); //$NON-NLS-1$
     }
 
     /**
@@ -1536,8 +1545,8 @@ public class CreateMetadataToolTest
             "&AtClient\nProcedure go(Command)\nEndProcedure\n"); //$NON-NLS-1$
         String fqn = "Catalog.PRODUCTS.Form.itemform.Command.Go"; //$NON-NLS-1$
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            fqn, FormElementWriter.parse(fqn), resolvedItemForm());
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            fqn, FormMemberAddress.parse(fqn), resolvedItemForm());
 
         assertEquals("Created " + fqn + ". The command has no action yet, so a button bound to it does " //$NON-NLS-1$ //$NON-NLS-2$
             + "nothing. The form module already has procedure 'go': create_metadata on '" + fqn //$NON-NLS-1$
@@ -1557,8 +1566,8 @@ public class CreateMetadataToolTest
         // Typed in another case than the model holds it: the folder is the resolved name's.
         String fqn = "CommonForm.picker.Command.Go"; //$NON-NLS-1$
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            fqn, FormElementWriter.parse(fqn), picker);
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            fqn, FormMemberAddress.parse(fqn), picker);
 
         assertTrue(message, message.contains("The form module's 'Go' is a function")); //$NON-NLS-1$
         assertFalse(message, message.contains("add that procedure")); //$NON-NLS-1$
@@ -1569,8 +1578,8 @@ public class CreateMetadataToolTest
     {
         IProject project = projectWithModule(null, null);
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm());
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm());
 
         assertEquals(ROUTE + ".", message); //$NON-NLS-1$
     }
@@ -1587,8 +1596,8 @@ public class CreateMetadataToolTest
             .when(module).getContents();
         doReturn(module).when(project).getFile(any(IPath.class));
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm());
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm());
 
         assertTrue(message, message.startsWith(UNBOUND + ": bind the action with create_metadata on ")); //$NON-NLS-1$
         assertTrue(message, message.endsWith("then add that procedure with write_module_source.")); //$NON-NLS-1$
@@ -1611,14 +1620,14 @@ public class CreateMetadataToolTest
         doReturn("UTF-8").when(module).getCharset(); //$NON-NLS-1$
         doReturn(module).when(project).getFile(new Path(ITEM_FORM_MODULE));
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm());
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm());
         assertTrue(message, message.contains(". The form module already has procedure 'Go': ")); //$NON-NLS-1$
 
         // The control: gone from the disk as well, it is no module at all.
         assertTrue(onDisk.delete());
-        assertEquals(ROUTE + ".", CreateMetadataTool.formMemberSuccessMessage(project, //$NON-NLS-1$
-            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm()));
+        assertEquals(ROUTE + ".", FormMemberMessage.formMemberSuccessMessage(project, //$NON-NLS-1$
+            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm()));
     }
 
     @Test
@@ -1626,8 +1635,8 @@ public class CreateMetadataToolTest
     {
         IProject project = projectWithModule(ITEM_FORM_MODULE, "&AtClient Procedure Go(Command)\nEndProcedure\n"); //$NON-NLS-1$
 
-        String message = CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm());
+        String message = FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm());
 
         assertEquals(ROUTE + " unless the form module already declares it: the module has a pragma sharing " //$NON-NLS-1$
             + "its line with the declaration (line 1), which this look-up cannot read.", message); //$NON-NLS-1$
@@ -1646,14 +1655,14 @@ public class CreateMetadataToolTest
         doThrow(new IllegalStateException("read outside a transaction")).when(unreadable).eContainer(); //$NON-NLS-1$
         IProject project = projectWithModule(ITEM_FORM_MODULE, "Procedure go(Command)\nEndProcedure\n"); //$NON-NLS-1$
 
-        assertEquals(ROUTE + ".", CreateMetadataTool.formMemberSuccessMessage(project, //$NON-NLS-1$
-            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), unreadable));
+        assertEquals(ROUTE + ".", FormMemberMessage.formMemberSuccessMessage(project, //$NON-NLS-1$
+            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), unreadable));
         String attribute = "Catalog.Products.Form.ItemForm.Attribute.Go"; //$NON-NLS-1$
-        assertEquals("Created " + attribute, CreateMetadataTool.formMemberSuccessMessage(project, //$NON-NLS-1$
-            FormElementWriter.Kind.ATTRIBUTE, attribute, FormElementWriter.parse(attribute), unreadable));
+        assertEquals("Created " + attribute, FormMemberMessage.formMemberSuccessMessage(project, //$NON-NLS-1$
+            FormElementWriter.Kind.ATTRIBUTE, attribute, FormMemberAddress.parse(attribute), unreadable));
         // The control: the same module, its form readable, names the procedure and the owner.
-        assertEquals(BIND_GO, CreateMetadataTool.formMemberSuccessMessage(project,
-            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm()));
+        assertEquals(BIND_GO, FormMemberMessage.formMemberSuccessMessage(project,
+            FormElementWriter.Kind.COMMAND, COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm()));
     }
 
     @Test
@@ -1662,13 +1671,13 @@ public class CreateMetadataToolTest
         IProject project = projectWithModule(ITEM_FORM_MODULE, "Procedure Go()\nEndProcedure\n"); //$NON-NLS-1$
         String attribute = "Catalog.Products.Form.ItemForm.Attribute.Go"; //$NON-NLS-1$
 
-        assertEquals("Created " + attribute, CreateMetadataTool.formMemberSuccessMessage(project, //$NON-NLS-1$
-            FormElementWriter.Kind.ATTRIBUTE, attribute, FormElementWriter.parse(attribute), resolvedItemForm()));
+        assertEquals("Created " + attribute, FormMemberMessage.formMemberSuccessMessage(project, //$NON-NLS-1$
+            FormElementWriter.Kind.ATTRIBUTE, attribute, FormMemberAddress.parse(attribute), resolvedItemForm()));
         verify(project, never()).getFile(any(IPath.class));
 
         // The control: a COMMAND of that name on the same form does read it.
-        assertTrue(CreateMetadataTool.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
-            COMMAND_FQN, FormElementWriter.parse(COMMAND_FQN), resolvedItemForm())
+        assertTrue(FormMemberMessage.formMemberSuccessMessage(project, FormElementWriter.Kind.COMMAND,
+            COMMAND_FQN, FormMemberAddress.parse(COMMAND_FQN), resolvedItemForm())
             .contains("already has procedure 'Go'")); //$NON-NLS-1$
     }
 
@@ -1682,7 +1691,10 @@ public class CreateMetadataToolTest
         File source = locate(TOOL_SOURCE);
         assertNotNull("could not locate " + TOOL_SOURCE + " from user.dir=" //$NON-NLS-1$ //$NON-NLS-2$
             + System.getProperty("user.dir"), source); //$NON-NLS-1$
-        String body = methodBody(read(source), "private String createFormMember("); //$NON-NLS-1$
+        String text = read(source);
+        String dispatch = methodBody(text, "String createFormMember("); //$NON-NLS-1$
+        assertTrue("the member dispatcher must call the writer", dispatch.contains("createResolvedFormMember(")); //$NON-NLS-1$ //$NON-NLS-2$
+        String body = methodBody(text, "private String createResolvedFormMember("); //$NON-NLS-1$
         assertTrue("the method read is not the one that writes the member: " + body, //$NON-NLS-1$
             body.contains("FormElementWriter.writeEditableForm(")); //$NON-NLS-1$
         String code = body.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1761,7 +1773,7 @@ public class CreateMetadataToolTest
         for (var mode : com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.values())
         {
             config.setCompatibilityMode(mode);
-            String error = CreateMetadataTool.paletteColorCompatibilityError(
+            String error = CreationCompatibility.paletteColorCompatibilityError(
                 com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.PALETTE_COLOR, config);
             if (mode.getValue() < com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_51.getValue())
             {
@@ -1777,7 +1789,7 @@ public class CreateMetadataToolTest
                 assertNull(error);
             }
             assertNull("StyleItem is not gated by the new palette rule",
-                CreateMetadataTool.paletteColorCompatibilityError(
+                CreationCompatibility.paletteColorCompatibilityError(
                     com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.STYLE_ITEM, config));
             assertTrue(config.getPaletteColors().isEmpty());
         }
@@ -1791,20 +1803,20 @@ public class CreateMetadataToolTest
         config.setObjectBelonging(com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging.ADOPTED);
         config.setConfigurationExtensionCompatibilityMode(
             com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_327);
-        assertTrue(CreateMetadataTool.usesExtensionCompatibilityMode(config));
-        String error = CreateMetadataTool.paletteColorCompatibilityError(palette, config);
+        assertTrue(CreationCompatibility.usesExtensionCompatibilityMode(config));
+        String error = CreationCompatibility.paletteColorCompatibilityError(palette, config);
         assertNotNull("an 8.3.27 extension cannot hold a palette color", error);
         assertTrue(error, error.contains("extension compatibility mode '8.3.27'"));
         assertTrue(error, error.contains("Set the extension compatibility mode to 8.5.1"));
 
         config.setConfigurationExtensionCompatibilityMode(
             com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_51);
-        assertNull(CreateMetadataTool.paletteColorCompatibilityError(palette, config));
+        assertNull(CreationCompatibility.paletteColorCompatibilityError(palette, config));
 
         // EDT's rule: an extension root with its OWN (non-default) compatibilityMode runs in that mode.
         config.setCompatibilityMode(com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_327);
-        assertFalse(CreateMetadataTool.usesExtensionCompatibilityMode(config));
-        error = CreateMetadataTool.paletteColorCompatibilityError(palette, config);
+        assertFalse(CreationCompatibility.usesExtensionCompatibilityMode(config));
+        error = CreationCompatibility.paletteColorCompatibilityError(palette, config);
         assertNotNull("the root's own 8.3.27 mode wins over the 8.5.1 extension mode", error);
         assertTrue(error, error.contains("Set the configuration compatibility mode to 8.5.1"));
     }
@@ -1816,8 +1828,8 @@ public class CreateMetadataToolTest
         config.setCompatibilityMode(com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_51);
         config.setConfigurationExtensionCompatibilityMode(
             com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode.VERSION8_327);
-        assertFalse(CreateMetadataTool.usesExtensionCompatibilityMode(config));
-        assertNull(CreateMetadataTool.paletteColorCompatibilityError(
+        assertFalse(CreationCompatibility.usesExtensionCompatibilityMode(config));
+        assertNull(CreationCompatibility.paletteColorCompatibilityError(
             com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.PALETTE_COLOR, config));
     }
 
@@ -1825,10 +1837,10 @@ public class CreateMetadataToolTest
     @Test
     public void testScheduledJobFqnIsRecognizedInBothLanguages()
     {
-        assertTrue(CreateMetadataTool.isScheduledJobFqn("ScheduledJob.Nightly"));
-        assertTrue(CreateMetadataTool.isScheduledJobFqn("РегламентноеЗадание.Nightly"));
-        assertFalse(CreateMetadataTool.isScheduledJobFqn("Catalog.Nightly"));
-        assertFalse(CreateMetadataTool.isScheduledJobFqn("ScheduledJob.Nightly.Attribute.X"));
+        assertTrue(CreationPropertyTargets.isScheduledJobFqn("ScheduledJob.Nightly"));
+        assertTrue(CreationPropertyTargets.isScheduledJobFqn("РегламентноеЗадание.Nightly"));
+        assertFalse(CreationPropertyTargets.isScheduledJobFqn("Catalog.Nightly"));
+        assertFalse(CreationPropertyTargets.isScheduledJobFqn("ScheduledJob.Nightly.Attribute.X"));
     }
 
     @Test
@@ -1836,19 +1848,19 @@ public class CreateMetadataToolTest
     {
         // The create_metadata gate (issue #1145): a ScheduledJob keeps 'schedule' for modify_metadata's
         // rules, like a Subsystem; any other kind refuses it by name.
-        assertTrue(CreateMetadataTool.takesWriterProperties("ScheduledJob.Nightly"));
-        assertTrue(CreateMetadataTool.takesWriterProperties("\u0420\u0435\u0433\u043b\u0430\u043c\u0435\u043d\u0442\u043d\u043e\u0435\u0417\u0430\u0434\u0430\u043d\u0438\u0435.Nightly"));
-        assertFalse(CreateMetadataTool.takesWriterProperties("Catalog.Products"));
+        assertTrue(CreationPropertyTargets.takesWriterProperties("ScheduledJob.Nightly"));
+        assertTrue(CreationPropertyTargets.takesWriterProperties("\u0420\u0435\u0433\u043b\u0430\u043c\u0435\u043d\u0442\u043d\u043e\u0435\u0417\u0430\u0434\u0430\u043d\u0438\u0435.Nightly"));
+        assertFalse(CreationPropertyTargets.takesWriterProperties("Catalog.Products"));
         java.util.List<JsonObject> properties = java.util.List.of(JsonParser.parseString(
             "{\"name\":\"schedule\",\"value\":{\"daysRepeatPeriod\":1}}").getAsJsonObject());
         CreateMetadataTool tool = new CreateMetadataTool();
         CreateMetadataTool.Props props = new CreateMetadataTool.Props();
         String accepted = tool.parseProperties(properties, props, new MdNameNormalizer.Report(true),
-            CreateMetadataTool.takesWriterProperties("ScheduledJob.Nightly"));
+            CreationPropertyTargets.takesWriterProperties("ScheduledJob.Nightly"));
         assertNull(accepted);
         assertEquals(1, props.writerProperties.size());
         String refused = tool.parseProperties(properties, new CreateMetadataTool.Props(),
-            new MdNameNormalizer.Report(true), CreateMetadataTool.takesWriterProperties("Catalog.Products"));
+            new MdNameNormalizer.Report(true), CreationPropertyTargets.takesWriterProperties("Catalog.Products"));
         assertNotNull(refused);
         assertTrue(refused, refused.contains("schedule"));
     }

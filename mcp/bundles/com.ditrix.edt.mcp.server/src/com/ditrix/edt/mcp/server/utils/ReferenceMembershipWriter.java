@@ -18,6 +18,7 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -30,7 +31,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -326,7 +326,7 @@ public final class ReferenceMembershipWriter
             }
             catch (RuntimeException e)
             {
-                Activator.logError("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.error("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
                     + topName, e);
                 return Result.failed(ToolResult.error("Failed to modify the " + kind.memberLabel //$NON-NLS-1$
                     + " list: " + e.getMessage()).toJson()); //$NON-NLS-1$
@@ -638,7 +638,7 @@ public final class ReferenceMembershipWriter
     /** Resolves the {@link IBmModel} for a project, or {@code null} when the services are unavailable. */
     private static IBmModel resolveModel(IProject project)
     {
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         if (bmModelManager == null)
         {
             return null;

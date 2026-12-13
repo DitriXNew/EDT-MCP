@@ -56,19 +56,19 @@ public class DcsRealOutputValuesTest
                 "{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"},\"values\":" + array + "}")
                 .getAsJsonObject();
             var item = DcsStoredXmlTestSupport.SETTINGS.createSettingsParameterValue();
-            String error = DcsSettingsWriter.applyOutputParameterItemForTest(item, body, null, catalogue);
+            String error = DcsParameterFixtures.applyOutputParameterItemForTest(item, body, null, catalogue);
             assertNotNull(array, error);
             assertTrue(error, error.contains("accepts one typed 'value', not a 'values' array"));
             assertTrue(error, error.contains("only data parameters accept 'values'"));
             body.addProperty("value", "A");
-            error = DcsSettingsWriter.applyOutputParameterItemForTest(item, body, null, catalogue);
+            error = DcsParameterFixtures.applyOutputParameterItemForTest(item, body, null, catalogue);
             assertNotNull("an output array is refused even beside a scalar value", error);
             assertTrue(error, error.contains("accepts one typed 'value', not a 'values' array"));
         }
         var body = com.google.gson.JsonParser.parseString(
             "{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"},\"value\":\"A\"}").getAsJsonObject();
         var item = DcsStoredXmlTestSupport.SETTINGS.createSettingsParameterValue();
-        assertNull(DcsSettingsWriter.applyOutputParameterItemForTest(item, body, null, catalogue));
+        assertNull(DcsParameterFixtures.applyOutputParameterItemForTest(item, body, null, catalogue));
         assertEquals(1, item.getValues().size());
         assertTrue(item.getValues().get(0) instanceof com._1c.g5.v8.dt.dcs.model.core.LocalString);
     }

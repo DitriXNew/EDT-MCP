@@ -34,7 +34,7 @@ public class DcsOutputParameterGuardStorageTest
         var catalogue = DcsReplaceTestCatalogues.load(OutputParameterCatalogue.GROUP,
             Version.V8_3_27, "en");
         assertNotNull(catalogue.findItem(NAME));
-        String writer = DcsSettingsWriter.applyOutputParameterItemForTest(
+        String writer = DcsParameterFixtures.applyOutputParameterItemForTest(
             SETTINGS.createSettingsParameterValue(), body("{color:'auto'}"), null, catalogue);
         assertNotNull("the actual output writer refuses this stored representation", writer);
         assertTrue(writer, writer.contains("EDT cannot reload that value"));
@@ -65,7 +65,7 @@ public class DcsOutputParameterGuardStorageTest
         var catalogue = DcsReplaceTestCatalogues.load(OutputParameterCatalogue.GROUP,
             Version.V8_3_27, "en");
         var item = SETTINGS.createSettingsParameterValue();
-        assertNull(DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        assertNull(DcsParameterFixtures.applyOutputParameterItemForTest(item,
             body("{color:{red:12,green:34,blue:56}}"), null, catalogue));
         var schema = DcsStoredXmlTestSupport.schema();
         var group = SETTINGS.createDataCompositionGroup();
@@ -113,7 +113,7 @@ public class DcsOutputParameterGuardStorageTest
             McoreFactory.eINSTANCE.createColorValue());
         JsonObject body = new JsonObject();
         body.add(NAME, JsonParser.parseString("{color:'auto'}"));
-        var written = DcsSettingsWriter.buildAppearanceForTest(body, null, null, available);
+        var written = DcsParameterFixtures.buildAppearanceForTest(body, null, null, available);
         assertNull(written.error, written.error);
         var context = new DcsWriterCatalogues(Version.V8_3_27, AppearanceCatalogue.SCHEMA, "en",
             (kind, version, language) -> {

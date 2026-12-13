@@ -15,6 +15,8 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
+import com.ditrix.edt.mcp.server.tools.metadata.write.PropertyStateTarget;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -31,14 +33,14 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  */
 public class ModifyMetadataStateTargetTest
 {
-    private static ModifyMetadataTool.ResolvedTarget target(Fixture f, String fqn)
+    private static ModificationTarget.ResolvedTarget target(Fixture f, String fqn)
     {
-        return ModifyMetadataTool.resolveStateTarget(f.scope, fqn, MetadataTypeUtils.normalizeFqn(fqn));
+        return PropertyStateTarget.resolveStateTarget(f.scope, fqn, MetadataTypeUtils.normalizeFqn(fqn));
     }
 
     private static String refusal(Fixture f, String fqn)
     {
-        ModifyMetadataTool.ResolvedTarget target = target(f, fqn);
+        ModificationTarget.ResolvedTarget target = target(f, fqn);
         assertNull(fqn, target.node);
         assertNotNull(fqn, target.error);
         return target.error;
@@ -50,8 +52,8 @@ public class ModifyMetadataStateTargetTest
         Fixture f = new Fixture();
         String fqn = "Catalog.Goods.Form.ItemForm"; //$NON-NLS-1$
         // the generic grammar alone - what a state call used before - has no step to an owned form
-        assertNotNull(ModifyMetadataTool.resolveModifyTarget(f.scope, fqn, fqn).error);
-        ModifyMetadataTool.ResolvedTarget target = target(f, fqn);
+        assertNotNull(ModificationTarget.resolveModifyTarget(f.scope, fqn, fqn).error);
+        ModificationTarget.ResolvedTarget target = target(f, fqn);
         assertNull(target.error, target.error);
         assertSame(f.itemForm, target.node.object);
         assertSame(f.catalog, target.node.owner);
@@ -64,12 +66,12 @@ public class ModifyMetadataStateTargetTest
     public void testAnOwnedFormResolvesByRussianTokensAndOnAnotherOwnerKind()
     {
         Fixture f = new Fixture();
-        ModifyMetadataTool.ResolvedTarget russian = target(f, ModifyMetadataOwnedFormObjectTest.RU_CATALOG + "." //$NON-NLS-1$
+        ModificationTarget.ResolvedTarget russian = target(f, ModifyMetadataOwnedFormObjectTest.RU_CATALOG + "." //$NON-NLS-1$
             + ModifyMetadataOwnedFormObjectTest.RU_GOODS + "." + ModifyMetadataOwnedFormObjectTest.RU_FORM + "." //$NON-NLS-1$ //$NON-NLS-2$
             + ModifyMetadataOwnedFormObjectTest.RU_ITEM_FORM);
         assertNull(russian.error, russian.error);
         assertSame(f.ruForm, russian.node.object);
-        ModifyMetadataTool.ResolvedTarget processor = target(f, "DataProcessor.Import.Form.Main"); //$NON-NLS-1$
+        ModificationTarget.ResolvedTarget processor = target(f, "DataProcessor.Import.Form.Main"); //$NON-NLS-1$
         assertNull(processor.error, processor.error);
         assertSame(f.processorForm, processor.node.object);
         assertSame(MdClassPackage.Literals.DATA_PROCESSOR__FORMS, processor.node.feature);
@@ -87,12 +89,12 @@ public class ModifyMetadataStateTargetTest
     public void testTheRootACommonFormAndAMemberGoTheWayOfTheValueWrite()
     {
         Fixture f = new Fixture();
-        ModifyMetadataTool.ResolvedTarget root = target(f, "Configuration"); //$NON-NLS-1$
+        ModificationTarget.ResolvedTarget root = target(f, "Configuration"); //$NON-NLS-1$
         assertNull(root.error, root.error);
         assertSame(f.config, root.node.object);
         assertEquals(ConfigurationRoot.FQN, root.normFqn);
 
-        ModifyMetadataTool.ResolvedTarget common = target(f, "CommonForm.Shared"); //$NON-NLS-1$
+        ModificationTarget.ResolvedTarget common = target(f, "CommonForm.Shared"); //$NON-NLS-1$
         assertNull(common.error, common.error);
         assertSame(f.common, common.node.object);
         assertTrue(common.node.topLevel);
@@ -100,7 +102,7 @@ public class ModifyMetadataStateTargetTest
         CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
         attribute.setName("Weight"); //$NON-NLS-1$
         f.catalog.getAttributes().add(attribute);
-        ModifyMetadataTool.ResolvedTarget member = target(f, "Catalog.Goods.Attribute.Weight"); //$NON-NLS-1$
+        ModificationTarget.ResolvedTarget member = target(f, "Catalog.Goods.Attribute.Weight"); //$NON-NLS-1$
         assertNull(member.error, member.error);
         assertSame(attribute, member.node.object);
         assertSame(f.catalog, member.node.owner);

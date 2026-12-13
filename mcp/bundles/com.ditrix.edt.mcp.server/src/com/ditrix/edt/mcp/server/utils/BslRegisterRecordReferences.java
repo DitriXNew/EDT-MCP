@@ -27,6 +27,7 @@ import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.resource.impl.DefaultReferenceDescription;
 import org.eclipse.xtext.util.IAcceptor;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
@@ -41,7 +42,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
 /**
@@ -85,7 +85,7 @@ public final class BslRegisterRecordReferences
             return false;
         }
         return findReferences(dependencies, targets, acceptor, monitor, BslRegisterRecordReferences::readProject,
-            (project, uri, scan) -> scan.apply(BslModuleUtils.loadModule(
+            (project, uri, scan) -> scan.apply(BslModuleModels.loadModule(
                 project.getFile(uri.toPlatformString(true).substring(project.getName().length() + 2)))),
             access -> resolve(computer, access, monitor));
     }
@@ -118,7 +118,7 @@ public final class BslRegisterRecordReferences
             catch (RuntimeException e)
             {
                 complete = false;
-                Activator.logInfo("BSL register-record scope unavailable for " + project.getName() //$NON-NLS-1$
+                Log.info("BSL register-record scope unavailable for " + project.getName() //$NON-NLS-1$
                     + " (" + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
@@ -169,7 +169,7 @@ public final class BslRegisterRecordReferences
                 {
                     continue;
                 }
-                URI uri = BslModuleUtils.moduleUri(file);
+                URI uri = BslModuleModels.moduleUri(file);
                 if (modules.add(uri))
                 {
                     checkCanceled(monitor);
@@ -183,7 +183,7 @@ public final class BslRegisterRecordReferences
             catch (RuntimeException e)
             {
                 complete = false;
-                Activator.logInfo("BSL register-record document scan unavailable (" //$NON-NLS-1$
+                Log.info("BSL register-record document scan unavailable (" //$NON-NLS-1$
                     + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$
             }
         }
@@ -199,7 +199,7 @@ public final class BslRegisterRecordReferences
             return false;
         }
         return BmTransactions.read(model.getModel(), "Find register-record references", (tx, pm) -> { //$NON-NLS-1$
-            var configurationProvider = Activator.getDefault().getConfigurationProvider();
+            var configurationProvider = EdtAccess.projects().getConfigurationProvider();
             if (configurationProvider == null)
             {
                 return false;

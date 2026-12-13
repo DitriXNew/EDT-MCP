@@ -15,6 +15,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateFormMember;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberMessage;
 import com.ditrix.edt.mcp.server.utils.AdditionalColumnFixture;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.google.gson.JsonObject;
@@ -44,14 +46,14 @@ public class CreateMetadataAdditionalColumnTest
         String[] kind = new String[1];
         String[] tablePath = new String[1];
         // The owner rides in the parent slot exactly as createFormMember passes it; the binding is empty.
-        String error = CreateMetadataTool.writeFormMember(f.form, ref, FormElementWriter.Kind.COLUMN,
+        String error = CreateFormMember.writeFormMember(f.form, ref, FormElementWriter.Kind.COLUMN,
             ref.ownerAttributeName, null, null, "en", "en", "Extra title", false, kind, tablePath);
         assertNull(error);
         assertEquals("Object.Goods", tablePath[0]);
         assertEquals(1, f.owner.getAdditionalColumns().size());
         assertTrue("the table token must not create a direct column", f.owner.getColumns().isEmpty());
 
-        JsonObject result = JsonParser.parseString(CreateMetadataTool.formMemberResult(
+        JsonObject result = JsonParser.parseString(FormMemberMessage.formMemberResult(
             AdditionalColumnFixture.PREFIX + "Goods.Extra", kind[0], ref.name, true, tablePath[0]).toJson())
             .getAsJsonObject();
         assertEquals("Object.Goods", result.get("tablePath").getAsString());
@@ -64,11 +66,11 @@ public class CreateMetadataAdditionalColumnTest
         FormElementWriter.FormMemberRef ref = AdditionalColumnFixture.ref(
             "Catalog.Catalog.Form.ItemForm.Attribute.Total");
         String[] tablePath = new String[1];
-        String error = CreateMetadataTool.writeFormMember(f.form, ref, FormElementWriter.Kind.ATTRIBUTE, null,
+        String error = CreateFormMember.writeFormMember(f.form, ref, FormElementWriter.Kind.ATTRIBUTE, null,
             null, null, null, "en", null, false, new String[1], tablePath);
         assertNull(error);
         assertNull(tablePath[0]);
-        JsonObject result = JsonParser.parseString(CreateMetadataTool.formMemberResult(
+        JsonObject result = JsonParser.parseString(FormMemberMessage.formMemberResult(
             "Catalog.Catalog.Form.ItemForm.Attribute.Total", "FormAttribute", "Total", true, null).toJson())
             .getAsJsonObject();
         assertFalse(result.has("tablePath"));

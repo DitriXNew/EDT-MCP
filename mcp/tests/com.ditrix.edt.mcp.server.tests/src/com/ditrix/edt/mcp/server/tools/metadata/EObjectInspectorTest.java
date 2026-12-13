@@ -66,14 +66,14 @@ public class EObjectInspectorTest
     @Test
     public void testFormatReferenceNullReturnsEmpty()
     {
-        assertEquals("", EObjectInspector.formatReference(null)); //$NON-NLS-1$
+        assertEquals("", EObjectReferenceText.formatReference(null)); //$NON-NLS-1$
     }
 
     @Test
     public void testFormatReferenceMdObjectShowsTypeDotName()
     {
         MdObject md = mockMdObject("Catalog", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Catalog.Products", EObjectInspector.formatReference(md)); //$NON-NLS-1$
+        assertEquals("Catalog.Products", EObjectReferenceText.formatReference(md)); //$NON-NLS-1$
     }
 
     @Test
@@ -82,7 +82,7 @@ public class EObjectInspectorTest
         MdObject inner = mockMdObject("Document", "Invoice"); //$NON-NLS-1$ //$NON-NLS-2$
         ReferenceValue rv = mock(ReferenceValue.class);
         when(rv.getValue()).thenReturn(inner);
-        assertEquals("Document.Invoice", EObjectInspector.formatReference(rv)); //$NON-NLS-1$
+        assertEquals("Document.Invoice", EObjectReferenceText.formatReference(rv)); //$NON-NLS-1$
     }
 
     @Test
@@ -90,7 +90,7 @@ public class EObjectInspectorTest
     {
         ReferenceValue rv = mock(ReferenceValue.class);
         when(rv.getValue()).thenReturn(null);
-        assertEquals("", EObjectInspector.formatReference(rv)); //$NON-NLS-1$
+        assertEquals("", EObjectReferenceText.formatReference(rv)); //$NON-NLS-1$
     }
 
     @Test
@@ -102,8 +102,8 @@ public class EObjectInspectorTest
         child.setName("Orders"); //$NON-NLS-1$
         top.getSubsystems().add(child);
         child.setParentSubsystem(top);
-        assertEquals("Subsystem.Sales.Subsystem.Orders", EObjectInspector.formatReference(child)); //$NON-NLS-1$
-        assertEquals("Subsystem.Sales", EObjectInspector.formatReference(top)); //$NON-NLS-1$
+        assertEquals("Subsystem.Sales.Subsystem.Orders", EObjectReferenceText.formatReference(child)); //$NON-NLS-1$
+        assertEquals("Subsystem.Sales", EObjectReferenceText.formatReference(top)); //$NON-NLS-1$
     }
 
     @Test
@@ -118,7 +118,7 @@ public class EObjectInspectorTest
         // Sales lists Stray, but Stray's back-reference names Planning, which does not list it.
         sales.getSubsystems().add(stray);
         stray.setParentSubsystem(planning);
-        assertEquals("Subsystem.Stray", EObjectInspector.formatReference(stray)); //$NON-NLS-1$
+        assertEquals("Subsystem.Stray", EObjectReferenceText.formatReference(stray)); //$NON-NLS-1$
     }
 
     // ==================== getCleanClassName ====================
@@ -130,7 +130,7 @@ public class EObjectInspectorTest
         when(ec.getName()).thenReturn("CatalogImpl"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject e = mock(EObject.class);
         when(e.eClass()).thenReturn(ec);
-        assertEquals("Catalog", EObjectInspector.getCleanClassName(e)); //$NON-NLS-1$
+        assertEquals("Catalog", EObjectReferenceText.getCleanClassName(e)); //$NON-NLS-1$
     }
 
     @Test
@@ -140,13 +140,13 @@ public class EObjectInspectorTest
         when(ec.getName()).thenReturn("Color"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject e = mock(EObject.class);
         when(e.eClass()).thenReturn(ec);
-        assertEquals("Color", EObjectInspector.getCleanClassName(e)); //$NON-NLS-1$
+        assertEquals("Color", EObjectReferenceText.getCleanClassName(e)); //$NON-NLS-1$
     }
 
     @Test
     public void testGetCleanClassNameNullReturnsEmpty()
     {
-        assertEquals("", EObjectInspector.getCleanClassName(null)); //$NON-NLS-1$
+        assertEquals("", EObjectReferenceText.getCleanClassName(null)); //$NON-NLS-1$
     }
 
     // ==================== getFormatStyle / isMdObjectReference ====================
@@ -194,7 +194,7 @@ public class EObjectInspectorTest
     {
         // StandardCommandGroup.category is an enum attribute -> highest-priority branch.
         StandardCommandGroup g = commandGroup(CommandGroupCategory.FORM_COMMAND_BAR);
-        Object value = EObjectInspector.getPrimaryValue(g);
+        Object value = EObjectPrimaryValue.getPrimaryValue(g);
         assertSame("the category enum literal must be returned verbatim", //$NON-NLS-1$
             CommandGroupCategory.FORM_COMMAND_BAR, value);
         assertTrue("an EMF EEnum literal must be a real java enum", value.getClass().isEnum()); //$NON-NLS-1$
@@ -205,19 +205,19 @@ public class EObjectInspectorTest
     {
         StandardCommandGroup g = commandGroup(CommandGroupCategory.NAVIGATION_PANEL);
         assertEquals(CommandGroupCategory.NAVIGATION_PANEL.toString(),
-            EObjectInspector.getPrimaryValueAsString(g));
+            EObjectPrimaryValue.getPrimaryValueAsString(g));
     }
 
     @Test
     public void testGetPrimaryValueNullReturnsNull()
     {
-        assertNull(EObjectInspector.getPrimaryValue(null));
+        assertNull(EObjectPrimaryValue.getPrimaryValue(null));
     }
 
     @Test
     public void testGetPrimaryValueAsStringNullReturnsEmpty()
     {
-        assertEquals("", EObjectInspector.getPrimaryValueAsString(null)); //$NON-NLS-1$
+        assertEquals("", EObjectPrimaryValue.getPrimaryValueAsString(null)); //$NON-NLS-1$
     }
 
     // -------------------- getPrimaryValue: priority 3 (name feature) --------------------
@@ -230,7 +230,7 @@ public class EObjectInspectorTest
         // feature -> the name branch (priority 3) wins over the lower priorities.
         Parameter p = McoreFactory.eINSTANCE.createParameter();
         p.setName("Source"); //$NON-NLS-1$
-        assertEquals("Source", EObjectInspector.getPrimaryValue(p)); //$NON-NLS-1$
+        assertEquals("Source", EObjectPrimaryValue.getPrimaryValue(p)); //$NON-NLS-1$
     }
 
     // -------------------- getPrimaryValue: priority 5 (class-name fallback) --------------------
@@ -241,7 +241,7 @@ public class EObjectInspectorTest
         // A freshly-created Parameter has nothing set: no enum value, no category/group/type/value,
         // an unset name, no other set attribute -> the cascade falls through to the EClass name.
         Parameter p = McoreFactory.eINSTANCE.createParameter();
-        assertEquals("Parameter", EObjectInspector.getPrimaryValue(p)); //$NON-NLS-1$
+        assertEquals("Parameter", EObjectPrimaryValue.getPrimaryValue(p)); //$NON-NLS-1$
     }
 
     // -------------------- countMeaningfulAttributes --------------------
@@ -354,7 +354,7 @@ public class EObjectInspectorTest
         // un-suffixed model name "Type" (the Impl suffix lives only on the Java class, not the
         // EClass) -> the clean name path returns "Type" without any stripping needed.
         Type t = McoreFactory.eINSTANCE.createType();
-        assertEquals("Type", EObjectInspector.getCleanClassName(t)); //$NON-NLS-1$
+        assertEquals("Type", EObjectReferenceText.getCleanClassName(t)); //$NON-NLS-1$
     }
 
     @Test
@@ -363,6 +363,6 @@ public class EObjectInspectorTest
         // A simple value holder formats to its primary (enum) value, not a Type.Name string.
         StandardCommandGroup g = commandGroup(CommandGroupCategory.FORM_COMMAND_BAR);
         assertEquals(CommandGroupCategory.FORM_COMMAND_BAR.toString(),
-            EObjectInspector.formatReference(g));
+            EObjectReferenceText.formatReference(g));
     }
 }

@@ -11,10 +11,12 @@ import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingModel;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingWriter;
@@ -129,11 +131,11 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         String operation = JsonUtils.extractStringArgument(params, "operation"); //$NON-NLS-1$
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
         String expected = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
-        List<String> fqns = JsonUtils.extractArrayArgument(params, "objectFqns"); //$NON-NLS-1$
+        List<String> fqns = JsonArrayArguments.extractArrayArgument(params, "objectFqns"); //$NON-NLS-1$
         Integer offset = params.containsKey("offset") //$NON-NLS-1$
-            ? JsonUtils.parseIntegralInt(params.get("offset")) : Integer.valueOf(0); //$NON-NLS-1$
+            ? JsonNumbers.parseIntegralInt(params.get("offset")) : Integer.valueOf(0); //$NON-NLS-1$
         Integer limit = params.containsKey("limit") //$NON-NLS-1$
-            ? JsonUtils.parseIntegralInt(params.get("limit")) //$NON-NLS-1$
+            ? JsonNumbers.parseIntegralInt(params.get("limit")) //$NON-NLS-1$
             : Integer.valueOf(Pagination.DEFAULT_LIMIT);
         if (!AdoptedMappingPlan.DISABLE.equals(operation) && !AdoptedMappingPlan.RELINK.equals(operation))
         {
@@ -475,6 +477,11 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             .put("hasMore", (long)request.offset() + rows.size() < plan.rows().size()) //$NON-NLS-1$
             .put("warnings", warnings).put("next", next).put("message", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "Mapping plan " + action + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        return previewResult(plan, action, result);
+    }
+
+    private static String previewResult(AdoptedMappingPlan plan, String action, ToolResult result)
+    {
         if ("preview".equals(action)) //$NON-NLS-1$
         {
             result.put("confirmationRequired", true); //$NON-NLS-1$

@@ -17,6 +17,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.AttributeDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormAttributeRegistration;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateFormMember;
 import com.ditrix.edt.mcp.server.utils.AdditionalColumnFixture;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 
@@ -46,7 +49,7 @@ public class AdditionalColumnNestedToolTest
         FormElementWriter.FormMemberRef ref = AdditionalColumnFixture.ref(AdditionalColumnFixture.PREFIX + "Goods.Sub.Extra");
         String[] kind = new String[1];
         String[] tablePath = new String[1];
-        String error = CreateMetadataTool.writeFormMember(f.form, ref, FormElementWriter.Kind.COLUMN,
+        String error = CreateFormMember.writeFormMember(f.form, ref, FormElementWriter.Kind.COLUMN,
             ref.ownerAttributeName, null, null, "en", "en", "Extra title", false, kind, tablePath);
         assertNotNull("a nested table path is not created by create_metadata", error); //$NON-NLS-1$
         assertTrue(error, error.contains("Nested table path 'Object.Goods.Sub'")); //$NON-NLS-1$
@@ -62,7 +65,7 @@ public class AdditionalColumnNestedToolTest
     public void testDeleteChecksTheWholeNestedTablePathOnDisk() throws Exception
     {
         FormElementWriter.FormMemberRef ref = AdditionalColumnFixture.ref(AdditionalColumnFixture.PREFIX + "Sub.Deep.Extra");
-        var check = new DeleteMetadataTool.AttributeDeleteOutcome().formCheck(ref);
+        var check = new AttributeDelete.AttributeDeleteOutcome().formCheck(ref);
         assertEquals("Object", check.get("attribute"));
         assertEquals("Extra", check.get("column"));
         assertEquals("Object.Sub.Deep", check.get("tablePath"));
@@ -74,8 +77,8 @@ public class AdditionalColumnNestedToolTest
             + "</attributes></form>").getBytes(StandardCharsets.UTF_8);
         String path = (String)check.get("tablePath");
         assertEquals("only the addressed nested entry is checked", DeleteMetadataTool.RegistrationState.ABSENT, //$NON-NLS-1$
-            DeleteMetadataTool.formAttributeState(form, "Object", "Extra", path));
+            FormAttributeRegistration.formAttributeState(form, "Object", "Extra", path));
         assertEquals(DeleteMetadataTool.RegistrationState.PRESENT,
-            DeleteMetadataTool.formAttributeState(form, "Object", "Other", path));
+            FormAttributeRegistration.formAttributeState(form, "Object", "Other", path));
     }
 }

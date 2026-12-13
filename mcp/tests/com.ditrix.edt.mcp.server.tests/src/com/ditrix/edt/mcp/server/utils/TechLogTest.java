@@ -22,8 +22,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogAnalysis;
+import com.ditrix.edt.mcp.server.utils.techlog.TechLogEventTable;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogKnowledge;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogCapture;
+import com.ditrix.edt.mcp.server.utils.techlog.TechLogConfig;
 import com.google.gson.JsonObject;
 
 public class TechLogTest
@@ -521,7 +523,7 @@ public class TechLogTest
         assertTrue("summary chars " + summary.length(), summary.length() < 20_000);
         assertTrue(summary, summary.contains("chars; full text: manage_tech_log mode=export]"));
         String group = i.groups.keySet().iterator().next();
-        String details = TechLogAnalysis.renderEvents(TechLogAnalysis.details(i, group), 100, 0);
+        String details = TechLogEventTable.renderEvents(TechLogAnalysis.details(i, group), 100, 0);
         assertTrue("details chars " + details.length(), details.length() < TechLogAnalysis.MAX_OUTPUT_CHARS + 20_000);
         assertTrue(details, details.contains("Output budget reached after ") && details.contains("continue with offset="));
         try (var reads = new TechLogReader.ReadSession(8, 10))
@@ -602,7 +604,7 @@ public class TechLogTest
     {
         byte[] original = "<?xml version=\"1.0\" encoding=\"windows-1251\"?><config xmlns=\"http://v8.1c.ru/v8/tech-log\"/>"
             .getBytes(java.nio.charset.Charset.forName("windows-1251"));
-        try { TechLogCapture.insert(original, TechLogCapture.xml(options(temporary.getRoot().toPath()), "test")); fail(); }
+        try { TechLogConfig.insert(original, TechLogConfig.xml(options(temporary.getRoot().toPath()), "test")); fail(); }
         catch (IOException e) { assertTrue(e.getMessage().contains("UTF-8")); }
     }
 
@@ -838,7 +840,7 @@ public class TechLogTest
         assertTrue(chain.completeness().contains("Observed DBMS source"));
         assertTrue(chain.completeness().contains("other node not collected"));
         assertTrue(chain.completeness().contains("duration filtering"));
-        assertTrue(TechLogAnalysis.renderEvents(chain.events(), 1, 1).contains("next page: offset=2"));
+        assertTrue(TechLogEventTable.renderEvents(chain.events(), 1, 1).contains("next page: offset=2"));
     }
 
     @Test public void chainWithoutParentAndWithoutIdentityDoesNotJoinUnrelatedEvents() throws Exception
@@ -977,7 +979,7 @@ public class TechLogTest
 
     @Test public void configGenerationHasCorrectUnitsAndSiblingGeneratingElements() throws Exception
     {
-        String xml = TechLogCapture.xml(options(temporary.getRoot().toPath().resolve("capture")), "test");
+        String xml = TechLogConfig.xml(options(temporary.getRoot().toPath().resolve("capture")), "test");
         assertTrue(xml.contains("property=\"durationus\" value=\"1234000\"")); assertFalse(xml.contains("property=\"duration\""));
         assertTrue(xml.contains("format=\"json\" placement=\"plain\"")); assertTrue(xml.contains("rotation=\"size\""));
         assertTrue(xml.contains("value=\"A&amp;B\"")); assertTrue(xml.indexOf("</log>") < xml.indexOf("<plansql"));
@@ -1082,7 +1084,7 @@ public class TechLogTest
     @Test public void generatingElementsAreNotDuplicatedInForeignConfig() throws Exception
     {
         byte[] original = "<config xmlns=\"http://v8.1c.ru/v8/tech-log\"><plansql/></config>".getBytes(StandardCharsets.UTF_8);
-        try { TechLogCapture.insert(original, TechLogCapture.xml(options(temporary.getRoot().toPath()), "test")); fail(); }
+        try { TechLogConfig.insert(original, TechLogConfig.xml(options(temporary.getRoot().toPath()), "test")); fail(); }
         catch (IOException e) { assertTrue(e.getMessage().contains("plansql")); }
     }
 

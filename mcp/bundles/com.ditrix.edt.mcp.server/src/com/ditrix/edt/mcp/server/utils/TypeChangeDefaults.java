@@ -49,7 +49,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
  *
  * <p>The designer runs the task only for a real change: its type editor commits nothing when the edited
  * type equals the stored one. Writing the type an object already has is therefore a plain set here, with
- * {@link MetadataTypeBuilder#describesSameType} - the platform's own comparison - deciding "the same".</p>
+ * {@link MetadataTypeComparison#describesSameType} - the platform's own comparison - deciding "the same".</p>
  *
  * <p>Nor does the designer run it on an object an extension ADOPTED from its base configuration: the
  * property page of an adopted object edits the type through the extension's type extension (the
@@ -130,7 +130,7 @@ public final class TypeChangeDefaults
                 + "(AdoptedPropertyRouter), and this write bypassed it - report it. Nothing was changed."); //$NON-NLS-1$
         }
         Reset reset = resetFor(owner);
-        if (reset == Reset.NONE || MetadataTypeBuilder.describesSameType(owner.eGet(feature), newType))
+        if (reset == Reset.NONE || MetadataTypeComparison.describesSameType(owner.eGet(feature), newType))
         {
             owner.eSet(feature, newType);
             return Reset.NONE;

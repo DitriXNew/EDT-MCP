@@ -60,7 +60,7 @@ public class MetadataRenameSupportLockTest
         IBmObject rights = bmObject("Role.LockedRole.Rights", 7L); //$NON-NLS-1$
         when(support.canEdit(rights, EditingMode.DIRECT)).thenReturn(false);
 
-        String refusal = MetadataRenameService.supportLockRefusal("Catalog.Open.Attribute.Note", //$NON-NLS-1$
+        String refusal = RenameTargets.supportLockRefusal("Catalog.Open.Attribute.Note", //$NON-NLS-1$
             Collections.singletonList(refactoringWith(new EditingForbiddenProblem(rights))));
 
         assertNotNull("EDT would edit the locked role's rights anyway", refusal); //$NON-NLS-1$
@@ -75,7 +75,7 @@ public class MetadataRenameSupportLockTest
         // EDT also raises EditingForbiddenProblem from a file-read failure; the object is editable.
         IBmObject module = bmObject("CommonModule.Open", 8L); //$NON-NLS-1$
 
-        assertNull(MetadataRenameService.supportLockRefusal("Catalog.Open", //$NON-NLS-1$
+        assertNull(RenameTargets.supportLockRefusal("Catalog.Open", //$NON-NLS-1$
             Collections.singletonList(refactoringWith(new EditingForbiddenProblem(module)))));
     }
 
@@ -85,7 +85,7 @@ public class MetadataRenameSupportLockTest
         IRefactoring clean = refactoringWith(mock(CleanReferenceProblem.class));
         IRefactoring noStatus = mock(IRefactoring.class);
 
-        assertNull(MetadataRenameService.supportLockRefusal("Catalog.Open", Arrays.asList(clean, noStatus))); //$NON-NLS-1$
+        assertNull(RenameTargets.supportLockRefusal("Catalog.Open", Arrays.asList(clean, noStatus))); //$NON-NLS-1$
     }
 
     @Test
@@ -94,7 +94,7 @@ public class MetadataRenameSupportLockTest
         VendorSupportGuard.setServiceForTests(() -> null);
         IBmObject rights = bmObject("Role.OpenRole.Rights", 9L); //$NON-NLS-1$
 
-        assertNotNull("fail closed", MetadataRenameService.supportLockRefusal("Catalog.Open", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull("fail closed", RenameTargets.supportLockRefusal("Catalog.Open", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.singletonList(refactoringWith(new EditingForbiddenProblem(rights)))));
     }
 

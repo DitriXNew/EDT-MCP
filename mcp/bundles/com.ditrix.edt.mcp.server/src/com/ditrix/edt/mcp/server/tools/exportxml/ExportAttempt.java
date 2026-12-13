@@ -1,0 +1,225 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.exportxml;
+
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.BiFunction;
+import java.util.function.LongPredicate;
+
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
+import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
+import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportPublication.PublicationRefusedException;
+
+/** Runs the staged CLI call and its single retry, publishing only a proven export. */
+final class ExportAttempt
+{
+    private final ExportSupport support;
+    private final LongPredicate pause;
+    private final BiFunction<String, Long, List<String>> settle;
+    private final String projectName;
+    private final Path outputPath;
+    private final ProgressReporter progress;
+    private final IProgressMonitor monitor;
+    private final ExportState state;
+
+    // Confined to one worker. Ownership transfers only after a successful publication.
+    private Path staging;
+
+    ExportAttempt(ExportSupport support, LongPredicate pause, BiFunction<String, Long, List<String>> settle,
+        String projectName, Path outputPath, ProgressReporter progress, IProgressMonitor monitor, ExportState state)
+    {
+        this.support = support;
+        this.pause = pause;
+        this.settle = settle;
+        this.projectName = projectName;
+        this.outputPath = outputPath;
+        this.progress = progress;
+        this.monitor = monitor;
+        this.state = state;
+    }
+
+    void run(BasicFileAttributes destination, boolean externalObjects, boolean outsideWorkspace, Method method, Object api)
+    {
+        try
+        {
+            checkBudget(monitor);
+            staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
+            progress.add("Exporting configuration to XML files."); //$NON-NLS-1$
+            checkBudget(monitor);
+            if (!state.tryEnter(monitor))
+            {
+                return;
+            }
+            invokeExport(method, api, projectName, staging);
+            if (!confirmRoot(externalObjects, method, api))
+            {
+                return;
+            }
+            publish(destination, externalObjects, outsideWorkspace);
+        }
+        catch (PublicationRefusedException refused)
+        {
+            // The filesystem state is fully known (nothing moved, or the previous output restored): a settled error.
+            state.observeSettled(ToolResult.error(refused.getMessage() + " " //$NON-NLS-1$
+                + McpConstants.EXPORT_NOT_PUBLISHED).toJson());
+        }
+        catch (Error e)
+        {
+            state.failure = e;
+            throw e;
+        }
+        catch (Exception e)
+        {
+            recordFailure(e);
+        }
+        finally
+        {
+            // This is the bounded job's own finally, never the timed-out owner's cleanup.
+            if (staging != null && !BinaryToXmlConverter.deleteQuietly(staging))
+            {
+                Log.warning("Cannot clean export staging directory: " + staging); //$NON-NLS-1$
+            }
+        }
+    }
+
+    private boolean confirmRoot(boolean externalObjects, Method method, Object api) throws Exception
+    {
+        ExportRoot root = ExportRoot.inspect(staging, externalObjects);
+        boolean retried = false;
+        List<String> notReady = List.of();
+
+        if (root == ExportRoot.MISSING && !monitor.isCanceled() && awaitRetry())
+        {
+            notReady = settle.apply(projectName, Math.min(XmlExport.RETRY_SETTLE_TIMEOUT_MS, progress.remainingMillis()));
+            root = ExportRoot.inspect(staging, externalObjects);
+            if (root == ExportRoot.MISSING && !monitor.isCanceled())
+            {
+                resetStage();
+                retried = true;
+                checkBudget(monitor);
+                if (!state.tryEnter(monitor))
+                {
+                    return false;
+                }
+                invokeExport(method, api, projectName, staging);
+                root = ExportRoot.inspect(staging, externalObjects);
+            }
+        }
+        checkBudget(monitor);
+        if (root != ExportRoot.PROVEN)
+        {
+            String expected = ExportRoot.expected(outputPath, externalObjects);
+            state.observeSettled(ToolResult.error(ExportReport.notExportedError(expected, projectName, retried, notReady))
+                .toJson());
+        }
+        return root == ExportRoot.PROVEN;
+    }
+
+    private boolean awaitRetry()
+    {
+        progress.add("No root XML was written; settling project before the single retry."); //$NON-NLS-1$
+        return pause.test(Math.min(XmlExport.RETRY_PAUSE_MS, progress.remainingMillis())) && !monitor.isCanceled();
+    }
+
+    private void resetStage() throws IOException
+    {
+        // Never mix the first attempt's subordinate files into the retry.
+        if (!BinaryToXmlConverter.deleteQuietly(staging))
+        {
+            throw new IOException("Cannot clean export staging directory: " + staging); //$NON-NLS-1$
+        }
+        staging = null;
+        checkBudget(monitor);
+        staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
+    }
+
+    private void publish(BasicFileAttributes destination, boolean externalObjects, boolean outsideWorkspace) throws IOException
+    {
+        String completed = ExportReport.success(projectName, outputPath, outsideWorkspace);
+        if (!state.allowPublication(monitor))
+        {
+            return;
+        }
+        // Rename whole directories so the destination never contains files from both exports.
+        Path retired = support.publish(staging, outputPath, destination, externalObjects,
+            pending -> state.observeSettled(pending == null ? completed : completed + "\n\n> " //$NON-NLS-1$
+                + String.format(Locale.ROOT, McpConstants.EXPORT_RETIRED_CLEANUP_PENDING, pending)));
+        staging = null;
+        if (retired != null)
+        {
+            try
+            {
+                state.retirementFinished(completed, retired, support.cleanRetired(retired));
+            }
+            catch (RuntimeException cleanupFailure)
+            {
+                state.retirementFinished(completed, retired, false);
+            }
+        }
+    }
+
+    static void checkBudget(IProgressMonitor monitor)
+    {
+        if (monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
+    /** One CLI call; EDT reports failures by exception, an interrupt flag is left untouched. */
+    private static void invokeExport(Method method, Object api, String projectName, Path outputPath)
+        throws Exception
+    {
+        try
+        {
+            method.invoke(api, projectName, outputPath);
+        }
+        catch (InvocationTargetException wrapped)
+        {
+            Throwable cause = wrapped;
+            while (cause instanceof InvocationTargetException invocation && invocation.getCause() != null)
+            {
+                cause = invocation.getCause();
+            }
+            if (cause instanceof Exception exception)
+            {
+                throw exception;
+            }
+            if (cause instanceof Error error)
+            {
+                throw error;
+            }
+            throw wrapped;
+        }
+    }
+
+    private void recordFailure(Exception e)
+    {
+        if (e instanceof InterruptedException)
+        {
+            Thread.currentThread().interrupt();
+        }
+        state.failure = e;
+        if (!(e instanceof OperationCanceledException) && !(e instanceof InterruptedException))
+        {
+            state.operationError = CliReflectionErrors.toErrorJson(e, "Export", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+}

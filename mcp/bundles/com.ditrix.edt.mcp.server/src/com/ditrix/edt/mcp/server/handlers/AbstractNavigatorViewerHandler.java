@@ -15,7 +15,7 @@ import org.eclipse.ui.handlers.HandlerUtil;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
 
-import com.ditrix.edt.mcp.server.tags.TagConstants;
+import com.ditrix.edt.mcp.server.navigator.NavigatorConstants;
 
 /**
  * Base for the Navigator-tree command handlers (Expand All / Expand Below /
@@ -41,7 +41,7 @@ public abstract class AbstractNavigatorViewerHandler extends AbstractHandler
             return null;
         }
 
-        var viewPart = page.findView(TagConstants.NAVIGATOR_VIEW_ID);
+        var viewPart = page.findView(NavigatorConstants.NAVIGATOR_VIEW_ID);
         if (viewPart instanceof CommonNavigator navigator)
         {
             CommonViewer viewer = navigator.getCommonViewer();

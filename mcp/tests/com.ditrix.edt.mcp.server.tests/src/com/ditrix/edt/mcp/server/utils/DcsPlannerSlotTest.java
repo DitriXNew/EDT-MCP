@@ -26,7 +26,7 @@ public class DcsPlannerSlotTest
 
     @Test public void thePlannersDeclareNoRawThreadLocal()
     {
-        for (Class<?> writer : List.of(DcsSettingsWriter.class, DcsDynamicListWriter.class))
+        for (Class<?> writer : List.of(DcsSettingsWriter.class, DcsSettingsScope.class, DcsDynamicListWriter.class))
         {
             int slots = 0;
             for (Field field : writer.getDeclaredFields())
@@ -39,7 +39,8 @@ public class DcsPlannerSlotTest
                     slots++;
                 }
             }
-            assertEquals(writer.getSimpleName(), writer == DcsSettingsWriter.class ? 3 : 1, slots);
+            assertEquals(writer.getSimpleName(),
+                writer == DcsSettingsScope.class ? 3 : writer == DcsDynamicListWriter.class ? 1 : 0, slots);
         }
     }
 
@@ -54,15 +55,15 @@ public class DcsPlannerSlotTest
         {
             // The binding must end on an exceptional exit as well.
         }
-        assertUnbound(DcsSettingsWriter.class, "NAMED_COLOR_RESOLVER");
-        assertUnbound(DcsSettingsWriter.class, "PARSE_SCRATCH");
+        assertUnbound(DcsSettingsScope.class, "NAMED_COLOR_RESOLVER");
+        assertUnbound(DcsSettingsScope.class, "PARSE_SCRATCH");
 
         var listed = DcsSettingsWriter.planDynamicList(DcsFactory.eINSTANCE.createDataCompositionSettings(), "upsert",
             "no-such-type", DcsAddress.parse("Catalog.Items.Form.Main.Attribute.List").address(), new JsonObject(),
             LANGUAGES, Version.LATEST);
         assertFalse(listed.isSuccess());
-        assertUnbound(DcsSettingsWriter.class, "APPEARANCE_CATALOGUE");
-        assertUnbound(DcsSettingsWriter.class, "PARSE_SCRATCH");
+        assertUnbound(DcsSettingsScope.class, "APPEARANCE_CATALOGUE");
+        assertUnbound(DcsSettingsScope.class, "PARSE_SCRATCH");
     }
 
     private static void assertUnbound(Class<?> writer, String name) throws Exception

@@ -29,16 +29,16 @@ public final class TagConstants {
     /** YAML file for tag storage */
     public static final String TAGS_FILE = "metadata-tags.yaml";
     
-    // === URI Schemes ===
-    
-    /** BM (Big Model) URI scheme */
-    public static final String BM_URI_SCHEME = "bm://";
-    
-    // === View IDs ===
-    
-    /** EDT Navigator view ID */
-    public static final String NAVIGATOR_VIEW_ID = "com._1c.g5.v8.dt.ui2.navigator";
-    
+    /**
+     * Command ID for the toggle tag command.
+     */
+    public static final String TOGGLE_TAG_COMMAND_ID = "com.ditrix.edt.mcp.server.tags.toggleTag";
+
+    /**
+     * Command parameter ID for the tag index (1-10, where 10 is represented as 0).
+     */
+    public static final String PARAM_TAG_INDEX = "com.ditrix.edt.mcp.server.tags.toggleTag.index";
+
     // === Default Values ===
     
     /** Default tag color (gray) */
@@ -48,12 +48,4 @@ public final class TagConstants {
     public static final int COLOR_ICON_SIZE_SMALL = 12;
     public static final int COLOR_ICON_SIZE_NORMAL = 16;
     public static final int COLOR_ICON_SIZE_LARGE = 24;
-    
-    // === Method Names (for reflection - used only when EDT interfaces not available) ===
-    
-    /** getModel() method for navigator adapters */
-    public static final String METHOD_GET_MODEL = "getModel";
-    
-    /** getProject() method for getting project from objects */
-    public static final String METHOD_GET_PROJECT = "getProject";
 }

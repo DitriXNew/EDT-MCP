@@ -1,6 +1,10 @@
 /** Copyright (c) 2026 DitriX. Licensed under AGPL-3.0-or-later. */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreparation;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormPropertyReceiver;
+import com.ditrix.edt.mcp.server.utils.*;
 import static org.junit.Assert.*;
 
 import java.lang.reflect.InvocationTargetException;
@@ -10,10 +14,10 @@ import java.util.List;
 import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
 import com._1c.g5.v8.dt.form.model.*;
 import com._1c.g5.v8.dt.metadata.mdclass.*;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.utils.*;
 import com.google.gson.*;
 
 /** Exercises the actual tool preparation, ext-info dispatch and assignable read surface. */
@@ -35,12 +39,12 @@ public class ModifyMetadataFormChoiceValuesTest
     }
 
     @SuppressWarnings("unchecked")
-    private static List<ModifyMetadataTool.HolderChange> prepare(EObject field, List<JsonObject> properties) throws Exception
+    private static List<FormMemberPreparation.HolderChange> prepare(EObject field, List<JsonObject> properties) throws Exception
     {
-        Method method = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges", MetadataScope.class,
+        Method method = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges", MetadataScope.class,
             Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         method.setAccessible(true);
-        return (List<ModifyMetadataTool.HolderChange>)method.invoke(new ModifyMetadataTool(), null, null,
+        return (List<FormMemberPreparation.HolderChange>)method.invoke(new ModifyMetadataTool(), null, null,
             field, properties, new MdNameNormalizer.Report(true));
     }
 
@@ -48,8 +52,8 @@ public class ModifyMetadataFormChoiceValuesTest
     {
         for (var change : prepare(field, properties))
         {
-            assertTrue(ModifyMetadataTool.resolveFormHolder(field, change.change().featureName()).onExtInfo);
-            change.change().applyTo(FormElementWriter.ensureExtInfo(field.eContainer(), field), null);
+            assertTrue(FormPropertyReceiver.resolveFormHolder(field, change.change().featureName()).onExtInfo);
+            change.change().applyTo(FormItemPairing.ensureExtInfo(field.eContainer(), field), null);
         }
     }
 
@@ -74,7 +78,7 @@ public class ModifyMetadataFormChoiceValuesTest
             FormField field = input();
             apply(field, List.of(property("choiceParameters", "[{name:'Отбор.Free',value:{kind:'string',value:'Текст'}}]"),
                 property("choiceParameterLinks", "[{name:'Free',dataPath:'Объект.Company',changeMode:'DontChange'}]")));
-            String text = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field);
+            String text = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field);
             assertTrue(text, text.contains("| choiceParameters | FORM_CHOICE_VALUES | [{\"name\":\"Отбор.Free\""));
             assertTrue(text, text.contains("\"value\":{\"kind\":\"string\",\"value\":\"Текст\"}"));
             assertTrue(text, text.contains("| choiceParameterLinks | FORM_CHOICE_VALUES | [{\"name\":\"Free\",\"dataPath\":\"Object.Company\",\"changeMode\":\"DontChange\"}] |"));
@@ -82,9 +86,9 @@ public class ModifyMetadataFormChoiceValuesTest
             for (var info : MetadataPropertyIntrospector.introspect(field, ext))
                 if (FormChoiceParameters.isProperty(info.name))
                     apply(field, List.of(property(info.name, info.currentValue)));
-            assertEquals(text, GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field));
+            assertEquals(text, AssignableProperties.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field));
             apply(field, List.of(property("choiceParameters", "[]"), property("choiceParameterLinks", "[]")));
-            text = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field);
+            text = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Field.Выбор", field);
             assertTrue(text, text.contains("| choiceParameters | FORM_CHOICE_VALUES | [] |"));
             assertTrue(text, text.contains("| choiceParameterLinks | FORM_CHOICE_VALUES | [] |"));
         }

@@ -69,7 +69,7 @@ public class MetadataRenameConfigurationRootTest
         for (String address : new String[] { "Configuration", "Configuration.Cfg" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
             assertNull("a rename cannot address the root, so its lock is not why it fails: " + address, //$NON-NLS-1$
-                MetadataRenameService.vendorSupportRefusal(scope, address));
+                RenameTargets.vendorSupportRefusal(scope, address));
         }
     }
 
@@ -77,7 +77,7 @@ public class MetadataRenameConfigurationRootTest
     public void testALockedObjectIsStillRefusedAsARename()
     {
         when(support.canEdit(goods, EditingMode.DIRECT)).thenReturn(false);
-        String refusal = MetadataRenameService.vendorSupportRefusal(scope, "Catalog.Goods"); //$NON-NLS-1$
+        String refusal = RenameTargets.vendorSupportRefusal(scope, "Catalog.Goods"); //$NON-NLS-1$
         assertNotNull("the rename of a locked object is refused before any refactoring exists", refusal); //$NON-NLS-1$
         assertTrue(refusal, refusal.startsWith("'Catalog.Goods' cannot be renamed: ")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("Nothing was changed")); //$NON-NLS-1$

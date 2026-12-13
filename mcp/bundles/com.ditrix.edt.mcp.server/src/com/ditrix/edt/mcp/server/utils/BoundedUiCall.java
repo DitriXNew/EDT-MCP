@@ -56,7 +56,7 @@ public final class BoundedUiCall
 
     static UiExecutor workbenchExecutorOrNull()
     {
-        return executorOrNull(LaunchLifecycleUtils.workbenchDisplayOrNull());
+        return executorOrNull(LaunchShells.workbenchDisplayOrNull());
     }
 
     static UiExecutor executorOrNull(Display display)

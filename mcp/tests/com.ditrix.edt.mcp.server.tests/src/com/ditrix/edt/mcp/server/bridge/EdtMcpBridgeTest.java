@@ -32,10 +32,10 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonArray;
@@ -63,6 +63,7 @@ public class EdtMcpBridgeTest
     public void setUp()
     {
         McpToolRegistry.getInstance().clear();
+        McpToolRegistry.getInstance().setPolicy(ToolSettingsService.getInstance());
         McpToolRegistry.getInstance().register(new EchoProbeTool(receivedValue));
     }
 

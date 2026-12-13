@@ -22,7 +22,7 @@ import org.eclipse.debug.core.ILaunchConfigurationWorkingCopy;
 import org.eclipse.debug.core.ILaunchConfigurationType;
 import org.eclipse.debug.core.ILaunchManager;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Shared helpers for searching and inspecting 1C:EDT launch configurations.
@@ -331,7 +331,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error searching launch configurations", e); //$NON-NLS-1$
+            Log.error("Error searching launch configurations", e); //$NON-NLS-1$
         }
 
         return null;
@@ -364,7 +364,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error searching launch configurations", e); //$NON-NLS-1$
+            Log.error("Error searching launch configurations", e); //$NON-NLS-1$
         }
         return unbound;
     }
@@ -391,7 +391,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error reading launch configuration: " + config.getName(), e); //$NON-NLS-1$
+            Log.error("Error reading launch configuration: " + config.getName(), e); //$NON-NLS-1$
             return false;
         }
     }
@@ -478,6 +478,12 @@ public final class LaunchConfigUtils
         {
             return null;
         }
+        return findConfigurationOfType(launchManager, typeId, name);
+    }
+
+    private static ILaunchConfiguration findConfigurationOfType(ILaunchManager launchManager, String typeId,
+        String name)
+    {
         ILaunchConfigurationType type = launchManager.getLaunchConfigurationType(typeId);
         if (type == null)
         {
@@ -495,7 +501,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error searching launch configurations of type " + typeId, e); //$NON-NLS-1$
+            Log.error("Error searching launch configurations of type " + typeId, e); //$NON-NLS-1$
         }
         return null;
     }
@@ -512,7 +518,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error listing launch configurations", e); //$NON-NLS-1$
+            Log.error("Error listing launch configurations", e); //$NON-NLS-1$
             return new ILaunchConfiguration[0];
         }
     }
@@ -544,7 +550,7 @@ public final class LaunchConfigUtils
             }
             catch (CoreException e)
             {
-                Activator.logError("Error listing launch configurations of type " + typeId, e); //$NON-NLS-1$
+                Log.error("Error listing launch configurations of type " + typeId, e); //$NON-NLS-1$
             }
         }
         return result;
@@ -575,7 +581,7 @@ public final class LaunchConfigUtils
         }
         catch (CoreException e)
         {
-            Activator.logError("Error listing launch configurations", e); //$NON-NLS-1$
+            Log.error("Error listing launch configurations", e); //$NON-NLS-1$
         }
         return result;
     }
@@ -919,7 +925,7 @@ public final class LaunchConfigUtils
             // is NOT attached, because Eclipse would write its message, its cause chain and the
             // statuses behind a CoreException into a permanent workspace file - and the value that
             // failed to save here is the infobase password.
-            Activator.logError(saveFailureLog(e), null);
+            Log.error(saveFailureLog(e), null);
             // The message is the platform's own and normally names the resource, not the value that
             // failed to save - but "normally" is not a guarantee, and this string goes back out to
             // the caller in a tool whose contract is that the password is never returned.

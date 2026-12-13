@@ -32,7 +32,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.GroupConstants;
 import com.ditrix.edt.mcp.server.groups.IGroupChangeListener;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
@@ -109,7 +109,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
         ResourcesPlugin.getWorkspace().addResourceChangeListener(this,
             IResourceChangeEvent.POST_CHANGE);
         startFileWatcher();
-        Activator.logInfo("GroupService activated");
+        Log.info("GroupService activated");
     }
 
     /**
@@ -140,7 +140,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
             watchKeyToPath.clear();
         }
 
-        Activator.logInfo("GroupService deactivated");
+        Log.info("GroupService deactivated");
     }
 
     /**
@@ -155,7 +155,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
                 watchThread.set(thread);
                 thread.start();
             } catch (IOException e) {
-                Activator.logError("Failed to start file watcher", e);
+                Log.error("Failed to start file watcher", e);
             }
         }
     }
@@ -194,7 +194,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
                 try {
                     service.close();
                 } catch (IOException e) {
-                    Activator.logError("Error closing watch service", e);
+                    Log.error("Error closing watch service", e);
                 }
                 watchService.set(null);
             }
@@ -219,7 +219,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
                 break;
             } catch (Exception e) {
                 if (!shutdown.get()) {
-                    Activator.logError("Error in file watcher", e);
+                    Log.error("Error in file watcher", e);
                 }
             }
         }
@@ -295,7 +295,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
                 }
             } catch (CoreException e) {
                 if (!shutdown.get()) {
-                    Activator.logError("Error refreshing groups file", e);
+                    Log.error("Error refreshing groups file", e);
                 }
             }
         }
@@ -343,7 +343,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
                 watchKeyToPath.put(key, settingsPath);
                 watchedProjects.add(projectName);
             } catch (IOException e) {
-                Activator.logError("Failed to watch project: " + projectName, e);
+                Log.error("Failed to watch project: " + projectName, e);
             }
         }
     }
@@ -504,7 +504,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
             try {
                 listener.onGroupsChanged(project);
             } catch (Exception e) {
-                Activator.logError("Error notifying group change listener", e);
+                Log.error("Error notifying group change listener", e);
             }
         }
     }
@@ -529,7 +529,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
             });
         } catch (CoreException e) {
             if (!shutdown.get()) {
-                Activator.logError("Error processing resource change", e);
+                Log.error("Error processing resource change", e);
             }
         }
     }

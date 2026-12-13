@@ -14,9 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
 
 /**
  * Registry for MCP tools.
@@ -24,10 +24,6 @@ import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
  */
 public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
 {
-    /** Legacy call names accepted by {@link #getTool(String)} but never advertised. */
-    private static final Map<String, String> LEGACY_TOOL_NAMES = Map.of(
-        "debug_launch", "launch"); //$NON-NLS-1$ //$NON-NLS-2$
-
     private static final McpToolRegistry INSTANCE = new McpToolRegistry();
 
     /**
@@ -41,6 +37,25 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     private final AtomicReference<Map<String, IMcpTool>> tools =
         new AtomicReference<>(new ConcurrentHashMap<>());
+
+    // A bare registry has no preference store. The registrar binds the live policy before
+    // publishing the built-ins, including when the bridge starts without an HTTP listener.
+    private volatile ToolPolicy policy = new ToolPolicy()
+    {
+        @Override public Set<String> getDisabledTools() { return Set.copyOf(DEFAULT_DISABLED); }
+        @Override public boolean storedProgressiveDisclosure() { return false; }
+    };
+
+    /** Binds the settings source, without resolving the launch preset or reading the store. */
+    public void setPolicy(ToolPolicy policy)
+    {
+        this.policy = java.util.Objects.requireNonNull(policy);
+    }
+
+    ToolPolicy policy()
+    {
+        return policy;
+    }
 
     private McpToolRegistry()
     {
@@ -69,7 +84,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
             return;
         }
         tools.get().put(tool.getName(), tool);
-        Activator.logInfo("Registered MCP tool: " + tool.getName()); //$NON-NLS-1$
+        Log.info("Registered MCP tool: " + tool.getName()); //$NON-NLS-1$
     }
 
     /**
@@ -95,7 +110,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
                     continue;
                 }
                 published.put(tool.getName(), tool);
-                Activator.logInfo("Registered MCP tool: " + tool.getName()); //$NON-NLS-1$
+                Log.info("Registered MCP tool: " + tool.getName()); //$NON-NLS-1$
             }
         }
         // The single point where readers switch over, and they switch over completely.
@@ -110,17 +125,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public IMcpTool getTool(String name)
     {
-        if (name == null)
-        {
-            return null;
-        }
-        IMcpTool tool = tools.get().get(name);
-        if (tool != null)
-        {
-            return tool;
-        }
-        String currentName = LEGACY_TOOL_NAMES.get(name);
-        return currentName == null ? null : tools.get().get(currentName);
+        return name == null ? null : tools.get().get(name);
     }
     
     /**
@@ -149,7 +154,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
     }
 
     /**
-     * Returns every tool on the headless host; windowed enablement follows ToolSettingsService.
+     * Returns every tool on the headless host; windowed enablement follows the current policy.
      * This is the method used by the MCP protocol handler to determine
      * which tools are exposed to clients.
      *
@@ -158,7 +163,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
     public Collection<IMcpTool> getEnabledTools()
     {
         if (HostKind.current() == HostKind.HEADLESS) { return getAllTools(); }
-        Set<String> disabled = ToolSettingsService.getInstance().getDisabledTools();
+        Set<String> disabled = policy.getDisabledTools();
         if (disabled.isEmpty())
         {
             return getAllTools();
@@ -211,7 +216,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
         IMcpTool tool = getTool(name);
         return tool != null
             && (HostKind.current() == HostKind.HEADLESS
-                || ToolSettingsService.getInstance().isToolEnabled(tool.getName()));
+                || !policy.getDisabledTools().contains(tool.getName()));
     }
     
     /**

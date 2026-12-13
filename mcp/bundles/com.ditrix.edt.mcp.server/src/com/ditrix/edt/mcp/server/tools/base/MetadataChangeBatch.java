@@ -19,7 +19,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.protocol.ToolCallArguments;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.protocol.UnknownArguments;
+import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.google.gson.JsonArray;

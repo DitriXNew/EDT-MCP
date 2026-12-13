@@ -20,6 +20,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.jgit.api.CheckoutResult;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport.CheckoutOutcome;
 
 /**
@@ -49,7 +50,7 @@ public class GitCheckoutReloadTest
         IProject extension = project("Extension"); //$NON-NLS-1$
         IProject tests = project("Tests"); //$NON-NLS-1$
 
-        List<IProject> refreshed = GitCheckoutSupport.projectsToRefresh(extension, List.of(extension, tests));
+        List<IProject> refreshed = GitCheckoutRefresh.projectsToRefresh(extension, List.of(extension, tests));
 
         assertEquals(List.of("Extension", "Tests"), names(refreshed)); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -62,7 +63,7 @@ public class GitCheckoutReloadTest
         IProject b = project("B"); //$NON-NLS-1$
         IProject c = project("C"); //$NON-NLS-1$
 
-        List<IProject> refreshed = GitCheckoutSupport.projectsToRefresh(b, List.of(a, b, project("A"), c)); //$NON-NLS-1$
+        List<IProject> refreshed = GitCheckoutRefresh.projectsToRefresh(b, List.of(a, b, project("A"), c)); //$NON-NLS-1$
 
         assertEquals(List.of("B", "A", "C"), names(refreshed)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -72,25 +73,25 @@ public class GitCheckoutReloadTest
     public void theAddressedProjectIsRefreshedWhenTheScanFindsNothing()
     {
         assertEquals(List.of("Only"), //$NON-NLS-1$
-            names(GitCheckoutSupport.projectsToRefresh(project("Only"), List.of()))); //$NON-NLS-1$
+            names(GitCheckoutRefresh.projectsToRefresh(project("Only"), List.of()))); //$NON-NLS-1$
     }
 
     /** Every project settled: no note at all, so a clean switch keeps its result unchanged. */
     @Test
     public void noNoteWhenEveryProjectSettled()
     {
-        assertNull(GitCheckoutSupport.modelReloadNote(List.of()));
-        assertNull(GitCheckoutSupport.modelReloadNote(null));
+        assertNull(GitCheckoutNotes.modelReloadNote(List.of()));
+        assertNull(GitCheckoutNotes.modelReloadNote(null));
     }
 
     /** The note names every project still loading and says what that means for reads and writes. */
     @Test
     public void theNoteNamesTheProjectsStillLoadingAndTheRefusal()
     {
-        String note = GitCheckoutSupport.modelReloadNote(List.of("Extension", "Tests")); //$NON-NLS-1$ //$NON-NLS-2$
+        String note = GitCheckoutNotes.modelReloadNote(List.of("Extension", "Tests")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(note, note.contains("Extension, Tests")); //$NON-NLS-1$
-        assertTrue(note, note.contains("within " + GitCheckoutSupport.MODEL_RELOAD_WAIT_SECONDS + " seconds")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(note, note.contains("within " + GitCheckoutNotes.MODEL_RELOAD_WAIT_SECONDS + " seconds")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(note, note.contains("metadata writes are refused as 'Project is building'")); //$NON-NLS-1$
         assertTrue(note, note.contains("list_projects")); //$NON-NLS-1$
     }
@@ -99,10 +100,10 @@ public class GitCheckoutReloadTest
     @Test
     public void notesAreJoinedNullSafely()
     {
-        assertNull(GitCheckoutSupport.joinNotes(null, null));
-        assertEquals("a", GitCheckoutSupport.joinNotes("a", null)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("b", GitCheckoutSupport.joinNotes(null, "b")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("a b", GitCheckoutSupport.joinNotes("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(GitCheckoutNotes.joinNotes(null, null));
+        assertEquals("a", GitCheckoutNotes.joinNotes("a", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("b", GitCheckoutNotes.joinNotes(null, "b")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a b", GitCheckoutNotes.joinNotes("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     // ==================== Codex P2 on #928: the refresh does not turn a checkout into a timeout ====================
@@ -121,7 +122,7 @@ public class GitCheckoutReloadTest
             assertTrue(BranchBindingLock.tryLock());
             try
             {
-                note = GitCheckoutSupport.awaitRefresh(job, 100, () -> List.of("SlowRefresh"), //$NON-NLS-1$
+                note = GitCheckoutRefresh.awaitRefresh(job, 100, () -> List.of("SlowRefresh"), //$NON-NLS-1$
                     new java.util.concurrent.atomic.AtomicReference<>());
             }
             finally
@@ -161,14 +162,14 @@ public class GitCheckoutReloadTest
         try
         {
             assertEquals("refresh failed for X", //$NON-NLS-1$
-                GitCheckoutSupport.awaitRefresh(job, 10_000, () -> List.of("Fast"), failure)); //$NON-NLS-1$
+                GitCheckoutRefresh.awaitRefresh(job, 10_000, () -> List.of("Fast"), failure)); //$NON-NLS-1$
         }
         finally
         {
             BranchBindingLock.unlock();
         }
         failure.set(null);
-        assertNull(GitCheckoutSupport.awaitRefresh(job, 10_000, () -> List.of("Fast"), failure)); //$NON-NLS-1$
+        assertNull(GitCheckoutRefresh.awaitRefresh(job, 10_000, () -> List.of("Fast"), failure)); //$NON-NLS-1$
     }
 
     // ==================== Codex P2 on #928: nested repositories are not part of the checkout ====================
@@ -259,9 +260,9 @@ public class GitCheckoutReloadTest
             com.ditrix.edt.mcp.server.utils.CheckoutReloads.begin(List.of("NotRun922")); //$NON-NLS-1$
         try
         {
-            GitCheckoutSupport.concludeRefresh(clean, true, null);
-            GitCheckoutSupport.concludeRefresh(failed, true, "refresh failed for Failed922"); //$NON-NLS-1$
-            GitCheckoutSupport.concludeRefresh(notRun, false, null);
+            GitCheckoutRefresh.concludeRefresh(clean, true, null);
+            GitCheckoutRefresh.concludeRefresh(failed, true, "refresh failed for Failed922"); //$NON-NLS-1$
+            GitCheckoutRefresh.concludeRefresh(notRun, false, null);
 
             assertTrue(isNotHeldBusy("Clean922")); //$NON-NLS-1$
             assertFalse(isNotHeldBusy("Failed922")); //$NON-NLS-1$
@@ -320,25 +321,25 @@ public class GitCheckoutReloadTest
     public void theVerdictOfAnEndedCheckout()
     {
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration notRun = registration("NotRun922r5"); //$NON-NLS-1$
-        assertFalse(GitCheckoutSupport.refreshNeeded(false, null, null, notRun));
+        assertFalse(GitCheckoutRefresh.refreshNeeded(false, null, null, notRun));
         assertFalse("a checkout that never ran rewrote nothing", isPending("NotRun922r5")); //$NON-NLS-1$ //$NON-NLS-2$
 
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration threw = registration("Threw922r5"); //$NON-NLS-1$
-        assertFalse(GitCheckoutSupport.refreshNeeded(true, new IllegalStateException("x"), null, threw)); //$NON-NLS-1$
+        assertFalse(GitCheckoutRefresh.refreshNeeded(true, new IllegalStateException("x"), null, threw)); //$NON-NLS-1$
         threw.done();
         assertFalse("a checkout that threw stays held", isNotHeldBusy("Threw922r5")); //$NON-NLS-1$ //$NON-NLS-2$
 
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration conflicts = registration("Conflicts922r5"); //$NON-NLS-1$
-        assertFalse(GitCheckoutSupport.refreshNeeded(true, null, CheckoutResult.Status.CONFLICTS, conflicts));
+        assertFalse(GitCheckoutRefresh.refreshNeeded(true, null, CheckoutResult.Status.CONFLICTS, conflicts));
         assertFalse(isPending("Conflicts922r5")); //$NON-NLS-1$
 
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration error = registration("Error922r5"); //$NON-NLS-1$
-        assertFalse(GitCheckoutSupport.refreshNeeded(true, null, CheckoutResult.Status.ERROR, error));
+        assertFalse(GitCheckoutRefresh.refreshNeeded(true, null, CheckoutResult.Status.ERROR, error));
         error.done();
         assertFalse("an ERROR status may have touched the tree", isNotHeldBusy("Error922r5")); //$NON-NLS-1$ //$NON-NLS-2$
 
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration moved = registration("Moved922r5"); //$NON-NLS-1$
-        assertTrue(GitCheckoutSupport.refreshNeeded(true, null, CheckoutResult.Status.OK, moved));
+        assertTrue(GitCheckoutRefresh.refreshNeeded(true, null, CheckoutResult.Status.OK, moved));
         assertFalse("still held until the refresh concludes it", isNotHeldBusy("Moved922r5")); //$NON-NLS-1$ //$NON-NLS-2$
         moved.done();
     }
@@ -352,14 +353,14 @@ public class GitCheckoutReloadTest
     {
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration late = registration("Late922r5"); //$NON-NLS-1$
         org.eclipse.core.runtime.jobs.Job refresh =
-            GitCheckoutSupport.concludeLateCheckout(true, null, CheckoutResult.Status.OK, List.of(), late);
+            GitCheckoutRefresh.concludeLateCheckout(true, null, CheckoutResult.Status.OK, List.of(), late);
 
         assertTrue("a late success schedules the refresh", refresh != null); //$NON-NLS-1$
         refresh.join();
         assertTrue("the refresh's end lets the registration settle", becomesNotHeld("Late922r5")); //$NON-NLS-1$ //$NON-NLS-2$
 
         com.ditrix.edt.mcp.server.utils.CheckoutReloads.Registration lateConflict = registration("LateConflict922r5"); //$NON-NLS-1$
-        assertTrue(GitCheckoutSupport.concludeLateCheckout(true, null, CheckoutResult.Status.CONFLICTS, List.of(),
+        assertTrue(GitCheckoutRefresh.concludeLateCheckout(true, null, CheckoutResult.Status.CONFLICTS, List.of(),
             lateConflict) == null);
         assertFalse(isPending("LateConflict922r5")); //$NON-NLS-1$
     }
@@ -514,10 +515,10 @@ public class GitCheckoutReloadTest
         assertFalse(GitCheckoutSupport.changesBranch(CheckoutResult.Status.CONFLICTS));
         assertFalse(GitCheckoutSupport.changesBranch(null));
 
-        assertTrue(GitCheckoutSupport.leavesTreeUntouched(CheckoutResult.Status.CONFLICTS));
-        assertTrue(GitCheckoutSupport.leavesTreeUntouched(CheckoutResult.Status.NOT_TRIED));
-        assertFalse(GitCheckoutSupport.leavesTreeUntouched(CheckoutResult.Status.ERROR));
-        assertFalse(GitCheckoutSupport.leavesTreeUntouched(null));
+        assertTrue(GitCheckoutRefresh.leavesTreeUntouched(CheckoutResult.Status.CONFLICTS));
+        assertTrue(GitCheckoutRefresh.leavesTreeUntouched(CheckoutResult.Status.NOT_TRIED));
+        assertFalse(GitCheckoutRefresh.leavesTreeUntouched(CheckoutResult.Status.ERROR));
+        assertFalse(GitCheckoutRefresh.leavesTreeUntouched(null));
     }
 
     /** Codex P2 on #928: an unreadable branch is never taken for "still on the switched-to branch". */

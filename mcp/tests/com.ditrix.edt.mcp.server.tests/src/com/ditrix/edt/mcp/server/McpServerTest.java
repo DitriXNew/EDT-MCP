@@ -19,7 +19,9 @@ import java.io.IOException;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.transport.HttpTransport;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.transport.HttpAuthorization;
 
 /**
  * The start-time admission decision of {@link McpServer}. Binding every interface exposes the
@@ -109,12 +111,12 @@ public class McpServerTest
     {
         // Two notions of "a token is set" would fail in the worst direction: the bind opens the
         // port to the network on a value the authorizer trims away and then rejects, leaving a
-        // remotely reachable server that answers nothing. Both read HttpTransport.normalizeToken,
+        // remotely reachable server that answers nothing. Both read HttpAuthorization.normalizeToken,
         // and this pins them together on the values where they used to disagree.
         for (String configured : new String[] { null, "", "   ", "\t\n", "s3cret", "  s3cret  " })
         {
             boolean bindPermitted = McpServer.remoteBindRefusal(true, configured, PORT) == null;
-            boolean authorizerSeesAToken = !HttpTransport.normalizeToken(configured).isEmpty();
+            boolean authorizerSeesAToken = !HttpAuthorization.normalizeToken(configured).isEmpty();
             assertEquals("the bind and the authorizer disagree about " + describe(configured),
                 authorizerSeesAToken, bindPermitted);
         }

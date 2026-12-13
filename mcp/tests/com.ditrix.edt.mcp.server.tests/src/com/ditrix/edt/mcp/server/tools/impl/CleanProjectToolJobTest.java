@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -225,8 +226,8 @@ public class CleanProjectToolJobTest
         CleanProjectTool tool = tool(blocked(calls));
         String running = json(tool.execute(params("projectName", "X", "waitSeconds", "0"))).get("jobId")
             .getAsString();
-        for (Map<String, String> other : new Map[] { params("projectName", "Y", "waitSeconds", "0"),
-            params("waitSeconds", "0") })
+        for (Map<String, String> other : List.of(params("projectName", "Y", "waitSeconds", "0"),
+            params("waitSeconds", "0")))
         {
             JsonObject answer = json(tool.execute(other));
             assertFalse(answer.toString(), answer.get("success").getAsBoolean());
@@ -315,7 +316,20 @@ public class CleanProjectToolJobTest
             hold.countDown();
             assertEquals(0, calls.get());
             JsonObject again = json(tool.execute(params("projectName", "X", "waitSeconds", "0")));
-            assertTrue(again.toString(), again.has("jobId"));
+            if (again.has("jobId"))
+            {
+                String nextId = again.get("jobId").getAsString();
+                assertNotEquals(id, nextId);
+                JobSnapshot done = single.await(nextId, 5000);
+                assertNotNull(again.toString(), done);
+                assertEquals(Status.DONE, done.getStatus());
+                assertEquals(DONE_JSON, done.getResult());
+            }
+            else
+            {
+                assertEquals(json(DONE_JSON), again);
+            }
+            assertEquals(1, calls.get());
         }
     }
 

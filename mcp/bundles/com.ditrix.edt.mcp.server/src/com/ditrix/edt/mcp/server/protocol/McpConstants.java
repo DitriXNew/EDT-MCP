@@ -17,6 +17,27 @@ import org.osgi.framework.Version;
  */
 public final class McpConstants
 {
+    /** Maximum user-authored signal text retained in a tool result, including the ellipsis. */
+    public static final int MAX_USER_SIGNAL_MESSAGE_CHARS = 512;
+
+    /**
+     * Maximum serialized growth when {@code userSignal} is added to a non-empty JSON object.
+     * The fixed member {@code ,"userSignal":{"type":"BACKGROUND","message":""}} is 48
+     * characters (BACKGROUND is the longest enum token), and any one of the 512 retained UTF-16
+     * characters may require a six-character JSON Unicode escape: {@code 48 + 512 * 6 = 3120}.
+     * XML paging reserves exactly this amount before the protocol can append the member.
+     */
+    public static final int MAX_USER_SIGNAL_JSON_AUGMENTATION_CHARS =
+        48 + MAX_USER_SIGNAL_MESSAGE_CHARS * 6;
+
+    /**
+     * Maximum Markdown growth after tool execution: the fixed
+     * {@code \n\n---\n**USER SIGNAL:** } banner is 23 characters and the retained message is at
+     * most 512, so {@code 23 + 512 = 535}. DCS Markdown paging reserves this exact headroom.
+     */
+    public static final int MAX_MARKDOWN_USER_SIGNAL_AUGMENTATION_CHARS =
+        23 + MAX_USER_SIGNAL_MESSAGE_CHARS;
+
     /** JSON-RPC version */
     public static final String JSONRPC_VERSION = "2.0"; //$NON-NLS-1$
 
@@ -244,6 +265,8 @@ public final class McpConstants
     public static final String OUTCOME_UNKNOWN = OUTCOME_IS_UNKNOWN + ": it may still be running, may have finished " //$NON-NLS-1$
         + "or may have failed, and a write may already have committed. " //$NON-NLS-1$
         + "Before repeating a tool that writes, verify the state of the project it works on."; //$NON-NLS-1$
+
+    public static final String TOOL_GET_PROJECT_ERRORS = "get_project_errors"; //$NON-NLS-1$
 
     /** The tool that lists the calls an EDT ran and how they ended. */
     public static final String TOOL_GET_MCP_HISTORY = "get_mcp_history"; //$NON-NLS-1$

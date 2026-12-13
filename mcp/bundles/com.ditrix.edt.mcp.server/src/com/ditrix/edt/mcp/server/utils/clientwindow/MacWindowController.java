@@ -32,9 +32,14 @@ public final class MacWindowController implements WindowController
             }
             throw new IllegalStateException("macOS osascript could not control the client window: " + answer.error().strip());
         }
-        if (answer.output().startsWith("EDT_MCP_OSERROR\t"))
+        return checkedOutput(answer.output());
+    }
+
+    private static String checkedOutput(String output)
+    {
+        if (output.startsWith("EDT_MCP_OSERROR\t"))
         {
-            String[] failure = answer.output().strip().split("\t", 3);
+            String[] failure = output.strip().split("\t", 3);
             int code = Integer.parseInt(failure[1]);
             if (code == -1743 || code == -25211 || code == -10004)
             {
@@ -44,7 +49,7 @@ public final class MacWindowController implements WindowController
             throw new IllegalStateException("System Events could not adjust the client window (code " + code + "): "
                 + (failure.length > 2 ? failure[2] : "inspect the client window and retry"));
         }
-        return answer.output();
+        return output;
     }
 
     @Override public List<Screen> screens() throws Exception

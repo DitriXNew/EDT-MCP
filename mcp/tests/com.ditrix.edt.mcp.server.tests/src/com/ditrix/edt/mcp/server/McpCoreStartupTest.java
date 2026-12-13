@@ -4,16 +4,21 @@ package com.ditrix.edt.mcp.server;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+
 import org.eclipse.core.resources.*;
 import org.eclipse.core.runtime.*;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 
 public class McpCoreStartupTest
 {
@@ -76,8 +81,8 @@ public class McpCoreStartupTest
 
     @Test public void stdioOnlyOverridesPreferenceAndEnvironmentHttpAutostart() {
         org.eclipse.jface.preference.IPreferenceStore store = org.mockito.Mockito.mock(org.eclipse.jface.preference.IPreferenceStore.class);
-        org.mockito.Mockito.when(store.getBoolean(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_HTTP_ENABLED)).thenReturn(true);
-        org.mockito.Mockito.when(store.getBoolean(com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_AUTO_START)).thenReturn(true);
+        org.mockito.Mockito.when(store.getBoolean(com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_HTTP_ENABLED)).thenReturn(true);
+        org.mockito.Mockito.when(store.getBoolean(com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_AUTO_START)).thenReturn(true);
         assertFalse(McpServerStartup.shouldStartHttp(store, "true", true));
         assertTrue(McpServerStartup.shouldStartHttp(store, null, false));
     }
@@ -93,7 +98,7 @@ public class McpCoreStartupTest
         assertEquals(IStatus.ERROR, logged.get().getSeverity());
         logged.set(null);
         Platform.addLogListener(listener);
-        try { com.ditrix.edt.mcp.server.utils.Log.warning("headless warning", expected); }
+        try { com.ditrix.edt.mcp.server.host.Log.warning("headless warning", expected); }
         finally { Platform.removeLogListener(listener); }
         assertNotNull(logged.get()); assertSame(expected, logged.get().getException());
         assertEquals(IStatus.WARNING, logged.get().getSeverity());

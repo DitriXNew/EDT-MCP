@@ -30,7 +30,7 @@ import com.e1c.g5.dt.applications.IApplicationManager;
 
 /**
  * Mock-driven tests for the event-driven await helper
- * {@link LaunchLifecycleUtils#awaitUpdateState}.
+ * {@link LaunchUpdateWait#awaitUpdateState}.
  *
  * <p>Instead of busy-polling the lagging cached {@code getUpdateState}, the helper
  * registers an {@link IApplicationListener} and wakes on EDT's
@@ -57,13 +57,13 @@ public class LaunchLifecycleUtilsAwaitTest
     {
         // settleWindow unused here; applyTimeout small; poll interval small so the
         // safety-net re-read fires quickly when used.
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 200L, 5L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 200L, 5L);
     }
 
     @After
     public void restoreTimings()
     {
-        LaunchLifecycleUtils.resetSyncTimingsForTest();
+        LaunchSyncStates.resetSyncTimingsForTest();
     }
 
     /** Builds a mock manager that captures the registered listener for manual firing. */
@@ -102,11 +102,11 @@ public class LaunchLifecycleUtilsAwaitTest
         IApplication app = mock(IApplication.class);
         IApplicationManager mgr = mock(IApplicationManager.class);
         assertEquals(ApplicationUpdateState.UNKNOWN,
-            LaunchLifecycleUtils.awaitUpdateState(null, app, s -> true, 100L));
+            LaunchUpdateWait.awaitUpdateState(null, app, s -> true, 100L));
         assertEquals(ApplicationUpdateState.UNKNOWN,
-            LaunchLifecycleUtils.awaitUpdateState(mgr, null, s -> true, 100L));
+            LaunchUpdateWait.awaitUpdateState(mgr, null, s -> true, 100L));
         assertEquals(ApplicationUpdateState.UNKNOWN,
-            LaunchLifecycleUtils.awaitUpdateState(mgr, app, null, 100L));
+            LaunchUpdateWait.awaitUpdateState(mgr, app, null, 100L));
     }
 
     @Test
@@ -122,7 +122,7 @@ public class LaunchLifecycleUtilsAwaitTest
             ApplicationUpdateState.UPDATED, captured, addCount, removeCount);
 
         long start = System.currentTimeMillis();
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 5000L);
         long elapsed = System.currentTimeMillis() - start;
 
@@ -148,14 +148,14 @@ public class LaunchLifecycleUtilsAwaitTest
             ApplicationUpdateState.UPDATED, captured, addCount, removeCount);
 
         assertEquals(ApplicationUpdateState.UPDATED,
-            LaunchLifecycleUtils.waitForInfobaseApplied(mgr, app));
+            LaunchUpdateWait.waitForInfobaseApplied(mgr, app));
         assertEquals("listener must be registered exactly once", 1, addCount[0]);
         assertEquals("listener must be removed exactly once", 1, removeCount[0]);
 
         assertEquals("null manager must degrade to UNKNOWN", ApplicationUpdateState.UNKNOWN,
-            LaunchLifecycleUtils.waitForInfobaseApplied(null, app));
+            LaunchUpdateWait.waitForInfobaseApplied(null, app));
         assertEquals("null application must degrade to UNKNOWN", ApplicationUpdateState.UNKNOWN,
-            LaunchLifecycleUtils.waitForInfobaseApplied(mgr, null));
+            LaunchUpdateWait.waitForInfobaseApplied(mgr, null));
     }
 
     @Test
@@ -184,9 +184,9 @@ public class LaunchLifecycleUtilsAwaitTest
         firer.setDaemon(true);
 
         // Use a long timeout so a pass proves the EVENT woke us, not the timeout.
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 5000L, 1000L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 5000L, 1000L);
         firer.start();
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 5000L);
         firer.join(2000L);
 
@@ -226,9 +226,9 @@ public class LaunchLifecycleUtilsAwaitTest
         });
         firer.setDaemon(true);
 
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 5000L, 1000L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 5000L, 1000L);
         firer.start();
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 5000L);
         firer.join(2000L);
 
@@ -271,10 +271,10 @@ public class LaunchLifecycleUtilsAwaitTest
         // Long poll interval so the safety-net re-read (which keeps reading
         // BEING_UPDATED) cannot mask a dropped event: only the event itself can
         // deliver UPDATED before the timeout.
-        LaunchLifecycleUtils.setSyncTimingsForTest(40L, 5000L, 1000L);
+        LaunchSyncStates.setSyncTimingsForTest(40L, 5000L, 1000L);
         firer.start();
         long start = System.currentTimeMillis();
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 5000L);
         long elapsed = System.currentTimeMillis() - start;
         firer.join(2000L);
@@ -296,9 +296,9 @@ public class LaunchLifecycleUtilsAwaitTest
         when(c.getId()).thenReturn("other");
 
         assertTrue("same id on different instances must match",
-            LaunchLifecycleUtils.isSameApplication(a, b));
+            LaunchUpdateWait.isSameApplication(a, b));
         assertFalse("different ids must not match",
-            LaunchLifecycleUtils.isSameApplication(a, c));
+            LaunchUpdateWait.isSameApplication(a, c));
     }
 
     @Test
@@ -306,9 +306,9 @@ public class LaunchLifecycleUtilsAwaitTest
     {
         IApplication a = mock(IApplication.class);
         assertTrue("identity must match without consulting getId",
-            LaunchLifecycleUtils.isSameApplication(a, a));
-        assertFalse(LaunchLifecycleUtils.isSameApplication(a, null));
-        assertFalse(LaunchLifecycleUtils.isSameApplication(null, a));
+            LaunchUpdateWait.isSameApplication(a, a));
+        assertFalse(LaunchUpdateWait.isSameApplication(a, null));
+        assertFalse(LaunchUpdateWait.isSameApplication(null, a));
     }
 
     @Test
@@ -318,7 +318,7 @@ public class LaunchLifecycleUtilsAwaitTest
         // mock equals is identity, so two distinct instances must not match.
         IApplication a = mock(IApplication.class);
         IApplication b = mock(IApplication.class);
-        assertFalse(LaunchLifecycleUtils.isSameApplication(a, b));
+        assertFalse(LaunchUpdateWait.isSameApplication(a, b));
     }
 
     @Test
@@ -329,7 +329,7 @@ public class LaunchLifecycleUtilsAwaitTest
         when(a.getId()).thenThrow(new RuntimeException("boom"));
         when(b.getId()).thenThrow(new RuntimeException("boom"));
         assertFalse("a throwing getId must fall back to equals, not propagate",
-            LaunchLifecycleUtils.isSameApplication(a, b));
+            LaunchUpdateWait.isSameApplication(a, b));
     }
 
     @Test
@@ -344,7 +344,7 @@ public class LaunchLifecycleUtilsAwaitTest
         IApplicationManager mgr = mockManagerCapturingListener(app,
             ApplicationUpdateState.BEING_UPDATED, captured, addCount, removeCount);
 
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 120L);
         assertEquals(ApplicationUpdateState.BEING_UPDATED, result);
         assertEquals("listener must be removed even on timeout", 1, removeCount[0]);
@@ -375,7 +375,7 @@ public class LaunchLifecycleUtilsAwaitTest
             return null;
         }).when(mgr).removeAppllicationListener(any(IApplicationListener.class));
 
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 2000L);
         assertEquals(ApplicationUpdateState.UPDATED, result);
         assertEquals(1, removeCount[0]);
@@ -421,7 +421,7 @@ public class LaunchLifecycleUtilsAwaitTest
         int[] removeCount = {0};
         IApplicationManager mgr = mockManagerFiringDuringRead(app, captured, removeCount, 1);
 
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 300L);
 
         assertEquals("a pushed state must survive the entry read",
@@ -440,7 +440,7 @@ public class LaunchLifecycleUtilsAwaitTest
         int[] removeCount = {0};
         IApplicationManager mgr = mockManagerFiringDuringRead(app, captured, removeCount, 2);
 
-        ApplicationUpdateState result = LaunchLifecycleUtils.awaitUpdateState(mgr, app,
+        ApplicationUpdateState result = LaunchUpdateWait.awaitUpdateState(mgr, app,
             s -> s == ApplicationUpdateState.UPDATED, 300L);
 
         assertEquals("a pushed state must survive the safety-net re-read",

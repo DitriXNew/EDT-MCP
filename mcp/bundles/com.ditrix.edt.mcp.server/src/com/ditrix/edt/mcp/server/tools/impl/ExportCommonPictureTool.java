@@ -6,16 +6,17 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -155,7 +156,7 @@ public class ExportCommonPictureTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR any reader/model failure must surface as an actionable tool error
         {
-            Activator.logError("Error exporting common picture", e); //$NON-NLS-1$
+            Log.error("Error exporting common picture", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -174,7 +175,7 @@ public class ExportCommonPictureTool implements IMcpTool
         IProject project = resolved.project();
         Configuration config = resolved.configuration();
 
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         IBmModel bmModel = BmModelResolver.resolve(project, bmModelManager).getModel();
         if (bmModel == null)
         {
@@ -225,7 +226,7 @@ public class ExportCommonPictureTool implements IMcpTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error reading common picture content: " + fqn, e); //$NON-NLS-1$
+                Log.error("Error reading common picture content: " + fqn, e); //$NON-NLS-1$
                 return ToolResult.error("Failed to read CommonPicture content for '" + fqn + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage()).toJson();
             }

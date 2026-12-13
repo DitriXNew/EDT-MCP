@@ -37,8 +37,8 @@ public final class DcsReplaceTestCatalogues
         try (DcsCatalogueTestRuntime.Scope ignored = DcsCatalogueTestRuntime.prepareCatalogues(version))
         {
             return kind instanceof OutputParameterCatalogue
-                ? DcsSettingsWriter.outputParameters((OutputParameterCatalogue)kind, version, language)
-                : DcsSettingsWriter.appearanceParameters((AppearanceCatalogue)kind, version, language);
+                ? DcsPlatformParameters.outputParameters((OutputParameterCatalogue)kind, version, language)
+                : DcsPlatformParameters.appearanceParameters((AppearanceCatalogue)kind, version, language);
         }
     }
 

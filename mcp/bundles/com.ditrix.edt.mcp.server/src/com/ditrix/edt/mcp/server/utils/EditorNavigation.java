@@ -17,14 +17,14 @@ import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.FormType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.ui.util.OpenHelper;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 
 /** Shared resolution and EDT-native editor opening. All model reads stay in a BM read task. */
 public final class EditorNavigation
@@ -78,9 +78,9 @@ public final class EditorNavigation
 
     public static boolean isEnabled()
     {
-        Activator plugin = Activator.getDefault();
+        PluginContext plugin = PluginState.current();
         return plugin != null && plugin.getPreferenceStore()
-            .getBoolean(PreferenceConstants.PREF_ALLOW_UI_NAVIGATION);
+            .getBoolean(ToolPreferences.PREF_ALLOW_UI_NAVIGATION);
     }
 
     public static void open(Request request) throws Exception
@@ -111,7 +111,7 @@ public final class EditorNavigation
         }
         if (request.modulePath() != null)
         {
-            IFile file = BslModuleUtils.resolveModuleFile(context.project(), request.modulePath());
+            IFile file = BslModuleFiles.resolveModuleFile(context.project(), request.modulePath());
             if (file == null || !file.exists() || !context.project().equals(file.getProject())
                 || !"bsl".equalsIgnoreCase(file.getFileExtension()))
             {
@@ -124,7 +124,7 @@ public final class EditorNavigation
             });
             return;
         }
-        IBmModelManager manager = Activator.getDefault().getBmModelManager();
+        IBmModelManager manager = EdtAccess.projects().getBmModelManager();
         IBmModel model = BmModelResolver.resolve(context.project(), manager).getModel();
         if (model == null)
         {

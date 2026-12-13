@@ -6,13 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
-import com.ditrix.edt.mcp.server.utils.ConsentPreview;
-import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -30,7 +23,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.eclipse.core.resources.IProject;
@@ -45,9 +37,29 @@ import org.eclipse.emf.ecore.impl.DynamicEObjectImpl;
 import org.junit.Test;
 import org.w3c.dom.Element;
 
+import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteTarget;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormFolderRemoval;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreview;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormObjectContent;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormObjectDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
+import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
+import com.ditrix.edt.mcp.server.tools.metadata.write.PredefinedDeleteReferences;
+import com.ditrix.edt.mcp.server.tools.metadata.write.XdtoMemberDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.XdtoMemberRemoval;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.core.model.EditingMode;
@@ -61,13 +73,14 @@ import com._1c.g5.v8.dt.refactoring.core.EditingForbiddenProblem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringProblem;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
-import com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormObjectRef;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
@@ -80,7 +93,6 @@ import com.ditrix.edt.mcp.server.utils.XdtoWriter;
  * the Eclipse/EDT runtime. The execute() path (refactoring preview / perform) needs a live workbench
  * and BM model, so it is covered by the E2E suite.
  */
-import java.util.Collection;
 
 import java.util.HashMap;
 
@@ -99,7 +111,7 @@ public class DeleteMetadataToolTest
         MdObject object = mock(MdObject.class);
         BmModelResolver.Resolution resolution = BmModelResolver.resolve(project, modelManager);
 
-        String json = new DeleteMetadataTool().prepareMdClassDelete(project, "CommonModule.Calc", //$NON-NLS-1$
+        String json = new MdClassDelete(new DeleteMetadataTool()).prepareMdClassDelete(project, "CommonModule.Calc", //$NON-NLS-1$
             object, "Configuration", true, false, refactoringService, resolution); //$NON-NLS-1$
 
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
@@ -198,17 +210,17 @@ public class DeleteMetadataToolTest
         ParameterDef timeout = deleteTimeoutDef();
 
         assertEquals("a delete timeout below the range must be raised to its minimum", //$NON-NLS-1$
-            timeout.getMinValue(), DeleteMetadataTool.clampTimeoutSeconds(timeout.getMinValue() - 1));
+            timeout.getMinValue(), DeleteMetadataDeadline.clampTimeoutSeconds(timeout.getMinValue() - 1));
     }
 
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, DeleteMetadataTool.clampTimeoutSeconds(3600));
+        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS, DeleteMetadataDeadline.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
-            DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+            DeleteMetadataDeadline.resolveDeleteTimeoutMs(params));
     }
 
     @Test
@@ -217,7 +229,7 @@ public class DeleteMetadataToolTest
         ParameterDef timeout = deleteTimeoutDef();
 
         assertEquals("a delete timeout above the range must be lowered to its maximum", //$NON-NLS-1$
-            timeout.getMaxValue(), DeleteMetadataTool.clampTimeoutSeconds(timeout.getMaxValue() + 1));
+            timeout.getMaxValue(), DeleteMetadataDeadline.clampTimeoutSeconds(timeout.getMaxValue() + 1));
     }
 
     @Test
@@ -225,12 +237,12 @@ public class DeleteMetadataToolTest
     {
         assertEquals("an in-range delete timeout must pass through unchanged", //$NON-NLS-1$
             MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS,
-            DeleteMetadataTool.clampTimeoutSeconds(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS));
+            DeleteMetadataDeadline.clampTimeoutSeconds(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS));
         Map<String, String> params = new HashMap<>();
         params.put(DeleteMetadataTool.KEY_TIMEOUT, String.valueOf(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS)); //$NON-NLS-1$
         assertEquals("the explicit wire value must be the bound the delete resolves", //$NON-NLS-1$
             MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L,
-            DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+            DeleteMetadataDeadline.resolveDeleteTimeoutMs(params));
     }
 
     @Test
@@ -242,7 +254,7 @@ public class DeleteMetadataToolTest
             DeleteMetadataTool.DEFAULT_DELETE_TIMEOUT_SECONDS, timeout.getDefaultValue());
         assertEquals("an absent wire argument must resolve to that configured default", //$NON-NLS-1$
             timeout.getDefaultValue() * 1000L,
-            DeleteMetadataTool.resolveDeleteTimeoutMs(Collections.emptyMap()));
+            DeleteMetadataDeadline.resolveDeleteTimeoutMs(Collections.emptyMap()));
         assertTrue("the default must clear the measured 301s legitimate refactoring", //$NON-NLS-1$
             timeout.getDefaultValue() > 301);
     }
@@ -394,7 +406,7 @@ public class DeleteMetadataToolTest
 
     private static JsonObject boundedJson(boolean confirm, BoundedJob.Outcome outcome)
     {
-        String json = DeleteMetadataTool.boundedOutcomeError("Catalog.Products", confirm, //$NON-NLS-1$
+        String json = DeleteMetadataDeadline.boundedOutcomeError("Catalog.Products", confirm, //$NON-NLS-1$
             DeleteMetadataTool.DEFAULT_DELETE_TIMEOUT_SECONDS * 1000L, outcome);
         return JsonParser.parseString(json).getAsJsonObject();
     }
@@ -475,7 +487,7 @@ public class DeleteMetadataToolTest
         blocking.add(reference);
 
         String json =
-            DeleteMetadataTool.putBlockingReferences(ToolResult.success(), blocking).toJson();
+            DeleteProblems.putBlockingReferences(ToolResult.success(), blocking).toJson();
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
 
         assertEquals("affectedReferences must mirror blockingReferences exactly", //$NON-NLS-1$
@@ -487,7 +499,7 @@ public class DeleteMetadataToolTest
             .get(0).getAsJsonObject().get("referencingObject").getAsString()); //$NON-NLS-1$
 
         // The empty case (form previews) carries the aliases too — an empty list and a zero count.
-        String emptyJson = DeleteMetadataTool
+        String emptyJson = DeleteProblems
             .putBlockingReferences(ToolResult.success(), new ArrayList<>()).toJson();
         JsonObject emptyObj = JsonParser.parseString(emptyJson).getAsJsonObject();
         assertEquals(emptyObj.get("blockingReferences"), emptyObj.get("affectedReferences")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -600,7 +612,7 @@ public class DeleteMetadataToolTest
     @Test
     public void testASingleFqnPassesRequestValidation()
     {
-        assertNull(new DeleteMetadataTool().validateRequest(Map.of("projectName", "P", "fqn", "Catalog.X"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertNull(MetadataWriteTestAccess.validateRequest(new DeleteMetadataTool(), Map.of("projectName", "P", "fqn", "Catalog.X"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @Test
@@ -646,7 +658,7 @@ public class DeleteMetadataToolTest
     @Test
     public void testFormObjectFqnRecognizedByDeleteDispatch()
     {
-        FormObjectRef ref = FormElementWriter.parseFormObjectCreate("Catalog.Products.Form.ItemForm"); //$NON-NLS-1$
+        FormObjectRef ref = FormMemberAddress.parseFormObjectCreate("Catalog.Products.Form.ItemForm"); //$NON-NLS-1$
         assertNotNull("a 4-part form FQN must be recognized as an owned form object", ref); //$NON-NLS-1$
         assertEquals("Catalog", ref.ownerType); //$NON-NLS-1$
         assertEquals("Products", ref.ownerName); //$NON-NLS-1$
@@ -654,7 +666,7 @@ public class DeleteMetadataToolTest
         // The dispatch checks the form-MEMBER parser first; it must NOT also claim a 4-part form FQN
         // (otherwise the form-object branch would be unreachable).
         assertNull("a 4-part form FQN is not a form member", //$NON-NLS-1$
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
     }
 
     /**
@@ -665,7 +677,7 @@ public class DeleteMetadataToolTest
     public void testCommonFormIsNotAnOwnedFormObject()
     {
         assertNull("a CommonForm is a top object, not an owned form", //$NON-NLS-1$
-            FormElementWriter.parseFormObjectCreate("CommonForm.MyForm")); //$NON-NLS-1$
+            FormMemberAddress.parseFormObjectCreate("CommonForm.MyForm")); //$NON-NLS-1$
     }
 
     // ---- the orphan form-folder path is built from the RESOLVED names -----------------------------
@@ -680,15 +692,15 @@ public class DeleteMetadataToolTest
     public void testFormResourceFolderPathFromResolvedNames()
     {
         assertEquals("src/Catalogs/Products/Forms/ItemForm", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath("Catalog", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormFolderRemoval.formResourceFolderPath("Catalog", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // The TYPE token tolerates case (the type-directory lookup is case-insensitive); the NAME
         // segments are emitted verbatim - exactly the resolved names the caller passes.
         assertEquals("src/Catalogs/Products/Forms/ItemForm", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath("catalog", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormFolderRemoval.formResourceFolderPath("catalog", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("src/Documents/SalesOrder/Forms/DocumentForm", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath("Document", "SalesOrder", "DocumentForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormFolderRemoval.formResourceFolderPath("Document", "SalesOrder", "DocumentForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // An unknown type cannot be mapped to a directory - no path, no blind delete.
-        assertNull(DeleteMetadataTool.formResourceFolderPath("Bogus", "X", "Y")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormFolderRemoval.formResourceFolderPath("Bogus", "X", "Y")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -701,7 +713,7 @@ public class DeleteMetadataToolTest
     {
         // "Справочник" (Catalog, singular) -> Catalogs directory; the Cyrillic name parts are verbatim.
         assertEquals("src/Catalogs/Товары/Forms/Форма", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath(
+            FormFolderRemoval.formResourceFolderPath(
                 "Справочник", //$NON-NLS-1$
                 "Товары", "Форма")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -714,10 +726,10 @@ public class DeleteMetadataToolTest
     public void testFormResourceFolderPathResolvesOtherObjectFamilies()
     {
         assertEquals("src/InformationRegisters/Prices/Forms/ListForm", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath("InformationRegister", "Prices", "ListForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormFolderRemoval.formResourceFolderPath("InformationRegister", "Prices", "ListForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // The plural type token resolves to the same directory as the singular one.
         assertEquals("src/InformationRegisters/Prices/Forms/ListForm", //$NON-NLS-1$
-            DeleteMetadataTool.formResourceFolderPath("InformationRegisters", "Prices", "ListForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormFolderRemoval.formResourceFolderPath("InformationRegisters", "Prices", "ListForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -727,8 +739,8 @@ public class DeleteMetadataToolTest
     @Test
     public void testFormResourceFolderPathNullForBlankType()
     {
-        assertNull(DeleteMetadataTool.formResourceFolderPath(null, "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(DeleteMetadataTool.formResourceFolderPath("", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormFolderRemoval.formResourceFolderPath(null, "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormFolderRemoval.formResourceFolderPath("", "Products", "ItemForm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     // ---- putBlockingReferences: the single shared emitter feeding every response branch -----------
@@ -747,7 +759,7 @@ public class DeleteMetadataToolTest
         blocking.add(reference("Document.Order", "registerRecords")); //$NON-NLS-1$ //$NON-NLS-2$
         blocking.add(reference("Report.Sales", "dataSource")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String json = DeleteMetadataTool.putBlockingReferences(ToolResult.success(), blocking).toJson();
+        String json = DeleteProblems.putBlockingReferences(ToolResult.success(), blocking).toJson();
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
 
         assertEquals(3, obj.get("blockingReferencesCount").getAsInt()); //$NON-NLS-1$
@@ -776,7 +788,7 @@ public class DeleteMetadataToolTest
         ref.put("targetObject", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
         blocking.add(ref);
 
-        String json = DeleteMetadataTool.putBlockingReferences(ToolResult.success(), blocking).toJson();
+        String json = DeleteProblems.putBlockingReferences(ToolResult.success(), blocking).toJson();
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
 
         JsonObject canonical = obj.get("blockingReferences").getAsJsonArray() //$NON-NLS-1$
@@ -796,7 +808,7 @@ public class DeleteMetadataToolTest
     @Test
     public void testPutBlockingReferencesKeepsSuccessFlag()
     {
-        String json = DeleteMetadataTool
+        String json = DeleteProblems
             .putBlockingReferences(ToolResult.success(), new ArrayList<>()).toJson();
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
         assertTrue("success must remain true after emitting an empty blocking block", //$NON-NLS-1$
@@ -954,7 +966,7 @@ public class DeleteMetadataToolTest
 
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.MyType"); //$NON-NLS-1$
-        String[] found = DeleteMetadataTool.locateXdtoMember(pkg, ref);
+        String[] found = XdtoMemberRemoval.locateXdtoMember(pkg, ref);
         assertNotNull("an existing ObjectType must be located", found); //$NON-NLS-1$
         assertEquals("ObjectType", found[0]); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -965,7 +977,7 @@ public class DeleteMetadataToolTest
         com._1c.g5.v8.dt.xdto.model.Package pkg = fixturePackage();
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.Missing"); //$NON-NLS-1$
-        assertNull("a missing ObjectType must not be located", DeleteMetadataTool.locateXdtoMember(pkg, ref)); //$NON-NLS-1$
+        assertNull("a missing ObjectType must not be located", XdtoMemberRemoval.locateXdtoMember(pkg, ref)); //$NON-NLS-1$
     }
 
     @Test
@@ -974,7 +986,7 @@ public class DeleteMetadataToolTest
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.Property.MyProp"); //$NON-NLS-1$
         assertNull("a never-authored package (null content) must not locate a member", //$NON-NLS-1$
-            DeleteMetadataTool.locateXdtoMember(null, ref));
+            XdtoMemberRemoval.locateXdtoMember(null, ref));
     }
 
     @Test
@@ -992,7 +1004,7 @@ public class DeleteMetadataToolTest
 
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.MyType.Property.MyProp"); //$NON-NLS-1$
-        String[] found = DeleteMetadataTool.locateXdtoMember(pkg, ref);
+        String[] found = XdtoMemberRemoval.locateXdtoMember(pkg, ref);
         assertNotNull("a nested Property must be located", found); //$NON-NLS-1$
         assertEquals("Property", found[0]); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1000,7 +1012,7 @@ public class DeleteMetadataToolTest
     @Test
     public void testLocateXdtoMemberToleratesYoSpelledLookup()
     {
-        // issue #183 P2 #4: locateXdtoMember delegates to XdtoWriter.findObjectType, which now falls
+        // issue #183 P2 #4: locateXdtoMember delegates to XdtoMembers.findObjectType, which now falls
         // back to the yo-normalized stored name on an exact miss - so delete_metadata's own preview
         // (and, by the SAME shared helper, the actual delete) resolves a member even when the request
         // FQN still spells its name with the original "yo" that create_metadata normalized away.
@@ -1015,7 +1027,7 @@ public class DeleteMetadataToolTest
         String yoSpelledName = MetadataLanguageUtils.cp(0x0417, 0x0430, 0x043a, 0x0430, 0x0437, 0x0451);
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType." + yoSpelledName); //$NON-NLS-1$
-        String[] found = DeleteMetadataTool.locateXdtoMember(pkg, ref);
+        String[] found = XdtoMemberRemoval.locateXdtoMember(pkg, ref);
         assertNotNull("delete_metadata's own locate must tolerate a yo-spelled lookup FQN", found); //$NON-NLS-1$
         assertEquals("ObjectType", found[0]); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1025,7 +1037,7 @@ public class DeleteMetadataToolTest
     {
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.Missing"); //$NON-NLS-1$
-        String err = DeleteMetadataTool.xdtoMemberNotFoundError(ref);
+        String err = XdtoMemberRemoval.xdtoMemberNotFoundError(ref);
         assertTrue("the refusal must be a ToolResult error json", err.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(err.contains("Missing")); //$NON-NLS-1$
         assertTrue(err.contains("XDTOPackage.MyPackage")); //$NON-NLS-1$
@@ -1036,7 +1048,7 @@ public class DeleteMetadataToolTest
     {
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.MyType.Property.Missing"); //$NON-NLS-1$
-        String err = DeleteMetadataTool.xdtoMemberNotFoundError(ref);
+        String err = XdtoMemberRemoval.xdtoMemberNotFoundError(ref);
         assertTrue("a nested property's not-found error must name its ObjectType owner", //$NON-NLS-1$
             err.contains("ObjectType.MyType")); //$NON-NLS-1$
     }
@@ -1044,7 +1056,6 @@ public class DeleteMetadataToolTest
     @Test
     public void testDescriptionDocumentsXdtoPackageMembers()
     {
-        String desc = new DeleteMetadataTool().getDescription();
         assertTrue("description should mention the XDTO package member FQN shape", //$NON-NLS-1$
             new DeleteMetadataTool().getGuide().contains("XDTOPackage")); //$NON-NLS-1$
         assertTrue("description should mention the ObjectType member kind", new DeleteMetadataTool().getGuide().contains("ObjectType")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1067,14 +1078,13 @@ public class DeleteMetadataToolTest
         assertEquals("Blue", ref.itemName); //$NON-NLS-1$
         // The dispatch checks the form-object / form-member parsers first; a predefined-item FQN must
         // not ALSO be claimed by either (they key off a different kind token at the same position).
-        assertNull(FormElementWriter.parse("Catalog.Products.Predefined.Blue")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseFormObjectCreate("Catalog.Products.Predefined.Blue")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Predefined.Blue")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate("Catalog.Products.Predefined.Blue")); //$NON-NLS-1$
     }
 
     @Test
     public void testDescriptionMentionsPredefinedItems()
     {
-        String desc = new DeleteMetadataTool().getDescription();
         assertTrue("description should mention predefined items", new DeleteMetadataTool().getGuide().contains("PREDEFINED")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1108,7 +1118,7 @@ public class DeleteMetadataToolTest
             "Catalogs", "Catalog.Products - source", "source", source); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertTrue("a same-owner reference through the structural 'source' feature must be excluded", //$NON-NLS-1$
-            DeleteMetadataTool.isOwnerSelfReference(info, 42L));
+            PredefinedDeleteReferences.isOwnerSelfReference(info, 42L));
     }
 
     /**
@@ -1131,7 +1141,7 @@ public class DeleteMetadataToolTest
 
         assertFalse("a same-owner reference through a REAL feature (not the structural 'source' " //$NON-NLS-1$
             + "linkage) must NOT be excluded - it must still block the delete", //$NON-NLS-1$
-            DeleteMetadataTool.isOwnerSelfReference(info, 42L));
+            PredefinedDeleteReferences.isOwnerSelfReference(info, 42L));
     }
 
     @Test
@@ -1147,7 +1157,7 @@ public class DeleteMetadataToolTest
             "Documents", "Document.Order - type", "type", source); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertFalse("a reference from a genuinely different top object must NOT be excluded", //$NON-NLS-1$
-            DeleteMetadataTool.isOwnerSelfReference(info, 42L));
+            PredefinedDeleteReferences.isOwnerSelfReference(info, 42L));
     }
 
     /**
@@ -1172,7 +1182,7 @@ public class DeleteMetadataToolTest
             "Catalogs", "Catalog.Products - source", "source", nested); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertTrue("a nested source whose container chain reaches the owner top object must also be " //$NON-NLS-1$
-            + "excluded (feature 'source')", DeleteMetadataTool.isOwnerSelfReference(info, 42L)); //$NON-NLS-1$
+            + "excluded (feature 'source')", PredefinedDeleteReferences.isOwnerSelfReference(info, 42L)); //$NON-NLS-1$
     }
 
     /**
@@ -1188,7 +1198,7 @@ public class DeleteMetadataToolTest
             "BSL modules", "CommonModules/MyModule/Module.bsl", 10); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a BSL reference (no sourceObject) must never be excluded as an owner-self reference", //$NON-NLS-1$
-            DeleteMetadataTool.isOwnerSelfReference(bslInfo, 42L));
+            PredefinedDeleteReferences.isOwnerSelfReference(bslInfo, 42L));
     }
 
     /**
@@ -1211,7 +1221,7 @@ public class DeleteMetadataToolTest
         // The call must RETURN (not hang); a cyclic chain never reaches a real top object, so
         // findTopContainer returns null and the reference is treated as NOT owner-self (kept/blocks).
         assertFalse("a self-containing eContainer() cycle must terminate and must never be treated as " //$NON-NLS-1$
-            + "an owner-self match", DeleteMetadataTool.isOwnerSelfReference(info, 42L)); //$NON-NLS-1$
+            + "an owner-self match", PredefinedDeleteReferences.isOwnerSelfReference(info, 42L)); //$NON-NLS-1$
     }
 
     /**
@@ -1231,28 +1241,28 @@ public class DeleteMetadataToolTest
 
         // completed scan, NO references, no force -> allow (not blocked)
         assertFalse("a completed scan with no references must not block", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(none, true), false));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(none, true), false));
         // completed scan WITH references, no force -> block
         assertTrue("a completed scan with references must block without force", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(some, true), false));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(some, true), false));
         // completed scan WITH references, force -> allow (force bypasses)
         assertFalse("force must bypass a references block", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(some, true), true));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(some, true), true));
         // INCOMPLETE scan (unverified), nothing gathered, no force -> block (fail-closed)
         assertTrue("an unverified (incomplete) scan must block without force", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(none, false), false));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(none, false), false));
         // incomplete scan, force -> allow
         assertFalse("force must bypass an unverified-scan block", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(none, false), true));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(none, false), true));
         // incomplete scan that DID gather partial refs, no force -> block
         assertTrue("a partial (incomplete but non-empty) scan must block without force", //$NON-NLS-1$
-            DeleteMetadataTool.predefinedDeleteWouldBlock(
-                new DeleteMetadataTool.PredefinedRefScan(some, false), false));
+            PredefinedDeleteReferences.predefinedDeleteWouldBlock(
+                new PredefinedDeleteReferences.PredefinedRefScan(some, false), false));
     }
 
     @Test
@@ -1265,7 +1275,7 @@ public class DeleteMetadataToolTest
         MetadataReferenceService.ReferenceInfo info = new MetadataReferenceService.ReferenceInfo(
             "Documents", "Document.Order - type", "type", sourceObject); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        Map<String, Object> row = DeleteMetadataTool.describePredefinedReferenceInfo(item, info);
+        Map<String, Object> row = PredefinedDeleteReferences.describePredefinedReferenceInfo(item, info);
         assertEquals("Documents", row.get("problemType")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Document.Order - type", row.get("referencingObject")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("type", row.get("reference")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1288,7 +1298,7 @@ public class DeleteMetadataToolTest
         MetadataReferenceService.ReferenceInfo info = new MetadataReferenceService.ReferenceInfo(
             "BSL modules", "CommonModules/MyModule/Module.bsl", 17); //$NON-NLS-1$ //$NON-NLS-2$
 
-        Map<String, Object> row = DeleteMetadataTool.describePredefinedReferenceInfo(item, info);
+        Map<String, Object> row = PredefinedDeleteReferences.describePredefinedReferenceInfo(item, info);
         assertEquals("BSL modules", row.get("problemType")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("CommonModules/MyModule/Module.bsl", row.get("referencingObject")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("BSL code", row.get("reference")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1305,7 +1315,7 @@ public class DeleteMetadataToolTest
         MetadataReferenceService.ReferenceInfo info =
             new MetadataReferenceService.ReferenceInfo("Other", "", "someFeature", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        Map<String, Object> row = DeleteMetadataTool.describePredefinedReferenceInfo(item, info);
+        Map<String, Object> row = PredefinedDeleteReferences.describePredefinedReferenceInfo(item, info);
         assertFalse("no referencingObject key when the source path is blank", //$NON-NLS-1$
             row.containsKey("referencingObject")); //$NON-NLS-1$
         assertEquals("someFeature", row.get("reference")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1394,9 +1404,9 @@ public class DeleteMetadataToolTest
         assertEquals(BoundedJob.Outcome.COMPLETED, result.getOutcome());
         assertNull(result.getFailure());
         var params = Map.of("confirm", "true", "timeout", "330"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L, tool.uiThreadBoundMs(params));
-        assertNotNull(tool.consentOperationBudget(params));
-        assertNull(tool.consentOperationBudget(Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(MetadataCascadeBudget.MAX_DELETE_TIMEOUT_SECONDS * 1000L, MetadataWriteTestAccess.uiThreadBoundMs(tool, params));
+        assertNotNull(MetadataWriteTestAccess.consentOperationBudget(tool, params));
+        assertNull(MetadataWriteTestAccess.consentOperationBudget(tool, Map.of("timeout", "330"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -1405,10 +1415,10 @@ public class DeleteMetadataToolTest
         DeleteMetadataTool tool = toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW);
         var preview = Map.of("operations", "[]"); //$NON-NLS-1$ //$NON-NLS-2$
         var confirm = Map.of("operations", "[]", "confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(DeleteMetadataTool.DEFAULT_DELETE_TIMEOUT_SECONDS * 1000L, tool.uiThreadBoundMs(preview));
-        assertEquals(tool.uiThreadBoundMs(preview), tool.uiThreadBoundMs(confirm));
-        assertNotNull(tool.consentOperationBudget(confirm));
-        assertNull(tool.consentOperationBudget(preview));
+        assertEquals(DeleteMetadataTool.DEFAULT_DELETE_TIMEOUT_SECONDS * 1000L, MetadataWriteTestAccess.uiThreadBoundMs(tool, preview));
+        assertEquals(MetadataWriteTestAccess.uiThreadBoundMs(tool, preview), MetadataWriteTestAccess.uiThreadBoundMs(tool, confirm));
+        assertNotNull(MetadataWriteTestAccess.consentOperationBudget(tool, confirm));
+        assertNull(MetadataWriteTestAccess.consentOperationBudget(tool, preview));
     }
 
     @Test
@@ -1430,9 +1440,9 @@ public class DeleteMetadataToolTest
         return new DeleteMetadataTool((name, preview) -> decision);
     }
 
-    private static DeleteMetadataTool.FormDeletePreview previewWithDescendants(int count)
+    private static FormMemberPreview.FormDeletePreview previewWithDescendants(int count)
     {
-        DeleteMetadataTool.FormDeletePreview data = new DeleteMetadataTool.FormDeletePreview();
+        FormMemberPreview.FormDeletePreview data = new FormMemberPreview.FormDeletePreview();
         data.found = true;
         data.type = "FormAttribute"; //$NON-NLS-1$
         for (int i = 0; i < count; i++)
@@ -1444,7 +1454,7 @@ public class DeleteMetadataToolTest
 
     private static FormElementWriter.FormMemberRef columnRef()
     {
-        return FormElementWriter.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"); //$NON-NLS-1$
+        return FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"); //$NON-NLS-1$
     }
 
     @Test
@@ -1464,7 +1474,7 @@ public class DeleteMetadataToolTest
             DestructiveConsentGate.ConsentDecision.REJECT, DestructiveConsentGate.ConsentDecision.TIMEOUT })
         {
             RecordingWrite write = new RecordingWrite();
-            String result = toolAnswering(refused).gateFormMemberDelete(
+            String result = new FormMemberDelete(toolAnswering(refused)).gateFormMemberDelete(
                 "Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price", //$NON-NLS-1$
                 columnRef(), false, previewWithDescendants(0), null, write);
             assertEquals("a refused member delete must not run its write (" + refused + ")", //$NON-NLS-1$ //$NON-NLS-2$
@@ -1473,7 +1483,7 @@ public class DeleteMetadataToolTest
         }
 
         RecordingWrite allowed = new RecordingWrite();
-        String ok = toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW).gateFormMemberDelete(
+        String ok = new FormMemberDelete(toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW)).gateFormMemberDelete(
             "Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price", //$NON-NLS-1$
             columnRef(), false, previewWithDescendants(2), null, allowed);
         assertEquals("an allowed member delete runs its write exactly once", 1, allowed.calls); //$NON-NLS-1$
@@ -1489,16 +1499,16 @@ public class DeleteMetadataToolTest
             DestructiveConsentGate.ConsentDecision.REJECT, DestructiveConsentGate.ConsentDecision.TIMEOUT })
         {
             RecordingWrite write = new RecordingWrite();
-            String result = toolAnswering(refused).gateFormObjectDelete(
-                "Catalog.Products.Form.ItemForm", new DeleteMetadataTool.FormContentSummary(), write); //$NON-NLS-1$
+            String result = new FormObjectDelete(toolAnswering(refused)).gateFormObjectDelete(
+                "Catalog.Products.Form.ItemForm", new FormObjectContent.FormContentSummary(), write); //$NON-NLS-1$
             assertEquals("a refused form-object delete must not run its write (" + refused + ")", //$NON-NLS-1$ //$NON-NLS-2$
                 0, write.calls);
             assertTrue(result.contains("error")); //$NON-NLS-1$
         }
 
         RecordingWrite allowed = new RecordingWrite();
-        String ok = toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW).gateFormObjectDelete(
-            "Catalog.Products.Form.ItemForm", new DeleteMetadataTool.FormContentSummary(), allowed); //$NON-NLS-1$
+        String ok = new FormObjectDelete(toolAnswering(DestructiveConsentGate.ConsentDecision.ALLOW)).gateFormObjectDelete(
+            "Catalog.Products.Form.ItemForm", new FormObjectContent.FormContentSummary(), allowed); //$NON-NLS-1$
         assertEquals("an allowed form-object delete runs its write exactly once", 1, allowed.calls); //$NON-NLS-1$
         assertEquals("{\"written\":true}", ok); //$NON-NLS-1$
     }
@@ -1542,8 +1552,8 @@ public class DeleteMetadataToolTest
         RecordingRequester requester = new RecordingRequester(DestructiveConsentGate.ConsentDecision.ALLOW);
         RecordingWrite write = new RecordingWrite();
 
-        String result = new DeleteMetadataTool(requester).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
-            new DeleteMetadataTool.XdtoLookup(false, null), write);
+        String result = new XdtoMemberDelete(new DeleteMetadataTool(requester)).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
+            new XdtoMemberDelete.XdtoLookup(false, null), write);
 
         assertTrue("a delete that cannot even resolve its package must not raise a destructive prompt", //$NON-NLS-1$
             requester.asked.isEmpty());
@@ -1561,8 +1571,8 @@ public class DeleteMetadataToolTest
         RecordingRequester requester = new RecordingRequester(DestructiveConsentGate.ConsentDecision.ALLOW);
         RecordingWrite write = new RecordingWrite();
 
-        String result = new DeleteMetadataTool(requester).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
-            new DeleteMetadataTool.XdtoLookup(true, null), write);
+        String result = new XdtoMemberDelete(new DeleteMetadataTool(requester)).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
+            new XdtoMemberDelete.XdtoLookup(true, null), write);
 
         assertTrue("a typo in the member name must not raise a destructive prompt (issue #331)", //$NON-NLS-1$
             requester.asked.isEmpty());
@@ -1577,8 +1587,8 @@ public class DeleteMetadataToolTest
         RecordingRequester requester = new RecordingRequester(DestructiveConsentGate.ConsentDecision.ALLOW);
         RecordingWrite write = new RecordingWrite();
 
-        String result = new DeleteMetadataTool(requester).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
-            new DeleteMetadataTool.XdtoLookup(true, new String[] { "ObjectType" }), write); //$NON-NLS-1$
+        String result = new XdtoMemberDelete(new DeleteMetadataTool(requester)).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
+            new XdtoMemberDelete.XdtoLookup(true, new String[] { "ObjectType" }), write); //$NON-NLS-1$
 
         assertEquals("a resolved target is asked about exactly once", 1, requester.asked.size()); //$NON-NLS-1$
         assertEquals("the prompt must name what is really removed", //$NON-NLS-1$
@@ -1596,8 +1606,8 @@ public class DeleteMetadataToolTest
             RecordingRequester requester = new RecordingRequester(refused);
             RecordingWrite write = new RecordingWrite();
 
-            String result = new DeleteMetadataTool(requester).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
-                new DeleteMetadataTool.XdtoLookup(true, new String[] { "ObjectType" }), write); //$NON-NLS-1$
+            String result = new XdtoMemberDelete(new DeleteMetadataTool(requester)).gateXdtoMemberDelete(XDTO_FQN, xdtoRef(),
+                new XdtoMemberDelete.XdtoLookup(true, new String[] { "ObjectType" }), write); //$NON-NLS-1$
 
             assertEquals("a refused XDTO delete must not run its write (" + refused + ")", //$NON-NLS-1$ //$NON-NLS-2$
                 0, write.calls);
@@ -1616,7 +1626,7 @@ public class DeleteMetadataToolTest
     @Test
     public void testXdtoDeleteFailureNamesTheTargetAndTheWayOut()
     {
-        String json = DeleteMetadataTool.xdtoDeleteFailure(XDTO_FQN,
+        String json = XdtoMemberDelete.xdtoDeleteFailure(XDTO_FQN,
             new IllegalStateException("Resource could not be loaded")); //$NON-NLS-1$
 
         assertTrue("the error must name the delete it belongs to: " + json, json.contains(XDTO_FQN)); //$NON-NLS-1$
@@ -1664,7 +1674,7 @@ public class DeleteMetadataToolTest
         table.eSet(dataPath, EcoreFactory.eINSTANCE.createEObject());
 
         List<java.util.Map<String, Object>> out = new java.util.ArrayList<>();
-        DeleteMetadataTool.collectDescendantsForTest(table, out);
+        FormMemberPreview.collectDescendantsForTest(table, out);
 
         assertEquals("the singular contained element must be listed, the data path must not", //$NON-NLS-1$
             1, out.size());
@@ -1730,7 +1740,7 @@ public class DeleteMetadataToolTest
         target.eSet(action, container);
 
         List<Map<String, Object>> out = new ArrayList<>();
-        DeleteMetadataTool.collectDescendantsForTest(target, out);
+        FormMemberPreview.collectDescendantsForTest(target, out);
 
         List<Object> names = new ArrayList<>();
         for (Map<String, Object> entry : out)
@@ -1752,17 +1762,17 @@ public class DeleteMetadataToolTest
         // while the event handler it now finds went unmentioned - a fixed phrase can only describe the
         // walk it was written for. The wording is grouped from the entries themselves, so it cannot
         // name a category the walk does not produce, nor omit one it does (issue #295 review).
-        DeleteMetadataTool.FormDeletePreview data = new DeleteMetadataTool.FormDeletePreview();
+        FormMemberPreview.FormDeletePreview data = new FormMemberPreview.FormDeletePreview();
         data.found = true;
         data.type = "FormField"; //$NON-NLS-1$
         data.descendants.add(descendant("Menu", "FormGroup")); //$NON-NLS-1$ //$NON-NLS-2$
         data.descendants.add(descendant("PriceOnChange", "EventHandler")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String[] seenSubtitle = {null};
-        new DeleteMetadataTool((name, preview) -> {
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) -> {
             seenSubtitle[0] = preview.getSubtitle();
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete("Catalog.Products.Form.ItemForm.Field.Price", //$NON-NLS-1$
+        })).gateFormMemberDelete("Catalog.Products.Form.ItemForm.Field.Price", //$NON-NLS-1$
             columnRef(), false, data, null, new RecordingWrite());
 
         assertTrue("the prompt must name what it actually found: " + seenSubtitle[0], //$NON-NLS-1$
@@ -1770,7 +1780,7 @@ public class DeleteMetadataToolTest
         assertFalse("...and must not recite categories it never walked: " + seenSubtitle[0], //$NON-NLS-1$
             seenSubtitle[0].contains("attribute columns")); //$NON-NLS-1$
         assertEquals("nothing contained describes as nothing", "", //$NON-NLS-1$ //$NON-NLS-2$
-            new DeleteMetadataTool.FormDeletePreview().describeDescendants());
+            new FormMemberPreview.FormDeletePreview().describeDescendants());
     }
 
     private static Map<String, Object> descendant(String name, String type)
@@ -1874,8 +1884,8 @@ public class DeleteMetadataToolTest
         formHandler.eSet(eventHandler.getEStructuralFeature("name"), "OnCreateAtServer"); //$NON-NLS-1$ //$NON-NLS-2$
         ((List<EObject>)model.eGet(form.getEStructuralFeature("handlers"))).add(formHandler); //$NON-NLS-1$
 
-        DeleteMetadataTool.FormContentSummary summary =
-            DeleteMetadataTool.summarizeFormContentForTest(model);
+        FormObjectContent.FormContentSummary summary =
+            FormObjectContent.summarizeFormContentForTest(model);
 
         // EVERY member the prompt counts must be listed, with its type - dropping any of them (or the
         // 'type' field) has to fail here, or the preview could stop promising what it promises.
@@ -1931,7 +1941,7 @@ public class DeleteMetadataToolTest
         // authorize a single element while items, attributes, columns and commands went too - the
         // understatement issue #331's acceptance criteria call out. The MEMBER branch has counted
         // honestly since the review; this is its twin.
-        DeleteMetadataTool.FormContentSummary content = new DeleteMetadataTool.FormContentSummary();
+        FormObjectContent.FormContentSummary content = new FormObjectContent.FormContentSummary();
         content.elements.add(descendant("PriceField", "FormField")); //$NON-NLS-1$ //$NON-NLS-2$
         content.elements.add(descendant("QtyField", "FormField")); //$NON-NLS-1$ //$NON-NLS-2$
         content.elements.add(descendant("Rows", "FormAttribute")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1940,11 +1950,11 @@ public class DeleteMetadataToolTest
 
         int[] seenCount = {0};
         String[] seenSubtitle = {null};
-        new DeleteMetadataTool((name, preview) -> {
+        new FormObjectDelete(new DeleteMetadataTool((name, preview) -> {
             seenCount[0] = preview.getTotalCount();
             seenSubtitle[0] = preview.getSubtitle();
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormObjectDelete("Catalog.Products.Form.ItemForm", content, new RecordingWrite()); //$NON-NLS-1$
+        })).gateFormObjectDelete("Catalog.Products.Form.ItemForm", content, new RecordingWrite()); //$NON-NLS-1$
 
         assertEquals("the prompt counts the form plus everything its content holds", 6, seenCount[0]); //$NON-NLS-1$
         // The breakdown is grouped from the entries, so it names the handler it really found instead
@@ -1961,12 +1971,12 @@ public class DeleteMetadataToolTest
         // A form whose content is empty (or could not be read) must not grow an empty parenthesis.
         String[] seenSubtitle = {null};
         int[] seenCount = {0};
-        new DeleteMetadataTool((name, preview) -> {
+        new FormObjectDelete(new DeleteMetadataTool((name, preview) -> {
             seenSubtitle[0] = preview.getSubtitle();
             seenCount[0] = preview.getTotalCount();
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormObjectDelete("Catalog.Products.Form.ItemForm", //$NON-NLS-1$
-            new DeleteMetadataTool.FormContentSummary(), new RecordingWrite());
+        })).gateFormObjectDelete("Catalog.Products.Form.ItemForm", //$NON-NLS-1$
+            new FormObjectContent.FormContentSummary(), new RecordingWrite());
 
         assertEquals(1, seenCount[0]);
         assertFalse("an empty content must not render an empty '()'", seenSubtitle[0].contains("()")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1978,10 +1988,10 @@ public class DeleteMetadataToolTest
         // The prompt must describe the real blast radius, so a column-bearing attribute is not
         // presented as a single-element delete.
         int[] seen = {0};
-        new DeleteMetadataTool((name, preview) -> {
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) -> {
             seen[0] = preview.getTotalCount();
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete("Catalog.Products.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
+        })).gateFormMemberDelete("Catalog.Products.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
             columnRef(), false, previewWithDescendants(3), null, new RecordingWrite());
         assertEquals("the prompt counts the member plus its contained elements", 4, seen[0]); //$NON-NLS-1$
     }
@@ -2023,7 +2033,7 @@ public class DeleteMetadataToolTest
      * @param decision what the consent gate answers
      * @param performFailure an exception the refactoring throws instead of performing, or
      *     {@code null} to succeed
-     * @return the prepared arguments, ready for {@link DeleteMetadataTool#prepareMdClassDelete}
+     * @return the prepared arguments, ready for {@link MdClassDelete#prepareMdClassDelete}
      */
     private static GenericDeleteFixture genericDelete(ExportOrderRecorder recorder,
         DestructiveConsentGate.ConsentDecision decision, RuntimeException performFailure)
@@ -2066,7 +2076,7 @@ public class DeleteMetadataToolTest
         return fixture;
     }
 
-    /** The pieces {@link DeleteMetadataTool#prepareMdClassDelete} needs. */
+    /** The pieces {@link MdClassDelete#prepareMdClassDelete} needs. */
     private static final class GenericDeleteFixture
     {
         DeleteMetadataTool tool;
@@ -2083,7 +2093,7 @@ public class DeleteMetadataToolTest
 
         String run(String containerFqn, boolean confirm, boolean force)
         {
-            return tool.prepareMdClassDelete(project, "CommonModule.Calc", mock(MdObject.class), //$NON-NLS-1$
+            return new MdClassDelete(tool).prepareMdClassDelete(project, "CommonModule.Calc", mock(MdObject.class), //$NON-NLS-1$
                 containerFqn, confirm, force, refactoringService, resolution);
         }
     }
@@ -2251,9 +2261,9 @@ public class DeleteMetadataToolTest
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            assertTrue(DeleteMetadataTool.isSupportLock(forbiddenProblem(false, new EObject[1])));
+            assertTrue(DeleteProblems.isSupportLock(forbiddenProblem(false, new EObject[1])));
             assertFalse("any other problem type is never a support lock", //$NON-NLS-1$
-                DeleteMetadataTool.isSupportLock(new TestPlatformProblem(mock(EObject.class))));
+                DeleteProblems.isSupportLock(new TestPlatformProblem(mock(EObject.class))));
         }
         finally
         {
@@ -2273,7 +2283,7 @@ public class DeleteMetadataToolTest
         params.put("projectName", "TestConfiguration"); //$NON-NLS-1$ //$NON-NLS-2$
 
         JsonObject result = JsonParser.parseString(
-            fixture.tool.refreshAfterExportAwait(params, raw, true)).getAsJsonObject();
+            MetadataWriteTestAccess.refreshAfterExportAwait(fixture.tool, params, raw, true)).getAsJsonObject();
 
         assertTrue("the model delete completed", result.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("executed", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2306,7 +2316,7 @@ public class DeleteMetadataToolTest
                     };
                     String raw = "{\"success\":true,\"action\":\"executed\",\"fqn\":\"Catalog.X\","
                         + "\"registeringFile\":\"src/Configuration/Configuration.mdo\",\"registeringContainer\":\"Configuration\"}";
-                    JsonObject result = JsonParser.parseString(tool.refreshAfterExportAwait(
+                    JsonObject result = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(tool,
                         Map.of("projectName", fixture.name()), raw, true)).getAsJsonObject();
                     if (state != com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState.DRAINED)
                     {
@@ -2337,7 +2347,7 @@ public class DeleteMetadataToolTest
                 (project, file, container, fqn) -> { reads[0]++; return DeleteMetadataTool.RegistrationState.ABSENT; });
             String raw = "{\"success\":true,\"action\":\"executed\",\"fqn\":\"Catalog.X\","
                 + "\"registeringFile\":\"src/Configuration/Configuration.mdo\",\"registeringContainer\":\"Configuration\"}";
-            JsonObject result = JsonParser.parseString(tool.refreshAfterExportAwait(
+            JsonObject result = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(tool,
                 Map.of("projectName", fixture.name()), raw, false)).getAsJsonObject();
             assertFalse(result.toString(), result.get("success").getAsBoolean());
             assertTrue(result.toString(), result.get("mutationCommitted").getAsBoolean());
@@ -2360,12 +2370,12 @@ public class DeleteMetadataToolTest
                 String raw = "{\"success\":true,\"action\":\"executed\",\"fqn\":\"Catalog." + name + "\","
                     + "\"registeringFile\":\"src/Configuration/Configuration.mdo\",\"registeringContainer\":\"Configuration\"}";
                 var params = Map.of("projectName", fixture.name());
-                JsonObject result = JsonParser.parseString(tool.refreshAfterExportAwait(params, raw, true)).getAsJsonObject();
+                JsonObject result = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(tool, params, raw, true)).getAsJsonObject();
                 assertFalse(result.toString(), result.get("success").getAsBoolean());
                 assertTrue(result.toString(), result.get("mutationCommitted").getAsBoolean());
                 assertTrue(result.toString(), result.get("error").getAsString().contains("directory"));
                 java.nio.file.Files.delete(directory);
-                JsonObject clean = JsonParser.parseString(tool.refreshAfterExportAwait(params, raw, true)).getAsJsonObject();
+                JsonObject clean = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(tool, params, raw, true)).getAsJsonObject();
                 assertTrue(clean.toString(), clean.get("success").getAsBoolean());
                 assertFalse(clean.toString(), clean.has("registeringFile"));
             }
@@ -2378,12 +2388,12 @@ public class DeleteMetadataToolTest
         String previous = System.getProperty("eclipse.application");
         try
         {
-            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID);
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID);
             GenericDeleteFixture fixture = genericDelete(new ExportOrderRecorder(),
                 DestructiveConsentGate.ConsentDecision.ALLOW, null,
                 (projectName, file, container, target) -> DeleteMetadataTool.RegistrationState.PRESENT);
             String raw = fixture.run("Configuration", true, false);
-            JsonObject result = JsonParser.parseString(fixture.tool.refreshAfterExportAwait(
+            JsonObject result = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(fixture.tool,
                 Map.of("projectName", "NoSuchHeadlessProject"), raw, true)).getAsJsonObject();
             assertFalse(result.toString(), result.get("success").getAsBoolean());
             assertTrue(result.toString(), result.get("mutationCommitted").getAsBoolean());
@@ -2402,14 +2412,14 @@ public class DeleteMetadataToolTest
     {
         Element stale = xmlRoot("<mdclass:Configuration xmlns:mdclass='urn:test'>" //$NON-NLS-1$
             + "<reports>Report.X</reports></mdclass:Configuration>"); //$NON-NLS-1$
-        assertTrue(DeleteMetadataTool.containsRegistration(stale, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MetadataRegistration.containsRegistration(stale, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The FQN appearing in another property is not a registration. This prevents a cleaned
         // collection from being reported stale merely because a separate broken pointer survived.
         Element current = xmlRoot("<mdclass:Configuration xmlns:mdclass='urn:test'>" //$NON-NLS-1$
             + "<defaultReport>Report.X</defaultReport><reports>Report.Y</reports>" //$NON-NLS-1$
             + "</mdclass:Configuration>"); //$NON-NLS-1$
-        assertFalse(DeleteMetadataTool.containsRegistration(current, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(MetadataRegistration.containsRegistration(current, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -2420,14 +2430,14 @@ public class DeleteMetadataToolTest
         Element stale = xmlRoot("<mdclass:Catalog xmlns:mdclass='urn:test'><name>X</name>" //$NON-NLS-1$
             + "<attributes><name>A</name></attributes></mdclass:Catalog>"); //$NON-NLS-1$
         assertTrue("an attribute still present in the owner .mdo must read as stale", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(stale, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(stale, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // A sibling of the same kind must not stand in for the deleted one: reporting a clean
         // delete as partial is exactly as wrong as the reverse.
         Element current = xmlRoot("<mdclass:Catalog xmlns:mdclass='urn:test'><name>X</name>" //$NON-NLS-1$
             + "<attributes><name>B</name></attributes></mdclass:Catalog>"); //$NON-NLS-1$
         assertFalse("only the deleted member's own entry counts", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(current, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(current, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // A nested member is walked one level at a time, so a same-named attribute of ANOTHER
         // tabular section must not answer for it.
@@ -2435,14 +2445,14 @@ public class DeleteMetadataToolTest
             + "<tabularSections><name>T</name><attributes><name>A</name></attributes>" //$NON-NLS-1$
             + "</tabularSections></mdclass:Catalog>"); //$NON-NLS-1$
         assertTrue("the nested attribute is found through its tabular section", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(nested, "Catalog.X", //$NON-NLS-1$
+            MetadataRegistration.containsRegistration(nested, "Catalog.X", //$NON-NLS-1$
                 "Catalog.X.TabularSection.T.Attribute.A")); //$NON-NLS-1$
         assertFalse("a nested attribute must not answer for a top-level one of the same name", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(nested, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(nested, "Catalog.X", "Catalog.X.Attribute.A")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // An unknown kind token resolves to no feature: refuse rather than guess a shape.
         assertFalse("an unknown kind token must not be treated as present", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(stale, "Catalog.X", "Catalog.X.Fielld.A")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(stale, "Catalog.X", "Catalog.X.Fielld.A")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -2455,13 +2465,13 @@ public class DeleteMetadataToolTest
         Element foreignConfig = xmlRoot("<mdclass:Configuration xmlns:mdclass='urn:test'" //$NON-NLS-1$
             + " xmlns:ext='urn:foreign'><ext:reports>Report.X</ext:reports></mdclass:Configuration>"); //$NON-NLS-1$
         assertFalse("a foreign-namespace element is not a registration", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(foreignConfig, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(foreignConfig, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
 
         Element foreignMember = xmlRoot("<mdclass:Catalog xmlns:mdclass='urn:test'" //$NON-NLS-1$
             + " xmlns:ext='urn:foreign'><name>X</name>" //$NON-NLS-1$
             + "<ext:attributes><ext:name>A</ext:name></ext:attributes></mdclass:Catalog>"); //$NON-NLS-1$
         assertFalse("a foreign-namespace member is not a registration", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(foreignMember, "Catalog.X", //$NON-NLS-1$
+            MetadataRegistration.containsRegistration(foreignMember, "Catalog.X", //$NON-NLS-1$
                 "Catalog.X.Attribute.A")); //$NON-NLS-1$
 
         // The document's OWN namespace still counts: rejecting it would silently stop detecting a
@@ -2469,7 +2479,7 @@ public class DeleteMetadataToolTest
         Element qualified = xmlRoot("<mdclass:Configuration xmlns:mdclass='urn:test'>" //$NON-NLS-1$
             + "<mdclass:reports>Report.X</mdclass:reports></mdclass:Configuration>"); //$NON-NLS-1$
         assertTrue("an element in the document's own namespace is a registration", //$NON-NLS-1$
-            DeleteMetadataTool.containsRegistration(qualified, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataRegistration.containsRegistration(qualified, "Configuration", "Report.X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static Element xmlRoot(String xml) throws Exception
@@ -2491,7 +2501,7 @@ public class DeleteMetadataToolTest
         params.put("projectName", "TestConfiguration"); //$NON-NLS-1$ //$NON-NLS-2$
 
         JsonObject result = JsonParser.parseString(
-            fixture.tool.refreshAfterExportAwait(params, raw, true)).getAsJsonObject();
+            MetadataWriteTestAccess.refreshAfterExportAwait(fixture.tool, params, raw, true)).getAsJsonObject();
 
         JsonObject expected = JsonParser.parseString("{\"success\":true,\"action\":\"executed\"," //$NON-NLS-1$
             + "\"fqn\":\"CommonModule.Calc\",\"forced\":true," //$NON-NLS-1$
@@ -2709,7 +2719,7 @@ public class DeleteMetadataToolTest
         when(config.bmIsTop()).thenReturn(true);
         when(config.bmGetFqn()).thenReturn("Configuration"); //$NON-NLS-1$
 
-        assertEquals("Configuration", DeleteMetadataTool.containerExportFqn((EObject)config)); //$NON-NLS-1$
+        assertEquals("Configuration", DeleteTarget.containerExportFqn((EObject)config)); //$NON-NLS-1$
     }
 
     @Test
@@ -2725,20 +2735,20 @@ public class DeleteMetadataToolTest
         when(((EObject)operation).eContainer()).thenReturn((EObject)top);
 
         assertEquals("WebService.Exchange", //$NON-NLS-1$
-            DeleteMetadataTool.containerExportFqn((EObject)operation));
+            DeleteTarget.containerExportFqn((EObject)operation));
     }
 
     @Test
     public void testContainerExportFqnIsNullWhenNothingCanBeNamed()
     {
-        assertNull("no container at all names no file", DeleteMetadataTool.containerExportFqn(null)); //$NON-NLS-1$
+        assertNull("no container at all names no file", DeleteTarget.containerExportFqn(null)); //$NON-NLS-1$
         assertNull("a container outside BM has no .mdo of its own to queue", //$NON-NLS-1$
-            DeleteMetadataTool.containerExportFqn(mock(EObject.class)));
+            DeleteTarget.containerExportFqn(mock(EObject.class)));
         IBmObject orphan = mock(IBmObject.class, withSettings().extraInterfaces(EObject.class));
         when(orphan.bmIsTop()).thenReturn(false);
         when(((EObject)orphan).eContainer()).thenReturn(null);
         assertNull("a container chain with no top object names no file", //$NON-NLS-1$
-            DeleteMetadataTool.containerExportFqn((EObject)orphan));
+            DeleteTarget.containerExportFqn((EObject)orphan));
     }
     @Test
     public void testDeletedDirectoryPathForEveryPreviouslyUnmappedType()
@@ -2748,7 +2758,7 @@ public class DeleteMetadataToolTest
             String directory = com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil
                 .getPluralFormOfModelObjectName(type);
             assertEquals(type, "src/" + directory + "/Проба/Проба.mdo",
-                DeleteMetadataTool.registeringFilePath(type + ".Проба"));
+                DeleteRegistration.registeringFilePath(type + ".Проба"));
         }
     }
 
@@ -2763,7 +2773,7 @@ public class DeleteMetadataToolTest
                 (project, file, container, fqn) -> { reads[0]++; return DeleteMetadataTool.RegistrationState.ABSENT; });
             String raw = "{\"success\":true,\"action\":\"executed\",\"fqn\":\"Language.Удаляемый\","
                 + "\"registeringFile\":\"src/Configuration/Configuration.mdo\",\"registeringContainer\":\"Configuration\"}";
-            JsonObject result = JsonParser.parseString(tool.refreshAfterExportAwait(
+            JsonObject result = JsonParser.parseString(MetadataWriteTestAccess.refreshAfterExportAwait(tool,
                 Map.of("projectName", fixture.name()), raw, true)).getAsJsonObject();
             assertTrue(result.toString(), result.get("success").getAsBoolean());
             assertEquals(1, reads[0]);

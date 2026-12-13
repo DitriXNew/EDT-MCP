@@ -33,14 +33,16 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
+
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -371,21 +373,21 @@ public final class StdioBootstrap implements AutoCloseable
             answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (!method.equals(McpConstants.METHOD_TOOLS_CALL))
-        { answerHere(id, JsonRpcResponse.notAttached(id)); return; }
+        { answerHere(id, JsonRpcErrors.notAttached(id)); return; }
         // Only a JSON string names a tool: the head's reading would print any other value as text.
         String name = head.getParams() != null && head.getParams().get(McpKeys.NAME) instanceof String ? head.getToolName() : null;
         if (name == null || name.isBlank())
-        { answerHere(id, JsonRpcResponse.noToolName(id)); return; }
-        boolean known = "debug_launch".equals(name);
+        { answerHere(id, JsonRpcErrors.noToolName(id)); return; }
         for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray(McpKeys.TOOLS))
-        { known |= tool.getAsJsonObject().get("name").getAsString().equals(name); }
-        if (!known)
         {
-            answerHere(id, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
-                String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, name)));
-            return;
+            if (name.equals(tool.getAsJsonObject().get("name").getAsString()))
+            {
+                awaitAttach(request, id);
+                return;
+            }
         }
-        awaitAttach(request, id);
+        answerHere(id, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
+            String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, name)));
     }
 
     /**
@@ -564,7 +566,7 @@ public final class StdioBootstrap implements AutoCloseable
     {
         String key = WireIds.key(id);
         return key != null && (parked(key) != null || sent(key) != null || decided.containsKey(key))
-            ? new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcResponse.duplicateId(id)) : null;
+            ? new Reply(id, false, McpConstants.NOTHING_RAN, JsonRpcErrors.duplicateId(id)) : null;
     }
 
     /** Counts a request's id among the {@link #decided}, before the request leaves {@link #waiting} or {@link #pending}. */
@@ -615,7 +617,7 @@ public final class StdioBootstrap implements AutoCloseable
         if (!framable(frame))
         {
             return new Reply(id, toolCall, McpConstants.NOTHING_RAN, toolCall ? JsonRpcResponse.toolRefusal(id, McpConstants.NOT_SENT_TOO_LARGE)
-                : JsonRpcResponse.invalidRequest(id));
+                : JsonRpcErrors.invalidRequest(id));
         }
         Pending call = new Pending(id.deepCopy(), toolCall, current, new AtomicBoolean());
         pending.put(key, call);
@@ -999,7 +1001,7 @@ public final class StdioBootstrap implements AutoCloseable
             {
                 handOver(new Reply(call.id(), call.toolCall(), McpConstants.NOTHING_RAN, call.toolCall()
                     ? JsonRpcResponse.toolRefusal(call.id(), McpConstants.DISCONNECTED)
-                    : JsonRpcResponse.notAttached(call.id())));
+                    : JsonRpcErrors.notAttached(call.id())));
             }
         });
     }

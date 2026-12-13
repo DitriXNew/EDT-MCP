@@ -7,6 +7,9 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -109,10 +112,10 @@ public class RenamePreviewAdmissionTest
     @Test
     public void testStageBoundLeavesTheMarginBeforeTheRegistryDeadline() throws Exception
     {
-        Method bound = RenameMetadataObjectTool.class.getDeclaredMethod("previewRenameBoundMs",
+        Method bound = RenamePreviewJobs.class.getDeclaredMethod("previewRenameBoundMs",
             long.class, long.class, long.class);
         bound.setAccessible(true);
-        java.lang.reflect.Field marginField = RenameMetadataObjectTool.class.getDeclaredField("PREVIEW_JOB_MARGIN_MS");
+        java.lang.reflect.Field marginField = RenamePreviewJobs.class.getDeclaredField("PREVIEW_JOB_MARGIN_MS");
         marginField.setAccessible(true);
         long margin = marginField.getLong(null);
         assertTrue("The margin must cover the hand-off's own slack", margin >= 30_000L);
@@ -149,7 +152,7 @@ public class RenamePreviewAdmissionTest
         }));
     }
 
-    private static RenameMetadataObjectTool.IRenameAction blocked(CountDownLatch release)
+    private static HostedRename.IRenameAction blocked(CountDownLatch release)
     {
         return (progress, monitor) -> {
             release.await();
@@ -160,17 +163,17 @@ public class RenamePreviewAdmissionTest
     private static RenameMetadataObjectTool tool(BackgroundJobs jobs) throws Exception
     {
         Constructor<RenameMetadataObjectTool> ctor = RenameMetadataObjectTool.class.getDeclaredConstructor(
-            RenameMetadataObjectTool.CascadeSettler.class, BackgroundJobs.class);
+            RenamePreflight.CascadeSettler.class, BackgroundJobs.class);
         ctor.setAccessible(true);
-        return ctor.newInstance((RenameMetadataObjectTool.CascadeSettler)(project, timeout) -> null, jobs);
+        return ctor.newInstance((RenamePreflight.CascadeSettler)(project, timeout) -> null, jobs);
     }
 
     private static String start(RenameMetadataObjectTool tool, String fqn, String name,
-        RenameMetadataObjectTool.IRenameAction action) throws Exception
+        HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            RenameMetadataObjectTool.IRenameAction.class);
+            HostedRename.IRenameAction.class);
         method.setAccessible(true);
         return (String)method.invoke(tool, "Demo", fqn, name, false, 20, 0, 5_000L, action);
     }

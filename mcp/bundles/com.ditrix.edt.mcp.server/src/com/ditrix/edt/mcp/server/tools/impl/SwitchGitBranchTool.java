@@ -15,23 +15,23 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IResource;
 import org.eclipse.jgit.api.CheckoutResult;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociation;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
-import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationException;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.git.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 
@@ -70,7 +70,7 @@ import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
  * logged, and surfaced as a short note in the result {@code message}; it never
  * fails the already-successful switch. The call then waits, bounded, until EDT has
  * loaded the checked-out files into those projects' models
- * ({@link GitCheckoutSupport#awaitModelReload}); a project still loading when the wait
+ * ({@link GitCheckoutNotes#awaitModelReload}); a project still loading when the wait
  * ends is named in {@code message} - the metadata-write gate refuses writes into it
  * meanwhile, so a write cannot land in the model the reload is about to replace (#922).
  */
@@ -172,7 +172,7 @@ public class SwitchGitBranchTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
-            Activator.logError("switch_git_branch: failed for project '" + projectName //$NON-NLS-1$
+            Log.error("switch_git_branch: failed for project '" + projectName //$NON-NLS-1$
                 + "', branch '" + branch + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error("Failed to switch branch: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
@@ -232,6 +232,12 @@ public class SwitchGitBranchTool implements IMcpTool
 
         // --- execute the checkout via the shared bounded-Job helper (never on the UI thread) ---
 
+        return checkoutBranch(project, repo, branch, refName, previousShort);
+    }
+
+    private String checkoutBranch(IProject project, Repository repo, String branch,
+        String refName, String previousShort) throws Exception
+    {
         String targetShort = refName.substring(REFS_HEADS.length());
         GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, refName);
 
@@ -252,7 +258,7 @@ public class SwitchGitBranchTool implements IMcpTool
         }
         if (outcome.jobError() != null)
         {
-            Activator.logError("switch_git_branch: checkout failed for branch '" + targetShort + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("switch_git_branch: checkout failed for branch '" + targetShort + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 outcome.jobError());
             return ToolResult.error("Checkout failed: " + outcome.jobError().getMessage()).toJson(); //$NON-NLS-1$
         }
@@ -263,7 +269,7 @@ public class SwitchGitBranchTool implements IMcpTool
         // NONDELETED moved HEAD too (some paths could not be removed): the models reload all the same (#922).
         if (outcome.result() != null && GitCheckoutSupport.changesBranch(outcome.result().getStatus()))
         {
-            note = GitCheckoutSupport.joinNotes(note, GitCheckoutSupport.awaitModelReload(outcome));
+            note = GitCheckoutNotes.joinNotes(note, GitCheckoutNotes.awaitModelReload(outcome));
             // The wait runs outside BranchBindingLock: another branch change may have checked out something else
             // meanwhile, and the answer must not claim a branch the repository is no longer on.
             String now = GitCheckoutSupport.movedAwayFrom(repo, refName);
@@ -343,7 +349,7 @@ public class SwitchGitBranchTool implements IMcpTool
      */
     private static Map<String, Object> readBackBindings(IProject project)
     {
-        IInfobaseAssociationManager assocManager = Activator.getDefault().getInfobaseAssociationManager();
+        IInfobaseAssociationManager assocManager = EdtAccess.applications().getInfobaseAssociationManager();
         if (assocManager == null)
         {
             return Collections.emptyMap();
@@ -372,7 +378,7 @@ public class SwitchGitBranchTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError("switch_git_branch: bindings read-back failed for project '" //$NON-NLS-1$
+            Log.error("switch_git_branch: bindings read-back failed for project '" //$NON-NLS-1$
                 + project.getName() + "'", e); //$NON-NLS-1$
             return Collections.emptyMap();
         }

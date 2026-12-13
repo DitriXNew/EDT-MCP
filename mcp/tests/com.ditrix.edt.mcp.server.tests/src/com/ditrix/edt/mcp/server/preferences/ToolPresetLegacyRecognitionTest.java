@@ -14,6 +14,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** Actual historical snapshots and the one-shot v13 recognition contract. */
 public class ToolPresetLegacyRecognitionTest
 {
@@ -68,8 +70,7 @@ public class ToolPresetLegacyRecognitionTest
         PreferenceStore store = stored(CODE_REVIEW_V4, 4);
         ToolSettingsService.ensureMigratedForTest(store);
         Set<String> expected = new HashSet<>(CODE_REVIEW_V4);
-        expected.remove("debug_launch");
-        expected.addAll(Set.of("launch", "set_error_breakpoint", "merge_rules", "delete_project",
+        expected.addAll(Set.of("set_error_breakpoint", "merge_rules", "delete_project",
             "infobase_sessions", "cancel_job", "delete_infobase", "delete_metadata", "debug_pause",
             "import_project_from_file", "export_configuration_to_file"));
         expected.addAll(Set.of("switch_git_branch", "create_git_branch", "set_branch_infobase",
@@ -140,14 +141,14 @@ public class ToolPresetLegacyRecognitionTest
     }
 
     @Test
-    public void testFirstReleaseSnapshotIsRecognizedAfterLaunchRename()
+    public void testFirstReleaseSnapshotIsRecognizedWithoutRewritingToolNames()
     {
         PreferenceStore store = stored(CODE_REVIEW_V4, 0);
         store.setToDefault(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION);
         ToolSettingsService.ensureMigratedForTest(store);
         assertEquals("code-review", store.getString(PRESET_ID));
-        assertFalse(disabled(store).contains("debug_launch"));
-        assertTrue(disabled(store).contains("launch"));
+        assertTrue(disabled(store).contains("debug_launch"));
+        assertFalse(disabled(store).contains("launch"));
     }
 
     @Test

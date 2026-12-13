@@ -15,6 +15,7 @@ import java.util.function.BiPredicate;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectStopType;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -24,7 +25,6 @@ import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.IServiceContextLifecycleListener;
 import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Utility class for waiting on project lifecycle events.
@@ -60,19 +60,19 @@ public final class LifecycleWaiter
     {
         if (dtProject == null)
         {
-            Activator.logInfo("No DtProject provided for lifecycle wait"); //$NON-NLS-1$
+            Log.info("No DtProject provided for lifecycle wait"); //$NON-NLS-1$
             return null;
         }
         
-        IServicesOrchestrator orchestrator = Activator.getDefault().getServicesOrchestrator();
+        IServicesOrchestrator orchestrator = EdtAccess.projects().getServicesOrchestrator();
         if (orchestrator == null)
         {
-            Activator.logInfo("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
             return null;
         }
         
         String projectName = dtProject.getName();
-        Activator.logInfo("Preparing lifecycle listener for project restart: " + projectName); //$NON-NLS-1$
+        Log.info("Preparing lifecycle listener for project restart: " + projectName); //$NON-NLS-1$
         
         return new ProjectRestartWaiter(orchestrator, projectName);
     }
@@ -87,11 +87,11 @@ public final class LifecycleWaiter
      */
     public static ProjectRestartWaiter prepareForRestart(String projectName)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         IServicesOrchestrator orchestrator = activator == null ? null : activator.getServicesOrchestrator();
         if (projectName == null || orchestrator == null)
         {
-            Activator.logInfo("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
             return null;
         }
         return new ProjectRestartWaiter(orchestrator, projectName);
@@ -118,18 +118,18 @@ public final class LifecycleWaiter
     {
         if (dtProject == null)
         {
-            Activator.logInfo("No DtProject provided for lifecycle wait"); //$NON-NLS-1$
+            Log.info("No DtProject provided for lifecycle wait"); //$NON-NLS-1$
             return false;
         }
         
-        IServicesOrchestrator orchestrator = Activator.getDefault().getServicesOrchestrator();
+        IServicesOrchestrator orchestrator = EdtAccess.projects().getServicesOrchestrator();
         if (orchestrator == null)
         {
-            Activator.logInfo("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
             return false;
         }
         
-        IWorkspaceOrchestrator workspaceOrchestrator = Activator.getDefault().getWorkspaceOrchestrator();
+        IWorkspaceOrchestrator workspaceOrchestrator = EdtAccess.projects().getWorkspaceOrchestrator();
         BooleanSupplier alreadyStarted =
             () -> workspaceOrchestrator != null && workspaceOrchestrator.isStarted(dtProject);
         return waitForProjectStarted(orchestrator, alreadyStarted, dtProject.getName(), timeoutMs, REPROBE_MS);
@@ -162,7 +162,7 @@ public final class LifecycleWaiter
     /** Registers before deletion, including for a project whose DT context is already absent. */
     public static ProjectReleaseWaiter prepareForRelease(IProject project, String projectName)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         return activator == null ? null : prepareForRelease(project, projectName,
             activator.getServicesOrchestrator(), activator.getDtProjectManager(),
             activator.getWorkspaceOrchestrator());
@@ -255,7 +255,7 @@ public final class LifecycleWaiter
                 }
                 if (deadline - now <= 0)
                 {
-                    Activator.logInfo("Timeout waiting for the project to become ready (restart or build still pending)"); //$NON-NLS-1$
+                    Log.info("Timeout waiting for the project to become ready (restart or build still pending)"); //$NON-NLS-1$
                     return false;
                 }
                 Thread.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));
@@ -277,7 +277,7 @@ public final class LifecycleWaiter
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Could not probe for pending restarts (" + e + "); counted as pending"); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Could not probe for pending restarts (" + e + "); counted as pending"); //$NON-NLS-1$ //$NON-NLS-2$
             return true;
         }
     }
@@ -311,7 +311,7 @@ public final class LifecycleWaiter
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0)
                 {
-                    Activator.logInfo("Timeout waiting for project lifecycle state: " + projectName); //$NON-NLS-1$
+                    Log.info("Timeout waiting for project lifecycle state: " + projectName); //$NON-NLS-1$
                     return false;
                 }
                 long slice = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(Math.max(1L, reprobeMs)));
@@ -325,7 +325,7 @@ public final class LifecycleWaiter
         {
             try
             {
-                Activator.logInfo("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
+                Log.info("Lifecycle wait interrupted for: " + projectName); //$NON-NLS-1$
                 return false;
             }
             finally
@@ -344,7 +344,7 @@ public final class LifecycleWaiter
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Could not probe lifecycle state of " + projectName + " (" + e //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Could not probe lifecycle state of " + projectName + " (" + e //$NON-NLS-1$ //$NON-NLS-2$
                 + "); waiting for its lifecycle event"); //$NON-NLS-1$
             return false;
         }
@@ -404,7 +404,7 @@ public final class LifecycleWaiter
                 catch (RuntimeException e)
                 {
                     cleaned.set(false);
-                    Activator.logError("Error removing lifecycle listener", e); //$NON-NLS-1$
+                    Log.error("Error removing lifecycle listener", e); //$NON-NLS-1$
                 }
             }
         }
@@ -484,7 +484,7 @@ public final class LifecycleWaiter
                         
                         if (contextProject != null && projectName.equals(contextProject.getName()))
                         {
-                            Activator.logInfo("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
+                            Log.info("Lifecycle event for " + projectName + ": " + state); //$NON-NLS-1$ //$NON-NLS-2$
                             recordState(projectContext, state);
                         }
                     }
@@ -493,7 +493,7 @@ public final class LifecycleWaiter
             
             // Register listener immediately in constructor
             orchestrator.addListener(listener);
-            Activator.logInfo("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
+            Log.info("Lifecycle listener registered for: " + projectName); //$NON-NLS-1$
         }
         
         private void recordState(ProjectContext context, ServiceState state)
@@ -614,7 +614,7 @@ public final class LifecycleWaiter
             try
             {
                 orchestrator.removeListener(listener);
-                Activator.logInfo("Lifecycle listener removed for: " + projectName); //$NON-NLS-1$
+                Log.info("Lifecycle listener removed for: " + projectName); //$NON-NLS-1$
             }
             catch (Exception e)
             {
@@ -622,7 +622,7 @@ public final class LifecycleWaiter
                 // the caller's fallback cleanup can try again. Keeping it set would retire a still
                 // -live listener for the rest of the session.
                 cleaned.set(false);
-                Activator.logError("Error removing lifecycle listener", e); //$NON-NLS-1$
+                Log.error("Error removing lifecycle listener", e); //$NON-NLS-1$
             }
         }
     }

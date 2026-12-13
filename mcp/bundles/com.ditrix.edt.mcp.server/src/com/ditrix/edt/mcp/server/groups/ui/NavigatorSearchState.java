@@ -17,7 +17,7 @@ import org.eclipse.jface.viewers.ViewerFilter;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
 
-import com.ditrix.edt.mcp.server.tags.ui.TagSearchFilter;
+import com.ditrix.edt.mcp.server.navigator.FolderAwareFilter;
 import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
 
 /**
@@ -35,7 +35,6 @@ import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
  * and group filtering would stay off forever.</p>
  */
 public final class NavigatorSearchState {
-
     /** Methods that expose the active pattern, on a filter or on its state holder. */
     private static final String[] PATTERN_ACCESSORS = {"getActivePattern", "getPattern", "getSearchText"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -87,18 +86,17 @@ public final class NavigatorSearchState {
             if (filter == null || filter == self || !isTextSearchFilter(filter)) {
                 continue;
             }
-            String pattern = readPattern(filter);
-            if (pattern != null) {
-                if (!pattern.isEmpty()) {
-                    return true;
-                }
-            } else if (navigatorPattern == null) {
-                // Neither the Navigator nor the filter can be asked - stay on the safe side
-                // and keep grouped objects visible in their original location.
+            if (hasActivePattern(filter, navigatorPattern)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean hasActivePattern(ViewerFilter filter, String navigatorPattern) {
+        String pattern = readPattern(filter);
+        // If neither pattern is readable, keep grouped objects visible in their original location.
+        return pattern == null ? navigatorPattern == null : !pattern.isEmpty();
     }
 
     /**
@@ -156,8 +154,7 @@ public final class NavigatorSearchState {
      * worth questioning - the answer always comes from its pattern when there is one.
      */
     private static boolean isTextSearchFilter(ViewerFilter filter) {
-        // The tag filter handles groups itself, it must never disable group filtering.
-        if (filter instanceof TagSearchFilter) {
+        if (filter instanceof FolderAwareFilter) {
             return false;
         }
         String className = filter.getClass().getName();

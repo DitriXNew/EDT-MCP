@@ -24,7 +24,6 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 
 /**
  * Covers {@link CheckDescriptionLoader}: the shipped descriptions resolve without any
@@ -60,7 +59,7 @@ public class CheckDescriptionLoaderTest
     {
         if (savedChecksFolder != null)
         {
-            preferenceStore().setValue(PreferenceConstants.PREF_CHECKS_FOLDER, savedChecksFolder);
+            preferenceStore().setValue(ToolPreferences.PREF_CHECKS_FOLDER, savedChecksFolder);
             savedChecksFolder = null;
         }
     }
@@ -99,8 +98,8 @@ public class CheckDescriptionLoaderTest
         IPreferenceStore store = preferenceStore();
         Assume.assumeTrue("needs a preference store to point at an override folder", store != null);
         assertTrue("the folder must exist before it is configured", Files.isDirectory(folder)); //$NON-NLS-1$
-        savedChecksFolder = store.getString(PreferenceConstants.PREF_CHECKS_FOLDER);
-        store.setValue(PreferenceConstants.PREF_CHECKS_FOLDER, stored);
+        savedChecksFolder = store.getString(ToolPreferences.PREF_CHECKS_FOLDER);
+        store.setValue(ToolPreferences.PREF_CHECKS_FOLDER, stored);
         Assume.assumeTrue("the preference store must accept the override folder", //$NON-NLS-1$
             CheckDescriptionLoader.hasOverrideFolder());
     }
@@ -348,7 +347,7 @@ public class CheckDescriptionLoaderTest
         // State the premise: if the store ever trimmed on the way in, this test would be proving
         // nothing about the loader and should say so here rather than pass by accident.
         assertEquals("the preference must keep the padding for this test to mean anything", //$NON-NLS-1$
-            padded, preferenceStore().getString(PreferenceConstants.PREF_CHECKS_FOLDER));
+            padded, preferenceStore().getString(ToolPreferences.PREF_CHECKS_FOLDER));
         assertEquals("a padded preference value must still find its folder", //$NON-NLS-1$
             "FROM THE PADDED VALUE", CheckDescriptionLoader.load(SHIPPED_CHECK)); //$NON-NLS-1$
     }

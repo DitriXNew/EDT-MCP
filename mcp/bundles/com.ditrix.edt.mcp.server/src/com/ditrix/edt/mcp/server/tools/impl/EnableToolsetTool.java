@@ -10,9 +10,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -87,7 +88,7 @@ public class EnableToolsetTool implements IMcpTool
     {
         try
         {
-            List<String> requested = JsonUtils.extractArrayArgument(params, "toolsets"); //$NON-NLS-1$
+            List<String> requested = JsonArrayArguments.extractArrayArgument(params, "toolsets"); //$NON-NLS-1$
             if (requested == null || requested.isEmpty())
             {
                 return ToolResult.error(
@@ -146,7 +147,7 @@ public class EnableToolsetTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in enable_toolset", e); //$NON-NLS-1$
+            Log.error("Error in enable_toolset", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }

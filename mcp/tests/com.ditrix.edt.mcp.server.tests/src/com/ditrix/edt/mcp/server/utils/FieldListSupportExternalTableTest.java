@@ -181,7 +181,7 @@ public class FieldListSupportExternalTableTest
     public void testRussianTypeAndKindTokensResolveToTheSameFieldId()
     {
         Table table = table();
-        String ru = f.RU_EDS + ".Eds." + f.RU_TABLE + ".T." + f.RU_FIELD + ".Id"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String ru = ExternalDataSourceFixtures.RU_EDS + ".Eds." + ExternalDataSourceFixtures.RU_TABLE + ".T." + ExternalDataSourceFixtures.RU_FIELD + ".Id"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertEquals(resolved(table, KEY, array(ID)), resolved(table, KEY, array(ru)));
         assertEquals(resolved(table, KEY, array(ID)),
             resolved(table, KEY, array(ID.toLowerCase(java.util.Locale.ROOT)))); // names compare case-insensitively
@@ -268,7 +268,7 @@ public class FieldListSupportExternalTableTest
     public void testTheSameFieldTwiceIsRefusedWhateverTheSpelling()
     {
         Table table = table();
-        String ru = f.RU_EDS + ".Eds." + f.RU_TABLE + ".T." + f.RU_FIELD + ".Id"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String ru = ExternalDataSourceFixtures.RU_EDS + ".Eds." + ExternalDataSourceFixtures.RU_TABLE + ".T." + ExternalDataSourceFixtures.RU_FIELD + ".Id"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertContains(refused(table, KEY, array(ID, ru)), "twice"); //$NON-NLS-1$
     }
 
@@ -307,11 +307,11 @@ public class FieldListSupportExternalTableTest
     @Test
     public void testATablesProxyIsTheFieldsPathOfTheTablesOwnTopObject()
     {
-        URI uri = FieldListSupport.proxyUri("engine-1", "ExternalDataSource.Eds.Table.T", "Field:Id"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        URI uri = FieldReferences.proxyUri("engine-1", "ExternalDataSource.Eds.Table.T", "Field:Id"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("ExternalDataSource.Eds.Table.T", BmUriUtil.extractTopObjectFqn(uri)); //$NON-NLS-1$
         assertEquals("/fields:" + BmUriUtil.encodeCollectionItemId("Field:Id"), //$NON-NLS-1$ //$NON-NLS-2$
             BmUriUtil.extractContainmentPath(uri));
-        assertEquals(ID, FieldListSupport.addressOfUri(uri));
+        assertEquals(ID, FieldReferences.addressOfUri(uri));
     }
 
     @Test
@@ -344,14 +344,14 @@ public class FieldListSupportExternalTableTest
         JsonObject good = new JsonObject();
         good.addProperty("name", "keyFields"); //$NON-NLS-1$ //$NON-NLS-2$
         good.add("value", array(ID)); //$NON-NLS-1$
-        assertNull(MetadataPropertyApplier.prepareFieldList(table, "keyFields", good, info, out)); //$NON-NLS-1$
+        assertNull(MetadataScalarPreparation.prepareFieldList(table, "keyFields", good, info, out)); //$NON-NLS-1$
         assertEquals(1, out.size());
 
         List<MetadataPropertyApplier.PreparedChange> refusedOut = new ArrayList<>();
         JsonObject bad = new JsonObject();
         bad.addProperty("name", "keyFields"); //$NON-NLS-1$ //$NON-NLS-2$
         bad.add("value", array("ExternalDataSource.Eds.Table.U.Field.Id")); //$NON-NLS-1$ //$NON-NLS-2$
-        String error = MetadataPropertyApplier.prepareFieldList(table, "keyFields", bad, info, refusedOut); //$NON-NLS-1$
+        String error = MetadataScalarPreparation.prepareFieldList(table, "keyFields", bad, info, refusedOut); //$NON-NLS-1$
         assertNotNull(error);
         assertTrue(refusedOut.isEmpty());
         assertTrue("nothing written to the model by preparation", table.getKeyFields().isEmpty()); //$NON-NLS-1$

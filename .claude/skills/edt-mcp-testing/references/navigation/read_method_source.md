@@ -2,7 +2,7 @@
 
 **Purpose.** Reads a single procedure/function from a BSL module by `modulePath` + `methodName` (case-insensitive), instead of reading the whole (often huge) module. Returns YAML frontmatter (`projectName`, `module`, `method`, `type`, `export`, `startLine`, `endLine`, `totalLines`, plus `region` when the method sits inside a `#Region`) followed by the method source in a fenced ` ```bsl ` block. Read-only — never mutates.
 
-**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). No open editor, cursor position, or saved selection is required. The tool first tries the BSL EMF model (`BslModuleUtils.loadModule`, runs on the UI thread via `display.syncExec`); if the EMF model isn't available it falls back to a pure text scan (`findMethodViaText`) over the file read from workspace/filesystem (UTF-8 BOM aware). Either path works headless. Does not mutate; no revert needed.
+**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). No open editor, cursor position, or saved selection is required. The tool first tries the BSL EMF model (`BslModuleModels.loadModule`, runs on the UI thread via `display.syncExec`); if the EMF model isn't available it falls back to a pure text scan (`findMethodViaText`) over the file read from workspace/filesystem (UTF-8 BOM aware). Either path works headless. Does not mutate; no revert needed.
 
 **Call (real):**
 ```

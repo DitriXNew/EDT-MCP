@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.ProjectContext;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,12 +14,12 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.Log;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -160,7 +158,7 @@ public class ListProjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to list projects", e); //$NON-NLS-1$
+            Log.error("Failed to list projects", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -215,7 +213,7 @@ public class ListProjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to list projects", e); //$NON-NLS-1$
+            Log.error("Failed to list projects", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
 

@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
@@ -74,7 +74,7 @@ public final class WriteReadinessWait
     {
         try
         {
-            return Integer.valueOf(JsonUtils.extractStrictInt(params, KEY, 0, 0, maxSeconds));
+            return Integer.valueOf(JsonNumbers.extractStrictInt(params, KEY, 0, 0, maxSeconds));
         }
         catch (IllegalArgumentException e)
         {

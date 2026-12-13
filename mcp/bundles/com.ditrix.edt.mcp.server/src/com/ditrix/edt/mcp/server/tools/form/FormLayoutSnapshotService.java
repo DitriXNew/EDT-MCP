@@ -22,7 +22,7 @@ import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 
 import com._1c.g5.v8.dt.mcore.UndefinedValue;
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -186,7 +186,7 @@ public class FormLayoutSnapshotService
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to capture form layout snapshot", e); //$NON-NLS-1$
+            Log.error("Failed to capture form layout snapshot", e); //$NON-NLS-1$
             return errorYaml("Failed to capture form layout snapshot: " + e.getMessage()); //$NON-NLS-1$
         }
     }
@@ -950,7 +950,7 @@ public class FormLayoutSnapshotService
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {
-                Activator.logWarning("Cannot read form layout member " + memberName + "; value is unknown: " + e);
+                Log.warning("Cannot read form layout member " + memberName + "; value is unknown: " + e);
             }
             return null;
         }
@@ -990,7 +990,7 @@ public class FormLayoutSnapshotService
             String memberName = target.getClass().getName() + "." + methodName;
             if (reflectiveFailures.add(memberName))
             {
-                Activator.logWarning("Cannot read form layout member " + memberName + "; value is unknown: " + e);
+                Log.warning("Cannot read form layout member " + memberName + "; value is unknown: " + e);
             }
             return null;
         }

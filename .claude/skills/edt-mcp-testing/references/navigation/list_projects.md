@@ -37,7 +37,7 @@ When the workspace has no projects the body is `*No projects found.*` under the 
 
 **Gotchas.**
 - **Output format.** The default returns a markdown resource (`embedded://list_projects.md`); parse its table. With `format="json"`, read the rows from `structuredContent.projects` and inspect the optional `reason` for non-ready projects.
-- **Error contract is different too.** On an unexpected internal failure the tool returns a plain markdown string `**Error:** <message>` (it logs via `Activator.logError` and returns that string) — it does NOT use the structured `{success:false,error}` / `isError:true` envelope that argument-validating tools use. There are no arguments to validate here, so the structured-error path is effectively unreachable from the caller side.
+- **Error contract.** Internal failures in either format return a structured `{success:false,error}` payload with `isError:true`. A closed project is still a row in a successful result.
 - **State is the whole point.** Right after a `-clean` redeploy (or opening a large config like `IRP`) a project can briefly show `State=building`; wait for `ready` before calling resolution/AST/metadata tools, or they may fail or return partial data. Re-run `list_projects` to poll readiness.
 - **Closed projects are thin.** A closed project (`Open=No`) reports `State=not_available` and `-` for EDT Project and Natures — that is expected, not a bug.
 - **Flaky output channel.** If the result text comes back garbled/empty (a bare `Error`/`Done` instead of the table), do not retry-spam. Re-verify independently: the EDT log at `D:\WS\EDT\.metadata\.log` records the full request/response, and the same project list is observable in the EDT Project Explorer.

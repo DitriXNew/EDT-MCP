@@ -24,7 +24,6 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
 /**
@@ -129,7 +128,7 @@ public final class AdoptedReferenceTargets
                 "base target identity could not be determined"); //$NON-NLS-1$
         }
 
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         IConfigurationProvider configurationProvider =
             activator != null ? activator.getConfigurationProvider() : null;
         if (configurationProvider == null)
@@ -227,7 +226,7 @@ public final class AdoptedReferenceTargets
                 return Resolution.incomplete(targetURIs,
                     "base predefined-item name could not be determined"); //$NON-NLS-1$
             }
-            PredefinedItem adoptedItem = PredefinedWriter.findByNameExact(adoptedOwner, itemName);
+            PredefinedItem adoptedItem = PredefinedLookup.findByNameExact(adoptedOwner, itemName);
             if (adoptedItem == null)
             {
                 return Resolution.complete(targetURIs);

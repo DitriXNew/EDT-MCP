@@ -121,17 +121,17 @@ public class FormAdditionalColumnsReviewTest
     @Test
     public void testTablePathOfAdditionalColumnIsNullSafe()
     {
-        assertNull(FormElementWriter.tablePathOfAdditionalColumn(null));
+        assertNull(FormColumnWriter.tablePathOfAdditionalColumn(null));
         assertNull("a detached column has no entry", //$NON-NLS-1$
-            FormElementWriter.tablePathOfAdditionalColumn(AdditionalColumnFixture.column("Loose", 1)));
+            FormColumnWriter.tablePathOfAdditionalColumn(AdditionalColumnFixture.column("Loose", 1)));
         FormAttributeColumn direct = AdditionalColumnFixture.column("Direct", 2);
         f.owner.getColumns().add(direct);
         assertNull("a direct column sits in no additional-column entry", //$NON-NLS-1$
-            FormElementWriter.tablePathOfAdditionalColumn(direct));
+            FormColumnWriter.tablePathOfAdditionalColumn(direct));
         FormAttributeAdditionalColumns entry = f.entry("Object", "Goods");
         FormAttributeColumn extra = AdditionalColumnFixture.column("Extra", 3);
         entry.getColumns().add(extra);
-        assertEquals("Object.Goods", FormElementWriter.tablePathOfAdditionalColumn(extra));
+        assertEquals("Object.Goods", FormColumnWriter.tablePathOfAdditionalColumn(extra));
     }
 
     @Test
@@ -182,11 +182,11 @@ public class FormAdditionalColumnsReviewTest
     @Test
     public void testAnUnavailableServiceIsNotARetry()
     {
-        FormElementWriter.attributeManagementSource = () -> null;
+        FormDataServices.attributeManagementSource = () -> null;
         String management = f.create("Extra", "Goods", new String[1]);
         assertTrue(management, management.contains("form-attribute management service is unavailable")); //$NON-NLS-1$
         assertTrue(management, management.contains("retrying will not help")); //$NON-NLS-1$
-        FormElementWriter.dataSourcesSource = () -> null;
+        FormDataServices.dataSourcesSource = () -> null;
         String sources = f.create("Extra", "Goods", new String[1]);
         assertTrue(sources, sources.contains("data source service is unavailable")); //$NON-NLS-1$
         assertFalse(sources, sources.contains("is not ready")); //$NON-NLS-1$

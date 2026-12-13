@@ -15,8 +15,15 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormDeleteResult;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreview;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationResult;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberMessage;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
@@ -38,17 +45,17 @@ public class MetadataWriteSuccessFqnTest
     @Test
     public void testGenericCreateEchoesCanonicalTokensAndPreservesNames() throws Exception
     {
-        Class<?> infoType = Class.forName(CreateMetadataTool.class.getName() + "$SuccessInfo");
+        Class<?> infoType = Class.forName(CreateMetadataService.class.getName() + "$SuccessInfo");
         Constructor<?> constructor = infoType.getDeclaredConstructors()[0];
         constructor.setAccessible(true);
-        Method success = CreateMetadataTool.class.getDeclaredMethod("success", infoType);
+        Method success = CreateMetadataService.class.getDeclaredMethod("success", infoType, String.class);
         success.setAccessible(true);
         for (String address : memberAddresses())
         {
             Object info = constructor.newInstance(address, MdClassPackage.Literals.CATALOG_ATTRIBUTE,
                 "Форма", true, new CreateMetadataTool.Props(), null, null, false, null,
                 new MdNameNormalizer.Report(false));
-            JsonObject result = parse((String)success.invoke(new CreateMetadataTool(), info));
+            JsonObject result = parse((String)success.invoke(new CreateMetadataTool(), info, null));
             assertEquals(MEMBER, result.get("fqn").getAsString());
             assertEquals("Created " + MEMBER, result.get("message").getAsString());
             assertEquals("Форма", result.get("name").getAsString());
@@ -62,10 +69,10 @@ public class MetadataWriteSuccessFqnTest
             "Справочник.Справочник.Форма.Макет.Реквизит.Форма",
             "Catalog.Справочник.Форма.Макет.Attribute.Форма"))
         {
-            JsonObject result = parse(CreateMetadataTool.formMemberResult(address,
+            JsonObject result = parse(FormMemberMessage.formMemberResult(address,
                 "FormAttribute", "Форма", true, null).toJson());
             assertEquals(FORM_MEMBER, result.get("fqn").getAsString());
-            assertEquals("Created " + FORM_MEMBER, CreateMetadataTool.formMemberCreatedMessage(
+            assertEquals("Created " + FORM_MEMBER, FormMemberMessage.formMemberCreatedMessage(
                 FormElementWriter.Kind.ATTRIBUTE, address, "Форма", null));
         }
     }
@@ -77,7 +84,7 @@ public class MetadataWriteSuccessFqnTest
         for (String address : List.of(canonical,
             "Справочник.Справочник.Форма.Макет.Реквизит.Object.Колонка.Реквизит.Форма"))
         {
-            JsonObject result = parse(CreateMetadataTool.formMemberResult(address,
+            JsonObject result = parse(FormMemberMessage.formMemberResult(address,
                 "FormAttributeColumn", "Форма", true, "Object.Реквизит").toJson());
             assertEquals(canonical, result.get("fqn").getAsString());
             assertEquals("Object.Реквизит", result.get("tablePath").getAsString());
@@ -91,7 +98,7 @@ public class MetadataWriteSuccessFqnTest
         for (String address : List.of(canonical,
             "Справочник.Справочник.Форма.Макет.Команда.Команда"))
         {
-            String message = CreateMetadataTool.formMemberCreatedMessage(
+            String message = FormMemberMessage.formMemberCreatedMessage(
                 FormElementWriter.Kind.COMMAND, address, "Команда", null);
             assertTrue(message, message.startsWith("Created " + canonical + "."));
             assertTrue(message, message.contains("'" + canonical + ".Handler.Action'"));
@@ -101,7 +108,7 @@ public class MetadataWriteSuccessFqnTest
     @Test
     public void testModifyEchoesCanonicalTokensInStructuredAndHumanResults() throws Exception
     {
-        Method build = ModifyMetadataTool.class.getDeclaredMethod("buildModifiedResult",
+        Method build = ModificationResult.class.getDeclaredMethod("buildModifiedResult",
             String.class, List.class, boolean.class, MdNameNormalizer.Report.class);
         build.setAccessible(true);
         for (String address : memberAddresses())
@@ -116,12 +123,12 @@ public class MetadataWriteSuccessFqnTest
     @Test
     public void testDeletePreviewEchoesCanonicalTokens() throws Exception
     {
-        Method build = DeleteMetadataTool.class.getDeclaredMethod("buildPreview",
+        Method build = MdClassDelete.class.getDeclaredMethod("buildPreview",
             String.class, IRefactoring.class, List.class);
         build.setAccessible(true);
         for (String address : memberAddresses())
         {
-            JsonObject result = parse((String)build.invoke(new DeleteMetadataTool(), address,
+            JsonObject result = parse((String)build.invoke(new MdClassDelete(new DeleteMetadataTool()), address,
                 mock(IRefactoring.class), List.of()));
             assertEquals(MEMBER, result.get("fqn").getAsString());
             assertEquals("preview", result.get("action").getAsString());
@@ -132,7 +139,7 @@ public class MetadataWriteSuccessFqnTest
     @Test
     public void testRussianDeletePreviewScopeCanBeConfirmedWithItsCanonicalAddress()
     {
-        DeleteMetadataTool.FormDeletePreview data = new DeleteMetadataTool.FormDeletePreview();
+        FormMemberPreview.FormDeletePreview data = new FormMemberPreview.FormDeletePreview();
         data.scope = List.of("Attribute:Форма");
         String hash = ContentHash.of(data.scopeSignature(FORM_MEMBER));
         assertTrue(ContentHash.matches(data.scopeSignature(
@@ -148,8 +155,8 @@ public class MetadataWriteSuccessFqnTest
         for (String address : List.of(FORM_MEMBER,
             "Справочник.Справочник.Форма.Макет.Реквизит.Форма"))
         {
-            FormElementWriter.FormMemberRef ref = FormElementWriter.parse(address);
-            JsonObject result = parse(DeleteMetadataTool.formDeleteResult(address, ref, false,
+            FormElementWriter.FormMemberRef ref = FormMemberAddress.parse(address);
+            JsonObject result = parse(FormDeleteResult.formDeleteResult(address, ref, false,
                 "FormAttribute", null, true));
             assertEquals(FORM_MEMBER, result.get("fqn").getAsString());
             assertTrue(result.toString(), result.get("message").getAsString()

@@ -9,7 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
@@ -39,7 +39,7 @@ public final class BackgroundJobPolling
         }
         try
         {
-            return JsonUtils.extractStrictInt(params, key, defaultSeconds, 0, maxSeconds);
+            return JsonNumbers.extractStrictInt(params, key, defaultSeconds, 0, maxSeconds);
         }
         catch (IllegalArgumentException e)
         {

@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
 
 /** Records what a call asks of its transport, in order, with the responses and the threads that asked. */
 public class RecordingResponder implements ToolCallResponder

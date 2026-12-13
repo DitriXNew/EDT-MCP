@@ -12,7 +12,6 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
 import com._1c.g5.v8.dt.form.model.FormPackage;
-import com.ditrix.edt.mcp.server.Activator;
 
 /** Materializes the external {@code ListSettings.dcss} resource owned by a dynamic-list ext-info. */
 public final class DcsDynamicListContent
@@ -48,7 +47,7 @@ public final class DcsDynamicListContent
         {
             return Result.success(attachedFqn);
         }
-        ITopObjectFqnGenerator generator = Activator.getDefault().getTopObjectFqnGenerator();
+        ITopObjectFqnGenerator generator = EdtAccess.projects().getTopObjectFqnGenerator();
         if (generator == null)
         {
             return Result.failure("The external-property FQN generator needed for ListSettings.dcss " //$NON-NLS-1$

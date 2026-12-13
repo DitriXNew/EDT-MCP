@@ -377,7 +377,7 @@ public class DcsSettingsWriterTest
         DcsPresentationParser.LanguageContext russian =
             new DcsPresentationParser.LanguageContext(Arrays.asList("en", "ru"), "ru"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        DcsSettingsWriter.AppearanceResult result = DcsSettingsWriter.buildAppearanceForTest(
+        DcsSettingsWriter.AppearanceResult result = DcsParameterFixtures.buildAppearanceForTest(
             json("{\"TextColor\":{\"use\":false,\"color\":{" //$NON-NLS-1$
                 + "\"red\":12,\"green\":34,\"blue\":56}}}"), null, russian, available); //$NON-NLS-1$
 
@@ -395,7 +395,7 @@ public class DcsSettingsWriterTest
         JsonObject englishPatch = new JsonObject();
         englishPatch.add(russianTextColor, json("{\"use\":true,\"color\":{" //$NON-NLS-1$
             + "\"red\":65,\"green\":43,\"blue\":21}}")); //$NON-NLS-1$
-        DcsSettingsWriter.AppearanceResult patched = DcsSettingsWriter.buildAppearanceForTest(
+        DcsSettingsWriter.AppearanceResult patched = DcsParameterFixtures.buildAppearanceForTest(
             englishPatch, appearance, english, available);
         assertTrue(patched.error, patched.value != null);
         assertEquals("a bilingual patch must replace the same parameter, not append an alias", //$NON-NLS-1$
@@ -403,7 +403,7 @@ public class DcsSettingsWriterTest
         assertEquals("TextColor", patched.value.getItems().get(0).getParameter().getValue()); //$NON-NLS-1$
         assertTrue(patched.value.getItems().get(0).isUse());
 
-        DcsSettingsWriter.AppearanceResult invalid = DcsSettingsWriter.buildAppearanceForTest(
+        DcsSettingsWriter.AppearanceResult invalid = DcsParameterFixtures.buildAppearanceForTest(
             json("{\"TextColor\":{\"use\":\"false\",\"color\":\"auto\"}}"), //$NON-NLS-1$
             null, english, available);
         assertNull(invalid.value);
@@ -468,8 +468,8 @@ public class DcsSettingsWriterTest
             new DcsPresentationParser.LanguageContext(Arrays.asList("en", "ru", "uk"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "uk", "ru", true); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals("Title", DcsSettingsWriter.parameterName(title, ukrainian)); //$NON-NLS-1$
-        assertEquals("Заголовок", DcsSettingsWriter.parameterName(title, russian)); //$NON-NLS-1$
+        assertEquals("Title", DcsPlatformParameters.parameterName(title, ukrainian)); //$NON-NLS-1$
+        assertEquals("Заголовок", DcsPlatformParameters.parameterName(title, russian)); //$NON-NLS-1$
     }
 
     @Test
@@ -477,7 +477,7 @@ public class DcsSettingsWriterTest
     {
         SettingsParameterValue item = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{\"parameter\":{\"kind\":\"parameter\"," //$NON-NLS-1$
                 + "\"value\":\"ThisParameterDoesNotExist\"},\"value\":\"x\"}"), //$NON-NLS-1$
             LANGUAGES, outputParameters());
@@ -493,7 +493,7 @@ public class DcsSettingsWriterTest
     {
         SettingsParameterValue item = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{\"parameter\":{\"kind\":\"parameter\"," //$NON-NLS-1$
                 + "\"value\":\"VerticalOverallPlacement\"},\"value\":\"None\"}"), //$NON-NLS-1$
             LANGUAGES, outputParameters());
@@ -503,7 +503,7 @@ public class DcsSettingsWriterTest
 
         SettingsParameterValue invalid = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        error = DcsSettingsWriter.applyOutputParameterItemForTest(invalid,
+        error = DcsParameterFixtures.applyOutputParameterItemForTest(invalid,
             json("{\"parameter\":{\"kind\":\"parameter\"," //$NON-NLS-1$
                 + "\"value\":\"VerticalOverallPlacement\"},\"value\":\"Sideways\"}"), //$NON-NLS-1$
             LANGUAGES, outputParameters());
@@ -518,7 +518,7 @@ public class DcsSettingsWriterTest
     {
         SettingsParameterValue item = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{\"parameter\":{\"kind\":\"parameter\","
                 + "\"value\":\"VerticalOverallPlacement\"},"
                 + "\"value\":{\"kind\":\"string\",\"value\":\"None\"}}"),
@@ -530,7 +530,7 @@ public class DcsSettingsWriterTest
 
         SettingsParameterValue malformed = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        error = DcsSettingsWriter.applyOutputParameterItemForTest(malformed,
+        error = DcsParameterFixtures.applyOutputParameterItemForTest(malformed,
             json("{\"parameter\":{\"kind\":\"parameter\","
                 + "\"value\":\"VerticalOverallPlacement\"},"
                 + "\"value\":{\"kind\":\"number\",\"value\":1}}"),
@@ -549,7 +549,7 @@ public class DcsSettingsWriterTest
             new DcsPresentationParser.LanguageContext(Arrays.asList("ru", "en"), "ru"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         SettingsParameterValue localized = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(localized,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(localized,
             json("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"}," //$NON-NLS-1$
                 + "\"value\":{\"ru\":\"Russian report\",\"en\":\"English report\"}}"), //$NON-NLS-1$
             languages, outputParameters());
@@ -560,7 +560,7 @@ public class DcsSettingsWriterTest
 
         SettingsParameterValue bare = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        error = DcsSettingsWriter.applyOutputParameterItemForTest(bare,
+        error = DcsParameterFixtures.applyOutputParameterItemForTest(bare,
             json("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"}," //$NON-NLS-1$
                 + "\"value\":\"Default-language report\"}"), languages, outputParameters()); //$NON-NLS-1$
         assertNull(error);
@@ -574,7 +574,7 @@ public class DcsSettingsWriterTest
     {
         SettingsParameterValue item = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE
             .createSettingsParameterValue();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"}," //$NON-NLS-1$
                 + "\"value\":{\"kind\":\"boolean\",\"value\":true}}"), //$NON-NLS-1$
             LANGUAGES, outputParameters());
@@ -631,7 +631,7 @@ public class DcsSettingsWriterTest
             json("{\"userSettingID\":\"changed\"}"), LANGUAGES); //$NON-NLS-1$
         assertTrue(changed.error(), changed.isSuccess());
 
-        DcsSettingsWriter.commitSettings(existing, changed.settings());
+        DcsSettingsCommit.commitSettings(existing, changed.settings());
 
         assertSame(existing, extInfo.getListSettings());
         assertEquals("changed", existing.getSelection().getUserSettingID()); //$NON-NLS-1$
@@ -2774,7 +2774,7 @@ public class DcsSettingsWriterTest
         body.add("parameter", parameter); //$NON-NLS-1$
         body.addProperty("value", "None"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item, body, languages,
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item, body, languages,
             available);
 
         assertNull(error, error);

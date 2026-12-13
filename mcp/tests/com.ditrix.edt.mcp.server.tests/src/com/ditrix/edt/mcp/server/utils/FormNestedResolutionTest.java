@@ -51,7 +51,7 @@ public class FormNestedResolutionTest
         assertNull(MetadataNodeResolver.resolveAddress(f.scope(), TABLE + ".Form.TF", false)); //$NON-NLS-1$
         // Russian tokens, once normalized, address the same form.
         String ru = MetadataTypeUtils.normalizeFqn(RU_EDS + ".Eds." + RU_TABLE + ".T." + RU_FORM + ".TF"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertSame(tf, FormStructureReader.resolveMdForm(f.scope(), FormElementWriter.parseFormPath(ru)));
+        assertSame(tf, FormStructureReader.resolveMdForm(f.scope(), FormMemberAddress.parseFormPath(ru)));
     }
 
     @Test

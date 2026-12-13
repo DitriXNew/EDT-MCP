@@ -6,6 +6,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -192,7 +194,7 @@ public class WriteLifecycleGateTest
 
             @Override
             String startOrAttachJob(String projectName, String objectFqn, String newName, boolean excludeText,
-                int maxResults, int waitSeconds, long timeoutMs, IRenameAction action)
+                int maxResults, int waitSeconds, long timeoutMs, HostedRename.IRenameAction action)
             {
                 uiWork.incrementAndGet();
                 return "job started"; //$NON-NLS-1$
@@ -239,7 +241,7 @@ public class WriteLifecycleGateTest
     @Test
     public void aRenameOnARestartingProjectIsRefusedBeforeItsSettle()
     {
-        RenameMetadataObjectTool.CascadeSettler settler = RenameMetadataObjectTool.lifecycleFirst(
+        RenamePreflight.CascadeSettler settler = RenamePreflight.lifecycleFirst(
             projectName -> REFUSAL, (projectName, timeoutMs) -> {
                 settles.incrementAndGet();
                 return null;
@@ -247,7 +249,7 @@ public class WriteLifecycleGateTest
         assertEquals(REFUSAL, settler.settle("TestConfiguration", 60_000L)); //$NON-NLS-1$
         assertEquals(0, settles.get());
 
-        RenameMetadataObjectTool.CascadeSettler healthy = RenameMetadataObjectTool.lifecycleFirst(
+        RenamePreflight.CascadeSettler healthy = RenamePreflight.lifecycleFirst(
             projectName -> null, (projectName, timeoutMs) -> {
                 settles.incrementAndGet();
                 return null;
@@ -336,11 +338,11 @@ public class WriteLifecycleGateTest
     public void aRenameConfirmIsReCheckedInsideTheUiThreadBodyRightBeforeTheRename() throws Exception
     {
         java.util.List<String> order = new java.util.ArrayList<>();
-        RenameMetadataObjectTool.IRenameAction refused = RenameMetadataObjectTool.hostedAction("Catalog.Products", //$NON-NLS-1$
+        HostedRename.IRenameAction refused = HostedRename.hostedAction("Catalog.Products", //$NON-NLS-1$
             "Goods", true, body -> { //$NON-NLS-1$
                 order.add("dispatched"); //$NON-NLS-1$
                 body.run();
-            }, RenameMetadataObjectTool.recheckedWork(() -> {
+            }, HostedRename.recheckedWork(() -> {
                 order.add("re-checked"); //$NON-NLS-1$
                 return REFUSAL;
             }, (progress, monitor) -> {
@@ -350,9 +352,9 @@ public class WriteLifecycleGateTest
             new org.eclipse.core.runtime.NullProgressMonitor()));
         assertEquals(java.util.List.of("dispatched", "re-checked"), order); //$NON-NLS-1$ //$NON-NLS-2$
 
-        RenameMetadataObjectTool.IRenameAction healthy = RenameMetadataObjectTool.hostedAction("Catalog.Products", //$NON-NLS-1$
+        HostedRename.IRenameAction healthy = HostedRename.hostedAction("Catalog.Products", //$NON-NLS-1$
             "Goods", true, Runnable::run, //$NON-NLS-1$
-            RenameMetadataObjectTool.recheckedWork(() -> null, (progress, monitor) -> "renamed")); //$NON-NLS-1$
+            HostedRename.recheckedWork(() -> null, (progress, monitor) -> "renamed")); //$NON-NLS-1$
         assertEquals("renamed", healthy.rename(new com.ditrix.edt.mcp.server.tools.rename.RenameProgress(), //$NON-NLS-1$
             new org.eclipse.core.runtime.NullProgressMonitor()));
     }
@@ -361,12 +363,12 @@ public class WriteLifecycleGateTest
     @Test
     public void theProductionRenameConfirmWiresTheUiThreadReCheck() throws Exception
     {
-        String flat = source("tools/impl/RenameMetadataObjectTool.java"); //$NON-NLS-1$
+        String flat = source("tools/rename/RenameOperation.java"); //$NON-NLS-1$
         assertTrue(flat.contains("hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm " //$NON-NLS-1$
-            + "? rename : recheckedWork(() -> uiThreadLifecycleRefusalOrNull(projectName, " //$NON-NLS-1$
+            + "? rename : HostedRename.recheckedWork(() -> uiLifecycle.apply(projectName, " //$NON-NLS-1$
             + "registeredAtLateCheck.get()), rename))")); //$NON-NLS-1$
         assertTrue(flat.contains("registeredAtLateCheck.set(Boolean.TRUE.equals(" //$NON-NLS-1$
-            + "registeredBeforeHandOffOrNull(projectName))); String late = lifecycleRefusalOrNull(projectName);")); //$NON-NLS-1$
+            + "registered.apply(projectName))); String late = this.lifecycle.apply(projectName);")); //$NON-NLS-1$
     }
 
     /** The shared writers read the registration off the UI thread before their late full re-check, too. */

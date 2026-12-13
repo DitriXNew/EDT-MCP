@@ -46,7 +46,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.ForRoleType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Group;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Item;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Panel;
@@ -198,7 +197,7 @@ public class CommandInterfaceSupportEditTest
         CommandInterfaceSupport.EditResult result = edit(sectionHiding(PRINT, PRINT, EXPORT), section(PRINT, EXPORT),
             "[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
 
-        assertEquals(CommandInterfaceSupport.sectionChangedError(OWNER, stale), result.error);
+        assertEquals(CommandEdits.sectionChangedError(OWNER, stale), result.error);
         assertNull(result.plan);
         verify(model, never()).execute(any());
         assertTrue(applied.isEmpty());
@@ -211,7 +210,7 @@ public class CommandInterfaceSupportEditTest
         CommandInterfaceSupport.EditResult result = edit(section(PRINT, EXPORT), sectionHiding(PRINT, PRINT, EXPORT),
             "[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
 
-        assertEquals(CommandInterfaceSupport.sectionChangedError(OWNER, stale), result.error);
+        assertEquals(CommandEdits.sectionChangedError(OWNER, stale), result.error);
         assertNull(result.plan);
         assertTrue(applied.isEmpty());
     }
@@ -387,7 +386,7 @@ public class CommandInterfaceSupportEditTest
 
         IBmTransaction tx = mock(IBmTransaction.class);
         when(tx.getTopObjectByFqn(SECTION_FQN)).thenReturn((IBmObject)CmiFactory.eINSTANCE.createCommandInterface());
-        JsonObject stored = CommandInterfaceSupport.storedState(tx, SECTION_FQN, plan);
+        JsonObject stored = CommandReadBack.storedState(tx, SECTION_FQN, plan);
 
         assertEquals(JsonParser.parseString("{'CommonCommand.Archive':{visible:'default',group:'default'}," //$NON-NLS-1$
             + "'CommonCommand.Export':{visible:'default',group:'default'}}"), stored.get("commands")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -417,7 +416,7 @@ public class CommandInterfaceSupportEditTest
         Plan plan = section(PRINT, EXPORT).plan(entries("[{command:'CommonCommand.Print', visible:false}]"), //$NON-NLS-1$
             ref -> null).plan;
 
-        JsonObject readBack = CommandInterfaceSupport.storedState(tx, SECTION_FQN, plan);
+        JsonObject readBack = CommandReadBack.storedState(tx, SECTION_FQN, plan);
 
         assertEquals("CommandGroup.Other", //$NON-NLS-1$
             readBack.getAsJsonObject("commands").getAsJsonObject(PRINT).get("group").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -437,7 +436,7 @@ public class CommandInterfaceSupportEditTest
         stored.getFor().add(forRole(manager, false));
         stored.getFor().add(forRole(missing, true));
 
-        AdjustableBoolean written = CommandInterfaceSupport.toAdjustableBoolean(config,
+        AdjustableBoolean written = CommandCustomization.toAdjustableBoolean(config,
             new Visibility(false, Collections.singletonMap("Role.Manager", true)), stored); //$NON-NLS-1$
 
         assertFalse(written.isCommon());
@@ -446,7 +445,7 @@ public class CommandInterfaceSupportEditTest
         assertTrue(written.getFor().get(0).isValue());
         assertSame("the unresolved override is carried over as stored", missing, written.getFor().get(1).getRole()); //$NON-NLS-1$
         assertTrue(written.getFor().get(1).isValue());
-        assertTrue(CommandInterfaceSupport.toAdjustableBoolean(config,
+        assertTrue(CommandCustomization.toAdjustableBoolean(config,
             new Visibility(false, Collections.emptyMap()), null).getFor().isEmpty());
     }
 
@@ -465,7 +464,7 @@ public class CommandInterfaceSupportEditTest
         stored.getFor().add(forRole(null, true));
         stored.getFor().add(forRole(oldManager, false));
 
-        AdjustableBoolean written = CommandInterfaceSupport.toAdjustableBoolean(config,
+        AdjustableBoolean written = CommandCustomization.toAdjustableBoolean(config,
             new Visibility(false, Collections.singletonMap("Role.Manager", true)), stored); //$NON-NLS-1$
 
         assertEquals(3, written.getFor().size());
@@ -489,7 +488,7 @@ public class CommandInterfaceSupportEditTest
     public void testANewCommandInterfaceReportsTheFqnItWasAttachedUnder()
     {
         IBmTransaction tx = mock(IBmTransaction.class);
-        CommandInterfaceSupport.Target target = CommandInterfaceSupport.registeredOrAttached(tx, SECTION_FQN);
+        CommandStorage.Target target = CommandStorage.registeredOrAttached(tx, SECTION_FQN);
 
         ArgumentCaptor<IBmObject> attached = ArgumentCaptor.forClass(IBmObject.class);
         verify(tx).attachTopObject(attached.capture(), eq(SECTION_FQN));
@@ -503,7 +502,7 @@ public class CommandInterfaceSupportEditTest
         IBmTransaction tx = mock(IBmTransaction.class);
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         when(tx.getTopObjectByFqn(SECTION_FQN)).thenReturn((IBmObject)stored);
-        CommandInterfaceSupport.Target target = CommandInterfaceSupport.registeredOrAttached(tx, SECTION_FQN);
+        CommandStorage.Target target = CommandStorage.registeredOrAttached(tx, SECTION_FQN);
 
         assertSame(stored, target.commandInterface);
         assertEquals(SECTION_FQN, target.fqn);
@@ -535,7 +534,7 @@ public class CommandInterfaceSupportEditTest
             applied.add(plan);
             return new CommandInterfaceSupport.Applied(SECTION_FQN, null);
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier,
+        return CommandEdits.edit(model, entries, planner, verifier, applier,
             (tx, fqn, plan) -> new JsonObject(), exported::add, OWNER);
     }
 
@@ -552,7 +551,7 @@ public class CommandInterfaceSupportEditTest
             applied.add(plan);
             return new CommandInterfaceSupport.Applied(null, new CommandInterfaceSupport.StateStep(true, OWNER));
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier, (tx, fqn, plan) -> {
+        return CommandEdits.edit(model, entries, planner, verifier, applier, (tx, fqn, plan) -> {
             fail("a write that left the section's own file alone has nothing to read back"); //$NON-NLS-1$
             return null;
         }, exported::add, OWNER);
@@ -579,7 +578,7 @@ public class CommandInterfaceSupportEditTest
             return new CommandInterfaceSupport.Applied(plan.isEmpty() ? null : SECTION_FQN,
                 new CommandInterfaceSupport.StateStep(!extendedAtWrite, OWNER));
         };
-        return CommandInterfaceSupport.edit(model, entries, planner, verifier, applier,
+        return CommandEdits.edit(model, entries, planner, verifier, applier,
             (tx, fqn, plan) -> new JsonObject(), exported::add, OWNER);
     }
 

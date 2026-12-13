@@ -8,7 +8,7 @@ package com.ditrix.edt.mcp.server.tags;
 
 import java.util.Set;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 
 /**

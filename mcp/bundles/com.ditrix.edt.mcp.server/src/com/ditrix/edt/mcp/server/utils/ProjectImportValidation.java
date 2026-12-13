@@ -18,7 +18,6 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.IRuntime;
 import com._1c.g5.v8.dt.platform.IRuntimeRegistry;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.DumpKind;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.SourceKind;
 
@@ -208,8 +207,8 @@ public final class ProjectImportValidation
             return "Invalid " + label + " '" + platformVersion //$NON-NLS-1$ //$NON-NLS-2$
                 + "'. Use a three-part runtime version such as '8.3.27', without a build number."; //$NON-NLS-1$
         }
-        Activator activator = Activator.getDefault();
-        IRuntimeRegistry registry = activator == null ? null : activator.getRuntimeRegistry();
+        EdtAccess.Applications services = EdtAccess.applications();
+        IRuntimeRegistry registry = services == null ? null : services.getRuntimeRegistry();
         if (registry == null || registry.getRuntime(version) != null)
         {
             return null;
@@ -233,8 +232,8 @@ public final class ProjectImportValidation
     {
         try
         {
-            Activator activator = Activator.getDefault();
-            IV8ProjectManager manager = activator == null ? null : activator.getV8ProjectManager();
+            EdtAccess.Projects services = EdtAccess.projects();
+            IV8ProjectManager manager = services == null ? null : services.getV8ProjectManager();
             IV8Project v8Project = manager == null ? null : manager.getProject(baseProject);
             return v8Project == null || v8Project.getVersion() == null ? null
                 : v8Project.getVersion().toString();

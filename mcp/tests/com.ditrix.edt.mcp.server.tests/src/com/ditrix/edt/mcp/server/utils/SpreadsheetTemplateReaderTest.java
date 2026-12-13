@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.moxel.MoxelFactory;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;

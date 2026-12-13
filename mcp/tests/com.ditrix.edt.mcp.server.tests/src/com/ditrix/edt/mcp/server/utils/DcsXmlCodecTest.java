@@ -18,6 +18,8 @@ import org.mockito.Mockito;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetLink;
@@ -26,7 +28,6 @@ import com._1c.g5.v8.dt.dcs.model.schema.DcsFactory;
 import com._1c.g5.v8.dt.dcs.model.settings.SettingsVariant;
 import com._1c.g5.v8.dt.dcs.util.DcsV8Serializer;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -98,7 +99,7 @@ public class DcsXmlCodecTest
             field.setDataPath("Field" + i);
             schema.getDataSets().get(0).getFields().add(field);
         }
-        var period = DcsSettingsWriter.buildValue(JsonParser.parseString("""
+        var period = DcsSettingsValues.buildValue(JsonParser.parseString("""
             {"kind":"standardPeriod","value":{"variant":"ThisYear"}}
             """), "period");
         assertNull(period.error);
@@ -331,11 +332,11 @@ public class DcsXmlCodecTest
         JsonObject signal = new JsonObject();
         signal.addProperty("type", "BACKGROUND"); //$NON-NLS-1$ //$NON-NLS-2$
         signal.addProperty("message", "\u0000".repeat( //$NON-NLS-1$ //$NON-NLS-2$
-            McpProtocolHandler.MAX_USER_SIGNAL_MESSAGE_CHARS));
+            McpConstants.MAX_USER_SIGNAL_MESSAGE_CHARS));
         augmented.add("userSignal", signal); //$NON-NLS-1$
         String serialized = GsonProvider.toJson(augmented);
 
-        assertEquals(McpProtocolHandler.MAX_USER_SIGNAL_JSON_AUGMENTATION_CHARS,
+        assertEquals(McpConstants.MAX_USER_SIGNAL_JSON_AUGMENTATION_CHARS,
             serialized.length() - envelope.length());
         assertTrue(serialized.length() <= OutputSizeGuard.MAX_CONTENT_CHARS);
         assertSame("the central guard must not trim the worst-case augmented XML page", //$NON-NLS-1$

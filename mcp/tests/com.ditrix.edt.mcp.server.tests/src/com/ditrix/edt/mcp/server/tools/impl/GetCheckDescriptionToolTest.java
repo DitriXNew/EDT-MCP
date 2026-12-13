@@ -95,7 +95,6 @@ public class GetCheckDescriptionToolTest
     {
         // The description must advertise that a short UID code is accepted (the
         // get_project_errors -> get_check_description chain depends on it).
-        String desc = new GetCheckDescriptionTool().getDescription();
         assertTrue("description should mention the UID code", //$NON-NLS-1$
             new GetCheckDescriptionTool().getGuide().contains("UID")); //$NON-NLS-1$
     }

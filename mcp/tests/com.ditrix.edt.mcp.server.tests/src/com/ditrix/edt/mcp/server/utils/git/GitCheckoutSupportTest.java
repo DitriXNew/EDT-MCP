@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.jgit.api.CheckoutResult;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport.CheckoutOutcome;
 
 /**

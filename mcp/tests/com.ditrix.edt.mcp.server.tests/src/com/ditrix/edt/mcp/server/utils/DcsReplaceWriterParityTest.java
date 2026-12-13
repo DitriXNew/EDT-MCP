@@ -58,7 +58,7 @@ public class DcsReplaceWriterParityTest
         for (int[] channels : List.of(new int[] {300, 0, 0}, new int[] {0, -1, 0}, new int[] {0, 0, 256}))
         {
             ColorValue stored = color(channels);
-            String writer = DcsSettingsWriter.buildTypedParameterValue(json("{\"color\":{\"red\":"
+            String writer = DcsSettingsValues.buildTypedParameterValue(json("{\"color\":{\"red\":"
                 + channels[0] + ",\"green\":" + channels[1] + ",\"blue\":" + channels[2] + "}}"),
                 declared, null, "value").error;
             assertNotNull("the color writer refuses the channels", writer);
@@ -66,7 +66,7 @@ public class DcsReplaceWriterParityTest
             assertParity(writer, guard);
         }
         ColorValue inRange = color(new int[] {12, 34, 255});
-        assertNull(DcsSettingsWriter.buildTypedParameterValue(json("{\"color\":{\"red\":12,\"green\":34,\"blue\":255}}"),
+        assertNull(DcsSettingsValues.buildTypedParameterValue(json("{\"color\":{\"red\":12,\"green\":34,\"blue\":255}}"),
             declared, null, "value").error);
         assertNull(DcsMutationGuard.replaceError(output("Known", inRange), address(), typed("Known", declared)));
     }
@@ -94,7 +94,7 @@ public class DcsReplaceWriterParityTest
     public void testAnEmptyFieldUnderAnUntypedDeclaredTypeRefusesLikeTheTypedWriter()
     {
         DataCompositionField declared = CORE.createDataCompositionField();
-        String writer = DcsSettingsWriter.buildTypedParameterValue(json("{\"kind\":\"field\",\"value\":\"\"}"),
+        String writer = DcsSettingsValues.buildTypedParameterValue(json("{\"kind\":\"field\",\"value\":\"\"}"),
             declared, null, "value").error;
         assertNotNull(writer);
         assertParity(writer, DcsMutationGuard.replaceError(output("Known", field("")), address(),
@@ -116,7 +116,7 @@ public class DcsReplaceWriterParityTest
 
         for (String name : new String[] {"", null})
         {
-            String writer = DcsSettingsWriter.buildValue(json("{\"kind\":\"parameter\",\"value\":"
+            String writer = DcsSettingsValues.buildValue(json("{\"kind\":\"parameter\",\"value\":"
                 + (name == null ? "null" : "\"\"") + "}"), "value").error;
             assertNotNull(writer);
             assertParity(writer, DcsMutationGuard.replaceError(schemaWithInput(parameter(name)), address(),
@@ -133,7 +133,7 @@ public class DcsReplaceWriterParityTest
     @Test
     public void testADataParameterWithAnEmptyNameRefusesLikeTheParameterWriter()
     {
-        String writer = DcsSettingsWriter.buildValue(json("{\"kind\":\"parameter\",\"value\":\"\"}"),
+        String writer = DcsSettingsValues.buildValue(json("{\"kind\":\"parameter\",\"value\":\"\"}"),
             "value").error;
         assertNotNull(writer);
         DataCompositionSchema schema = schema();
@@ -155,7 +155,7 @@ public class DcsReplaceWriterParityTest
             "{\"Known\":{}}", "{\"Known\":null}"})
         {
             DcsSettingsWriter.AppearanceResult written =
-                DcsSettingsWriter.buildAppearanceForTest(json(body), null, null, available);
+                DcsParameterFixtures.buildAppearanceForTest(json(body), null, null, available);
             if (written.error == null)
             {
                 for (DataCompositionParameterValue item : written.value.getItems())
@@ -164,7 +164,7 @@ public class DcsReplaceWriterParityTest
                 }
             }
         }
-        DcsSettingsWriter.AppearanceResult valued = DcsSettingsWriter.buildAppearanceForTest(
+        DcsSettingsWriter.AppearanceResult valued = DcsParameterFixtures.buildAppearanceForTest(
             json("{\"Known\":{\"use\":false,\"value\":{\"kind\":\"boolean\",\"value\":true}}}"), null, null, available);
         assertNull(valued.error, valued.error);
         assertEquals(1, valued.value.getItems().get(0).getValues().size());
@@ -203,7 +203,7 @@ public class DcsReplaceWriterParityTest
 
     private static void assertUntypedParity(Value stored, String body)
     {
-        String writer = DcsSettingsWriter.buildValue(json(body), "value").error;
+        String writer = DcsSettingsValues.buildValue(json(body), "value").error;
         DataCompositionSchema schema = schema();
         dataItem(schema, stored);
         String guard = DcsMutationGuard.replaceError(schema, address(), DcsReplaceTestCatalogues.schema());

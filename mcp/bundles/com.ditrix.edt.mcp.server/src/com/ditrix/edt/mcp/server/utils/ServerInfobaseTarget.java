@@ -30,6 +30,12 @@ public record ServerInfobaseTarget(String server, String infobase)
         {
             return "infobaseServer and infobaseRef are required together for a server infobase."; //$NON-NLS-1$
         }
+        return validateServerRegistration(server, infobase, file, register, standalone);
+    }
+
+    private static String validateServerRegistration(String server, String infobase, String file,
+        boolean register, boolean standalone)
+    {
         if (!register)
         {
             return "Server infobases support mode='register' only. Create the database separately, " //$NON-NLS-1$
@@ -122,6 +128,11 @@ public record ServerInfobaseTarget(String server, String infobase)
                 return false;
             }
         }
+        return validPortSuffix(suffix);
+    }
+
+    private static boolean validPortSuffix(String suffix)
+    {
         if (suffix.isEmpty())
         {
             return true;

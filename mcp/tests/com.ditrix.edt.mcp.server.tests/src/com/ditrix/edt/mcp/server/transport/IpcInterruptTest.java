@@ -1,21 +1,25 @@
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.protocol.*;
+import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.history.*;
+import com.ditrix.edt.mcp.server.*;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
-import java.io.*;
+
 import java.net.*;
 import java.nio.channels.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.stream.Collectors;
+
 import org.junit.*;
-import com.ditrix.edt.mcp.server.*;
-import com.ditrix.edt.mcp.server.history.*;
-import com.ditrix.edt.mcp.server.ipc.*;
-import com.ditrix.edt.mcp.server.protocol.*;
-import com.ditrix.edt.mcp.server.tools.*;
+
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
 import com.google.gson.*;
 
 /** Real authenticated IPC frames with controlled tool completion; no EDT work is started. */

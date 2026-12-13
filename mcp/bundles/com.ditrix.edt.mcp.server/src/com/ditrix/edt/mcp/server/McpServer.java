@@ -29,11 +29,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.function.Consumer;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
 import com.ditrix.edt.mcp.server.tools.impl.EdtDialogTool;
@@ -43,23 +47,28 @@ import com.ditrix.edt.mcp.server.tools.impl.GetMcpHistoryTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
 import com.ditrix.edt.mcp.server.tools.impl.TerminateLaunchTool;
-import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HealthHandler;
-import com.ditrix.edt.mcp.server.transport.HttpTransport;
+import com.ditrix.edt.mcp.server.transport.HttpAuthorization;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler;
-import com.ditrix.edt.mcp.server.transport.ToolLane;
-import com.ditrix.edt.mcp.server.transport.TrackedCalls;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
-import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.execution.ToolLane;
+import com.ditrix.edt.mcp.server.execution.TrackedCalls;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.sun.net.httpserver.HttpServer;
 
 /**
  * MCP Server for EDT.
  * Provides HTTP endpoint for MCP clients.
  */
-public class McpServer
+public class McpServer implements ServerRuntime
 {
+    @Override
+    public Set<String> controlTools()
+    {
+        return CONTROL_TOOLS;
+    }
+
     private HttpServer server;
     private int port;
     private volatile boolean running = false;
@@ -103,7 +112,7 @@ public class McpServer
     public static final int TOOL_QUEUE_LIMIT = TOOL_CALLS_TAKEN_ON - EXECUTION_SLOTS;
 
     /** How long an HTTP tool call waits for a permit before it is answered "not started", in ms. */
-    public static final long TOOL_QUEUE_WAIT_MS = 30_000L;
+    public static final long TOOL_QUEUE_WAIT_MS = ServerTiming.TOOL_QUEUE_WAIT_MS;
 
     /**
      * How many {@code list_projects} calls the HTTP transport runs at once, on slots of their own. The call
@@ -210,7 +219,7 @@ public class McpServer
      * every task until it has all of its threads, idle ones notwithstanding, so it keeps about as many idle threads
      * as it was given tasks within this time: short, so a burst of deliveries does not leave a thread per place.
      */
-    public static final long IDLE_DELIVERY_THREAD_S = 5L;
+    public static final long IDLE_DELIVERY_THREAD_S = ServerTiming.IDLE_DELIVERY_THREAD_S;
 
     /**
      * Delivers the outcomes of HTTP calls selected on threads that must not do socket I/O: the HTTP dispatch pool
@@ -241,7 +250,7 @@ public class McpServer
      * How long the JDK's listener lets a response take, in s ({@code sun.net.httpserver.maxRspTime}, set in
      * {@link #start}). Past it the JDK closes the socket without running any of the call's cleanup.
      */
-    static final long RESPONSE_TIMEOUT_S = 600L;
+    static final long RESPONSE_TIMEOUT_S = ServerTiming.RESPONSE_TIMEOUT_S;
 
     /**
      * How long the JDK's listener lets a client take to send a request - its headers and its body - in s
@@ -255,22 +264,20 @@ public class McpServer
      * {@link #RESPONSE_TIMEOUT_S} by a margin that covers writing the response to a slow client and the JDK
      * timer's coarse tick.
      */
-    public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
+    public static final long DEFERRED_RESPONSE_DEADLINE_MS = ServerTiming.DEFERRED_RESPONSE_DEADLINE_MS;
 
     /** Delivery reserve, separate from every tool's bounded phases and cancellation cleanup. */
-    public static final long TOOL_DELIVERY_RESERVE_MS = 30_000L;
+    public static final long TOOL_DELIVERY_RESERVE_MS = ServerTiming.TOOL_DELIVERY_RESERVE_MS;
 
     /** At most four outer bounded phases can each spend a never-started cancellation grace. */
-    public static final long TOOL_CANCELLATION_RESERVE_MS = 4 * BoundedJob.NOT_STARTED_GRACE_MS;
+    public static final long TOOL_CANCELLATION_RESERVE_MS = ServerTiming.TOOL_CANCELLATION_RESERVE_MS;
 
     /**
      * Maximum explicit tool wait, in seconds. Leave room within the HTTP response deadline for
      * admission, bounded cancellation cleanup and another 30 seconds for delivery. This
      * bounds the wait itself, not all work a tool may do before or after it.
      */
-    public static final int MAX_TOOL_WAIT_SECONDS =
-        (int)((DEFERRED_RESPONSE_DEADLINE_MS - TOOL_QUEUE_WAIT_MS
-            - TOOL_CANCELLATION_RESERVE_MS - TOOL_DELIVERY_RESERVE_MS) / 1000L);
+    public static final int MAX_TOOL_WAIT_SECONDS = ServerTiming.MAX_TOOL_WAIT_SECONDS;
 
     /** The deadline the next {@link #start} hands its handlers; package-visible so a test can shorten it. */
     long deferredResponseDeadlineMs = DEFERRED_RESPONSE_DEADLINE_MS;
@@ -437,7 +444,7 @@ public class McpServer
      * <p>
      * Remote access binds every interface, and the tool surface includes arbitrary BSL
      * ({@code evaluate_expression}) and destructive tools. The shared-token check in
-     * {@code HttpTransport.isAuthorized} is the only thing standing in front of it, and that check
+     * {@code HttpAuthorization.isAuthorized} is the only thing standing in front of it, and that check
      * is a no-op while the token is empty - so an opt-in to remote access with no token used to
      * degrade, on a log warning nobody reads, into an unauthenticated remote shell. It is refused
      * instead. A loopback bind is unaffected: the token stays optional there.
@@ -451,10 +458,10 @@ public class McpServer
      */
     static String remoteBindRefusal(boolean allowRemote, String authToken, int port)
     {
-        // What counts as "a token is set" is HttpTransport's definition, not a second one:
+        // What counts as "a token is set" is HttpAuthorization's definition, not a second one:
         // a value this refusal accepted but the authorizer could never match would bind the
         // port remotely and then reject every request.
-        if (!allowRemote || !HttpTransport.normalizeToken(authToken).isEmpty())
+        if (!allowRemote || !HttpAuthorization.normalizeToken(authToken).isEmpty())
         {
             return null;
         }
@@ -682,7 +689,7 @@ public class McpServer
      * Whether the running listener accepts connections from other hosts.
      * <p>
      * This is the bind SNAPSHOT, not {@code PREF_ALLOW_REMOTE_ACCESS}: the preference can be
-     * changed without a restart, and it is the snapshot that {@code HttpTransport.isAuthorized}
+     * changed without a restart, and it is the snapshot that {@code HttpAuthorization.isAuthorized}
      * decides on. Reading the preference instead would warn about a remote listener the moment
      * the box was ticked (before any restart made one) and stay silent about a remote listener
      * whose box has since been unticked - both backwards.

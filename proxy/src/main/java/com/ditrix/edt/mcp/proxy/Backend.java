@@ -59,7 +59,7 @@ public final class Backend
 
     /**
      * The {@code status} values of the EDT plugin's {@code /health}: ready, and the two it reports while it is not
-     * (its {@code JsonUtils.HEALTH_STATUS_*}; {@code MirroredSourcesTest} compares them).
+     * (its {@code ServerResponses.HEALTH_STATUS_*}; {@code MirroredSourcesTest} compares them).
      */
     static final String HEALTH_STATUS_OK = "ok"; //$NON-NLS-1$
     static final String HEALTH_STATUS_STARTING = "starting"; //$NON-NLS-1$

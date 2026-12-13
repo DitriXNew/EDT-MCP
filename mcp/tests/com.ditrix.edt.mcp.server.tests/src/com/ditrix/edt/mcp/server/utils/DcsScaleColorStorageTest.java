@@ -31,7 +31,7 @@ public class DcsScaleColorStorageTest
         var item = DcsStoredXmlTestSupport.SETTINGS.createSettingsParameterValue();
         var body = JsonParser.parseString("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"ChartType.ScaleColor\"},"
             + "\"value\":{\"color\":\"auto\"}}").getAsJsonObject();
-        String error = DcsSettingsWriter.applyOutputParameterItemForTest(item, body, null, catalogue);
+        String error = DcsParameterFixtures.applyOutputParameterItemForTest(item, body, null, catalogue);
         assertNotNull("EDT rejects the XML this body used to write", error);
         assertTrue(error, error.contains("ChartType.ScaleColor"));
         assertTrue(error, error.contains("{color:'auto'}"));
@@ -39,7 +39,7 @@ public class DcsScaleColorStorageTest
         assertTrue(error, error.contains("RGB color"));
 
         body.add("value", JsonParser.parseString("{\"color\":{\"red\":0,\"green\":0,\"blue\":0}}"));
-        assertNull(DcsSettingsWriter.applyOutputParameterItemForTest(item, body, null, catalogue));
+        assertNull(DcsParameterFixtures.applyOutputParameterItemForTest(item, body, null, catalogue));
         assertTrue(item.getValues().get(0) instanceof ColorValue);
         var schema = DcsStoredXmlTestSupport.schema();
         var group = DcsStoredXmlTestSupport.SETTINGS.createDataCompositionGroup();

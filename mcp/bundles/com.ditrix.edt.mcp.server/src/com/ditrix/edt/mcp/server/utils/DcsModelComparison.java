@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.DcsModelLists.listDifference;
+import static com.ditrix.edt.mcp.server.utils.DcsModelDifference.difference;
+
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -34,7 +37,6 @@ import com._1c.g5.v8.dt.form.model.FormPackage;
  */
 public final class DcsModelComparison
 {
-    private static final int MAX_VALUE_CHARS = 160;
 
     private DcsModelComparison()
     {
@@ -67,7 +69,7 @@ public final class DcsModelComparison
         return result;
     }
 
-    private static String firstDifference(EObject expected, EObject actual, String path,
+    static String firstDifference(EObject expected, EObject actual, String path,
         Map<EObject, Set<EObject>> visited)
     {
         if (expected == actual)
@@ -90,53 +92,65 @@ public final class DcsModelComparison
 
         for (EStructuralFeature expectedFeature : expected.eClass().getEAllStructuralFeatures())
         {
-            boolean authoredExternal = expectedFeature
-                == FormPackage.Literals.DYNAMIC_LIST_EXT_INFO__LIST_SETTINGS;
-            if (expectedFeature.isDerived() || !expectedFeature.isChangeable()
-                || expectedFeature.isTransient() && !authoredExternal
-                || expectedFeature instanceof EReference
-                    && !((EReference)expectedFeature).isContainment() && !authoredExternal)
+            if (ignored(expectedFeature))
             {
                 continue;
             }
-            EStructuralFeature actualFeature = actual.eClass()
-                .getEStructuralFeature(expectedFeature.getName());
-            String featurePath = path + '/' + expectedFeature.getName();
-            if (actualFeature == null)
-            {
-                return difference(featurePath, expected.eGet(expectedFeature), "<missing feature>"); //$NON-NLS-1$
-            }
-            Object expectedValue = expected.eGet(expectedFeature);
-            Object actualValue = actual.eGet(actualFeature);
-            if (expectedFeature
-                == FormPackage.Literals.DYNAMIC_LIST_EXT_INFO__LIST_SETTINGS
-                && expectedValue == null && actualValue != null)
-            {
-                // The platform materializes a default settings carrier after commit, so its
-                // presence cannot contradict a request that did not author listSettings (issue #581).
-                continue;
-            }
-            String difference;
-            if (expectedFeature instanceof EAttribute)
-            {
-                difference = attributeDifference(expectedValue, actualValue, featurePath);
-            }
-            else if (expectedFeature instanceof EReference)
-            {
-                difference = referenceDifference((EReference)expectedFeature, expectedValue,
-                    actualValue, featurePath, visited);
-            }
-            else
-            {
-                difference = Objects.deepEquals(expectedValue, actualValue) ? null
-                    : difference(featurePath, expectedValue, actualValue);
-            }
+            String difference = compareFeature(expected, actual, expectedFeature, path, visited);
             if (difference != null)
             {
                 return difference;
             }
         }
         return null;
+    }
+
+    private static boolean ignored(EStructuralFeature expectedFeature)
+    {
+        boolean authoredExternal = expectedFeature
+            == FormPackage.Literals.DYNAMIC_LIST_EXT_INFO__LIST_SETTINGS;
+        return expectedFeature.isDerived() || !expectedFeature.isChangeable()
+            || expectedFeature.isTransient() && !authoredExternal
+            || expectedFeature instanceof EReference
+                && !((EReference)expectedFeature).isContainment() && !authoredExternal;
+    }
+
+    private static String compareFeature(EObject expected, EObject actual,
+        EStructuralFeature expectedFeature, String path, Map<EObject, Set<EObject>> visited)
+    {
+        EStructuralFeature actualFeature = actual.eClass()
+            .getEStructuralFeature(expectedFeature.getName());
+        String featurePath = path + '/' + expectedFeature.getName();
+        if (actualFeature == null)
+        {
+            return difference(featurePath, expected.eGet(expectedFeature), "<missing feature>"); //$NON-NLS-1$
+        }
+        Object expectedValue = expected.eGet(expectedFeature);
+        Object actualValue = actual.eGet(actualFeature);
+        if (expectedFeature
+            == FormPackage.Literals.DYNAMIC_LIST_EXT_INFO__LIST_SETTINGS
+            && expectedValue == null && actualValue != null)
+        {
+            // The platform materializes a default settings carrier after commit, so its
+            // presence cannot contradict a request that did not author listSettings (issue #581).
+            return null;
+        }
+        String difference;
+        if (expectedFeature instanceof EAttribute)
+        {
+            difference = attributeDifference(expectedValue, actualValue, featurePath);
+        }
+        else if (expectedFeature instanceof EReference)
+        {
+            difference = referenceDifference((EReference)expectedFeature, expectedValue,
+                actualValue, featurePath, visited);
+        }
+        else
+        {
+            difference = Objects.deepEquals(expectedValue, actualValue) ? null
+                : difference(featurePath, expectedValue, actualValue);
+        }
+        return difference;
     }
 
     private static String attributeDifference(Object expected, Object actual, String path)
@@ -168,49 +182,6 @@ public final class DcsModelComparison
         return Objects.equals(expected, actual) ? null : difference(path, expected, actual);
     }
 
-    private static String listDifference(Object expected, Object actual, String path, boolean owned,
-        EReference reference, Map<EObject, Set<EObject>> visited)
-    {
-        if (!(expected instanceof List<?>) || !(actual instanceof List<?>))
-        {
-            return difference(path, expected, actual);
-        }
-        List<?> expectedValues = (List<?>)expected;
-        List<?> actualValues = (List<?>)actual;
-        if (expectedValues.size() != actualValues.size())
-        {
-            return difference(path + "/@size", Integer.valueOf(expectedValues.size()), //$NON-NLS-1$
-                Integer.valueOf(actualValues.size()));
-        }
-        for (int i = 0; i < expectedValues.size(); i++)
-        {
-            Object expectedValue = expectedValues.get(i);
-            Object actualValue = actualValues.get(i);
-            String itemPath = path + '/' + i;
-            String itemDifference;
-            if (reference == null)
-            {
-                itemDifference = Objects.deepEquals(expectedValue, actualValue) ? null
-                    : difference(itemPath, expectedValue, actualValue);
-            }
-            else if (owned)
-            {
-                itemDifference = firstDifference(asEObject(expectedValue), asEObject(actualValue),
-                    itemPath, visited);
-            }
-            else
-            {
-                itemDifference = Objects.equals(expectedValue, actualValue) ? null
-                    : difference(itemPath, expectedValue, actualValue);
-            }
-            if (itemDifference != null)
-            {
-                return itemDifference;
-            }
-        }
-        return null;
-    }
-
     private static boolean markVisited(EObject expected, EObject actual,
         Map<EObject, Set<EObject>> visited)
     {
@@ -219,36 +190,8 @@ public final class DcsModelComparison
         return actuals.add(actual);
     }
 
-    private static EObject asEObject(Object value)
+    static EObject asEObject(Object value)
     {
         return value instanceof EObject ? (EObject)value : null;
-    }
-
-    private static String difference(String path, Object expected, Object actual)
-    {
-        return path + ": expected " + canonicalValue(expected) //$NON-NLS-1$
-            + ", actual " + canonicalValue(actual); //$NON-NLS-1$
-    }
-
-    private static String canonicalValue(Object value)
-    {
-        String result;
-        if (value == null)
-        {
-            result = "<null>"; //$NON-NLS-1$
-        }
-        else if (value instanceof EObject)
-        {
-            result = ((EObject)value).eClass().getName();
-        }
-        else
-        {
-            result = value.toString();
-        }
-        if (result.length() <= MAX_VALUE_CHARS)
-        {
-            return result;
-        }
-        return result.substring(0, MAX_VALUE_CHARS - 1) + '\u2026';
     }
 }

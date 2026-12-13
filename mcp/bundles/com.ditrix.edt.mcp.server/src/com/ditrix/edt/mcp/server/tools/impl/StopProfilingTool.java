@@ -11,10 +11,10 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.eclipse.debug.core.model.IDebugTarget;
+
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.profiling.core.IProfilingResult;
 import com._1c.g5.v8.dt.profiling.core.IProfilingService;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -181,7 +181,7 @@ public class StopProfilingTool implements IMcpTool
 
             ProfilingSessionRegistry.markInactive(applicationId);
 
-            Activator.logInfo("Profiling stopped via IProfilingService for applicationId=" + applicationId); //$NON-NLS-1$
+            Log.info("Profiling stopped via IProfilingService for applicationId=" + applicationId); //$NON-NLS-1$
 
             ToolResult result = ToolResult.success()
                 .put(KEY_ACTIVE, false)
@@ -196,7 +196,7 @@ public class StopProfilingTool implements IMcpTool
         catch (Exception e)
         {
             if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
-            Activator.logError("Error in stop_profiling", e); //$NON-NLS-1$
+            Log.error("Error in stop_profiling", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

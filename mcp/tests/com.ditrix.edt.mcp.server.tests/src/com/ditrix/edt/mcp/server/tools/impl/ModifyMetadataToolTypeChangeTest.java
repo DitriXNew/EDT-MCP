@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataTypeChanges;
+import com.ditrix.edt.mcp.server.utils.MetadataValueChanges;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationResult;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static org.junit.Assert.assertEquals;
@@ -129,10 +132,10 @@ public class ModifyMetadataToolTypeChangeTest
     {
         CatalogAttribute attribute = designerString10Attribute();
         var feature = attribute.eClass().getEStructuralFeature("fillValue");
-        var fill = MetadataPropertyApplier.PreparedChange.memberValues(feature,
+        var fill = MetadataValueChanges.memberValues(feature,
             com.ditrix.edt.mcp.server.utils.MetadataMemberValues.prepare(null, attribute, "fillValue",
                 com.google.gson.JsonParser.parseString("{kind:'number',value:42}")));
-        var parameters = MetadataPropertyApplier.PreparedChange.memberValues(
+        var parameters = MetadataValueChanges.memberValues(
             attribute.eClass().getEStructuralFeature("choiceParameters"),
             com.ditrix.edt.mcp.server.utils.MetadataMemberValues.prepare(null, attribute, "choiceParameters",
                 com.google.gson.JsonParser.parseString("[{name:'Free',value:{kind:'string',value:'kept'}}]")));
@@ -564,7 +567,7 @@ public class ModifyMetadataToolTypeChangeTest
         assertEquals("EDT resets nothing on a chart's retype", Reset.NONE, //$NON-NLS-1$
             applyType(chart, MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__TYPE, types("UUID"))); //$NON-NLS-1$
         assertEquals("a property that is not a type resets nothing", Reset.NONE, //$NON-NLS-1$
-            MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
+            MetadataValueChanges.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
                 UseQuickChoice.USE).applyTo(designerString10Attribute(), mock(IBmTransaction.class)));
 
         DefinedType definedType = mock(DefinedType.class, withSettings().extraInterfaces(IBmObject.class));
@@ -580,11 +583,11 @@ public class ModifyMetadataToolTypeChangeTest
         CatalogAttribute attribute = designerString10Attribute();
         TypeDescription valueStorage = types("ValueStorage"); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> batch = List.of(
-            MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
+            MetadataValueChanges.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
                 UseQuickChoice.DONT_USE),
-            MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.DB_OBJECT_ATTRIBUTE__INDEXING,
+            MetadataValueChanges.scalar(MdClassPackage.Literals.DB_OBJECT_ATTRIBUTE__INDEXING,
                 Indexing.INDEX),
-            MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE,
+            MetadataTypeChanges.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE,
                 valueStorage));
 
         Reset reset = MetadataPropertyApplier.applyChanges(attribute, batch, mock(IBmTransaction.class));
@@ -604,7 +607,7 @@ public class ModifyMetadataToolTypeChangeTest
         Value fill = attribute.getFillValue();
 
         Reset reset = MetadataPropertyApplier.applyChanges(attribute, List.of(
-            MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.DB_OBJECT_ATTRIBUTE__INDEXING,
+            MetadataValueChanges.scalar(MdClassPackage.Literals.DB_OBJECT_ATTRIBUTE__INDEXING,
                 Indexing.INDEX)), mock(IBmTransaction.class));
 
         assertEquals(Reset.NONE, reset);
@@ -697,13 +700,13 @@ public class ModifyMetadataToolTypeChangeTest
         String fqn = "Catalog.Products.Attribute.Weight"; //$NON-NLS-1$
 
         assertEquals("Modified Catalog.Products.Attribute.Weight (type)", //$NON-NLS-1$
-            ModifyMetadataTool.modifiedMessage(fqn, applied, List.of(), Reset.NONE));
+            ModificationResult.modifiedMessage(fqn, applied, List.of(), Reset.NONE));
         assertEquals("Modified Catalog.Products.Attribute.Weight (type); the type change also reset the " //$NON-NLS-1$
             + "properties that depend on the type, as EDT's designer does", //$NON-NLS-1$
-            ModifyMetadataTool.modifiedMessage(fqn, applied, List.of(), Reset.OWNER));
+            ModificationResult.modifiedMessage(fqn, applied, List.of(), Reset.OWNER));
         assertEquals("Modified DefinedType.Amount (type); the type change also reset the fill value of every " //$NON-NLS-1$
             + "editable object typed with it, as EDT's designer does", //$NON-NLS-1$
-            ModifyMetadataTool.modifiedMessage("DefinedType.Amount", applied, List.of(), Reset.REFERRERS)); //$NON-NLS-1$
+            ModificationResult.modifiedMessage("DefinedType.Amount", applied, List.of(), Reset.REFERRERS)); //$NON-NLS-1$
     }
 
     @Test
@@ -796,19 +799,19 @@ public class ModifyMetadataToolTypeChangeTest
     private static void retype(EObject owner, EStructuralFeature feature, TypeDescription newType,
         IBmTransaction tx)
     {
-        MetadataPropertyApplier.PreparedChange.typeDescription(feature, newType).applyTo(owner, tx);
+        MetadataTypeChanges.typeDescription(feature, newType).applyTo(owner, tx);
     }
 
     /** A prepared {@code type} write of a BasicFeature, as modify_metadata prepares it. */
     private static MetadataPropertyApplier.PreparedChange typeWrite(TypeDescription newType)
     {
-        return MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE,
+        return MetadataTypeChanges.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE,
             newType);
     }
 
     private static MetadataPropertyApplier.PreparedChange quickChoice(UseQuickChoice value)
     {
-        return MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
+        return MetadataValueChanges.scalar(MdClassPackage.Literals.BASIC_FEATURE__QUICK_CHOICE,
             value);
     }
 
@@ -821,7 +824,7 @@ public class ModifyMetadataToolTypeChangeTest
     {
         try
         {
-            MetadataPropertyApplier.PreparedChange.typeDescription(feature, newType).applyTo(owner, tx);
+            MetadataTypeChanges.typeDescription(feature, newType).applyTo(owner, tx);
             fail("a native type write on an adopted " + owner.getClass().getSimpleName() //$NON-NLS-1$
                 + " must fail closed"); //$NON-NLS-1$
         }
@@ -835,7 +838,7 @@ public class ModifyMetadataToolTypeChangeTest
     /** The type of a native owner after a type write through the production apply step. */
     private static TypeDescription setTypeOf(CatalogAttribute owner, TypeDescription newType)
     {
-        MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE, newType)
+        MetadataTypeChanges.typeDescription(MdClassPackage.Literals.BASIC_FEATURE__TYPE, newType)
             .applyTo(owner, mock(IBmTransaction.class));
         return owner.getType();
     }
@@ -843,7 +846,7 @@ public class ModifyMetadataToolTypeChangeTest
     /** {@link #retype} answering what the write reset besides the type. */
     private static Reset applyType(EObject owner, EStructuralFeature feature, TypeDescription newType)
     {
-        return MetadataPropertyApplier.PreparedChange.typeDescription(feature, newType).applyTo(owner,
+        return MetadataTypeChanges.typeDescription(feature, newType).applyTo(owner,
             mock(IBmTransaction.class));
     }
 

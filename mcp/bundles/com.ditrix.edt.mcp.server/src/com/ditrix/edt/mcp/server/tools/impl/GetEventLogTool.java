@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -37,7 +39,7 @@ import com.ditrix.edt.mcp.server.utils.eventlog.EventRecord;
  * and paginated.
  *
  * <p>Read-only ({@code get_} prefix &rarr; {@code readOnlyHint} via
- * {@link com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier}); no model
+ * {@link com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier}); no model
  * transaction, no session, no UI — a pure file read.
  *
  * <p><b>PII:</b> the event log CONTAINS personal data (user names, data presentations).
@@ -314,6 +316,11 @@ public class GetEventLogTool implements IMcpTool
         {
             return resolution.getError();
         }
+        return readLogEvents(query, resolution);
+    }
+
+    private String readLogEvents(EventLogQuery query, EventLogLocator.Resolution resolution)
+    {
         Path resolvedDir = resolution.getLogDir();
         String infobaseType = resolution.getInfobaseType();
 
@@ -428,7 +435,7 @@ public class GetEventLogTool implements IMcpTool
         List<Long> sessionFilter = null;
         if (sessionRaw != null && !sessionRaw.isBlank())
         {
-            Long session = JsonUtils.parseIntegralLong(sessionRaw);
+            Long session = JsonNumbers.parseIntegralLong(sessionRaw);
             if (session == null)
             {
                 return new ParsedQuery(null,
@@ -445,9 +452,9 @@ public class GetEventLogTool implements IMcpTool
 
         String eventRaw = JsonUtils.extractStringArgument(params, KEY_EVENT);
         EventLogQuery query = new EventLogQuery()
-            .user(JsonUtils.extractArrayArgument(params, KEY_USER))
+            .user(JsonArrayArguments.extractArrayArgument(params, KEY_USER))
             .event(eventRaw == null || eventRaw.isBlank() ? null : List.of(eventRaw))
-            .severity(JsonUtils.extractArrayArgument(params, KEY_SEVERITY))
+            .severity(JsonArrayArguments.extractArrayArgument(params, KEY_SEVERITY))
             .session(sessionFilter);
         query.eventContains = JsonUtils.extractStringArgument(params, KEY_EVENT_CONTAINS);
         query.commentContains = JsonUtils.extractStringArgument(params, KEY_COMMENT_CONTAINS);

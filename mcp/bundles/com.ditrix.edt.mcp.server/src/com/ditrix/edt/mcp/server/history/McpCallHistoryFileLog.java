@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 
 /**
@@ -192,12 +193,12 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
     {
         try
         {
-            IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+            IPreferenceStore store = PluginState.current().getPreferenceStore();
             swapActive(createIfEnabled(policy, HistoryConfig.isFileLogEnabled(store), HistoryConfig.getFilePath(store)));
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Failed to (re)configure the MCP call history file log", e); //$NON-NLS-1$
+            Log.error("Failed to (re)configure the MCP call history file log", e); //$NON-NLS-1$
         }
     }
 
@@ -214,7 +215,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Failed to shut down the MCP call history file log", e); //$NON-NLS-1$
+            Log.error("Failed to shut down the MCP call history file log", e); //$NON-NLS-1$
         }
     }
 
@@ -314,7 +315,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Invalid MCP call history log folder: " + folder, e); //$NON-NLS-1$
+            Log.error("Invalid MCP call history log folder: " + folder, e); //$NON-NLS-1$
             return null;
         }
     }
@@ -347,7 +348,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Failed to serialize an MCP call history record for the file log", e); //$NON-NLS-1$
+            Log.error("Failed to serialize an MCP call history record for the file log", e); //$NON-NLS-1$
             return null;
         }
     }
@@ -397,7 +398,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
                 dropped.incrementAndGet();
                 if (overflowWarned.compareAndSet(false, true))
                 {
-                    Activator.logWarning(
+                    Log.warning(
                         "MCP call history file log queue is full; dropping records (disk writer cannot keep up)"); //$NON-NLS-1$
                 }
                 return;
@@ -462,7 +463,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
             failed = true;
             queue.clear();
             closeWriterQuietly();
-            Activator.logError("MCP call history file log disabled after an I/O failure writing " + logFile, e); //$NON-NLS-1$
+            Log.error("MCP call history file log disabled after an I/O failure writing " + logFile, e); //$NON-NLS-1$
             return;
         }
         // A line offered between the last successful poll() and the flag reset above would
@@ -521,7 +522,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0)
                 {
-                    Activator.logWarning("MCP call history predecessor is still writing " + logFile
+                    Log.warning("MCP call history predecessor is still writing " + logFile
                         + "; continuing after the bounded handoff wait.");
                     break;
                 }
@@ -578,7 +579,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
             {
                 if (closeTimeoutWarned.compareAndSet(false, true))
                 {
-                    Activator.logWarning("Timed out after 5 seconds closing the MCP call history file log: " //$NON-NLS-1$
+                    Log.warning("Timed out after 5 seconds closing the MCP call history file log: " //$NON-NLS-1$
                         + logFile + ". Pending call-history lines may be lost if EDT exits while the disk write " //$NON-NLS-1$
                         + "is still stalled; check the log file and disk."); //$NON-NLS-1$
                 }
@@ -614,7 +615,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         }
         catch (IOException | RuntimeException e)
         {
-            Activator.logError("MCP call history file log failed to flush pending lines on close: " + logFile, e); //$NON-NLS-1$
+            Log.error("MCP call history file log failed to flush pending lines on close: " + logFile, e); //$NON-NLS-1$
         }
     }
 

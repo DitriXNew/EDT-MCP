@@ -30,7 +30,7 @@ public class ApplicationSupportDefaultApplicationTest
         var manager = mock(IApplicationManager.class);
         var application = mock(IApplication.class);
         when(application.getId()).thenReturn("application-id");
-        when(manager.getDefaultApplication(project)).thenReturn(Optional.of(application), Optional.empty());
+        when(manager.getDefaultApplication(project)).thenReturn(Optional.of(application)).thenReturn(Optional.empty());
         var resolved = ApplicationSupport.getDefaultApplicationIdBounded(manager, project, 5_000);
         assertTrue(resolved.concluded());
         assertEquals(Optional.of("application-id"), resolved.valueOrRethrow());

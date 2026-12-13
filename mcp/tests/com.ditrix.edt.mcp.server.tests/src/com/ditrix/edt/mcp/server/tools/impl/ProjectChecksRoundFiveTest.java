@@ -9,6 +9,7 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.ditrix.edt.mcp.server.utils.CheckProfileValidation;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +31,6 @@ import org.osgi.framework.FrameworkUtil;
 
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
-import com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.google.gson.JsonObject;
@@ -159,7 +159,7 @@ public class ProjectChecksRoundFiveTest
     {
         active = "Default";
         IllegalStateException refusal = assertThrows(IllegalStateException.class,
-            () -> ProjectCheckSettingsSupport.validateProfileDelete(repo, project, "P"));
+            () -> CheckProfileValidation.validateProfileDelete(repo, project, "P"));
         assertTrue(refusal instanceof Refusals.Marker);
         assertLastProfileRefusal(refusal.getMessage());
         assertEquals(IStatus.INFO, Refusals.statusFor("delete profile", refusal).getSeverity());

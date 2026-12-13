@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
@@ -181,6 +182,6 @@ public final class CleanProjectJobs
         String json = ToolResult.isErrorPayload(text) ? ToolResult.parse(text).put(KEY_JOB_ID, job.getId()).toJson()
             : ToolResult.error(text).put(KEY_JOB_ID, job.getId()).toJson();
         return ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN.equals(job.getErrorMarker())
-            ? ToolResult.markErrorWithUnknownMutationOutcome(json) : json;
+            ? MutationMarkers.markErrorWithUnknownMutationOutcome(json) : json;
     }
 }

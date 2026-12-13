@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import static com.ditrix.edt.mcp.server.utils.ProjectImportValidation.NATURE_CONFIGURATION;
 import static com.ditrix.edt.mcp.server.utils.ProjectImportValidation.NATURE_EXTENSION;
 import static com.ditrix.edt.mcp.server.utils.ProjectImportValidation.NATURE_EXTERNAL_OBJECTS;
@@ -34,6 +33,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationAware;
@@ -43,7 +45,6 @@ import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -306,7 +307,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(file);
         if (outsideWorkspace)
         {
-            Activator.logWarning(NAME + ": filePath is OUTSIDE the EDT workspace: " + file //$NON-NLS-1$
+            Log.warning(NAME + ": filePath is OUTSIDE the EDT workspace: " + file //$NON-NLS-1$
                 + " (trusted-caller-only - see docs/security.md)."); //$NON-NLS-1$
         }
 
@@ -538,7 +539,7 @@ public class ImportProjectFromFileTool implements IMcpTool
             ImportConfigurationFromXmlTool.releaseImport(name);
             if (workDir != null && !BinaryToXmlConverter.deleteQuietly(workDir))
             {
-                Activator.logWarning(NAME + ": could not delete the scratch directory " + workDir); //$NON-NLS-1$
+                Log.warning(NAME + ": could not delete the scratch directory " + workDir); //$NON-NLS-1$
             }
         }
     }
@@ -677,7 +678,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         }
         try
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IV8ProjectManager manager = activator == null ? null : activator.getV8ProjectManager();
             IV8Project v8Project = manager == null ? null : manager.getProject(project);
             if (v8Project instanceof IDependentProject)
@@ -746,6 +747,12 @@ public class ImportProjectFromFileTool implements IMcpTool
         {
             rows.put("Base project", request.baseProjectName + " (requested; read back once EDT has started the project)"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        return appendObservedObjects(request, ready, observation, rows);
+    }
+
+    private static String appendObservedObjects(Request request, boolean ready,
+        Observation observation, Map<String, String> rows)
+    {
         if (observation.externalObjects != null)
         {
             rows.put("External objects", //$NON-NLS-1$
@@ -923,7 +930,7 @@ public class ImportProjectFromFileTool implements IMcpTool
 
         private static Object api()
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             return activator == null ? null : activator.getImportConfigurationFilesApi();
         }
     }

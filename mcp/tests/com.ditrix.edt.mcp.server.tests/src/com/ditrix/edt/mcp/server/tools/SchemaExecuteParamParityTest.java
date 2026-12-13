@@ -25,7 +25,22 @@ import java.util.regex.Pattern;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool;
+import com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool;
+import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool;
+import com.ditrix.edt.mcp.server.tools.dcs.DcsTool;
+import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
+import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToFileTool;
+import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetMethodCallHierarchyTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
+import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
+import com.ditrix.edt.mcp.server.tools.impl.RenameMetadataObjectTool;
+import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
@@ -39,7 +54,7 @@ import com.google.gson.JsonParser;
  * A retired key may be checked solely to reject the request with migration advice;
  * the named exception below is covered by a behavior test.
  * <p>
- * Mechanism: a source scan of each {@code tools/impl} tool's {@code .java} for the
+ * Mechanism: a source scan of each registered tool under {@code tools} and its parameter readers for the
  * project's parameter-accessor idioms ({@code JsonUtils.extract*Argument} /
  * {@code requireArgument(s)} / direct {@code params.get(...)}), cross-checked against
  * the property names parsed from the live {@code getInputSchema()}.
@@ -80,10 +95,24 @@ public class SchemaExecuteParamParityTest
     private static final Pattern STRING_CONSTANT = Pattern.compile(
         "static\\s+final\\s+String\\s+(\\w+)\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*+)\""); //$NON-NLS-1$
 
+    /** A bare constant or a constant qualified by its declaring class, e.g. HierarchyRequest.KEY_DEPTH. */
+    private static final Pattern CONSTANT_REFERENCE = Pattern.compile(
+        "\\b(?:[A-Z]\\w*\\s*\\.\\s*)?([A-Za-z_]\\w*)\\b");
+
+    @Test
+    public void readsQualifiedKeysFromTheToolsOwnParameterReaders()
+    {
+        String source = "params.get(Request.KEY_MODE); params.containsKey(Options.PARAM_OFFSET); "
+            + "JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); params.get(KEY_LEVEL);";
+        org.junit.Assert.assertEquals(Set.of("mode", "offset", "projectName", "level"),
+            readKeys(source, Map.of("KEY_MODE", "mode", "PARAM_OFFSET", "offset",
+                "PROJECT_NAME", "projectName", "KEY_LEVEL", "level")));
+    }
+
     @Test
     public void strictIntegerAccessorCountsAsAParameterRead()
     {
-        Matcher match = SINGLE_KEY.matcher("JsonUtils.extractStrictInt(params, \"depth\", 1, 1, 10)");
+        Matcher match = SINGLE_KEY.matcher("JsonNumbers.extractStrictInt(params, \"depth\", 1, 1, 10)");
         org.junit.Assert.assertTrue(match.find());
         org.junit.Assert.assertEquals("depth", match.group(1));
     }
@@ -106,15 +135,11 @@ public class SchemaExecuteParamParityTest
         for (IMcpTool tool : registry.getAllTools())
         {
             Class<?> cls = tool.getClass();
-            if (!cls.getName().contains(".tools.impl.")) //$NON-NLS-1$
+            if (!cls.getPackageName().startsWith(IMcpTool.class.getPackageName() + ".")) //$NON-NLS-1$
             {
                 continue;
             }
             String source = readSource(implDir, cls);
-            if (source == null)
-            {
-                continue; // tools whose key handling lives elsewhere are out of scope
-            }
             Set<String> declared = declaredProperties(tool);
             Set<String> read = readKeys(source, parseStringConstants(sharedKeys + "\n" + source)); //$NON-NLS-1$
             // This retired key is inspected only by the pre-execution refusal, never accepted.
@@ -149,15 +174,11 @@ public class SchemaExecuteParamParityTest
         for (IMcpTool tool : registry.getAllTools())
         {
             Class<?> cls = tool.getClass();
-            if (!cls.getName().contains(".tools.impl.")) //$NON-NLS-1$
+            if (!cls.getPackageName().startsWith(IMcpTool.class.getPackageName() + ".")) //$NON-NLS-1$
             {
                 continue;
             }
             String source = readSource(implDir, cls);
-            if (source == null)
-            {
-                continue;
-            }
             Set<String> declared = declaredProperties(tool);
             Set<String> read = readKeys(source, parseStringConstants(sharedKeys + "\n" + source)); //$NON-NLS-1$
             for (String prop : declared)
@@ -211,12 +232,10 @@ public class SchemaExecuteParamParityTest
         // Model the constant-key idiom: a param read through a String constant
         // (a shared McpKeys.* key or a tool-local KEY_*) is rewritten to the
         // constant's literal value so the literal-key patterns below see it.
-        for (Map.Entry<String, String> e : constants.entrySet())
-        {
-            String literal = Matcher.quoteReplacement("\"" + e.getValue() + "\""); //$NON-NLS-1$ //$NON-NLS-2$
-            source = source.replaceAll("McpKeys\\s*\\.\\s*" + e.getKey() + "\\b", literal); //$NON-NLS-1$ //$NON-NLS-2$
-            source = source.replaceAll("\\b" + e.getKey() + "\\b", literal); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        source = CONSTANT_REFERENCE.matcher(source).replaceAll(match -> {
+            String value = constants.get(match.group(1));
+            return Matcher.quoteReplacement(value == null ? match.group() : "\"" + value + "\"");
+        });
         Set<String> keys = new LinkedHashSet<>();
         Matcher m = SINGLE_KEY.matcher(source);
         while (m.find())
@@ -275,21 +294,71 @@ public class SchemaExecuteParamParityTest
         }
     }
 
+    // Include only the delegates that read the tool's arguments or define keys used by those reads.
+    // Scanning the whole package could attribute other tools' keys to this tool.
+    private static final Map<Class<?>, List<String>> PARAMETER_READERS = Map.ofEntries(
+        Map.entry(CompareConfigurationsTool.class, List.of("compare/ComparisonArguments")),
+        Map.entry(MergeRulesTool.class, List.of("compare/MergeRulesArguments")),
+        Map.entry(CreateInfobaseTool.class, List.of("infobase/InfobaseCreation")),
+        Map.entry(CreateMetadataTool.class, List.of("metadata/write/CreationRequest",
+            "metadata/write/CreationTarget",
+            "metadata/write/CreationOptions",
+            "metadata/write/CommonModuleOptions",
+            "metadata/write/CreateOwnedForm",
+            "metadata/write/CreationLifecycle")),
+        Map.entry(DcsTool.class, List.of("dcs/DcsCommands", "dcs/DcsActionShape")),
+        Map.entry(DeleteInfobaseTool.class, List.of("infobase/InfobaseDeletion")),
+        Map.entry(DeleteMetadataTool.class, List.of("metadata/write/DeleteRequest",
+            "metadata/write/DeleteMetadataPolicy",
+            "metadata/write/DeleteMetadataDeadline",
+            "metadata/write/FormBatchDelete",
+            "metadata/write/DeleteRegistration",
+            "metadata/write/DeleteExportReport")),
+        Map.entry(ExportConfigurationToFileTool.class, List.of("fileexport/FileExport")),
+        Map.entry(ExportConfigurationToXmlTool.class, List.of("exportxml/XmlExport")),
+        Map.entry(GetMethodCallHierarchyTool.class, List.of("hierarchy/CallHierarchyService", "hierarchy/HierarchyRequest")),
+        Map.entry(GetProjectErrorsTool.class, List.of("problems/ProblemFields")),
+        Map.entry(LaunchTool.class, List.of("launch/LaunchRequest")),
+        Map.entry(ModifyMetadataTool.class, List.of("metadata/write/ModificationRequest")),
+        Map.entry(RenameMetadataObjectTool.class, List.of("rename/RenameOperation", "rename/RenameOptions")),
+        Map.entry(ResyncToDiskTool.class, List.of("resync/ResyncFields",
+            "resync/ResyncGuards",
+            "resync/ResyncRefresh",
+            "resync/ResyncRevalidation")));
+
     private static String readSource(File implDir, Class<?> cls)
     {
-        File f = new File(implDir, cls.getSimpleName() + ".java"); //$NON-NLS-1$
-        if (!f.isFile())
+        File toolsDir = implDir.getParentFile();
+        String tool = sourcePath(cls);
+        StringBuilder source = new StringBuilder();
+        appendReader(source, toolsDir, tool);
+        Class<?> base = cls.getSuperclass();
+        if (base.getPackageName().equals("com.ditrix.edt.mcp.server.tools.metadata.write")) //$NON-NLS-1$
         {
-            return null;
+            appendReader(source, toolsDir, sourcePath(base));
         }
+        for (String reader : PARAMETER_READERS.getOrDefault(cls, List.of()))
+        {
+            appendReader(source, toolsDir, reader);
+        }
+        return source.toString();
+    }
+
+    private static String sourcePath(Class<?> cls)
+    {
+        return cls.getName().substring(IMcpTool.class.getPackageName().length() + 1).replace('.', '/');
+    }
+
+    private static void appendReader(StringBuilder source, File toolsDir, String reader)
+    {
+        File file = new File(toolsDir, reader + ".java"); //$NON-NLS-1$
         try
         {
-            return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            source.append('\n').append(Files.readString(file.toPath(), StandardCharsets.UTF_8));
         }
-        catch (Exception e)
+        catch (java.io.IOException e)
         {
-            fail("failed reading source " + f + ": " + e.getMessage()); //$NON-NLS-1$
-            return null; // unreachable
+            throw new AssertionError("failed reading parameter source " + file, e);
         }
     }
 

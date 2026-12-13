@@ -15,10 +15,11 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -123,7 +124,7 @@ public class GenerateTranslationStringsTool implements IMcpTool
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        List<String> targetLanguages = JsonUtils.extractArrayArgument(params, TARGET_LANGUAGES);
+        List<String> targetLanguages = JsonArrayArguments.extractArrayArgument(params, TARGET_LANGUAGES);
         boolean collectInterface = JsonUtils.extractBooleanArgument(params, COLLECT_INTERFACE, true);
         boolean collectModel = JsonUtils.extractBooleanArgument(params, COLLECT_MODEL, true);
 
@@ -225,6 +226,12 @@ public class GenerateTranslationStringsTool implements IMcpTool
 
         // Apply defaults for optional parameters.
         if (storageId == null || storageId.isEmpty()) storageId = DEFAULT_STORAGE_ID;
+        return validateModelOptions(storageId, collectModelType, fillUpType, providerId);
+    }
+
+    private static Options validateModelOptions(String storageId, String collectModelType,
+        String fillUpType, String providerId)
+    {
         if (collectModelType == null || collectModelType.isEmpty()) collectModelType = DEFAULT_COLLECT_MODEL_TYPE;
         if (fillUpType == null || fillUpType.isEmpty()) fillUpType = DEFAULT_FILL_UP_TYPE;
         if (providerId == null) providerId = ""; //$NON-NLS-1$
@@ -289,7 +296,7 @@ public class GenerateTranslationStringsTool implements IMcpTool
               + "not on a dictionary storage project or extension.").toJson()); //$NON-NLS-1$
         }
 
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
         IDtProject dtProject = dtProjectManager != null ? dtProjectManager.getDtProject(project) : null;
         if (dtProject == null)
         {
@@ -298,7 +305,7 @@ public class GenerateTranslationStringsTool implements IMcpTool
                 refusal + ". The project may still be indexing — please retry.", refusal)).toJson()); //$NON-NLS-1$
         }
 
-        Object api = Activator.getDefault().getGenerateTranslationStringsApi();
+        Object api = EdtAccess.integration().getGenerateTranslationStringsApi();
         if (api == null)
         {
             return Resolved.failed(ToolResult.error(

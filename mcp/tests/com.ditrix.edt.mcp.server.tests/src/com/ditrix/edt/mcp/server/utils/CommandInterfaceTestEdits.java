@@ -97,7 +97,7 @@ public final class CommandInterfaceTestEdits
         };
         try
         {
-            run.result = CommandInterfaceSupport.edit(run.model, entries, (tx, e) -> section.plan(e, ref -> null),
+            run.result = CommandEdits.edit(run.model, entries, (tx, e) -> section.plan(e, ref -> null),
                 (tx, plan) -> null, (tx, pm, plan) -> {
                     assertSame("applied inside the write transaction", writeTx, tx); //$NON-NLS-1$
                     run.events.add(APPLY);
@@ -160,7 +160,7 @@ public final class CommandInterfaceTestEdits
         CommandInterfaceSection section = CommandInterfaceTestSections.salesSection();
         try
         {
-            run.result = CommandInterfaceSupport.edit(run.model, entries, (tx, e) -> {
+            run.result = CommandEdits.edit(run.model, entries, (tx, e) -> {
                 CommandInterfaceSection.PlanResult planned = section.plan(e, ref -> null);
                 return adopted ? planned.forAdoptedSection(tx == readTx ? extendedAtRead : extendedAtWrite)
                     : planned;

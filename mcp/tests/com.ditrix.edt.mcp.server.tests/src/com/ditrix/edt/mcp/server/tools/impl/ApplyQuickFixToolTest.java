@@ -33,7 +33,6 @@ import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
  */
 import java.util.Collections;
 
-import com.google.gson.JsonObject;
 
 public class ApplyQuickFixToolTest
 {

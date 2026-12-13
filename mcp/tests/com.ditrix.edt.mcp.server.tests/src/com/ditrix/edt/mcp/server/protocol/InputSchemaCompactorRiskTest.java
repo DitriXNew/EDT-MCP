@@ -17,11 +17,10 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.junit.Test;
-
 import org.junit.After;
 import org.junit.Before;
 
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonElement;

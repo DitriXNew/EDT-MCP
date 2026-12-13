@@ -6,6 +6,10 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.resync.ResyncGuards;
+import com.ditrix.edt.mcp.server.tools.resync.ResaveTargets;
+import com.ditrix.edt.mcp.server.tools.resync.ResaveEvidence;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -79,7 +83,7 @@ public class ResyncToDiskResaveTest
         cases.add(Collections.emptyList());
         for (List<String> objects : cases)
         {
-            String error = ResyncToDiskTool.objectsGuardError(objects, false, false, false, true);
+            String error = ResyncGuards.objectsGuardError(objects, false, false, false, true);
             assertNotNull(error);
             assertTrue(error, error.contains("objects is empty")); //$NON-NLS-1$
         }
@@ -88,17 +92,17 @@ public class ResyncToDiskResaveTest
     @Test
     public void testEveryOtherWriteModeIsRefusedByName()
     {
-        assertRefusedNaming(ResyncToDiskTool.objectsGuardError(ONE, true, false, false, true), "fullExport"); //$NON-NLS-1$
-        assertRefusedNaming(ResyncToDiskTool.objectsGuardError(ONE, false, true, false, true),
+        assertRefusedNaming(ResyncGuards.objectsGuardError(ONE, true, false, false, true), "fullExport"); //$NON-NLS-1$
+        assertRefusedNaming(ResyncGuards.objectsGuardError(ONE, false, true, false, true),
             "cleanDanglingReferences"); //$NON-NLS-1$
-        assertRefusedNaming(ResyncToDiskTool.objectsGuardError(ONE, false, false, true, true),
+        assertRefusedNaming(ResyncGuards.objectsGuardError(ONE, false, false, true, true),
             "cleanOrphanRoleRights"); //$NON-NLS-1$
     }
 
     @Test
     public void testTheResaveNeedsTheOverwriteConfirmationAndNamesWhatItWouldRewrite()
     {
-        String error = ResyncToDiskTool.objectsGuardError(ONE, false, false, false, false);
+        String error = ResyncGuards.objectsGuardError(ONE, false, false, false, false);
         assertNotNull(error);
         assertTrue(error, error.contains("overwriteDiskEdits=true")); //$NON-NLS-1$
         assertTrue(error, error.contains("Catalog.Goods.Form.ItemForm")); //$NON-NLS-1$
@@ -108,7 +112,7 @@ public class ResyncToDiskResaveTest
     @Test
     public void testAConfirmedResaveOfItsOwnPasses()
     {
-        assertNull(ResyncToDiskTool.objectsGuardError(ONE, false, false, false, true));
+        assertNull(ResyncGuards.objectsGuardError(ONE, false, false, false, true));
     }
 
     // --- the address ----------------------------------------------------------------------------
@@ -117,21 +121,21 @@ public class ResyncToDiskResaveTest
     public void testTheAddressReducesAContentFormFqnToItsFormInBothLanguages()
     {
         assertEquals("Catalog.Goods.Form.ItemForm", //$NON-NLS-1$
-            ResyncToDiskTool.resaveAddress("Catalog.Goods.Form.ItemForm.Form")); //$NON-NLS-1$
+            ResaveTargets.resaveAddress("Catalog.Goods.Form.ItemForm.Form")); //$NON-NLS-1$
         assertEquals("Catalog.Goods." + RU_FORM + ".ItemForm", //$NON-NLS-1$ //$NON-NLS-2$
-            ResyncToDiskTool.resaveAddress(RU_CATALOG + ".Goods." + RU_FORM + ".ItemForm." + RU_FORM)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("CommonForm.Main", ResyncToDiskTool.resaveAddress("CommonForm.Main.Form")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("CommonForm.Main", ResyncToDiskTool.resaveAddress(RU_COMMON_FORM + ".Main." + RU_FORM)); //$NON-NLS-1$ //$NON-NLS-2$
+            ResaveTargets.resaveAddress(RU_CATALOG + ".Goods." + RU_FORM + ".ItemForm." + RU_FORM)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonForm.Main", ResaveTargets.resaveAddress("CommonForm.Main.Form")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonForm.Main", ResaveTargets.resaveAddress(RU_COMMON_FORM + ".Main." + RU_FORM)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testTheAddressLeavesEverythingElseToTheResolver()
     {
-        assertEquals("Catalog.Goods", ResyncToDiskTool.resaveAddress(" " + RU_CATALOG + ".Goods ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Catalog.Goods", ResaveTargets.resaveAddress(" " + RU_CATALOG + ".Goods ")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("a common form NAMED Form is a form, not a content-form FQN", //$NON-NLS-1$
-            "CommonForm.Form", ResyncToDiskTool.resaveAddress("CommonForm.Form")); //$NON-NLS-1$ //$NON-NLS-2$
+            "CommonForm.Form", ResaveTargets.resaveAddress("CommonForm.Form")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("three parts that do not end in a form stay as given", //$NON-NLS-1$
-            "Catalog.Goods.Form", ResyncToDiskTool.resaveAddress("Catalog.Goods.Form")); //$NON-NLS-1$ //$NON-NLS-2$
+            "Catalog.Goods.Form", ResaveTargets.resaveAddress("Catalog.Goods.Form")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // --- the target -----------------------------------------------------------------------------
@@ -147,12 +151,12 @@ public class ResyncToDiskResaveTest
             RU_CATALOG + "." + RU_NAME + "." + RU_FORM + ".ItemForm." + RU_FORM }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertSame(requested, model.itemContent,
-                ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(), requested));
+                ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(), requested));
         }
         for (String requested : new String[] { "CommonForm.Main", RU_COMMON_FORM + ".Main", "CommonForm.Main.Form" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertSame(requested, model.commonContent,
-                ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(), requested));
+                ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(), requested));
         }
         assertTrue("a resolved form never falls back to the raw lookup: " + model.lookups, model.lookups.isEmpty()); //$NON-NLS-1$
     }
@@ -161,7 +165,7 @@ public class ResyncToDiskResaveTest
     public void testAFormWithNoManagedContentIsRefusedByName()
     {
         Model model = new Model();
-        Object refusal = ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(),
+        Object refusal = ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(),
             "Catalog." + RU_NAME + ".Form.Legacy"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(String.valueOf(refusal), refusal instanceof String
             && ((String)refusal).contains("Legacy") && ((String)refusal).contains("no managed content")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -171,7 +175,7 @@ public class ResyncToDiskResaveTest
     public void testAnUnknownFqnIsRefusedByNameAfterTheRawLookupMisses()
     {
         Model model = new Model();
-        Object refusal = ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(),
+        Object refusal = ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(),
             "Catalog." + RU_NAME + ".Form.Missing"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(String.valueOf(refusal), refusal instanceof String
             && ((String)refusal).contains("Form.Missing") && ((String)refusal).contains("names no object")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -184,7 +188,7 @@ public class ResyncToDiskResaveTest
         Model model = new Model();
         Catalog elsewhere = MdClassFactory.eINSTANCE.createCatalog();
         Function<String, IBmObject> lookup = fqn -> "Catalog.Elsewhere".equals(fqn) ? (IBmObject)elsewhere : null; //$NON-NLS-1$
-        assertSame(elsewhere, ResyncToDiskTool.resolveResaveTarget(model.scope, lookup,
+        assertSame(elsewhere, ResaveTargets.resolveResaveTarget(model.scope, lookup,
             RU_CATALOG + ".Elsewhere")); //$NON-NLS-1$
     }
 
@@ -199,14 +203,14 @@ public class ResyncToDiskResaveTest
         Function<String, IBmObject> lookup = fqn -> "CommonTemplate.Print.Template".equals(fqn) ? template //$NON-NLS-1$
             : "Role.Admin.Rights".equals(fqn) ? rights : null; //$NON-NLS-1$
 
-        Object templateRefusal = ResyncToDiskTool.resolveResaveTarget(model.scope, lookup,
+        Object templateRefusal = ResaveTargets.resolveResaveTarget(model.scope, lookup,
             "CommonTemplate.Print.Template"); //$NON-NLS-1$
         assertTrue(String.valueOf(templateRefusal), templateRefusal instanceof String text
             && text.contains("'CommonTemplate.Print.Template'") //$NON-NLS-1$
             && text.contains("SpreadsheetDocument") //$NON-NLS-1$
             && text.contains("not supported") //$NON-NLS-1$
             && text.contains("template_content")); //$NON-NLS-1$
-        Object rightsRefusal = ResyncToDiskTool.resolveResaveTarget(model.scope, lookup, "Role.Admin.Rights"); //$NON-NLS-1$
+        Object rightsRefusal = ResaveTargets.resolveResaveTarget(model.scope, lookup, "Role.Admin.Rights"); //$NON-NLS-1$
         assertTrue(String.valueOf(rightsRefusal), rightsRefusal instanceof String text
             && text.contains("not supported")); //$NON-NLS-1$
     }
@@ -215,7 +219,7 @@ public class ResyncToDiskResaveTest
     public void testAMemberIsRefusedAsStoredInItsOwnersFile()
     {
         Model model = new Model();
-        Object refusal = ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(),
+        Object refusal = ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(),
             RU_CATALOG + "." + RU_NAME + ".Реквизит.Weight"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(String.valueOf(refusal), refusal instanceof String
             && ((String)refusal).contains("inside its owner's file")); //$NON-NLS-1$
@@ -227,7 +231,7 @@ public class ResyncToDiskResaveTest
     public void testABlankEntryIsRefused()
     {
         Model model = new Model();
-        assertTrue(ResyncToDiskTool.resolveResaveTarget(model.scope, model.noTopObjects(), "  ") instanceof String); //$NON-NLS-1$
+        assertTrue(ResaveTargets.resolveResaveTarget(model.scope, model.noTopObjects(), "  ") instanceof String); //$NON-NLS-1$
     }
 
     // --- the files after the export ---------------------------------------------------------------
@@ -239,15 +243,15 @@ public class ResyncToDiskResaveTest
         try
         {
             File file = new File(dir, "Form.form"); //$NON-NLS-1$
-            assertEquals("missing", ResyncToDiskTool.fileState(file, 1000L, 10L)); //$NON-NLS-1$
+            assertEquals("missing", ResaveEvidence.fileState(file, 1000L, 10L)); //$NON-NLS-1$
             Files.write(file.toPath(), "0123456789".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
             assertTrue(file.setLastModified(1_000_000L));
-            assertEquals("written", ResyncToDiskTool.fileState(file, -1L, -1L)); //$NON-NLS-1$
-            assertEquals("unchanged", ResyncToDiskTool.fileState(file, 1_000_000L, 10L)); //$NON-NLS-1$
-            assertEquals("written", ResyncToDiskTool.fileState(file, 1_000_000L, 12L)); //$NON-NLS-1$
-            assertEquals("written", ResyncToDiskTool.fileState(file, 999_000L, 10L)); //$NON-NLS-1$
+            assertEquals("written", ResaveEvidence.fileState(file, -1L, -1L)); //$NON-NLS-1$
+            assertEquals("unchanged", ResaveEvidence.fileState(file, 1_000_000L, 10L)); //$NON-NLS-1$
+            assertEquals("written", ResaveEvidence.fileState(file, 1_000_000L, 12L)); //$NON-NLS-1$
+            assertEquals("written", ResaveEvidence.fileState(file, 999_000L, 10L)); //$NON-NLS-1$
             assertEquals("a time stamp that moved backwards is a rewrite too", "written", //$NON-NLS-1$ //$NON-NLS-2$
-                ResyncToDiskTool.fileState(file, 2_000_000L, 10L));
+                ResaveEvidence.fileState(file, 2_000_000L, 10L));
         }
         finally
         {
@@ -273,8 +277,8 @@ public class ResyncToDiskResaveTest
             rows.add(noFile);
 
             JsonArray interimRows = rows.deepCopy();
-            String message = ResyncToDiskTool.settleResaved(rows, dir, true);
-            String interim = ResyncToDiskTool.settleResaved(interimRows, dir, false);
+            String message = ResaveEvidence.settleResaved(rows, dir, true);
+            String interim = ResaveEvidence.settleResaved(interimRows, dir, false);
             assertTrue(interim, interim.startsWith("EDT did not confirm that the export finished")); //$NON-NLS-1$
             assertTrue(interim, interim.contains("1 not on disk yet")); //$NON-NLS-1$
             assertFalse(interim, interim.contains("missing after the export")); //$NON-NLS-1$

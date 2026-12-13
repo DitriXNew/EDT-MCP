@@ -12,15 +12,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
-import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.TrackedCalls;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
@@ -33,8 +37,8 @@ import com.sun.net.httpserver.HttpHandler;
  * POST/OPTIONS/DELETE dispatch, SSE GET streams (offloaded to a dedicated pool),
  * and SSE-vs-plain-JSON response framing.
  *
- * <p>Extracted from {@code McpServer}: the socket lifecycle and execution state
- * stay on {@link McpServer}; this class is the per-request transport logic. It
+ * <p>Extracted from {@code ServerRuntime}: the socket lifecycle and execution state
+ * stay on {@link ServerRuntime}; this class is the per-request transport logic. It
  * reads the live executors and request/tool-call state through the {@code server}
  * reference, delegates {@code tools/call} to {@link InterruptibleToolExecutor},
  * and everything else to {@link McpProtocolHandler}.
@@ -97,7 +101,7 @@ public class McpHttpHandler implements HttpHandler
     /** Event ID counter for SSE - AtomicLong for thread safety across concurrent SSE streams */
     private final AtomicLong eventIdCounter = new AtomicLong(0);
 
-    private final McpServer server;
+    private final ServerRuntime server;
     private final McpProtocolHandler protocolHandler;
     private final InterruptibleToolExecutor interruptibleExecutor;
 
@@ -123,18 +127,18 @@ public class McpHttpHandler implements HttpHandler
     private final McpSessionRegistry sessions = new McpSessionRegistry();
 
     /** A handler outside a listener of its own, in the default result mode; a test seam. */
-    public McpHttpHandler(McpServer server, McpProtocolHandler protocolHandler,
+    public McpHttpHandler(ServerRuntime server, McpProtocolHandler protocolHandler,
         InterruptibleToolExecutor interruptibleExecutor, boolean boundRemotely)
     {
         this(server, protocolHandler, interruptibleExecutor, boundRemotely, null);
     }
 
     /** A handler outside a listener of its own, whose calls the server's live listener tracks; a test seam. */
-    public McpHttpHandler(McpServer server, McpProtocolHandler protocolHandler,
+    public McpHttpHandler(ServerRuntime server, McpProtocolHandler protocolHandler,
         InterruptibleToolExecutor interruptibleExecutor, boolean boundRemotely, Boolean plainTextMode)
     {
         this(server, protocolHandler, interruptibleExecutor, boundRemotely, plainTextMode,
-            McpServer.DEFERRED_RESPONSE_DEADLINE_MS, server.getDeferredHttpCalls());
+            ServerTiming.DEFERRED_RESPONSE_DEADLINE_MS, server.getDeferredHttpCalls());
     }
 
     /**
@@ -142,7 +146,7 @@ public class McpHttpHandler implements HttpHandler
      *            deadline response ends the wait
      * @param toolCalls the calls of the listener this handler serves
      */
-    public McpHttpHandler(McpServer server, McpProtocolHandler protocolHandler,
+    public McpHttpHandler(ServerRuntime server, McpProtocolHandler protocolHandler,
         InterruptibleToolExecutor interruptibleExecutor, boolean boundRemotely, Boolean plainTextMode,
         long deferredResponseDeadlineMs, TrackedCalls toolCalls)
     {
@@ -155,6 +159,8 @@ public class McpHttpHandler implements HttpHandler
         this.deferredResponseDeadlineMs = deferredResponseDeadlineMs;
     }
 
+    private final PostDispatcher posts = new PostDispatcher();
+
     /**
      * The sessions this handler has issued. Package-visible for tests.
      *
@@ -166,32 +172,20 @@ public class McpHttpHandler implements HttpHandler
     }
 
     @Override
-    public void handle(HttpExchange exchange) throws IOException // NOSONAR reflective/form or transport god-method; further extraction deferred (reflective code)
+    public void handle(HttpExchange exchange) throws IOException
     {
         // SSE GET streams are offloaded to a dedicated pool so they never
         // occupy threads in the main request pool or block the dispatcher.
         String method = exchange.getRequestMethod();
 
         // Optional shared-token auth — applies to every method except the CORS preflight,
-        // including SSE GET (see HttpTransport.requiresAuthorization for why OPTIONS is exempt).
+        // including SSE GET (see HttpAuthorization.requiresAuthorization for why OPTIONS is exempt).
         // No-op when PREF_AUTH_TOKEN is empty on the default loopback bind; on a listener bound
         // to every interface an empty token refuses instead, because that listener was only
         // allowed to open because a token was set.
-        if (HttpTransport.requiresAuthorization(method) && !HttpTransport.isAuthorized(exchange, boundRemotely))
+        if (HttpAuthorization.requiresAuthorization(method) && !HttpAuthorization.isAuthorized(exchange, boundRemotely))
         {
-            try
-            {
-                HttpTransport.sendResponse(exchange, 401, JsonRpcResponse.errorEnvelope(
-                    null, McpConstants.ERROR_INVALID_REQUEST, "Unauthorized")); //$NON-NLS-1$
-            }
-            catch (IOException ignored)
-            {
-                // client already gone
-            }
-            finally
-            {
-                exchange.close();
-            }
+            unauthorized(exchange);
             return;
         }
 
@@ -205,61 +199,16 @@ public class McpHttpHandler implements HttpHandler
         boolean handedOff = false;
         try
         {
-            // No load is shed here, before the method is known: a tool call is refused after
-            // classification when no execution permit is free (startToolCall), and it holds no dispatch
-            // thread while it runs. The pool's bounded queue (McpServer.start) stays the memory guard.
-
-            // Validate Origin and add CORS headers
-            if (!HttpTransport.addCorsHeaders(exchange))
-            {
-                String origin = exchange.getRequestHeaders().getFirst("Origin"); //$NON-NLS-1$
-                Activator.logInfo("Invalid Origin header rejected: " + origin); //$NON-NLS-1$
-                refuseOrigin(exchange);
-                return;
-            }
-
-            // Handle CORS preflight request
-            if ("OPTIONS".equals(method)) //$NON-NLS-1$
-            {
-                exchange.sendResponseHeaders(204, -1);
-                return;
-            }
-
-            if ("POST".equals(method)) //$NON-NLS-1$
-            {
-                handedOff = handleMcpRequest(exchange);
-            }
-            else if ("DELETE".equals(method)) //$NON-NLS-1$
-            {
-                // Session termination, and it now terminates something: the named session is
-                // closed and its next request answers 404. Idempotent - an absent or already
-                // closed id is still a 200, so a client that retries its DELETE is not punished.
-                // A tool call already running on it is NOT ended: it finishes and answers. One still
-                // waiting for an execution permit is: it never starts, and ends with an empty 202.
-                // Its cancellation marks are kept until they expire: a POST that passed the session
-                // lookup before this DELETE still registers, and must still find its cancellation.
-                String closing = exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
-                // Only for a session this endpoint closed: the other endpoint keeps its own sessions, and a
-                // DELETE that names one of those here closes nothing and ends nothing.
-                if (sessions.close(closing))
-                {
-                    server.endQueuedCallsOf(closing);
-                }
-                HttpTransport.sendResponse(exchange, 200, ""); //$NON-NLS-1$
-            }
-            else
-            {
-                HttpTransport.sendResponse(exchange, 405, JsonUtils.buildSimpleError(McpConstants.REFUSAL_METHOD_NOT_ALLOWED));
-            }
+            handedOff = handleRequest(exchange, method);
         }
         catch (IOException e)
         {
             // Client disconnected unexpectedly - log and clean up
-            Activator.logInfo("Client connection lost: " + e.getMessage()); //$NON-NLS-1$
+            Log.info("Client connection lost: " + e.getMessage()); //$NON-NLS-1$
         }
         catch (Exception e)
         {
-            Activator.logError("Unexpected error handling MCP request", e); //$NON-NLS-1$
+            Log.error("Unexpected error handling MCP request", e); //$NON-NLS-1$
             try
             {
                 HttpTransport.sendResponse(exchange, 500, JsonRpcResponse.errorEnvelope(
@@ -268,7 +217,7 @@ public class McpHttpHandler implements HttpHandler
             catch (IOException ioe)
             {
                 // Client already disconnected, nothing to do
-                Activator.logInfo("Failed to send error response, client disconnected"); //$NON-NLS-1$
+                Log.info("Failed to send error response, client disconnected"); //$NON-NLS-1$
             }
         }
         finally
@@ -285,6 +234,80 @@ public class McpHttpHandler implements HttpHandler
                 }
             }
         }
+    }
+
+    /** @return the responder of this exchange, which frames a response the way its client asked for */
+    private ToolCallResponder.Http responder(HttpExchange exchange)
+    {
+        return new ToolCallResponder.Http(exchange, acceptsSse(exchange), eventIdCounter);
+    }
+
+    private static void unauthorized(HttpExchange exchange)
+    {
+        try
+        {
+            HttpTransport.sendResponse(exchange, 401, JsonRpcResponse.errorEnvelope(
+                null, McpConstants.ERROR_INVALID_REQUEST, "Unauthorized")); //$NON-NLS-1$
+        }
+        catch (IOException ignored)
+        {
+            // client already gone
+        }
+        finally
+        {
+            exchange.close();
+        }
+    }
+
+    private boolean handleRequest(HttpExchange exchange, String method) throws IOException
+    {
+        // No load is shed here, before the method is known: a tool call is refused after
+        // classification when no execution permit is free (startToolCall), and it holds no dispatch
+        // thread while it runs. The pool's bounded queue (ServerRuntime.start) stays the memory guard.
+
+        // Validate Origin and add CORS headers
+        if (!HttpTransport.addCorsHeaders(exchange))
+        {
+            String origin = exchange.getRequestHeaders().getFirst("Origin"); //$NON-NLS-1$
+            Log.info("Invalid Origin header rejected: " + origin); //$NON-NLS-1$
+            refuseOrigin(exchange);
+            return false;
+        }
+
+        // Handle CORS preflight request
+        if ("OPTIONS".equals(method)) //$NON-NLS-1$
+        {
+            exchange.sendResponseHeaders(204, -1);
+            return false;
+        }
+
+        if ("POST".equals(method)) //$NON-NLS-1$
+        {
+            return posts.handleMcpRequest(exchange);
+        }
+        else if ("DELETE".equals(method)) //$NON-NLS-1$
+        {
+            // Session termination, and it now terminates something: the named session is
+            // closed and its next request answers 404. Idempotent - an absent or already
+            // closed id is still a 200, so a client that retries its DELETE is not punished.
+            // A tool call already running on it is NOT ended: it finishes and answers. One still
+            // waiting for an execution permit is: it never starts, and ends with an empty 202.
+            // Its cancellation marks are kept until they expire: a POST that passed the session
+            // lookup before this DELETE still registers, and must still find its cancellation.
+            String closing = exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
+            // Only for a session this endpoint closed: the other endpoint keeps its own sessions, and a
+            // DELETE that names one of those here closes nothing and ends nothing.
+            if (sessions.close(closing))
+            {
+                server.endQueuedCallsOf(closing);
+            }
+            HttpTransport.sendResponse(exchange, 200, ""); //$NON-NLS-1$
+        }
+        else
+        {
+            HttpTransport.sendResponse(exchange, 405, ServerResponses.buildSimpleError(McpConstants.REFUSAL_METHOD_NOT_ALLOWED));
+        }
+        return false;
     }
 
     /**
@@ -316,11 +339,11 @@ public class McpHttpHandler implements HttpHandler
                 }
                 catch (IOException e)
                 {
-                    Activator.logInfo("SSE client connection lost: " + e.getMessage()); //$NON-NLS-1$
+                    Log.info("SSE client connection lost: " + e.getMessage()); //$NON-NLS-1$
                 }
                 catch (Exception e)
                 {
-                    Activator.logError("Unexpected error in SSE stream", e); //$NON-NLS-1$
+                    Log.error("Unexpected error in SSE stream", e); //$NON-NLS-1$
                 }
                 finally
                 {
@@ -354,7 +377,7 @@ public class McpHttpHandler implements HttpHandler
     {
         try
         {
-            HttpTransport.sendResponse(exchange, 503, JsonUtils.buildSimpleError(reason));
+            HttpTransport.sendResponse(exchange, 503, ServerResponses.buildSimpleError(reason));
         }
         catch (IOException e)
         {
@@ -366,144 +389,239 @@ public class McpHttpHandler implements HttpHandler
         }
     }
 
-    private boolean handleMcpRequest(HttpExchange exchange) throws IOException
+    /** POST session lookup, immediate replies and deferred tool-call handoff. */
+    private final class PostDispatcher
     {
-        // The request counter is incremented by McpProtocolHandler, not here: calls also
-        // arrive through the in-process bridge, and counting at the transport left the
-        // status bar frozen while those ran.
-
-        Activator.logInfo("MCP request received from " + exchange.getRemoteAddress()); //$NON-NLS-1$
-
-        // Read the request body, bounded: an unbounded read grows inside the EDT JVM while
-        // holding a worker, and the proxy in front of this server already caps it the same way.
-        String requestBody;
-        try
+        private boolean handleMcpRequest(HttpExchange exchange) throws IOException
         {
-            requestBody = HttpTransport.readBody(exchange);
-        }
-        catch (IOException e)
-        {
-            Activator.logInfo("Connection lost while reading request body: " + e.getMessage()); //$NON-NLS-1$
-            return false;
-        }
-        if (requestBody == null)
-        {
-            Activator.logInfo("Request body over the " + HttpTransport.MAX_BODY_BYTES //$NON-NLS-1$
-                + "-byte limit rejected with 413"); //$NON-NLS-1$
-            HttpTransport.sendResponse(exchange, 413, JsonRpcResponse.errorEnvelope(
-                null, McpConstants.ERROR_INVALID_REQUEST,
-                String.format(Locale.ROOT, McpConstants.REFUSAL_BODY_TOO_LARGE, HttpTransport.MAX_BODY_BYTES)));
-            return false;
-        }
+            // The request counter is incremented by McpProtocolHandler, not here: calls also
+            // arrive through the in-process bridge, and counting at the transport left the
+            // status bar frozen while those ran.
 
-        Activator.logDebug("MCP request characters: " + requestBody.length()); //$NON-NLS-1$
+            Log.info("MCP request received from " + exchange.getRemoteAddress()); //$NON-NLS-1$
 
-        // Parse ONCE, here, and route on the parsed method. The parsed request is handed down so
-        // neither path below parses the same body again; a syntax error leaves it null and the
-        // protocol handler answers "invalid request" exactly as before. The clock is read before
-        // the parse and handed down with it, so moving the parse up here did not shorten the
-        // duration the history reports for this exchange.
-        long startNanos = System.nanoTime();
-        JsonRpcRequest request = protocolHandler.parse(requestBody);
-        Route route = Route.of(request);
-
-        String response;
-        boolean isInitialize = route == Route.INITIALIZE;
-        // Only a valid JSON-RPC 2.0 request with an id takes the tool path; any other is refused by the dispatch
-        // below, as on every transport.
-        boolean isToolCall = route == Route.TOOL_CALL && request.isValid() && request.answerBeforeDispatch() == null;
-
-        // Session admission. initialize needs no session - it is what mints one; a body that did not parse, or
-        // that is not a valid message, never had a method to attach to a session and is answered as the invalid
-        // request it is, as on every transport - never under an id of a type no answer can carry. Everything else
-        // must present the id this listener issued, and is answered with the capabilities THAT client declared.
-        ClientCapabilities sessionCapabilities = null;
-        String presentedSessionId = null;
-        if (!isInitialize && request != null && request.isValid())
-        {
-            presentedSessionId =
-                exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
-            // Looked up ONCE: the same lookup answers "is it open?" and "what did it declare?",
-            // so a concurrent DELETE cannot pass the check and then be read as an unknown
-            // (permissive) session below.
-            sessionCapabilities = sessions.capabilitiesOf(presentedSessionId);
-            if (!requireValidSession(exchange, presentedSessionId, sessionCapabilities, request))
+            // Read the request body, bounded: an unbounded read grows inside the EDT JVM while
+            // holding a worker, and the proxy in front of this server already caps it the same way.
+            String requestBody;
+            try
             {
+                requestBody = HttpTransport.readBody(exchange);
+            }
+            catch (IOException e)
+            {
+                Log.info("Connection lost while reading request body: " + e.getMessage()); //$NON-NLS-1$
                 return false;
             }
-            sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
-        }
-
-        // Only a JSON-RPC 2.0 notification cancels, here as on IPC and stdio. A message of another version, or
-        // one that carries an id and so is a request, falls through to the dispatch below, which answers it as
-        // what it is.
-        if (request != null && request.isNotification()
-            && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
-        {
-            // Only a call of the presenting session can be cancelled: its request ids are its own.
-            server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());
-            HttpTransport.sendEmpty202(exchange);
-            return false;
-        }
-
-        if (isToolCall)
-        {
-            return startToolCall(exchange, requestBody, request, startNanos, sessionCapabilities,
-                presentedSessionId);
-        }
-
-        String issuedSessionId = null;
-        try
-        {
-            response = protocolHandler.processRequest(requestBody, request, startNanos, sessionCapabilities);
-
-            // null response means notification (no response needed)
-            if (response == null)
+            if (requestBody == null)
             {
-                Activator.logInfo("MCP notification processed, returning 202"); //$NON-NLS-1$
-                HttpTransport.sendEmpty202(exchange);
+                Log.info("Request body over the " + HttpTransport.MAX_BODY_BYTES //$NON-NLS-1$
+                    + "-byte limit rejected with 413"); //$NON-NLS-1$
+                HttpTransport.sendResponse(exchange, 413, JsonRpcResponse.errorEnvelope(
+                    null, McpConstants.ERROR_INVALID_REQUEST,
+                    String.format(Locale.ROOT, McpConstants.REFUSAL_BODY_TOO_LARGE, HttpTransport.MAX_BODY_BYTES)));
                 return false;
             }
 
-            Activator.logDebug("MCP response characters: " + response.length()); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        catch (Exception e)
-        {
-            Activator.logError("MCP request processing error", e); //$NON-NLS-1$
-            response = JsonRpcResponse.errorEnvelope(
-                null, McpConstants.ERROR_INTERNAL, e.getMessage());
+            return dispatch(exchange, requestBody);
         }
 
-        if (isInitialize && !JsonUtils.isErrorResponse(response))
+        private boolean dispatch(HttpExchange exchange, String requestBody) throws IOException
         {
-            // Mint the session this handshake is for, remembering the capabilities THIS client
-            // declared, and hand its id back.
-            //
-            // Only for a handshake that SUCCEEDED. A session issued alongside an error would be
-            // wrong in both directions: it tells a client whose initialize failed that it may
-            // proceed, and it spends a slot toward MAX_SESSIONS - so a stream of malformed
-            // initialize requests could exhaust the registry without ever completing a handshake.
-            issuedSessionId = sessions.create(McpProtocolHandler.parseClientCapabilities(request));
-            if (issuedSessionId == null)
+            Log.debug("MCP request characters: " + requestBody.length()); //$NON-NLS-1$
+
+            // Parse ONCE, here, and route on the parsed method. The parsed request is handed down so
+            // neither path below parses the same body again; a syntax error leaves it null and the
+            // protocol handler answers "invalid request" exactly as before. The clock is read before
+            // the parse and handed down with it, so moving the parse up here did not shorten the
+            // duration the history reports for this exchange.
+            long startNanos = System.nanoTime();
+            JsonRpcRequest request = protocolHandler.parse(requestBody);
+            Route route = Route.of(request);
+
+            boolean isInitialize = route == Route.INITIALIZE;
+            // Session admission. initialize needs no session - it is what mints one; a body that did not parse, or
+            // that is not a valid message, never had a method to attach to a session and is answered as the invalid
+            // request it is, as on every transport - never under an id of a type no answer can carry. Everything else
+            // must present the id this listener issued, and is answered with the capabilities THAT client declared.
+            ClientCapabilities sessionCapabilities = null;
+            String presentedSessionId = null;
+            if (!isInitialize && request != null && request.isValid())
             {
-                response = JsonRpcResponse.errorEnvelope(request.getId(), McpConstants.ERROR_INTERNAL,
-                    String.format(Locale.ROOT, McpConstants.REFUSAL_SESSION_LIMIT, McpSessionRegistry.MAX_SESSIONS));
+                presentedSessionId =
+                    exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
+                // Looked up ONCE: the same lookup answers "is it open?" and "what did it declare?",
+                // so a concurrent DELETE cannot pass the check and then be read as an unknown
+                // (permissive) session below.
+                sessionCapabilities = sessions.capabilitiesOf(presentedSessionId);
+                if (!requireValidSession(exchange, presentedSessionId, sessionCapabilities, request))
+                {
+                    return false;
+                }
+                sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
             }
+
+            return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
         }
 
-        if (issuedSessionId != null)
+        private boolean route(HttpExchange exchange, String requestBody, JsonRpcRequest request, long startNanos,
+            Route route, ClientCapabilities sessionCapabilities, String presentedSessionId) throws IOException
         {
-            exchange.getResponseHeaders().add(McpConstants.HEADER_SESSION_ID, issuedSessionId);
-        }
-        // Framed as a tool call's response is: one SSE event for a client that accepts them, plain JSON otherwise.
-        responder(exchange).send(response);
-        return false;
-    }
+            // Only a valid JSON-RPC 2.0 request with an id takes the tool path; any other is refused by the dispatch
+            // below, as on every transport.
+            boolean isToolCall = route == Route.TOOL_CALL && request.isValid() && request.answerBeforeDispatch() == null;
 
-    /** @return the responder of this exchange, which frames a response the way its client asked for */
-    private ToolCallResponder.Http responder(HttpExchange exchange)
-    {
-        return new ToolCallResponder.Http(exchange, acceptsSse(exchange), eventIdCounter);
+            // Only a JSON-RPC 2.0 notification cancels, here as on IPC and stdio. A message of another version, or
+            // one that carries an id and so is a request, falls through to the dispatch below, which answers it as
+            // what it is.
+            if (request != null && request.isNotification()
+                && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
+            {
+                // Only a call of the presenting session can be cancelled: its request ids are its own.
+                server.cancelToolCall(presentedSessionId, request.getCancelledRequestId());
+                ToolCallResponder.Http.sendEmpty202(exchange);
+                return false;
+            }
+
+            if (isToolCall)
+            {
+                return startToolCall(exchange, requestBody, request, startNanos, sessionCapabilities,
+                    presentedSessionId);
+            }
+
+            return respond(exchange, requestBody, request, startNanos, sessionCapabilities, route == Route.INITIALIZE);
+        }
+
+        private boolean respond(HttpExchange exchange, String requestBody, JsonRpcRequest request, long startNanos,
+            ClientCapabilities sessionCapabilities, boolean isInitialize) throws IOException
+        {
+            String response;
+            String issuedSessionId = null;
+            try
+            {
+                response = protocolHandler.processRequest(requestBody, request, startNanos, sessionCapabilities);
+
+                // null response means notification (no response needed)
+                if (response == null)
+                {
+                    Log.info("MCP notification processed, returning 202"); //$NON-NLS-1$
+                    ToolCallResponder.Http.sendEmpty202(exchange);
+                    return false;
+                }
+
+                Log.debug("MCP response characters: " + response.length()); //$NON-NLS-1$
+            }
+            catch (Exception e)
+            {
+                Log.error("MCP request processing error", e); //$NON-NLS-1$
+                response = JsonRpcResponse.errorEnvelope(
+                    null, McpConstants.ERROR_INTERNAL, e.getMessage());
+            }
+
+            if (isInitialize && !ServerResponses.isErrorResponse(response))
+            {
+                // Mint the session this handshake is for, remembering the capabilities THIS client
+                // declared, and hand its id back.
+                //
+                // Only for a handshake that SUCCEEDED. A session issued alongside an error would be
+                // wrong in both directions: it tells a client whose initialize failed that it may
+                // proceed, and it spends a slot toward MAX_SESSIONS - so a stream of malformed
+                // initialize requests could exhaust the registry without ever completing a handshake.
+                issuedSessionId = sessions.create(McpRequestRouter.parseClientCapabilities(request));
+                if (issuedSessionId == null)
+                {
+                    response = JsonRpcResponse.errorEnvelope(request.getId(), McpConstants.ERROR_INTERNAL,
+                        String.format(Locale.ROOT, McpConstants.REFUSAL_SESSION_LIMIT, McpSessionRegistry.MAX_SESSIONS));
+                }
+            }
+
+            if (issuedSessionId != null)
+            {
+                exchange.getResponseHeaders().add(McpConstants.HEADER_SESSION_ID, issuedSessionId);
+            }
+            // Framed as a tool call's response is: one SSE event for a client that accepts them, plain JSON otherwise.
+            responder(exchange).send(response);
+            return false;
+        }
+
+        /**
+         * Admits a {@code tools/call} and hands its exchange to the call, so this dispatch thread is free
+         * for the next request - a cancellation, a {@code ping}, another session - while the tool runs.
+         * <ol>
+         * <li>A headless host that is draining admits nothing: the shutdown result, or the refusal of a repeated id when
+         * the request repeats the id of a call still under way.</li>
+         * <li>Otherwise the call is handed over: it takes an execution permit, or waits for one in their queue
+         * and is answered "not started" when it cannot get one (see {@link ToolLane}). From then on the
+         * call owns the exchange and closes it.</li>
+         * </ol>
+         *
+         * @return true if the call took over the exchange; false if this thread answered it
+         */
+        private boolean startToolCall(HttpExchange exchange, String requestBody, JsonRpcRequest request,
+            long startNanos, ClientCapabilities sessionCapabilities, String sessionId)
+            throws IOException
+        {
+            // The call takes one of the execution permits there, or waits for one in their queue; one that gets its
+            // permit from the queue after its session was closed does not start.
+            if (!interruptibleExecutor.handOff(new InterruptibleToolExecutor.Start(
+                responder(exchange), requestBody, request, startNanos,
+                sessionCapabilities, sessionId, null, null, toolCalls, deferredResponseDeadlineMs,
+                server.laneFor(request.getToolName()), server.getToolQueueWaitMs(),
+                () -> sessions.isValid(sessionId)),
+                HeadlessLifetime.current()))
+            {
+                return false;
+            }
+            // The call owns the exchange from here on: nothing on this thread may write to it or close it, and
+            // nothing below may throw, or the caller would do both.
+            try
+            {
+                if (!sessions.isValid(sessionId))
+                {
+                    // A DELETE closed the session after this request's lookup, and swept the queue before the call
+                    // was in it. The session is closed before the sweep, so one of the two sweeps finds the call - or
+                    // a permit freed in between found the session closed and did not start it.
+                    server.endQueuedCallsOf(sessionId);
+                }
+            }
+            catch (RuntimeException e)
+            {
+                Log.error("Cannot end the waiting calls of a closed session", e); //$NON-NLS-1$
+            }
+            return true;
+        }
+
+        /**
+         * Admits a non-{@code initialize} request only when it carries a session this listener
+         * issued and has not closed: a missing header answers {@code 400}, an unknown or terminated
+         * one {@code 404} - the same two answers the proxy's {@code requireValidSession} gives, so
+         * the two components no longer implement the same protocol differently. On refusal the
+         * response has already been sent.
+         *
+         * @param exchange the exchange to answer on refusal
+         * @param sessionId the presented {@code Mcp-Session-Id} (may be {@code null})
+         * @param capabilities the lookup's result for that id, {@code null} when it is not open
+         * @param request the parsed request, a valid one, whose id the error echoes
+         * @return {@code true} when the session is valid and dispatch should continue
+         */
+        private boolean requireValidSession(HttpExchange exchange, String sessionId,
+            ClientCapabilities capabilities, JsonRpcRequest request) throws IOException
+        {
+            Object requestId = request.getId();
+            if (sessionId == null || sessionId.isBlank())
+            {
+                HttpTransport.sendResponse(exchange, 400, JsonRpcResponse.errorEnvelope(
+                    requestId, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_MISSING_SESSION));
+                return false;
+            }
+            if (capabilities == null)
+            {
+                HttpTransport.sendResponse(exchange, 404, JsonRpcResponse.errorEnvelope(
+                    requestId, McpConstants.ERROR_INVALID_REQUEST,
+                    String.format(Locale.ROOT, McpConstants.REFUSAL_UNKNOWN_SESSION, sessionId)));
+                return false;
+            }
+            return true;
+        }
     }
 
     /** @return whether the client's {@code Accept} lists an SSE stream */
@@ -512,87 +630,6 @@ public class McpHttpHandler implements HttpHandler
         String accept = exchange.getRequestHeaders().getFirst("Accept"); //$NON-NLS-1$
         return accept != null && accept.contains(ToolCallResponder.Http.TEXT_EVENT_STREAM);
     }
-
-    /**
-     * Admits a {@code tools/call} and hands its exchange to the call, so this dispatch thread is free
-     * for the next request - a cancellation, a {@code ping}, another session - while the tool runs.
-     * <ol>
-     * <li>A headless host that is draining admits nothing: the shutdown result, or the refusal of a repeated id when
-     * the request repeats the id of a call still under way.</li>
-     * <li>Otherwise the call is handed over: it takes an execution permit, or waits for one in their queue
-     * and is answered "not started" when it cannot get one (see {@link ToolLane}). From then on the
-     * call owns the exchange and closes it.</li>
-     * </ol>
-     *
-     * @return true if the call took over the exchange; false if this thread answered it
-     */
-    private boolean startToolCall(HttpExchange exchange, String requestBody, JsonRpcRequest request,
-        long startNanos, ClientCapabilities sessionCapabilities, String sessionId)
-        throws IOException
-    {
-        // The call takes one of the execution permits there, or waits for one in their queue; one that gets its
-        // permit from the queue after its session was closed does not start.
-        if (!interruptibleExecutor.handOff(new InterruptibleToolExecutor.Start(
-            responder(exchange), requestBody, request, startNanos,
-            sessionCapabilities, sessionId, null, null, toolCalls, deferredResponseDeadlineMs,
-            server.laneFor(request.getToolName()), server.getToolQueueWaitMs(),
-            () -> sessions.isValid(sessionId)),
-            HeadlessLifetime.current()))
-        {
-            return false;
-        }
-        // The call owns the exchange from here on: nothing on this thread may write to it or close it, and
-        // nothing below may throw, or the caller would do both.
-        try
-        {
-            if (!sessions.isValid(sessionId))
-            {
-                // A DELETE closed the session after this request's lookup, and swept the queue before the call
-                // was in it. The session is closed before the sweep, so one of the two sweeps finds the call - or
-                // a permit freed in between found the session closed and did not start it.
-                server.endQueuedCallsOf(sessionId);
-            }
-        }
-        catch (RuntimeException e)
-        {
-            Activator.logError("Cannot end the waiting calls of a closed session", e); //$NON-NLS-1$
-        }
-        return true;
-    }
-
-    /**
-     * Admits a non-{@code initialize} request only when it carries a session this listener
-     * issued and has not closed: a missing header answers {@code 400}, an unknown or terminated
-     * one {@code 404} - the same two answers the proxy's {@code requireValidSession} gives, so
-     * the two components no longer implement the same protocol differently. On refusal the
-     * response has already been sent.
-     *
-     * @param exchange the exchange to answer on refusal
-     * @param sessionId the presented {@code Mcp-Session-Id} (may be {@code null})
-     * @param capabilities the lookup's result for that id, {@code null} when it is not open
-     * @param request the parsed request, a valid one, whose id the error echoes
-     * @return {@code true} when the session is valid and dispatch should continue
-     */
-    private boolean requireValidSession(HttpExchange exchange, String sessionId,
-        ClientCapabilities capabilities, JsonRpcRequest request) throws IOException
-    {
-        Object requestId = request.getId();
-        if (sessionId == null || sessionId.isBlank())
-        {
-            HttpTransport.sendResponse(exchange, 400, JsonRpcResponse.errorEnvelope(
-                requestId, McpConstants.ERROR_INVALID_REQUEST, McpConstants.REFUSAL_MISSING_SESSION));
-            return false;
-        }
-        if (capabilities == null)
-        {
-            HttpTransport.sendResponse(exchange, 404, JsonRpcResponse.errorEnvelope(
-                requestId, McpConstants.ERROR_INVALID_REQUEST,
-                String.format(Locale.ROOT, McpConstants.REFUSAL_UNKNOWN_SESSION, sessionId)));
-            return false;
-        }
-        return true;
-    }
-
     /**
      * Handles GET request for SSE stream.
      * As per MCP Streamable HTTP spec: supports SSE GET for clients like LM Studio
@@ -603,7 +640,7 @@ public class McpHttpHandler implements HttpHandler
     {
         if (acceptsSse(exchange))
         {
-            Activator.logInfo("SSE GET request received - opening SSE stream"); //$NON-NLS-1$
+            Log.info("SSE GET request received - opening SSE stream"); //$NON-NLS-1$
 
             ToolCallResponder.Http.streamHeaders(exchange);
             exchange.sendResponseHeaders(200, 0);
@@ -647,12 +684,12 @@ public class McpHttpHandler implements HttpHandler
                     // already closing
                 }
             }
-            Activator.logInfo("SSE stream closed"); //$NON-NLS-1$
+            Log.info("SSE stream closed"); //$NON-NLS-1$
         }
         else
         {
             // Return server info for plain GET requests
-            String response = JsonUtils.buildServerInfo(
+            String response = ServerResponses.buildServerInfo(
                 McpConstants.SERVER_NAME,
                 McpConstants.PLUGIN_VERSION,
                 EdtVersion.getEdtVersion(),

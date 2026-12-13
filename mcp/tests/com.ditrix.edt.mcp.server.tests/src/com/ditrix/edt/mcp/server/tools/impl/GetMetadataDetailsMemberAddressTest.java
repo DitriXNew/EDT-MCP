@@ -15,6 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataResolution;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -337,8 +339,8 @@ public class GetMetadataDetailsMemberAddressTest
             assertFalse(result.body, result.body.contains("## Subsystem: "));
             assertTrue(result.markdown(), result.reason().contains(bad[1]));
         }
-        assertTrue(GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders."));
-        assertFalse(GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders"));
+        assertTrue(MetadataResolution.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders."));
+        assertFalse(MetadataResolution.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders"));
     }
 
     @Test
@@ -455,13 +457,13 @@ public class GetMetadataDetailsMemberAddressTest
 
     private static Rendered render(MetadataScope scope, String fqn, boolean full, boolean assignable, IBmModel model)
     {
-        var context = new GetMetadataDetailsTool.RenderContext(null, scope, model, "en", full, assignable, false, 0);
+        var context = new MetadataDetailsRead.RenderContext(null, scope, model, "en", full, assignable, false, 0);
         StringBuilder body = new StringBuilder();
         List<String[]> failures = new ArrayList<>();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, body, failures, context);
+            MetadataDetailsRead.processFqn(fqn, body, failures, context);
         }
         finally
         {
@@ -521,7 +523,7 @@ public class GetMetadataDetailsMemberAddressTest
 
         String markdown()
         {
-            return body + (failures.isEmpty() ? "" : new GetMetadataDetailsTool().formatFailures(failures));
+            return body + (failures.isEmpty() ? "" : MetadataResolution.formatFailures(failures));
         }
     }
 }

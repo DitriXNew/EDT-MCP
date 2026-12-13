@@ -23,7 +23,7 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Singleton registry that tracks active 1C debug sessions, suspended state and
@@ -111,7 +111,7 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
             debugPlugin.removeDebugEventListener(listener);
             listenerRegistered.set(false);
         });
-        Activator.logInfo("DebugSessionRegistry: event listener registered"); //$NON-NLS-1$
+        Log.info("DebugSessionRegistry: event listener registered"); //$NON-NLS-1$
         return listenerDisposable;
     }
 

@@ -12,8 +12,9 @@ import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -86,7 +87,7 @@ public class ResumeTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        long threadId = JsonUtils.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
+        long threadId = JsonNumbers.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
 
         DebugSessionRegistry registry = DebugSessionRegistry.get();
@@ -131,7 +132,7 @@ public class ResumeTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in resume", e); //$NON-NLS-1$
+            Log.error("Error in resume", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

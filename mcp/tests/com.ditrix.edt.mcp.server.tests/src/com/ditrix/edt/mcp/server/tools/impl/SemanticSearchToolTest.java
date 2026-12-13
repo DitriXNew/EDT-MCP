@@ -11,7 +11,7 @@ import java.util.Set;
 
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
@@ -46,7 +46,7 @@ public class SemanticSearchToolTest
     @Test public void absentServiceIsActionable()
     {
         String result = new SemanticSearchTool().execute(Map.of("projects", "[\"P\"]", "query", "find"));
-        assertTrue(JsonUtils.isErrorResponse(result));
+        assertTrue(ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("optional semantic-search feature"));
         assertTrue(result, result.contains("2026.2+"));
     }
@@ -118,7 +118,7 @@ public class SemanticSearchToolTest
             Set.of(Source.values()), 10, 10, false, 80));
         for (String bad : List.of("0", "101", "-1", "1.5", "many")) {
             String result = tool.execute(Map.of("query", "q", "top", bad));
-            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, ServerResponses.isErrorResponse(result));
             assertTrue(result, result.contains("top='") && result.contains("must be an integer in 1..100"));
         }
     }
@@ -185,11 +185,11 @@ public class SemanticSearchToolTest
     {
         var service = mock(SemanticSearchService.class);
         var tool = new SemanticSearchTool(() -> service);
-        assertTrue(JsonUtils.isErrorResponse(tool.execute(Map.of("projects", "[\"P\"]"))));
+        assertTrue(ServerResponses.isErrorResponse(tool.execute(Map.of("projects", "[\"P\"]"))));
         for (var entry : Map.of("moduleKinds", "[\"bogus\"]", "visibility", "bogus",
             "sources", "[\"bogus\"]", "limit", "0", "offset", "-1", "includeDeprecated", "maybe", "hybrid", "maybe").entrySet()) {
             String result = tool.execute(Map.of("projects", "[\"P\"]", "query", "q", entry.getKey(), entry.getValue()));
-            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, ServerResponses.isErrorResponse(result));
             assertTrue(result, result.contains(entry.getKey()));
         }
         verifyZeroInteractions(service);
@@ -199,7 +199,7 @@ public class SemanticSearchToolTest
         var service = mock(SemanticSearchService.class);
         when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
         var tool = new SemanticSearchTool(() -> service);
-        assertFalse(JsonUtils.isErrorResponse(tool.execute(Map.of("projects", "P, Q", "query", "q",
+        assertFalse(ServerResponses.isErrorResponse(tool.execute(Map.of("projects", "P, Q", "query", "q",
             "sources", "methods, tests", "moduleKinds", "common,form"))));
         verify(service).search(new SearchRequest(Set.of("P", "Q"), "q", Set.of(ModuleKind.common, ModuleKind.form),
             Visibility.exported, true, Set.of(Source.methods, Source.tests), 20, 0, false, 20));
@@ -213,7 +213,7 @@ public class SemanticSearchToolTest
             String token = entry.getKey();
             when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of()), 0, List.of()));
             var params = Map.of("projects", "[\"P\"]", "query", "q", "includeDeprecated", token);
-            assertFalse(token, JsonUtils.isErrorResponse(tool.execute(params)));
+            assertFalse(token, ServerResponses.isErrorResponse(tool.execute(params)));
             verify(service).search(new SearchRequest(Set.of("P"), "q", Set.of(), Visibility.exported,
                 entry.getValue(), Set.of(Source.values()), 20, 0, false, 20));
             reset(service);
@@ -223,7 +223,7 @@ public class SemanticSearchToolTest
     {
         var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });
         String result = tool.execute(Map.of("projects", "[\"P\"]", "query", "q", "limit", "5000000000"));
-        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("limit='5000000000' is out of range") && result.contains("maximum page size is 50"));
     }
 
@@ -239,12 +239,12 @@ public class SemanticSearchToolTest
     {
         var tool = new SemanticSearchTool(() -> { throw new AssertionError("Provider lookup"); });
         String limit = tool.execute(Map.of("projects", "[\"P\"]", "query", "q", "limit", "-1"));
-        assertTrue(limit, JsonUtils.isErrorResponse(limit));
+        assertTrue(limit, ServerResponses.isErrorResponse(limit));
         assertTrue(limit, limit.contains("positive integer") && limit.contains("50"));
         assertFalse(limit, limit.contains("2147483647") || limit.contains("Semantic search failed"));
         for (var entry : Map.of("sources", "bogus", "moduleKinds", "bogus", "includeDeprecated", "").entrySet()) {
             String result = tool.execute(Map.of("projects", "[\"P\"]", "query", "q", entry.getKey(), entry.getValue()));
-            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, ServerResponses.isErrorResponse(result));
             assertFalse(result, result.contains("semantic_index action=status"));
         }
     }
@@ -290,7 +290,7 @@ public class SemanticSearchToolTest
     {
         var tool = new SemanticSearchTool(() -> { throw new IllegalStateException(); });
         String result = tool.execute(Map.of("projects", "[\"P\"]", "query", "q"));
-        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("IllegalStateException"));
     }
     @Test public void projectsMustBeStringArrayAndUnknownNamesAreActionable() {
@@ -298,13 +298,13 @@ public class SemanticSearchToolTest
         var tool = new SemanticSearchTool(() -> service);
         for (String value : List.of("{}", "[1]", "[null]", "[\"\"]", ",", "P,,Q", "P,", " ")) {
             String result = tool.execute(Map.of("query", "find", "projects", value));
-            assertTrue(result, JsonUtils.isErrorResponse(result));
+            assertTrue(result, ServerResponses.isErrorResponse(result));
             assertTrue(result, result.contains("projects"));
         }
         verifyZeroInteractions(service);
         when(service.search(any())).thenThrow(new IllegalArgumentException("Unknown projects [missing]; indexed projects: [P, Q]"));
         String result = tool.execute(Map.of("query", "find", "projects", "[\"missing\"]"));
-        assertTrue(result, JsonUtils.isErrorResponse(result));
+        assertTrue(result, ServerResponses.isErrorResponse(result));
         assertTrue(result, result.contains("missing") && result.contains("P, Q"));
     }
 

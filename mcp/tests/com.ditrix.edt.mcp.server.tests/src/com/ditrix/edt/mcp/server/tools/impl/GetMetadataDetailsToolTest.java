@@ -12,6 +12,15 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
+import com.ditrix.edt.mcp.server.tools.metadata.details.PropertyState;
+import com.ditrix.edt.mcp.server.tools.metadata.details.ControlledMismatches;
+import com.ditrix.edt.mcp.server.tools.metadata.details.FormDetails;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataResolution;
+import com.ditrix.edt.mcp.server.tools.metadata.details.PredefinedItemView;
+import com.ditrix.edt.mcp.server.tools.metadata.details.SectionCommands;
+import com.ditrix.edt.mcp.server.tools.metadata.details.TypeSpecificProperties;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -48,7 +57,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties.Row;
 import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties.Status;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScopeTestFixtures;
@@ -123,22 +132,22 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testMisaddressedCommandInterfaceIsRecognizedInBothLanguages()
     {
-        assertTrue(GetMetadataDetailsTool.isMisaddressedCommandInterface("Catalog.Products.CommandInterface")); //$NON-NLS-1$
-        assertTrue(GetMetadataDetailsTool.isMisaddressedCommandInterface("Справочник.Товары.КомандныйИнтерфейс")); //$NON-NLS-1$
-        assertTrue(GetMetadataDetailsTool.isMisaddressedCommandInterface("Configuration.Sales.CommandInterface")); //$NON-NLS-1$
+        assertTrue(SectionCommands.isMisaddressedCommandInterface("Catalog.Products.CommandInterface")); //$NON-NLS-1$
+        assertTrue(SectionCommands.isMisaddressedCommandInterface("Справочник.Товары.КомандныйИнтерфейс")); //$NON-NLS-1$
+        assertTrue(SectionCommands.isMisaddressedCommandInterface("Configuration.Sales.CommandInterface")); //$NON-NLS-1$
     }
 
     @Test
     public void testRealAndUnrelatedAddressesAreNotMisaddressed()
     {
         // A real section address takes the command-interface view instead.
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface("Subsystem.Sales.CommandInterface")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface("Подсистема.Продажи.КомандныйИнтерфейс")); //$NON-NLS-1$
+        assertFalse(SectionCommands.isMisaddressedCommandInterface("Subsystem.Sales.CommandInterface")); //$NON-NLS-1$
+        assertFalse(SectionCommands.isMisaddressedCommandInterface("Подсистема.Продажи.КомандныйИнтерфейс")); //$NON-NLS-1$
         // An object or a member whose Name is CommandInterface is an ordinary address.
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface("Catalog.CommandInterface")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface("Catalog.Products.Attribute.CommandInterface")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface("Catalog.Products.Attribute")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMisaddressedCommandInterface(null));
+        assertFalse(SectionCommands.isMisaddressedCommandInterface("Catalog.CommandInterface")); //$NON-NLS-1$
+        assertFalse(SectionCommands.isMisaddressedCommandInterface("Catalog.Products.Attribute.CommandInterface")); //$NON-NLS-1$
+        assertFalse(SectionCommands.isMisaddressedCommandInterface("Catalog.Products.Attribute")); //$NON-NLS-1$
+        assertFalse(SectionCommands.isMisaddressedCommandInterface(null));
     }
 
     @Test
@@ -222,19 +231,19 @@ public class GetMetadataDetailsToolTest
         for (String top : List.of("Catalog." + catalog.getName(), "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a." + catalog.getName()))
         {
             var fqns = List.of(top, canonical);
-            String first = GetMetadataDetailsTool.renderControlledMismatches(scope, fqns,
-                new GetMetadataDetailsTool.MismatchPage(1, 0), compare);
+            String first = ControlledMismatches.renderControlledMismatches(scope, fqns,
+                new ControlledMismatches.MismatchPage(1, 0), compare);
             assertTrue(first, first.contains("**Mismatches:** 1 · **Unavailable:** 1 · **Adopted objects scanned:** 1"));
             assertTrue(first, first.contains("next page: offset=1"));
             assertTrue(first, first.contains("| " + canonical + " | type | String(10, Variable) | String(15, Variable) | MISMATCH |"));
             assertFalse(first, first.contains("| checkedProperty |"));
-            String second = GetMetadataDetailsTool.renderControlledMismatches(scope, fqns,
-                new GetMetadataDetailsTool.MismatchPage(1, 1), compare);
+            String second = ControlledMismatches.renderControlledMismatches(scope, fqns,
+                new ControlledMismatches.MismatchPage(1, 1), compare);
             assertTrue(second, second.contains("| " + canonical + " | checkedProperty | old | base unavailable | UNAVAILABLE |"));
             assertFalse(second, second.contains("| type |"));
         }
-        String missing = GetMetadataDetailsTool.renderControlledMismatches(scope, List.of(canonical + "Missing"),
-            new GetMetadataDetailsTool.MismatchPage(1, 0), compare);
+        String missing = ControlledMismatches.renderControlledMismatches(scope, List.of(canonical + "Missing"),
+            new ControlledMismatches.MismatchPage(1, 0), compare);
         assertTrue(missing, missing.contains("Missing") && missing.contains("get_metadata_objects"));
     }
 
@@ -424,16 +433,14 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testResolutionFailureReasonForMalformedFqn()
     {
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
-        String reason = tool.describeResolutionFailure("NotAnFqn"); //$NON-NLS-1$
+        String reason = MetadataResolution.describeResolutionFailure("NotAnFqn"); //$NON-NLS-1$
         assertTrue(reason.contains("Invalid FQN")); //$NON-NLS-1$
     }
 
     @Test
     public void testResolutionFailureReasonForMissingObject()
     {
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
-        String reason = tool.describeResolutionFailure("Catalog.NoSuchObject"); //$NON-NLS-1$
+        String reason = MetadataResolution.describeResolutionFailure("Catalog.NoSuchObject"); //$NON-NLS-1$
         // The reason is actionable: it states the object was not found AND points at the
         // discovery tool (get_metadata_objects) to obtain a valid FQN.
         assertTrue(reason.contains("Object not found")); //$NON-NLS-1$
@@ -448,17 +455,16 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testResolutionFailureReasonNamesTheWrongProjectKind()
     {
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
         MetadataScope scope =
             MetadataScope.ofConfiguration(MdClassFactory.eINSTANCE.createConfiguration());
 
-        String reason = tool.describeResolutionFailure("ExternalDataProcessor.ExtProc", scope); //$NON-NLS-1$
+        String reason = MetadataResolution.describeResolutionFailure("ExternalDataProcessor.ExtProc", scope); //$NON-NLS-1$
         assertTrue(reason, reason.contains("Object not found")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("external-objects")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("list_projects")); //$NON-NLS-1$
 
         // A configuration type keeps the plain reason - the hint must not fire for everything.
-        String plain = tool.describeResolutionFailure("Catalog.NoSuchObject", scope); //$NON-NLS-1$
+        String plain = MetadataResolution.describeResolutionFailure("Catalog.NoSuchObject", scope); //$NON-NLS-1$
         assertFalse(plain, plain.contains("external-objects")); //$NON-NLS-1$
     }
 
@@ -471,7 +477,6 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testBrokenObjectIsMachineDistinguishableNotProse()
     {
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
 
         // The valid FQN's data, as the formatter would emit it into the body.
         StringBuilder body = new StringBuilder();
@@ -482,7 +487,7 @@ public class GetMetadataDetailsToolTest
         // The broken FQN goes into the dedicated machine-readable failures section.
         List<String[]> failures = new ArrayList<>();
         failures.add(new String[] { "Catalog.NoSuchObject", "Object not found" }); //$NON-NLS-1$ //$NON-NLS-2$
-        body.append(tool.formatFailures(failures));
+        body.append(MetadataResolution.formatFailures(failures));
 
         String result = body.toString();
 
@@ -503,10 +508,9 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testFailuresTableEscapesPipes()
     {
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
         List<String[]> failures = new ArrayList<>();
         failures.add(new String[] { "Catalog.A|B", "bad | reason" }); //$NON-NLS-1$ //$NON-NLS-2$
-        String section = tool.formatFailures(failures);
+        String section = MetadataResolution.formatFailures(failures);
         assertTrue(section.contains("Catalog.A\\|B")); //$NON-NLS-1$
         assertTrue(section.contains("bad \\| reason")); //$NON-NLS-1$
         assertFalse(section.contains("**Error:**")); //$NON-NLS-1$
@@ -529,11 +533,11 @@ public class GetMetadataDetailsToolTest
         config.getCommonForms().add(common);
         MetadataScope scope = MetadataScope.ofConfiguration(config);
 
-        assertEquals(owned, GetMetadataDetailsTool.resolveFormRootForAssignable(scope,
+        assertEquals(owned, FormDetails.resolveFormRootForAssignable(scope,
             MetadataTypeUtils.normalizeFqn("Catalog.X.Form.Y"))); //$NON-NLS-1$
-        assertEquals(owned, GetMetadataDetailsTool.resolveFormRootForAssignable(scope,
+        assertEquals(owned, FormDetails.resolveFormRootForAssignable(scope,
             MetadataTypeUtils.normalizeFqn("Справочник.X.Форма.Y"))); //$NON-NLS-1$
-        assertEquals(common, GetMetadataDetailsTool.resolveFormRootForAssignable(scope,
+        assertEquals(common, FormDetails.resolveFormRootForAssignable(scope,
             MetadataTypeUtils.normalizeFqn("CommonForm.Y"))); //$NON-NLS-1$
     }
 
@@ -541,7 +545,7 @@ public class GetMetadataDetailsToolTest
     public void testFormRootAssignableListsRootProperties()
     {
         EObject formRoot = syntheticFormRoot();
-        String md = GetMetadataDetailsTool.formatAssignable(
+        String md = AssignableProperties.formatAssignable(
             "Catalog.X.Form.Y", formRoot); //$NON-NLS-1$
 
         assertTrue(md.contains("## Assignable properties: Catalog.X.Form.Y")); //$NON-NLS-1$
@@ -559,7 +563,7 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testAssignableNamesThePropertiesAtTheModelDefaultBelowTheTable()
     {
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y", syntheticFormRoot()); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.X.Form.Y", syntheticFormRoot()); //$NON-NLS-1$
 
         String marker = "\nAt the model default (not written to the source file): "; //$NON-NLS-1$
         int at = md.indexOf(marker);
@@ -577,9 +581,9 @@ public class GetMetadataDetailsToolTest
         com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob job =
             com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createScheduledJob();
         EStructuralFeature schedule = com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE;
-        assertFalse("no schedule file: a default", GetMetadataDetailsTool.isSet(job, schedule));
+        assertFalse("no schedule file: a default", PropertyState.isSet(job, schedule));
         job.eSet(schedule, com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
-        assertTrue("a real Schedule is not a default", GetMetadataDetailsTool.isSet(job, schedule));
+        assertTrue("a real Schedule is not a default", PropertyState.isSet(job, schedule));
         com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob proxied =
             com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createScheduledJob();
         com._1c.g5.v8.dt.schedule.model.Schedule proxy =
@@ -588,7 +592,7 @@ public class GetMetadataDetailsToolTest
             com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule"));
         proxied.eSet(schedule, proxy);
         assertTrue(proxied.eIsSet(schedule));
-        assertFalse("a proxy of a missing file is a default", GetMetadataDetailsTool.isSet(proxied, schedule));
+        assertFalse("a proxy of a missing file is a default", PropertyState.isSet(proxied, schedule));
     }
 
     @Test
@@ -596,10 +600,10 @@ public class GetMetadataDetailsToolTest
     {
         EObject root = syntheticFormRoot();
         EStructuralFeature saveData = root.eClass().getEStructuralFeature("saveDataInSettings"); //$NON-NLS-1$
-        assertTrue(GetMetadataDetailsTool.isSet(root, saveData));
-        assertFalse(GetMetadataDetailsTool.isSet(root, root.eClass().getEStructuralFeature("autoTitle"))); //$NON-NLS-1$
-        assertTrue("no holder: never guessed to be a default", GetMetadataDetailsTool.isSet(null, saveData)); //$NON-NLS-1$
-        assertTrue("no feature: never guessed to be a default", GetMetadataDetailsTool.isSet(root, null)); //$NON-NLS-1$
+        assertTrue(PropertyState.isSet(root, saveData));
+        assertFalse(PropertyState.isSet(root, root.eClass().getEStructuralFeature("autoTitle"))); //$NON-NLS-1$
+        assertTrue("no holder: never guessed to be a default", PropertyState.isSet(null, saveData)); //$NON-NLS-1$
+        assertTrue("no feature: never guessed to be a default", PropertyState.isSet(root, null)); //$NON-NLS-1$
     }
 
     /** From 8.5.1 the file's windowOpeningMode / showTitle live in a twin feature; a set twin is not a default. */
@@ -610,12 +614,12 @@ public class GetMetadataDetailsToolTest
         EStructuralFeature opening = com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM__WINDOW_OPENING_MODE;
         EStructuralFeature title = com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM__SHOW_TITLE;
         EStructuralFeature title851 = com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM__SHOW_TITLE851;
-        assertFalse(GetMetadataDetailsTool.isSet(form, opening));
-        assertFalse(GetMetadataDetailsTool.isSet(form, title));
+        assertFalse(PropertyState.isSet(form, opening));
+        assertFalse(PropertyState.isSet(form, title));
         form.setOnFormWindowOpenLockMode(com._1c.g5.v8.dt.form.model.OnFormWindowOpenLockMode.LOCK_OWNER);
         form.eSet(title851, ((org.eclipse.emf.ecore.EEnum)title851.getEType()).getELiterals().get(1).getInstance());
-        assertTrue("the file writes the twin under windowOpeningMode", GetMetadataDetailsTool.isSet(form, opening)); //$NON-NLS-1$
-        assertTrue("the file writes the twin under showTitle", GetMetadataDetailsTool.isSet(form, title)); //$NON-NLS-1$
+        assertTrue("the file writes the twin under windowOpeningMode", PropertyState.isSet(form, opening)); //$NON-NLS-1$
+        assertTrue("the file writes the twin under showTitle", PropertyState.isSet(form, title)); //$NON-NLS-1$
     }
 
     /** The bar's visibility comes from its owner, not from its own visible flag (#1136). */
@@ -627,7 +631,7 @@ public class GetMetadataDetailsToolTest
         // The designer default bar of a form file: Left aligned and auto-filled (the model default is Auto/off).
         bar.setHorizontalAlign(com._1c.g5.v8.dt.form.model.ItemHorizontalAlignment.LEFT);
         bar.setAutoFill(true);
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("no owner: shown: " + md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md, md.contains("does not use the command bar's own visible/enabled")); //$NON-NLS-1$
         assertTrue(md, md.contains("commandBarLocation (Taxi) or showCommandBar (8.5 interface)")); //$NON-NLS-1$
@@ -636,38 +640,38 @@ public class GetMetadataDetailsToolTest
         com._1c.g5.v8.dt.form.model.Form form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
         form.setAutoCommandBar(bar);
         form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.TOP);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("Top: shown: " + md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$ //$NON-NLS-2$
 
         form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("None: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Even a visible=true stored on the bar does not show a bar its owner hides.
         bar.setVisible(true);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
 
         // Not the designer default (autoFill off): the editor keeps the bar visible.
         bar.setAutoFill(false);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
         bar.setAutoFill(true);
 
         // Unknown interface: showCommandBar is ignored, commandBarLocation decides.
         form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.AUTO);
         form.setShowCommandBar(Boolean.FALSE);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("showCommandBar=false without the 8.5 interface: shown: " + md, //$NON-NLS-1$
             md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
 
         // The 8.5 interface: showCommandBar decides, commandBarLocation None does not hide.
         form.setInterfaceType(com._1c.g5.v8.dt.mcore.InterfaceType.VERSION8_5);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue("8.5 + showCommandBar=false: hidden: " + md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$ //$NON-NLS-2$
         form.setShowCommandBar(Boolean.TRUE);
         form.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
     }
 
@@ -683,10 +687,10 @@ public class GetMetadataDetailsToolTest
         com._1c.g5.v8.dt.form.model.Table table = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createTable();
         table.setAutoCommandBar(bar);
         table.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.NONE);
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | false |")); //$NON-NLS-1$
         table.setCommandBarLocation(com._1c.g5.v8.dt.form.model.FormElementCommandBarLocation.AUTO);
-        md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
+        md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.ListCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| visible | BOOLEAN | true |")); //$NON-NLS-1$
     }
 
@@ -697,7 +701,7 @@ public class GetMetadataDetailsToolTest
         com._1c.g5.v8.dt.form.model.AutoCommandBar bar =
             com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createAutoCommandBar();
         bar.setEnabled(false);
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.X.Form.Y.Group.FormCommandBar", bar); //$NON-NLS-1$
         assertTrue(md, md.contains("| enabled | BOOLEAN | false |")); //$NON-NLS-1$
         assertTrue(md, md.contains("enabled is shown as stored, or the model default")); //$NON-NLS-1$
     }
@@ -707,8 +711,8 @@ public class GetMetadataDetailsToolTest
     {
         CommonForm common = MdClassFactory.eINSTANCE.createCommonForm();
         common.setName("Y"); //$NON-NLS-1$
-        String mdclass = GetMetadataDetailsTool.formatAssignable("CommonForm.Y", common); //$NON-NLS-1$
-        String contentRoot = GetMetadataDetailsTool.formatFormContentRootAssignable(
+        String mdclass = AssignableProperties.formatAssignable("CommonForm.Y", common); //$NON-NLS-1$
+        String contentRoot = AssignableProperties.formatFormContentRootAssignable(
             "CommonForm.Y", syntheticFormRoot()); //$NON-NLS-1$
         String combined = mdclass + "\n" + contentRoot; //$NON-NLS-1$
 
@@ -731,10 +735,10 @@ public class GetMetadataDetailsToolTest
         catalog.setName("X"); //$NON-NLS-1$
         config.getCatalogs().add(catalog);
         String normFqn = MetadataTypeUtils.normalizeFqn("Catalog.X.Form.Nope"); //$NON-NLS-1$
-        assertNull(GetMetadataDetailsTool.resolveFormRootForAssignable(
+        assertNull(FormDetails.resolveFormRootForAssignable(
             MetadataScope.ofConfiguration(config), normFqn));
-        String reason = GetMetadataDetailsTool.formRootNotFoundReason(
-            FormElementWriter.parseFormPath(normFqn));
+        String reason = FormDetails.formRootNotFoundReason(
+            FormMemberAddress.parseFormPath(normFqn));
         assertTrue(reason, reason.contains("Form 'Nope' not found")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("Catalog.X")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("get_metadata_details")); //$NON-NLS-1$
@@ -800,7 +804,7 @@ public class GetMetadataDetailsToolTest
     public void testFormGroupAssignableListsExtInfoLayoutProps()
     {
         EObject group = syntheticUsualGroupWithExtInfo();
-        String md = GetMetadataDetailsTool.formatAssignable(
+        String md = AssignableProperties.formatAssignable(
             "Catalog.Catalog.Form.ItemForm.Group.G", group); //$NON-NLS-1$
         assertTrue("must render the assignable schema heading", //$NON-NLS-1$
             md.contains("Assignable properties")); //$NON-NLS-1$
@@ -832,7 +836,7 @@ public class GetMetadataDetailsToolTest
         extInfo.eSet(groupFeature, grouping.getEEnumLiteralByLiteral("Horizontal")); //$NON-NLS-1$
         extInfo.eSet(extInfo.eClass().getEStructuralFeature("united"), Boolean.TRUE); //$NON-NLS-1$
 
-        String md = GetMetadataDetailsTool.formatAssignable(
+        String md = AssignableProperties.formatAssignable(
             "Catalog.Catalog.Form.ItemForm.Group.G", group); //$NON-NLS-1$
         // The extInfo props must carry their CURRENT value, not a blank Current cell.
         assertTrue("the extInfo 'group' current value must render as the set literal", //$NON-NLS-1$
@@ -923,7 +927,7 @@ public class GetMetadataDetailsToolTest
         job.setRestartIntervalOnFailure(60);
         job.setKey("JobKey"); //$NON-NLS-1$
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(job, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, false);
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("methodName must be present", //$NON-NLS-1$
@@ -947,11 +951,11 @@ public class GetMetadataDetailsToolTest
             com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule")); //$NON-NLS-1$ //$NON-NLS-2$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
         assertTrue("a proxy of a missing file renders as the dash placeholder", //$NON-NLS-1$
-            GetMetadataDetailsTool.formatTypeSpecificProperties(job, false).contains("| Schedule | - |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job, false).contains("| Schedule | - |")); //$NON-NLS-1$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE,
             com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
         assertTrue("a resolved Schedule renders as set", //$NON-NLS-1$
-            GetMetadataDetailsTool.formatTypeSpecificProperties(job, false).contains("| Schedule | set |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job, false).contains("| Schedule | set |")); //$NON-NLS-1$
     }
 
     /**
@@ -964,7 +968,7 @@ public class GetMetadataDetailsToolTest
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         // methodName/key left unset (EMF default for an unset String feature is null/empty).
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(job, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, false);
 
         assertTrue("an unset Method Name must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| Method Name | - |")); //$NON-NLS-1$
@@ -986,7 +990,7 @@ public class GetMetadataDetailsToolTest
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         job.setMethodName("CommonModule.MyJob.Execute"); //$NON-NLS-1$
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(job, true);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, true);
 
         assertTrue("full mode must still render the ScheduledJob Properties table", //$NON-NLS-1$
             md.contains("### Properties") && md.contains("Method Name")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1005,7 +1009,7 @@ public class GetMetadataDetailsToolTest
         module.setPrivileged(false);
         module.setReturnValuesReuse(ReturnValuesReuse.DURING_SESSION);
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(module, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(module, false);
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("server=true must render as Yes", md.contains("| Server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1036,7 +1040,7 @@ public class GetMetadataDetailsToolTest
         CommonModule module = MdClassFactory.eINSTANCE.createCommonModule();
         module.setServer(true);
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(module, true);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(module, true);
 
         assertTrue("full mode must still render the CommonModule Properties table", //$NON-NLS-1$
             md.contains("### Properties") && md.contains("| Server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1061,8 +1065,8 @@ public class GetMetadataDetailsToolTest
         register.getDimensions().add(indexed);
         register.getDimensions().add(notIndexed);
 
-        String basic = GetMetadataDetailsTool.formatTypeSpecificProperties(register, false);
-        String full = GetMetadataDetailsTool.formatTypeSpecificProperties(register, true);
+        String basic = TypeSpecificProperties.formatTypeSpecificProperties(register, false);
+        String full = TypeSpecificProperties.formatTypeSpecificProperties(register, true);
 
         for (String md : new String[] { basic, full })
         {
@@ -1084,7 +1088,7 @@ public class GetMetadataDetailsToolTest
     {
         InformationRegister register = MdClassFactory.eINSTANCE.createInformationRegister();
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(register, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(register, false);
 
         assertEquals("a register with no dimensions must add no section", "", md); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1103,8 +1107,8 @@ public class GetMetadataDetailsToolTest
         Constant constant = MdClassFactory.eINSTANCE.createConstant();
         constant.setName("Threshold"); //$NON-NLS-1$
 
-        assertEquals("", GetMetadataDetailsTool.formatTypeSpecificProperties(constant, false)); //$NON-NLS-1$
-        assertEquals("", GetMetadataDetailsTool.formatTypeSpecificProperties(constant, true)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(constant, false)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(constant, true)); //$NON-NLS-1$
     }
 
     /** A Catalog with no predefined content authored yet renders no Predefined-items section. */
@@ -1114,8 +1118,8 @@ public class GetMetadataDetailsToolTest
         Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
         catalog.setName("Products"); //$NON-NLS-1$
 
-        assertEquals("", GetMetadataDetailsTool.formatTypeSpecificProperties(catalog, false)); //$NON-NLS-1$
-        assertEquals("", GetMetadataDetailsTool.formatTypeSpecificProperties(catalog, true)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(catalog, false)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(catalog, true)); //$NON-NLS-1$
     }
 
     // ==================== Predefined items section (issue #293) ====================
@@ -1148,7 +1152,7 @@ public class GetMetadataDetailsToolTest
 
         for (boolean full : new boolean[] { false, true })
         {
-            String md = GetMetadataDetailsTool.formatTypeSpecificProperties(catalog, full);
+            String md = TypeSpecificProperties.formatTypeSpecificProperties(catalog, full);
             assertTrue("mode " + full + " must render the section header", //$NON-NLS-1$ //$NON-NLS-2$
                 md.contains("### Predefined items")); //$NON-NLS-1$
             assertTrue("mode " + full + " must list the folder", md.contains("| Warm |")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1171,7 +1175,7 @@ public class GetMetadataDetailsToolTest
         props.codeSet = true;
         PredefinedWriter.create(types, "Weight", props, false); //$NON-NLS-1$
 
-        String md = GetMetadataDetailsTool.formatTypeSpecificProperties(types, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(types, false);
         assertTrue(md.contains("### Predefined items")); //$NON-NLS-1$
         assertTrue(md.contains("Weight") && md.contains("W001")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1200,14 +1204,13 @@ public class GetMetadataDetailsToolTest
         props.descriptionSet = true;
         PredefinedWriter.create(catalog, "Blue", props, false); //$NON-NLS-1$
 
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, MetadataScope.ofConfiguration(config), null,
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, MetadataScope.ofConfiguration(config), null,
                 "en", false, false, false, 0); //$NON-NLS-1$
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
         List<String[]> failures = new ArrayList<>();
         PredefinedWriter.PredefinedRef ref = PredefinedWriter.parseRef("Catalog.Colors.Predefined.Blue"); //$NON-NLS-1$
 
-        String md = tool.renderPredefinedItemViewBody(ref, "Catalog.Colors.Predefined.Blue", //$NON-NLS-1$
+        String md = PredefinedItemView.renderPredefinedItemViewBody(ref, "Catalog.Colors.Predefined.Blue", //$NON-NLS-1$
             "Catalog.Colors.Predefined.Blue", failures, ctx); //$NON-NLS-1$
 
         assertTrue("no failure expected: " + failures, failures.isEmpty()); //$NON-NLS-1$
@@ -1222,14 +1225,13 @@ public class GetMetadataDetailsToolTest
     public void testSinglePredefinedItemFqnUnsupportedOwnerTypeReportsFailure()
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, MetadataScope.ofConfiguration(config), null,
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, MetadataScope.ofConfiguration(config), null,
                 "en", false, false, false, 0); //$NON-NLS-1$
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
         List<String[]> failures = new ArrayList<>();
         PredefinedWriter.PredefinedRef ref = PredefinedWriter.parseRef("Document.Order.Predefined.X"); //$NON-NLS-1$
 
-        String md = tool.renderPredefinedItemViewBody(ref, "Document.Order.Predefined.X", //$NON-NLS-1$
+        String md = PredefinedItemView.renderPredefinedItemViewBody(ref, "Document.Order.Predefined.X", //$NON-NLS-1$
             "Document.Order.Predefined.X", failures, ctx); //$NON-NLS-1$
 
         assertNull(md);
@@ -1242,15 +1244,14 @@ public class GetMetadataDetailsToolTest
     public void testSinglePredefinedItemFqnOwnerNotFoundReportsFailure()
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, MetadataScope.ofConfiguration(config), null,
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, MetadataScope.ofConfiguration(config), null,
                 "en", false, false, false, 0); //$NON-NLS-1$
-        GetMetadataDetailsTool tool = new GetMetadataDetailsTool();
         List<String[]> failures = new ArrayList<>();
         PredefinedWriter.PredefinedRef ref =
             PredefinedWriter.parseRef("Catalog.NoSuchCatalog.Predefined.X"); //$NON-NLS-1$
 
-        String md = tool.renderPredefinedItemViewBody(ref, "Catalog.NoSuchCatalog.Predefined.X", //$NON-NLS-1$
+        String md = PredefinedItemView.renderPredefinedItemViewBody(ref, "Catalog.NoSuchCatalog.Predefined.X", //$NON-NLS-1$
             "Catalog.NoSuchCatalog.Predefined.X", failures, ctx); //$NON-NLS-1$
 
         assertNull(md);
@@ -1285,13 +1286,13 @@ public class GetMetadataDetailsToolTest
     /** Runs the default view for one FQN; vendor support is not asked (no editing service). */
     private static String renderDefaultView(MetadataScope scope, String fqn, List<String[]> failures)
     {
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, scope, null, "en", false, false, false, 0); //$NON-NLS-1$
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, scope, null, "en", false, false, false, 0); //$NON-NLS-1$
         StringBuilder sb = new StringBuilder();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, sb, failures, ctx);
+            MetadataDetailsRead.processFqn(fqn, sb, failures, ctx);
         }
         finally
         {
@@ -1395,18 +1396,18 @@ public class GetMetadataDetailsToolTest
     @Test
     public void testOnlyASubsystemAddressGoingPastItsNameWithoutAChainIsMalformed()
     {
-        assertTrue(GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem.Sales.Subsystem")); //$NON-NLS-1$
-        assertTrue(GetMetadataDetailsTool.isMalformedSubsystemChain(RU_SUBSYSTEM + ".Sales.Attribute.Weight")); //$NON-NLS-1$
-        assertFalse("a top-level subsystem", GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem.Sales")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MetadataResolution.isMalformedSubsystemChain("Subsystem.Sales.Subsystem")); //$NON-NLS-1$
+        assertTrue(MetadataResolution.isMalformedSubsystemChain(RU_SUBSYSTEM + ".Sales.Attribute.Weight")); //$NON-NLS-1$
+        assertFalse("a top-level subsystem", MetadataResolution.isMalformedSubsystemChain("Subsystem.Sales")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a whole chain", //$NON-NLS-1$
-            GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders")); //$NON-NLS-1$
-        assertFalse("a whole Russian chain", GetMetadataDetailsTool.isMalformedSubsystemChain( //$NON-NLS-1$
+            MetadataResolution.isMalformedSubsystemChain("Subsystem.Sales.Subsystem.Orders")); //$NON-NLS-1$
+        assertFalse("a whole Russian chain", MetadataResolution.isMalformedSubsystemChain( //$NON-NLS-1$
             RU_SUBSYSTEM + ".Sales." + RU_SUBSYSTEM + ".Orders")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("not a subsystem address", //$NON-NLS-1$
-            GetMetadataDetailsTool.isMalformedSubsystemChain("Catalog.Goods.Attribute.Weight")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMalformedSubsystemChain("Catalog.Goods.Subsystem")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMalformedSubsystemChain("Subsystem")); //$NON-NLS-1$
-        assertFalse(GetMetadataDetailsTool.isMalformedSubsystemChain(null));
+            MetadataResolution.isMalformedSubsystemChain("Catalog.Goods.Attribute.Weight")); //$NON-NLS-1$
+        assertFalse(MetadataResolution.isMalformedSubsystemChain("Catalog.Goods.Subsystem")); //$NON-NLS-1$
+        assertFalse(MetadataResolution.isMalformedSubsystemChain("Subsystem")); //$NON-NLS-1$
+        assertFalse(MetadataResolution.isMalformedSubsystemChain(null));
     }
 
     // ===== FIELD_LIST rows (issue #740) =====
@@ -1438,7 +1439,7 @@ public class GetMetadataDetailsToolTest
         goods.getInputByString().add(offeredField(goods, "StandardAttribute", "Code", "\u041A\u043E\u0434", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com._1c.g5.v8.dt.mcore.SourceType.INPUT_BY_STRING));
 
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.Goods", goods); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.Goods", goods); //$NON-NLS-1$
 
         assertTrue(md, md.contains("| inputByString | FIELD_LIST | [\"Catalog.Goods.StandardAttribute.Code\"] | " //$NON-NLS-1$
             + "Catalog.Goods.StandardAttribute.Description, Catalog.Goods.StandardAttribute.Code |")); //$NON-NLS-1$
@@ -1459,7 +1460,7 @@ public class GetMetadataDetailsToolTest
                 com._1c.g5.v8.dt.mcore.SourceType.FIELDS_FOR_LOCKING);
         }
 
-        String md = GetMetadataDetailsTool.formatAssignable("Catalog.Goods", goods); //$NON-NLS-1$
+        String md = AssignableProperties.formatAssignable("Catalog.Goods", goods); //$NON-NLS-1$
         String row = md.substring(md.indexOf("| dataLockFields |")); //$NON-NLS-1$
         row = row.substring(0, row.indexOf('\n'));
 
@@ -1493,7 +1494,7 @@ public class GetMetadataDetailsToolTest
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
             var manager = com.ditrix.edt.mcp.server.Activator.getDefault().getBmModelManager();
-            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model, null);
+            org.mockito.Mockito.when(manager.getModel(fixture.project())).thenReturn(fixture.model).thenReturn(null);
             String result = fixture.call(new GetMetadataDetailsTool(), Map.of("objectFqns", "[\"CommonModule.Код\"]"));
             assertTrue(result, result.contains("## CommonModule: Код"));
             org.mockito.Mockito.verify(manager, org.mockito.Mockito.times(1)).getModel(fixture.project());
@@ -1518,8 +1519,8 @@ public class GetMetadataDetailsToolTest
                 new Row("interfaceCompatibilityMode", "Checked: Taxi", "Taxi", Status.MATCH, false),
                 new Row("defaultRoles", "Extended: R", "-", Status.UNCHECKED, false));
         };
-        String result = GetMetadataDetailsTool.renderControlledMismatches(scope, List.of("Configuration"),
-            new GetMetadataDetailsTool.MismatchPage(10, 0), compare);
+        String result = ControlledMismatches.renderControlledMismatches(scope, List.of("Configuration"),
+            new ControlledMismatches.MismatchPage(10, 0), compare);
         assertTrue(result, result.contains("**Mismatches:** 1 · **Unavailable:** 0 · **Adopted objects scanned:** 1"));
         assertTrue(result, result.contains("| Configuration | compatibilityMode | Checked: 8.3.27 | 8.5.1 | MISMATCH |"));
         assertTrue(result, result.contains("| Configuration | interfaceCompatibilityMode | Checked: Taxi | Taxi | MATCH |"));

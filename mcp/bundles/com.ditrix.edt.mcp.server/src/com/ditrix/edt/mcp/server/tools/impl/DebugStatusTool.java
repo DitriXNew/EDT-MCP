@@ -19,7 +19,7 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -176,7 +176,7 @@ public class DebugStatusTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in debug_status", e); //$NON-NLS-1$
+            Log.error("Error in debug_status", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }
@@ -355,7 +355,7 @@ public class DebugStatusTool implements IMcpTool
      * and enriches each with its REAL suspend state (walking the target's threads
      * through the Eclipse {@link IThread} interface — the 1C target implements
      * {@code org.eclipse.debug.core.model.IDebugTarget}). Surfaces server-side
-     * suspends from {@code debug_yaxunit_tests} and EDT-UI-started "Debug As"
+     * suspends from {@code run_yaxunit_tests(debug=true)} and EDT-UI-started "Debug As"
      * sessions that the Eclipse {@code ILaunchManager} view misses, and exposes a
      * stable, addressable {@code applicationId} so the other debug tools can resolve
      * them. A thin-client session owned by a registered launch is NOT listed here —

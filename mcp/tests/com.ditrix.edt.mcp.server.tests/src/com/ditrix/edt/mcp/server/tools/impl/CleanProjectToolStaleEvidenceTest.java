@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.concurrent.atomic.AtomicReference;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import static org.junit.Assert.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;

@@ -69,9 +69,9 @@ public class DcsAddressTest
     {
         DcsAddress address = success("Report.Sales#/dataSets/0/fields/42"); //$NON-NLS-1$
 
-        assertTrue(address.isNaturalKeySegment(1));
-        assertTrue(address.isNaturalKeySegment(3));
-        assertFalse(address.isIndexSegment(1));
+        assertTrue(address.selectors().isNaturalKeySegment(1));
+        assertTrue(address.selectors().isNaturalKeySegment(3));
+        assertFalse(address.selectors().isIndexSegment(1));
         assertFalse(address.isIndexAddressed());
     }
 
@@ -80,10 +80,10 @@ public class DcsAddressTest
     {
         DcsAddress address = success("Report.Sales#/defaultSettings/filter/items/12"); //$NON-NLS-1$
 
-        assertTrue(address.isIndexSegment(3));
-        assertEquals(12, address.indexAt(3).getAsInt());
+        assertTrue(address.selectors().isIndexSegment(3));
+        assertEquals(12, address.selectors().indexAt(3).getAsInt());
         assertTrue(address.isIndexAddressed());
-        assertFalse(address.isNaturalKeySegment(3));
+        assertFalse(address.selectors().isNaturalKeySegment(3));
     }
 
     @Test
@@ -91,8 +91,8 @@ public class DcsAddressTest
     {
         DcsAddress address = success("Report.Sales#/defaultSettings/filter/items/0/items/1"); //$NON-NLS-1$
 
-        assertTrue(address.isIndexSegment(3));
-        assertTrue(address.isIndexSegment(5));
+        assertTrue(address.selectors().isIndexSegment(3));
+        assertTrue(address.selectors().isIndexSegment(5));
         assertTrue(address.isIndexAddressed());
     }
 
@@ -101,7 +101,7 @@ public class DcsAddressTest
     {
         DcsAddress indexed = success("Report.Sales#/defaultSettings/items/0"); //$NON-NLS-1$
 
-        assertTrue(indexed.isIndexSegment(2));
+        assertTrue(indexed.selectors().isIndexSegment(2));
         assertTrue(indexed.isIndexAddressed());
         assertFailure("Report.Sales#/defaultSettings/items/ByCustomer", //$NON-NLS-1$
             DcsAddress.FailureCode.INVALID_INDEX, "ByCustomer", "'ByCustomer'", //$NON-NLS-1$ //$NON-NLS-2$
@@ -114,8 +114,8 @@ public class DcsAddressTest
         DcsAddress row = success("Report.Sales#/defaultSettings/items/0/rows/3"); //$NON-NLS-1$
         DcsAddress column = success("Report.Sales#/defaultSettings/items/0/columns/4"); //$NON-NLS-1$
 
-        assertTrue(row.isIndexSegment(4));
-        assertTrue(column.isIndexSegment(4));
+        assertTrue(row.selectors().isIndexSegment(4));
+        assertTrue(column.selectors().isIndexSegment(4));
     }
 
     @Test
@@ -123,7 +123,7 @@ public class DcsAddressTest
     {
         DcsAddress link = success("Report.Sales#/dataSetLinks/0"); //$NON-NLS-1$
 
-        assertTrue(link.isIndexSegment(1));
+        assertTrue(link.selectors().isIndexSegment(1));
         assertTrue(link.isIndexAddressed());
         assertFailure("Report.Sales#/dataSetLinks/first", //$NON-NLS-1$
             DcsAddress.FailureCode.INVALID_INDEX, "first", "'first'", "zero-based"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -153,9 +153,9 @@ public class DcsAddressTest
             "userFields/items/0")) //$NON-NLS-1$
         {
             DcsAddress address = success(root + pointer);
-            assertTrue(pointer, address.isIndexSegment(address.segments().size() - 1));
+            assertTrue(pointer, address.selectors().isIndexSegment(address.segments().size() - 1));
         }
-        assertTrue(success("Report.Sales#/dataSetLinks/0").isIndexSegment(1)); //$NON-NLS-1$
+        assertTrue(success("Report.Sales#/dataSetLinks/0").selectors().isIndexSegment(1)); //$NON-NLS-1$
     }
 
     @Test
@@ -175,11 +175,11 @@ public class DcsAddressTest
     {
         DcsAddress address = success("Report.Sales#/dataSets/Sales"); //$NON-NLS-1$
 
-        assertFalse(address.isNaturalKeySegment(-1));
-        assertFalse(address.isNaturalKeySegment(2));
-        assertFalse(address.isIndexSegment(-1));
-        assertFalse(address.isIndexSegment(2));
-        assertFalse(address.indexAt(2).isPresent());
+        assertFalse(address.selectors().isNaturalKeySegment(-1));
+        assertFalse(address.selectors().isNaturalKeySegment(2));
+        assertFalse(address.selectors().isIndexSegment(-1));
+        assertFalse(address.selectors().isIndexSegment(2));
+        assertFalse(address.selectors().indexAt(2).isPresent());
     }
 
     @Test

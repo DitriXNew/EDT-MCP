@@ -37,7 +37,7 @@ public class ToolArgumentValidatorRegistryTest
     public void setUp()
     {
         registry = McpToolRegistry.getInstance();
-        com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar.registerAll(registry);
+        com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar.registerAll(registry);
     }
 
     @After

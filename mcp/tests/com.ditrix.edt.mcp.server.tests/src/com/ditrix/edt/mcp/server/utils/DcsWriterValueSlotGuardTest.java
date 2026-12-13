@@ -359,7 +359,7 @@ public class DcsWriterValueSlotGuardTest
         DataCompositionGroupField field = DcsFactory.eINSTANCE.createDataCompositionGroupField();
         field.eSet(field.eClass().getEStructuralFeature(member), McoreFactory.eINSTANCE.createNullValue());
         assertNull("the generic value parser alone accepts NullValue",
-            DcsSettingsWriter.untypedValueRefusal((com._1c.g5.v8.dt.mcore.Value)
+            DcsSettingsValues.untypedValueRefusal((com._1c.g5.v8.dt.mcore.Value)
                 field.eGet(field.eClass().getEStructuralFeature(member))));
         String refused = guard(field, "");
         assertNotNull("the period writer clears this slot instead of rebuilding NullValue", refused);

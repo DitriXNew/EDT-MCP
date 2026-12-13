@@ -10,9 +10,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -28,20 +26,13 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.xmi.IllegalValueException;
-import org.eclipse.emf.ecore.xmi.XMLResource;
 
-import com._1c.g5.modeling.xml.AbstractXmlResource;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
-import com._1c.g5.v8.dt.core.platform.IDtProject;
-import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com._1c.g5.v8.dt.core.provider.IResourceContentImporter;
-import com._1c.g5.v8.dt.core.provider.NoopLazyLinkerProvider;
-import com._1c.g5.v8.dt.core.resource.IDtProjectAware;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Re-reads a form's {@code Form.form} the way EDT's form importer does and returns what the parser
@@ -99,7 +90,7 @@ public final class FormSourceCheck
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not locate the source file of a form", e); //$NON-NLS-1$
+            Log.error("Could not locate the source file of a form", e); //$NON-NLS-1$
             return null;
         }
     }
@@ -136,49 +127,16 @@ public final class FormSourceCheck
         // EDT's resource clears getErrors() once the parse ends, so the diagnostics are caught as added.
         List<Resource.Diagnostic> errors = new ArrayList<>();
         List<Resource.Diagnostic> warnings = new ArrayList<>();
-        resource.eAdapters().add(new DiagnosticRecorder(errors, warnings));
+        DiagnosticRecorder recorder = new DiagnosticRecorder(errors, warnings);
+        resource.eAdapters().add(recorder);
         try (InputStream in = new FileInputStream(file))
         {
-            prepare(project, resource);
-            Map<Object, Object> options = new HashMap<>();
-            if (resource instanceof XMLResource xml)
-            {
-                options.putAll(xml.getDefaultLoadOptions());
-            }
-            if (version != null)
-            {
-                options.put(IResourceContentImporter.PLATFORM_VERSION, version);
-            }
-            String failure = BmTransactions.read(model, "CheckFormSource", (tx, monitor) -> //$NON-NLS-1$
-            {
-                try
-                {
-                    resource.load(in, options);
-                    return null;
-                }
-                catch (IOException e)
-                {
-                    return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                }
-            });
-            List<Problem> problems = new ArrayList<>();
-            for (Resource.Diagnostic diagnostic : errors)
-            {
-                problems.add(problemOf(diagnostic, true, relativePath));
-            }
-            for (Resource.Diagnostic diagnostic : warnings)
-            {
-                problems.add(problemOf(diagnostic, false, relativePath));
-            }
-            if (problems.isEmpty() && failure != null)
-            {
-                problems.add(notChecked(relativePath, "the parser failed: " + failure)); //$NON-NLS-1$
-            }
-            return problems;
+            String failure = FormSourceLoader.load(project, model, resource, in, version);
+            return recorder.problems(relativePath, failure);
         }
         catch (IOException | RuntimeException e)
         {
-            Activator.logError("Could not re-read the form source " + relativePath, e); //$NON-NLS-1$
+            Log.error("Could not re-read the form source " + relativePath, e); //$NON-NLS-1$
             return List.of(notChecked(relativePath, "it could not be read: " //$NON-NLS-1$
                 + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
         }
@@ -218,33 +176,37 @@ public final class FormSourceCheck
             else if (notification.getEventType() == Notification.ADD_MANY
                 && notification.getNewValue() instanceof java.util.Collection<?> added)
             {
-                for (Object item : added)
+                addDiagnostics(target, added);
+            }
+        }
+
+        private static void addDiagnostics(List<Resource.Diagnostic> target, java.util.Collection<?> added)
+        {
+            for (Object item : added)
+            {
+                if (item instanceof Resource.Diagnostic diagnostic)
                 {
-                    if (item instanceof Resource.Diagnostic diagnostic)
-                    {
-                        target.add(diagnostic);
-                    }
+                    target.add(diagnostic);
                 }
             }
         }
-    }
 
-    /** Mirrors the importer: no linking during the load, and the resource knows its project. */
-    private static void prepare(IProject project, Resource resource)
-    {
-        if (resource instanceof AbstractXmlResource xml)
+        List<Problem> problems(String relativePath, String failure)
         {
-            xml.setLinker(NoopLazyLinkerProvider.get());
-        }
-        if (resource instanceof IDtProjectAware aware)
-        {
-            Activator plugin = Activator.getDefault();
-            IDtProjectManager manager = plugin == null ? null : plugin.getDtProjectManager();
-            IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
-            if (dtProject != null)
+            List<Problem> problems = new ArrayList<>();
+            for (Resource.Diagnostic diagnostic : errors)
             {
-                aware.setDtProject(dtProject);
+                problems.add(problemOf(diagnostic, true, relativePath));
             }
+            for (Resource.Diagnostic diagnostic : warnings)
+            {
+                problems.add(problemOf(diagnostic, false, relativePath));
+            }
+            if (problems.isEmpty() && failure != null)
+            {
+                problems.add(notChecked(relativePath, "the parser failed: " + failure)); //$NON-NLS-1$
+            }
+            return problems;
         }
     }
 
@@ -306,7 +268,7 @@ public final class FormSourceCheck
         boolean enumerated = feature instanceof EAttribute attribute && attribute.getEAttributeType() instanceof EEnum;
         if (enumerated && owner != null)
         {
-            sb.append("; allowed: ").append(FormElementWriter.enumLiteralsOf(owner, feature.getName())); //$NON-NLS-1$
+            sb.append("; allowed: ").append(FormEnumValues.enumLiteralsOf(owner, feature.getName())); //$NON-NLS-1$
         }
         Object fallback = feature.getDefaultValue();
         sb.append(". EDT loaded the default"); //$NON-NLS-1$

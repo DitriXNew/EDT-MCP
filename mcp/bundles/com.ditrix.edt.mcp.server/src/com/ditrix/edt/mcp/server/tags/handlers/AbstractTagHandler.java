@@ -14,13 +14,13 @@ import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.ui.handlers.HandlerUtil;
 
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Base handler for tag-related commands.
  * Provides utility methods for extracting selected metadata objects.
  * 
- * <p>This class delegates FQN and project extraction to {@link TagUtils}
+ * <p>This class delegates FQN and project extraction to {@link NavigatorObjects}
  * to avoid code duplication across multiple handlers.</p>
  */
 public abstract class AbstractTagHandler extends AbstractHandler {
@@ -35,7 +35,7 @@ public abstract class AbstractTagHandler extends AbstractHandler {
         ISelection selection = HandlerUtil.getCurrentSelection(event);
         if (selection instanceof IStructuredSelection ssel) {
             Object element = ssel.getFirstElement();
-            return TagUtils.extractMdObject(element);
+            return NavigatorObjects.extractMdObject(element);
         }
         return null;
     }
@@ -50,7 +50,7 @@ public abstract class AbstractTagHandler extends AbstractHandler {
         ISelection selection = HandlerUtil.getCurrentSelection(event);
         if (selection instanceof IStructuredSelection ssel) {
             Object element = ssel.getFirstElement();
-            return TagUtils.extractProjectFromElement(element);
+            return NavigatorObjects.extractProjectFromElement(element);
         }
         return null;
     }
@@ -64,6 +64,6 @@ public abstract class AbstractTagHandler extends AbstractHandler {
      * @return the full FQN string
      */
     protected String extractFqn(EObject mdObject) {
-        return TagUtils.extractFqn(mdObject);
+        return NavigatorObjects.extractFqn(mdObject);
     }
 }

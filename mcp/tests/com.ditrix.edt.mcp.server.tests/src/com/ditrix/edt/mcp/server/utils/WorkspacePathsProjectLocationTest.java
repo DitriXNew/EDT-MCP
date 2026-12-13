@@ -23,7 +23,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.tools.impl.BuildExternalObjectsTool;
-import com.ditrix.edt.mcp.server.tools.impl.CompareConfigurationsTool;
+import com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool;
 import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.CreateProjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
@@ -202,7 +202,7 @@ public class WorkspacePathsProjectLocationTest
     {
         var node = org.eclipse.core.runtime.preferences.InstanceScope.INSTANCE.getNode(
             com.ditrix.edt.mcp.server.Activator.PLUGIN_ID);
-        String key = com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_ALLOWED_ROOTS;
+        String key = ToolPreferences.PREF_ALLOWED_ROOTS;
         String old = node.get(key, null);
         try
         {

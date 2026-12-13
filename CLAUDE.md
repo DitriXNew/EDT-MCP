@@ -37,9 +37,9 @@ The `edt-mcp-*` skills carry the "how to do it right"; each one's description sa
 | BM write tools (`create_metadata`/`modify_metadata`/`delete_metadata` — all FQN-addressed — + `rename_metadata_object` + `adopt_metadata_object` + `dcs`) | Model mutation + transactions + cascade + disk export. | Export the TOP object; metadata writes and `dcs` share `WriteExportBarrier`. Await outside SWT/BM transactions; preserve post-commit error markers. |
 | `update_database`, `delete_metadata` (confirm-preview), `delete_project` | Destructive / irreversible. | Only on an explicit user request. |
 | `clean_project` | A rebuild/revalidation — discards UNSAVED model changes (recoverable, NOT destructive). | Save unsaved edits first; otherwise safe. |
-| `McpServer` (~1100 lines) | Transport + SSE + interruption/cancellation tangled together (the tool set lives in `BuiltInToolRegistrar`). | Change one responsibility without touching the others. Clear the interrupt slot by call identity; classify history status before truncation. |
-| `Activator` | Service-locator hub + static logging — almost everything depends on it. | Be careful with init/dispose order and signatures. |
-| `tags/*` ↔ `groups/*` | Mirror stacks with no shared base. | Change both features in sync (until the shared base is extracted). |
+| `McpServer`, `dispatch/`, `execution/` | A cancelled request can overlap a new call. | Clear the interrupt slot by call identity and classify history before truncation. Register tools in the relevant `tools/registry/*ToolCatalogue`. Only `BuiltInToolRegistrar` publishes the assembled list. |
+| `Activator`, `EdtServices` | Startup and shutdown change which EDT services are available. | Use typed `EdtAccess` capabilities in consumers and `host/Log` for logging. Verify activation, restart and disposal order. |
+| `tags/`, `groups/`, `navigator/` | Tags and groups share folder filtering and object lookup. | Make shared changes in `navigator/` and test both clients. Keep feature-specific rules inside each feature. |
 | Form rendering (`get_form_screenshot`, `get_form_layout_snapshot`) | Depends on a JVM flag + native/Java render mode. **A blank result ≠ a code bug.** | Check the memory/skill about the JVM flag before "fixing" it. |
 | Metadata formatter layer (`tools/metadata/*`) | The synonym-table output contract (keyed by language CODE) is what agents parse. | Unit tests (`AbstractMetadataFormatterTest`, `UniversalMetadataFormatterTest`) and e2e both pin it; a format change updates both. |
 
@@ -73,6 +73,8 @@ for private reports.
 ---
 
 ## 🧪 The testing cycle (four tiers — know which one proves what)
+
+For package moves and compiler diagnostics, follow [the architecture verification steps](.claude/skills/edt-mcp-architecture/references/checks.md).
 
 Each tier proves a different layer. A green lower tier does NOT prove the higher one. Do not claim "done" by review/grep alone.
 

@@ -17,7 +17,6 @@ import static org.mockito.Mockito.when;
 import java.util.Collections;
 
 import org.eclipse.emf.ecore.EClass;
-import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.junit.Test;
 
@@ -170,7 +169,7 @@ public class FormGenerationSupportTest
         for (String fqn : new String[] {"InformationRegister.Prices.Form.ListForm",
             "РегистрСведений.Цены.Форма.ФормаСписка"})
         {
-            FormElementWriter.FormObjectRef ref = FormElementWriter.parseFormObjectCreate(
+            FormElementWriter.FormObjectRef ref = FormMemberAddress.parseFormObjectCreate(
                 MetadataTypeUtils.normalizeFqn(fqn));
             assertNotNull(ref);
             assertEquals(FormType.LIST, FormGenerationSupport.resolveType(null,
@@ -372,7 +371,7 @@ public class FormGenerationSupportTest
         when(naming.generateExternalPropertyFqn(descriptor, MdClassPackage.Literals.BASIC_FORM__FORM))
             .thenReturn(fqn);
         IBmTransaction tx = mock(IBmTransaction.class);
-        assertEquals(fqn, FormElementWriter.createForm(tx, owner, "ФормаСписка", "en", "Prices", null,
+        assertEquals(fqn, FormObjectWriter.createForm(tx, owner, "ФормаСписка", "en", "Prices", null,
             true, mdFactory, null, naming, Version.V8_3_27, true, false, "InformationRegister", null,
             FormType.LIST, (actualOwner, actualForm) -> {
                 assertSame(owner, actualOwner);

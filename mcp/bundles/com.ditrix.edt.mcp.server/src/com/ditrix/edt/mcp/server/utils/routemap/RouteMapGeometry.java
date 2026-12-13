@@ -51,6 +51,25 @@ public final class RouteMapGeometry
 
     public static Map<String, Rectangle> place(RouteMapRequest request)
     {
+        Map<String, Integer> depths = depths(request);
+        Map<Integer, Integer> columns = new LinkedHashMap<>();
+        Map<String, Rectangle> result = new LinkedHashMap<>();
+        for (var point : request.points())
+        {
+            int depth = depths.getOrDefault(point.name(), 0);
+            int column = columns.getOrDefault(depth, 0);
+            columns.put(depth, column + 1);
+            Point size = defaultSize(point.type());
+            result.put(point.name(), new Rectangle(point.x() == null ? 40 + column * 160 : point.x(),
+                point.y() == null ? 40 + depth * 120 : point.y(),
+                point.width() == null ? size.getX() : point.width(),
+                point.height() == null ? size.getY() : point.height()));
+        }
+        return result;
+    }
+
+    private static Map<String, Integer> depths(RouteMapRequest request)
+    {
         Map<String, Integer> depths = new LinkedHashMap<>();
         ArrayDeque<String> queue = new ArrayDeque<>();
         for (var point : request.points())
@@ -78,19 +97,6 @@ public final class RouteMapGeometry
                 }
             }
         }
-        Map<Integer, Integer> columns = new LinkedHashMap<>();
-        Map<String, Rectangle> result = new LinkedHashMap<>();
-        for (var point : request.points())
-        {
-            int depth = depths.getOrDefault(point.name(), 0);
-            int column = columns.getOrDefault(depth, 0);
-            columns.put(depth, column + 1);
-            Point size = defaultSize(point.type());
-            result.put(point.name(), new Rectangle(point.x() == null ? 40 + column * 160 : point.x(),
-                point.y() == null ? 40 + depth * 120 : point.y(),
-                point.width() == null ? size.getX() : point.width(),
-                point.height() == null ? size.getY() : point.height()));
-        }
-        return result;
+        return depths;
     }
 }

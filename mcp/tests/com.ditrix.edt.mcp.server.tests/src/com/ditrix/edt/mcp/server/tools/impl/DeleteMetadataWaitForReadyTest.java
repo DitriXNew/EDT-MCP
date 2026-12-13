@@ -4,7 +4,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.LinkedHashMap;
@@ -14,10 +13,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataPolicy;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
-
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
@@ -85,7 +85,7 @@ public class DeleteMetadataWaitForReadyTest
     {
         headlessSet = true;
         previousApplication = System.getProperty("eclipse.application"); //$NON-NLS-1$
-        System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID); //$NON-NLS-1$
+        System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID); //$NON-NLS-1$
     }
 
     private static boolean inWait()
@@ -135,7 +135,7 @@ public class DeleteMetadataWaitForReadyTest
             @Override
             protected String beforeUiThreadOrError(Map<String, String> params)
             {
-                boundSeen.set(DeleteMetadataTool.resolveDeleteTimeoutMs(params));
+                boundSeen.set(DeleteMetadataDeadline.resolveDeleteTimeoutMs(params));
                 if (preUiOpen)
                 {
                     return null;
@@ -184,7 +184,7 @@ public class DeleteMetadataWaitForReadyTest
             {
                 // The real bound is at least a minute: a shorter override makes the bounded wait testable.
                 return boundMs > 0L ? new com.ditrix.edt.mcp.server.utils.ConsentOperationBudget(boundMs,
-                    com.ditrix.edt.mcp.server.HostKind.HEADLESS) : super.consentOperationBudget(params);
+                    com.ditrix.edt.mcp.server.host.HostKind.HEADLESS) : super.consentOperationBudget(params);
             }
 
             @Override
@@ -356,7 +356,7 @@ public class DeleteMetadataWaitForReadyTest
     {
         Map<String, String> batch = batch("5"); //$NON-NLS-1$
         assertTrue(MetadataDeleteBatch.parse(batch).errors.toString(), MetadataDeleteBatch.parse(batch).errors.isEmpty());
-        assertEquals(5, DeleteMetadataTool.readyWaitSeconds(batch));
+        assertEquals(5, DeleteMetadataPolicy.readyWaitSeconds(batch));
         batch.put(WriteReadinessWait.KEY, "-3"); //$NON-NLS-1$
         MetadataDeleteBatch parsed = MetadataDeleteBatch.parse(batch);
         assertEquals(1, parsed.errors.size());
@@ -367,10 +367,10 @@ public class DeleteMetadataWaitForReadyTest
     @Test
     public void theWaitNoLongerLowersTheDeleteBound()
     {
-        long plain = DeleteMetadataTool.resolveDeleteTimeoutMs(params(null));
-        assertEquals(plain, DeleteMetadataTool.resolveDeleteTimeoutMs(params("0"))); //$NON-NLS-1$
+        long plain = DeleteMetadataDeadline.resolveDeleteTimeoutMs(params(null));
+        assertEquals(plain, DeleteMetadataDeadline.resolveDeleteTimeoutMs(params("0"))); //$NON-NLS-1$
         assertEquals("the wait is a separate deadline, not taken from the delete bound", plain, //$NON-NLS-1$
-            DeleteMetadataTool.resolveDeleteTimeoutMs(params(String.valueOf(MetadataCascadeBudget.MAX_READY_WAIT_SECONDS))));
+            DeleteMetadataDeadline.resolveDeleteTimeoutMs(params(String.valueOf(MetadataCascadeBudget.MAX_READY_WAIT_SECONDS))));
         error(delete(4).execute(params("5"))); //$NON-NLS-1$
         assertEquals(plain, boundSeen.get());
     }

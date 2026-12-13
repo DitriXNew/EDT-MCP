@@ -7,24 +7,16 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.OperationCanceledException;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.resource.IReferenceDescription;
-import org.eclipse.xtext.resource.IResourceDescription;
-import org.eclipse.xtext.resource.IResourceDescriptions;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.ui.editor.findrefs.IReferenceFinder;
 import org.eclipse.xtext.util.IAcceptor;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.CascadeEnvironment;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
@@ -74,9 +66,53 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
 @SuppressWarnings("restriction")
 public final class BslReferenceSearch
 {
-    private BslReferenceSearch()
+    /** The two index operations used by the scope policy. */
+    interface Finder
     {
-        // Utility class.
+        void findReferences(Iterable<URI> targets, Iterable<URI> sources,
+            IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor);
+
+        void findAllReferences(Iterable<URI> targets, IAcceptor<IReferenceDescription> acceptor,
+            IProgressMonitor monitor);
+    }
+
+    /** Keep Xtext's local-resource access argument null on both paths, as in the original EDT search. */
+    private record XtextFinder(IReferenceFinder delegate) implements Finder
+    {
+        @Override
+        public void findReferences(Iterable<URI> targets, Iterable<URI> sources,
+            IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor)
+        {
+            delegate.findReferences(targets, sources, null, acceptor, monitor);
+        }
+
+        @Override
+        public void findAllReferences(Iterable<URI> targets, IAcceptor<IReferenceDescription> acceptor,
+            IProgressMonitor monitor)
+        {
+            delegate.findAllReferences(targets, null, acceptor, monitor);
+        }
+    }
+
+    private final IResourceServiceProvider provider;
+    private final Finder finder;
+
+    BslReferenceSearch(IResourceServiceProvider provider, Finder finder)
+    {
+        this.provider = provider;
+        this.finder = finder;
+    }
+
+    /** Bind the finder and index to the same BSL injector. A missing finder means an incomplete scan. */
+    static BslReferenceSearch from(IResourceServiceProvider provider)
+    {
+        IReferenceFinder delegate = provider == null ? null : provider.get(IReferenceFinder.class);
+        return delegate == null ? null : new BslReferenceSearch(provider, new XtextFinder(delegate));
+    }
+
+    IResourceServiceProvider provider()
+    {
+        return provider;
     }
 
     /**
@@ -96,8 +132,7 @@ public final class BslReferenceSearch
     {
         SearchDependenciesResult before =
             ProjectStateChecker.determineSearchDependencies(baseProject);
-        findReferences(resourceServiceProvider, finder, baseProject, targetURIs, acceptor, monitor,
-            before, CascadeEnvironment.DEFAULT);
+        findReferences(resourceServiceProvider, finder, baseProject, targetURIs, acceptor, monitor, before);
     }
 
     /**
@@ -113,31 +148,34 @@ public final class BslReferenceSearch
         IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor,
         SearchDependenciesResult before)
     {
-        return findReferences(resourceServiceProvider, finder, baseProject, targetURIs, acceptor,
-            monitor, before, CascadeEnvironment.DEFAULT);
+        return new BslReferenceSearch(resourceServiceProvider, new XtextFinder(finder))
+            .findReferences(baseProject, targetURIs, acceptor, monitor, before);
+    }
+
+    boolean findReferences(IProject baseProject, Iterable<URI> targetURIs,
+        IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor, SearchDependenciesResult before)
+    {
+        return findReferences(baseProject, targetURIs, acceptor, monitor, before, CascadeEnvironment.DEFAULT);
     }
 
     /**
      * Package-visible environment seam for headless membership/readiness change tests.
      */
-    static void findReferences(IResourceServiceProvider resourceServiceProvider,
-        IReferenceFinder finder, IProject baseProject, Iterable<URI> targetURIs,
+    void findReferences(IProject baseProject, Iterable<URI> targetURIs,
         IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor,
         CascadeEnvironment environment)
     {
         SearchDependenciesResult before =
             ProjectStateChecker.determineSearchDependencies(baseProject, environment);
-        findReferences(resourceServiceProvider, finder, baseProject, targetURIs, acceptor, monitor,
-            before, environment);
+        findReferences(baseProject, targetURIs, acceptor, monitor, before, environment);
     }
 
     /** Package-visible seam proving that a caller-supplied target snapshot is not sampled again. */
-    static boolean findReferences(IResourceServiceProvider resourceServiceProvider,
-        IReferenceFinder finder, IProject baseProject, Iterable<URI> targetURIs,
+    boolean findReferences(IProject baseProject, Iterable<URI> targetURIs,
         IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor,
         SearchDependenciesResult before, CascadeEnvironment environment)
     {
-        ScopeResolution scope = resolveScope(resourceServiceProvider, baseProject, before, monitor);
+        BslReferenceScope scope = BslReferenceScope.resolve(provider, baseProject, before, monitor);
         SearchDependenciesResult afterEnumeration =
             ProjectStateChecker.determineSearchDependencies(baseProject, environment);
         boolean stable = before != null && before.hasSameSnapshot(afterEnumeration);
@@ -145,24 +183,24 @@ public final class BslReferenceSearch
         {
             // Even if source enumeration already selected a fallback, the caller's adopted targets
             // came from the older snapshot and must not be reported as proven complete.
-            scope = ScopeResolution.failure(
+            scope = BslReferenceScope.failure(
                 "search dependency membership, extension kind, or readiness changed during enumeration"); //$NON-NLS-1$
         }
 
         String projectName = safeProjectName(baseProject);
         if (scope.isScoped())
         {
-            Activator.logInfo("BSL reference scan: using scoped Xtext index search for project '" //$NON-NLS-1$
-                + projectName + "' (" + scope.projectCount + " project(s), " //$NON-NLS-1$ //$NON-NLS-2$
-                + scope.sourceResourceURIs.size() + " indexed resource(s))."); //$NON-NLS-1$
-            finder.findReferences(targetURIs, scope.sourceResourceURIs, null, acceptor, monitor);
+            Log.info("BSL reference scan: using scoped Xtext index search for project '" //$NON-NLS-1$
+                + projectName + "' (" + scope.projectCount() + " project(s), " //$NON-NLS-1$ //$NON-NLS-2$
+                + scope.sourceResourceURIs().size() + " indexed resource(s))."); //$NON-NLS-1$
+            finder.findReferences(targetURIs, new ArrayList<>(scope.sourceResourceURIs()), acceptor, monitor);
             return stable && stillStableAfterSearch(baseProject, before, environment);
         }
 
-        Activator.logInfo("BSL reference scan: scoped source enumeration unavailable for project '" //$NON-NLS-1$
-            + projectName + "' (" + scope.failureReason //$NON-NLS-1$
+        Log.info("BSL reference scan: scoped source enumeration unavailable for project '" //$NON-NLS-1$
+            + projectName + "' (" + scope.failureReason() //$NON-NLS-1$
             + "); using complete workspace Xtext index fallback."); //$NON-NLS-1$
-        finder.findAllReferences(targetURIs, null, acceptor, monitor);
+        finder.findAllReferences(targetURIs, acceptor, monitor);
         return stable && stillStableAfterSearch(baseProject, before, environment);
     }
 
@@ -180,155 +218,6 @@ public final class BslReferenceSearch
             ProjectStateChecker.determineSearchDependencies(baseProject, environment));
     }
 
-    /**
-     * Enumerates the scoped source set. The caller's monitor is polled before every index entry: a
-     * bounded search (find_references' time budget) must be able to end here too, since two passes over
-     * a large workspace index come before the finder walk. A cancellation is not a scope failure and is
-     * never turned into the workspace-wide fallback - it propagates, so the caller can tell its own stop
-     * from a foreign one (which it reports as an incomplete scan, failing closed).
-     */
-    private static ScopeResolution resolveScope(IResourceServiceProvider resourceServiceProvider,
-        IProject baseProject, SearchDependenciesResult before, IProgressMonitor monitor)
-    {
-        if (resourceServiceProvider == null)
-        {
-            return ScopeResolution.failure("resource service provider is unavailable"); //$NON-NLS-1$
-        }
-        if (baseProject == null)
-        {
-            return ScopeResolution.failure("target project is unknown"); //$NON-NLS-1$
-        }
-
-        try
-        {
-            if (before == null || !before.isDetermined())
-            {
-                return ScopeResolution.failure("search dependencies could not be determined"); //$NON-NLS-1$
-            }
-            if (!before.isAllReady())
-            {
-                return ScopeResolution.failure("a search-scope project is not ready"); //$NON-NLS-1$
-            }
-            Set<String> projectNames = new LinkedHashSet<>(before.getProjectNames());
-
-            // IReferenceFinder is implemented by Xtext's DelegatingReferenceFinder, whose indexData
-            // field is injected as an unqualified IResourceDescriptions from this same provider's
-            // injector. Resolve that public interface directly instead of depending on the concrete
-            // findrefs type, whose package is restricted to Xtext friend bundles.
-            IResourceDescriptions indexData = resourceServiceProvider.get(IResourceDescriptions.class);
-            if (indexData == null)
-            {
-                return ScopeResolution.failure("Xtext index is unavailable"); //$NON-NLS-1$
-            }
-
-            Set<URI> firstPassSourceResourceURIs = new LinkedHashSet<>();
-            Set<URI> secondPassSourceResourceURIs = new LinkedHashSet<>();
-            for (int pass = 0; pass < 2; pass++)
-            {
-                Iterable<IResourceDescription> descriptions =
-                    indexData.getAllResourceDescriptions();
-                if (descriptions == null)
-                {
-                    return ScopeResolution.failure("Xtext index enumeration is unavailable"); //$NON-NLS-1$
-                }
-
-                Set<URI> currentPassSourceResourceURIs = new LinkedHashSet<>();
-                for (IResourceDescription description : descriptions)
-                {
-                    if (monitor != null && monitor.isCanceled())
-                    {
-                        throw new OperationCanceledException();
-                    }
-                    if (description == null || description.getURI() == null)
-                    {
-                        return ScopeResolution.failure(
-                            "Xtext index returned an invalid resource description"); //$NON-NLS-1$
-                    }
-                    URI resourceURI = description.getURI();
-                    if (isKnownNonWorkspaceResource(resourceURI))
-                    {
-                        continue;
-                    }
-                    if (!resourceURI.isPlatformResource())
-                    {
-                        return ScopeResolution.failure(
-                            "Xtext index contains an unclassifiable URI scheme: " //$NON-NLS-1$
-                                + schemeForLog(resourceURI));
-                    }
-                    String resourceProjectName = platformResourceProjectName(resourceURI);
-                    if (projectNames.contains(resourceProjectName))
-                    {
-                        currentPassSourceResourceURIs.add(resourceURI);
-                    }
-                }
-
-                if (pass == 0)
-                {
-                    firstPassSourceResourceURIs = currentPassSourceResourceURIs;
-                }
-                else
-                {
-                    secondPassSourceResourceURIs = currentPassSourceResourceURIs;
-                }
-            }
-
-            if (!firstPassSourceResourceURIs.equals(secondPassSourceResourceURIs))
-            {
-                return ScopeResolution.failure(
-                    "Xtext index scoped resource set changed between consecutive enumerations"); //$NON-NLS-1$
-            }
-
-            // A READY BSL project can legitimately have no modules. Dependency snapshots have
-            // already proved that every scoped project is settled, so an empty source set is complete;
-            // project readiness, not an invented per-project resource-count rule, guards this case.
-            return ScopeResolution.scoped(new ArrayList<>(secondPassSourceResourceURIs),
-                projectNames.size());
-        }
-        catch (OperationCanceledException e)
-        {
-            // A cancellation, not an undeterminable scope: widening to the whole workspace would turn
-            // a stop into the slowest possible search, and would hide a foreign cancellation.
-            throw e;
-        }
-        catch (RuntimeException e)
-        {
-            // Do not return the URIs accumulated before an iterator/provider failure: that would turn
-            // an undeterminable scope into a partial search. The caller deliberately widens to all.
-            return ScopeResolution.failure("scope enumeration failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
-        }
-    }
-
-    private static String platformResourceProjectName(URI uri)
-    {
-        String platformString = uri.toPlatformString(true);
-        if (platformString == null)
-        {
-            throw new IllegalArgumentException("Platform resource URI has no workspace path"); //$NON-NLS-1$
-        }
-        IPath path = Path.fromPortableString(platformString);
-        if (path.segmentCount() == 0 || path.segment(0).isEmpty())
-        {
-            throw new IllegalArgumentException("Platform resource URI has no project segment"); //$NON-NLS-1$
-        }
-        return path.segment(0);
-    }
-
-    private static boolean isKnownNonWorkspaceResource(URI uri)
-    {
-        // Observed non-workspace entries in EDT's BSL index are platform types under v8:/... and
-        // resources contributed by installed plug-ins under platform:/plugin/.... Neither can be an
-        // IWorkspace resource. Every other form is unknown and therefore forces the complete fallback.
-        return uri.isPlatformPlugin() || "v8".equalsIgnoreCase(uri.scheme()); //$NON-NLS-1$
-    }
-
-    private static String schemeForLog(URI uri)
-    {
-        String scheme = uri.scheme();
-        return scheme != null && !scheme.isEmpty()
-            ? "'" + scheme + "'" //$NON-NLS-1$ //$NON-NLS-2$
-            : "<none>"; //$NON-NLS-1$
-    }
-
     private static String safeProjectName(IProject project)
     {
         if (project == null)
@@ -344,35 +233,6 @@ public final class BslReferenceSearch
         {
             // Logging must not prevent the complete fallback after scope resolution failed.
             return "<unknown>"; //$NON-NLS-1$
-        }
-    }
-
-    private static final class ScopeResolution
-    {
-        private final List<URI> sourceResourceURIs;
-        private final int projectCount;
-        private final String failureReason;
-
-        private ScopeResolution(List<URI> sourceResourceURIs, int projectCount, String failureReason)
-        {
-            this.sourceResourceURIs = sourceResourceURIs;
-            this.projectCount = projectCount;
-            this.failureReason = failureReason;
-        }
-
-        private static ScopeResolution scoped(List<URI> sourceResourceURIs, int projectCount)
-        {
-            return new ScopeResolution(sourceResourceURIs, projectCount, null);
-        }
-
-        private static ScopeResolution failure(String reason)
-        {
-            return new ScopeResolution(null, 0, reason);
-        }
-
-        private boolean isScoped()
-        {
-            return sourceResourceURIs != null;
         }
     }
 }

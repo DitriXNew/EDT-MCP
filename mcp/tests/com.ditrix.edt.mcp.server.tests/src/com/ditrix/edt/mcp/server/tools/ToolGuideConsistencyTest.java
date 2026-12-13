@@ -2,8 +2,12 @@
 package com.ditrix.edt.mcp.server.tools;
 
 import static org.junit.Assert.*;
+
 import java.util.ArrayList;
+
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.google.gson.JsonParser;
 
 /** Every declared parameter must be discoverable in its on-demand guide. */

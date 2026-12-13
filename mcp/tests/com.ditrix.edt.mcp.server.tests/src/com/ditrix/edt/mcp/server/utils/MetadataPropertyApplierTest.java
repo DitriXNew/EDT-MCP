@@ -59,7 +59,7 @@ public class MetadataPropertyApplierTest
             assertTrue(error, error.contains("Remove it from properties"));
             assertTrue(changes.isEmpty());
         }
-        String predefined = PredefinedWriter.parseProperties(List.of(property("id", UUID.randomUUID().toString())),
+        String predefined = PredefinedProperties.parseProperties(List.of(property("id", UUID.randomUUID().toString())),
             true, new PredefinedWriter.ItemProps());
         assertTrue(predefined, predefined.contains("'id' is a read-only predefined item identifier"));
     }
@@ -91,10 +91,10 @@ public class MetadataPropertyApplierTest
 
     @Test public void integerPropertiesRetainExactValuesAndBounds()
     {
-        assertEquals(Integer.valueOf(Integer.MIN_VALUE), MetadataPropertyApplier.parseInteger("-2147483648.0"));
-        assertEquals(Integer.valueOf(Integer.MAX_VALUE), MetadataPropertyApplier.parseInteger("2147483647.0"));
-        assertEquals(Integer.valueOf(100), MetadataPropertyApplier.parseInteger("1e2"));
-        assertEquals(Integer.valueOf(0), MetadataPropertyApplier.parseInteger("0.0"));
+        assertEquals(Integer.valueOf(Integer.MIN_VALUE), MetadataPropertyValues.parseInteger("-2147483648.0"));
+        assertEquals(Integer.valueOf(Integer.MAX_VALUE), MetadataPropertyValues.parseInteger("2147483647.0"));
+        assertEquals(Integer.valueOf(100), MetadataPropertyValues.parseInteger("1e2"));
+        assertEquals(Integer.valueOf(0), MetadataPropertyValues.parseInteger("0.0"));
     }
 
     @Test public void invalidIntegersKeepTheModifyMetadataErrorAndPrepareNothing()
@@ -102,9 +102,9 @@ public class MetadataPropertyApplierTest
         for (String raw : new String[] {null, "", "NaN", "Infinity", "1.5", "1.0000000000000001",
             "2147483647.00000001", "2147483648", "-2147483649"})
         {
-            assertNull(raw, MetadataPropertyApplier.parseInteger(raw));
+            assertNull(raw, MetadataPropertyValues.parseInteger(raw));
             var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
-            String result = MetadataPropertyApplier.prepareInteger("codeLength", raw, null, changes);
+            String result = MetadataScalarPreparation.prepareInteger("codeLength", raw, null, changes);
             assertEquals("'" + raw + "' is not a valid integer for 'codeLength'.",
                 JsonParser.parseString(result).getAsJsonObject().get("error").getAsString());
             assertTrue(changes.isEmpty());
@@ -138,7 +138,7 @@ public class MetadataPropertyApplierTest
         prop.addProperty("name", "content");
         prop.add("value", new com.google.gson.JsonArray());
         prop.getAsJsonArray("value").add(fqn);
-        return MetadataPropertyApplier.prepareManyReference(scope, "content", prop, info, new ArrayList<>());
+        return MetadataReferencePreparation.prepareManyReference(scope, "content", prop, info, new ArrayList<>());
     }
 
     @Test
@@ -149,16 +149,16 @@ public class MetadataPropertyApplierTest
         Subsystem orders = nested("Orders", sales, config);
         Subsystem backlog = nested("Backlog", orders, config);
 
-        assertSame(orders, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+        assertSame(orders, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null,
             "Subsystem.Sales.Subsystem.Orders"));
-        assertSame(backlog, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+        assertSame(backlog, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null,
             "Subsystem.Sales.Subsystem.Orders.Subsystem.Backlog"));
         // Russian type tokens at every level.
-        assertSame(orders, MetadataPropertyApplier.resolveReferenceTarget(config, null,
+        assertSame(orders, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null,
             "\u041f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\u0430.Sales."
                 + "\u041f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\u0430.Orders"));
         // A top-level subsystem still resolves as before.
-        assertSame(sales, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Sales"));
+        assertSame(sales, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Subsystem.Sales"));
     }
 
     @Test
@@ -167,8 +167,8 @@ public class MetadataPropertyApplierTest
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         nested("Orders", nested("Sales", null, config), config);
 
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Sales.Subsystem.Missing"));
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Missing.Subsystem.Orders"));
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Subsystem.Sales.Subsystem.Missing"));
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Subsystem.Missing.Subsystem.Orders"));
     }
 
     @Test
@@ -178,7 +178,7 @@ public class MetadataPropertyApplierTest
         nested("Orders", nested("Sales", null, base), base);
         MetadataScope scope = MetadataScopeTestFixtures.externalObjectsWithBase(base);
 
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(scope, null, "Subsystem.Sales.Subsystem.Orders"));
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(scope, null, "Subsystem.Sales.Subsystem.Orders"));
     }
 
     @Test
@@ -189,9 +189,9 @@ public class MetadataPropertyApplierTest
         group.setName("MyGroup");
         config.getCommandGroups().add(group);
 
-        MdObject resolved = MetadataPropertyApplier.resolveReferenceTarget(config, null, "CommandGroup.MyGroup");
+        MdObject resolved = MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "CommandGroup.MyGroup");
         assertSame(group, resolved);
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "CommandGroup.Nope"));
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "CommandGroup.Nope"));
     }
 
     @Test
@@ -202,7 +202,7 @@ public class MetadataPropertyApplierTest
         nested("Orders", nested("Purchases", null, config), config);
 
         assertNull("a bare child name is never guessed",
-            MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Orders"));
+            MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Subsystem.Orders"));
         String error = contentRefusal(MetadataScope.ofConfiguration(config), "Subsystem.Orders");
         assertNotNull(error);
         assertTrue(error, error.contains("Reference target 'Subsystem.Orders' for 'content' was not found."));
@@ -231,9 +231,9 @@ public class MetadataPropertyApplierTest
         Subsystem topOrders = nested("Orders", null, config);
         nested("Orders", nested("Sales", null, config), config);
 
-        assertNull(MetadataPropertyApplier.namesakeRefusal(MetadataScope.ofConfiguration(config),
+        assertNull(MetadataReferenceLookupPreparation.namesakeRefusal(MetadataScope.ofConfiguration(config),
             MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT, "content", "Subsystem.Orders"));
-        assertSame(topOrders, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Subsystem.Orders"));
+        assertSame(topOrders, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Subsystem.Orders"));
     }
 
     @Test
@@ -244,10 +244,10 @@ public class MetadataPropertyApplierTest
         MetadataScope scope = MetadataScope.ofConfiguration(config);
 
         assertNull("a catalog's forms never hold a subsystem: the generic not-found stands",
-            MetadataPropertyApplier.namesakeRefusal(scope, MdClassPackage.Literals.CATALOG__FORMS, "forms",
+            MetadataReferenceLookupPreparation.namesakeRefusal(scope, MdClassPackage.Literals.CATALOG__FORMS, "forms",
                 "Subsystem.Orders"));
         assertNotNull("the same short name on a property that takes subsystems is still refused with chains",
-            MetadataPropertyApplier.namesakeRefusal(scope, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT,
+            MetadataReferenceLookupPreparation.namesakeRefusal(scope, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT,
                 "content", "Subsystem.Orders"));
     }
 
@@ -259,16 +259,16 @@ public class MetadataPropertyApplierTest
         MetadataScope scope = MetadataScope.ofConfiguration(config);
         String chain = "Subsystem.Sales.Subsystem.Orders";
 
-        assertNull("parentSubsystem keeps the master not-found for a chain", MetadataPropertyApplier
+        assertNull("parentSubsystem keeps the master not-found for a chain", MetadataReferenceLookupPreparation
             .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM));
-        assertNull("subsystems keeps the master not-found for a chain", MetadataPropertyApplier
+        assertNull("subsystems keeps the master not-found for a chain", MetadataReferenceLookupPreparation
             .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.SUBSYSTEM__SUBSYSTEMS));
         assertSame("a top-level value still resolves for the hierarchy links", config.getSubsystems().get(0),
-            MetadataPropertyApplier.resolveReferenceTarget(scope, null, "Subsystem.Sales",
+            MetadataReferenceLookupPreparation.resolveReferenceTarget(scope, null, "Subsystem.Sales",
                 MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM));
-        assertSame("FunctionalOption.content resolves the chain", orders, MetadataPropertyApplier
+        assertSame("FunctionalOption.content resolves the chain", orders, MetadataReferenceLookupPreparation
             .resolveReferenceTarget(scope, null, chain, MdClassPackage.Literals.FUNCTIONAL_OPTION__CONTENT));
-        assertNull("no namesake hint on a hierarchy link", MetadataPropertyApplier.namesakeRefusal(scope,
+        assertNull("no namesake hint on a hierarchy link", MetadataReferenceLookupPreparation.namesakeRefusal(scope,
             MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM, "parentSubsystem", "Subsystem.Orders"));
     }
 
@@ -296,7 +296,7 @@ public class MetadataPropertyApplierTest
         JsonObject prop = new JsonObject();
         prop.addProperty("name", "defaultRoles");
         prop.add("value", JsonParser.parseString(json));
-        return MetadataPropertyApplier.prepareManyReference(scope, owner, "defaultRoles", prop, info, out);
+        return MetadataReferencePreparation.prepareManyReference(scope, owner, "defaultRoles", prop, info, out);
     }
 
     @Test
@@ -305,10 +305,10 @@ public class MetadataPropertyApplierTest
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         Role admin = role(config, "Admin");
         String ruRole = new String(new int[] { 0x0420, 0x043e, 0x043b, 0x044c }, 0, 4);
-        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, "Role.Admin"));
-        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, ruRole + ".Admin"));
-        assertSame(admin, MetadataPropertyApplier.resolveReferenceTarget(config, null, "role.admin"));
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "Role.Missing"));
+        assertSame(admin, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Role.Admin"));
+        assertSame(admin, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, ruRole + ".Admin"));
+        assertSame(admin, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "role.admin"));
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "Role.Missing"));
     }
 
     @Test

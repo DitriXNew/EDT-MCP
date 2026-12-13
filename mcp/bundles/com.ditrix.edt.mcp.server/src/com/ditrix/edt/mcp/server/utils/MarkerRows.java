@@ -556,7 +556,7 @@ public final class MarkerRows
      * <p>The URI is a platform resource URI like
      * {@code platform:/resource/<Project>/src/<modulePath>.bsl#<fragment>}. The fragment is
      * trimmed and the {@code <Project>/src/} prefix is stripped via
-     * {@link BslModuleUtils#extractModulePath(String)} (the single source of truth for the
+     * {@link BslModuleFiles#extractModulePath(String)} (the single source of truth for the
      * {@code /src/} assumption). A URI whose platform path contains no {@code /src/} segment,
      * or whose file extension is not {@code bsl}, yields {@code null} — never a guessed path.</p>
      */
@@ -587,7 +587,7 @@ public final class MarkerRows
             {
                 return null;
             }
-            String modulePath = BslModuleUtils.extractModulePath(platformString);
+            String modulePath = BslModuleFiles.extractModulePath(platformString);
             return modulePath != null && !modulePath.isEmpty() ? modulePath : null;
         }
         catch (Exception e)
@@ -745,7 +745,7 @@ public final class MarkerRows
 
     /**
      * The requested module paths that name no module file in {@code project}, resolved with the shared
-     * {@link BslModuleUtils#resolveModuleFile(IProject, String)}. A path whose lookup cannot be decided
+     * {@link BslModuleFiles#resolveModuleFile(IProject, String)}. A path whose lookup cannot be decided
      * (an ambiguous case-insensitive match, an unreadable resource tree) is NOT reported: only a proven
      * miss is.
      *
@@ -764,7 +764,7 @@ public final class MarkerRows
         {
             try
             {
-                IFile file = BslModuleUtils.resolveModuleFile(project, path);
+                IFile file = BslModuleFiles.resolveModuleFile(project, path);
                 if (file == null || !file.exists())
                 {
                     missing.add(path);

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
-import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
-import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
+import com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport;
 
 public class SemanticSearchTool implements IMcpTool
 {
@@ -63,21 +65,21 @@ public class SemanticSearchTool implements IMcpTool
             String query = JsonUtils.extractStringArgument(params, "query");
             if (query.isBlank()) { throw new IllegalArgumentException("query is blank; provide natural language or an identifier."); }
             var kinds = SemanticToolSupport.enumValues(ModuleKind.class, "moduleKinds",
-                JsonUtils.extractArrayArgument(params, "moduleKinds"), Set.of());
+                JsonArrayArguments.extractArrayArgument(params, "moduleKinds"), Set.of());
             String visibility = JsonUtils.extractStringArgument(params, "visibility");
             var scope = visibility == null ? Visibility.exported
                 : SemanticToolSupport.enumValue(Visibility.class, "visibility", visibility);
             boolean deprecated = JsonUtils.extractBooleanArgument(params, "includeDeprecated", true, true);
             boolean hybrid = JsonUtils.extractBooleanArgument(params, "hybrid", false, true);
             var sources = SemanticToolSupport.enumValues(Source.class, "sources",
-                JsonUtils.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
+                JsonArrayArguments.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
             if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
-            int top = JsonUtils.extractStrictInt(params, "top", DEFAULT_TOP, 1, SemanticSearchService.MAX_TOP);
+            int top = JsonNumbers.extractStrictInt(params, "top", DEFAULT_TOP, 1, SemanticSearchService.MAX_TOP);
             String rawLimit = JsonUtils.extractStringArgument(params, McpKeys.LIMIT);
             Integer requestedLimit = params.containsKey(McpKeys.LIMIT)
-                ? JsonUtils.parseIntegralInt(rawLimit) : Integer.valueOf(Math.min(top, MAX_LIMIT));
+                ? JsonNumbers.parseIntegralInt(rawLimit) : Integer.valueOf(Math.min(top, MAX_LIMIT));
             if (requestedLimit == null) {
-                Long integral = JsonUtils.parseIntegralLong(rawLimit);
+                Long integral = JsonNumbers.parseIntegralLong(rawLimit);
                 String problem = integral == null ? "is invalid or out of range" : "is out of range";
                 throw new IllegalArgumentException("limit='" + (integral == null ? rawLimit : integral) + "' " + problem
                     + "; use a positive integer; maximum page size is " + MAX_LIMIT + ".");
@@ -86,7 +88,7 @@ public class SemanticSearchTool implements IMcpTool
                 throw new IllegalArgumentException("limit='" + requestedLimit + "' must be a positive integer; maximum page size is " + MAX_LIMIT + ".");
             }
             int limit = Pagination.clampLimit(requestedLimit, MAX_LIMIT);
-            int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
+            int offset = JsonNumbers.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
             request = new SearchRequest(projects, query, kinds, scope, deprecated, sources, limit, offset, hybrid, top);
         } catch (IllegalArgumentException e) {
             return ToolResult.error(e.getMessage()).toJson();
@@ -106,7 +108,7 @@ public class SemanticSearchTool implements IMcpTool
         try {
             if (!raw.stripLeading().startsWith("[")) {
                 if (raw.stripLeading().startsWith("{") || raw.isBlank()) { throw new IllegalArgumentException(); }
-                var names = JsonUtils.extractArrayArgument(Map.of("projects", raw), "projects");
+                var names = JsonArrayArguments.extractArrayArgument(Map.of("projects", raw), "projects");
                 if (names == null || names.isEmpty() || raw.split(",", -1).length != names.size()) { throw new IllegalArgumentException(); }
                 return Set.copyOf(names);
             }

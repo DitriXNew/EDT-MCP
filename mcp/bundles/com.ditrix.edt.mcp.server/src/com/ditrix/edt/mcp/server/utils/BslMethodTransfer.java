@@ -149,6 +149,11 @@ public final class BslMethodTransfer
         {
             return Result.refused(lookup.error);
         }
+        return extractConditionalSections(sourceLines, sourceLabel, lookup);
+    }
+
+    private static Result extractConditionalSections(List<String> sourceLines, String sourceLabel, Lookup lookup)
+    {
         int[] conditionals = BslSyntaxChecker.openConditionalLines(sourceLines);
         // Read on the MASKED lines: a keyword inside a pragma's string argument or a trailing comment is no pragma.
         List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(sourceLines);
@@ -399,6 +404,12 @@ public final class BslMethodTransfer
             }
             found.add(matches.get(0));
         }
+        return completeLookup(spans, where, missing, found);
+    }
+
+    private static Lookup completeLookup(List<BslModuleUtils.MethodSpan> spans, String where,
+        List<String> missing, List<BslModuleUtils.MethodSpan> found)
+    {
         if (!missing.isEmpty())
         {
             return new Lookup((missing.size() == 1 ? "Method " : "Methods ") + quotedList(missing) //$NON-NLS-1$ //$NON-NLS-2$

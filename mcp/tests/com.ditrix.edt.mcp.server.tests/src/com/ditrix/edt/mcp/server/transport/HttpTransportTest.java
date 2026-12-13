@@ -122,11 +122,11 @@ public class HttpTransportTest
         // Comparing it against an untrimmed preference would lock the operator out of a server
         // that looks correctly configured, so the configured value is trimmed too.
         assertTrue("a padded preference must accept the Bearer form", //$NON-NLS-1$
-            HttpTransport.isAuthorized("  s3cret  ", "Bearer s3cret", LOOPBACK)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized("  s3cret  ", "Bearer s3cret", LOOPBACK)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a padded preference must accept the raw form", //$NON-NLS-1$
-            HttpTransport.isAuthorized("  s3cret  ", "s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized("  s3cret  ", "s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the scheme is case-insensitive per RFC 6750", //$NON-NLS-1$
-            HttpTransport.isAuthorized(" s3cret ", "bearer s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized(" s3cret ", "bearer s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -135,11 +135,11 @@ public class HttpTransportTest
         // The other edge of the same change: trimming must not turn the token into a prefix
         // match or let a different secret through.
         assertFalse("a different secret must still be rejected", //$NON-NLS-1$
-            HttpTransport.isAuthorized(" s3cret ", "Bearer s3cre", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized(" s3cret ", "Bearer s3cre", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("inner whitespace is part of the token, not padding", //$NON-NLS-1$
-            HttpTransport.isAuthorized(" s3 cret ", "Bearer s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized(" s3 cret ", "Bearer s3cret", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a configured token still demands a header", //$NON-NLS-1$
-            HttpTransport.isAuthorized(" s3cret ", null, LOOPBACK)); //$NON-NLS-1$
+            HttpAuthorization.isAuthorized(" s3cret ", null, LOOPBACK)); //$NON-NLS-1$
     }
 
     @Test
@@ -152,11 +152,11 @@ public class HttpTransportTest
         for (String erased : new String[] { null, "", "   ", "\t\n" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertFalse("a remote listener must not serve without a token", //$NON-NLS-1$
-                HttpTransport.isAuthorized(erased, null, REMOTE));
+                HttpAuthorization.isAuthorized(erased, null, REMOTE));
             assertFalse("nor with any credential the caller invents", //$NON-NLS-1$
-                HttpTransport.isAuthorized(erased, "Bearer anything", REMOTE)); //$NON-NLS-1$
+                HttpAuthorization.isAuthorized(erased, "Bearer anything", REMOTE)); //$NON-NLS-1$
             assertFalse("nor with an empty one, which must not match the empty preference", //$NON-NLS-1$
-                HttpTransport.isAuthorized(erased, "Bearer ", REMOTE)); //$NON-NLS-1$
+                HttpAuthorization.isAuthorized(erased, "Bearer ", REMOTE)); //$NON-NLS-1$
         }
     }
 
@@ -170,18 +170,18 @@ public class HttpTransportTest
         for (String erased : new String[] { null, "", "   ", "\t\n" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertTrue("a remote listener with no token refuses the client it describes", //$NON-NLS-1$
-                HttpTransport.refusesItsOwnConfiguration(erased, REMOTE));
+                HttpAuthorization.refusesItsOwnConfiguration(erased, REMOTE));
             assertFalse("the same missing token on loopback is simply auth turned off", //$NON-NLS-1$
-                HttpTransport.refusesItsOwnConfiguration(erased, LOOPBACK));
+                HttpAuthorization.refusesItsOwnConfiguration(erased, LOOPBACK));
         }
         assertFalse("a remote listener WITH a token serves the config that carries it", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("s3cret", REMOTE)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("s3cret", REMOTE)); //$NON-NLS-1$
         assertFalse("and so does a loopback one", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("s3cret", LOOPBACK)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("s3cret", LOOPBACK)); //$NON-NLS-1$
         // The credential it asks about is the one the copy button produces, blanks and all -
         // a token stored with surrounding whitespace is presented trimmed and must still pass.
         assertFalse("a padded token is presented as it is compared", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("  s3cret  ", REMOTE)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("  s3cret  ", REMOTE)); //$NON-NLS-1$
     }
 
     @Test
@@ -193,21 +193,21 @@ public class HttpTransportTest
         // the endpoint out with nothing on screen to say why - the state the page must not
         // advertise as ready to paste.
         assertFalse("a Cyrillic token has no bytes to send", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("\u043f\u0430\u0440\u043e\u043b\u044c")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("\u043f\u0430\u0440\u043e\u043b\u044c")); //$NON-NLS-1$
         assertFalse("nor does anything past the last byte-valued code point", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("\u0100")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("\u0100")); //$NON-NLS-1$
         assertFalse("nor a bare CR, which every client blocks as request splitting", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("a\rb")); //$NON-NLS-1$
-        assertFalse("nor a bare LF", HttpTransport.isTransportSafeToken("a\nb")); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isTransportSafeToken("a\rb")); //$NON-NLS-1$
+        assertFalse("nor a bare LF", HttpAuthorization.isTransportSafeToken("a\nb")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The printable ASCII range is what a header carries - punctuation and spaces included,
         // since the credential is everything after "Bearer " and an inner space survives.
         assertTrue("printable ASCII is exactly what a header carries", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("s3cret-~!@#$%^&*()_+ =/")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("s3cret-~!@#$%^&*()_+ =/")); //$NON-NLS-1$
         assertTrue("no token is nothing to send, so nothing can go wrong", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("")); //$NON-NLS-1$
         assertTrue("and an absent one is the same case", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken(null));
+            HttpAuthorization.isTransportSafeToken(null));
     }
 
     @Test
@@ -219,23 +219,23 @@ public class HttpTransportTest
         // the JDK's server decodes it back. Warning here would tell someone to replace a
         // credential that works, so the rule stops at the byte boundary and not at ASCII.
         assertTrue("an accented token is a byte a client can send", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("\u00e9")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("\u00e9")); //$NON-NLS-1$
         assertTrue("and so is the very last byte-valued code point", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("\u00ff")); //$NON-NLS-1$
+            HttpAuthorization.isTransportSafeToken("\u00ff")); //$NON-NLS-1$
         // A control byte is not something to CHOOSE, but Python's http.client blocks only CR and
         // LF and passes this through, and the listener then compares the very same character. It
         // is deliverable, so the page must not tell its owner the credential cannot work.
         assertTrue("a control byte some client will actually deliver is not our business", //$NON-NLS-1$
-            HttpTransport.isTransportSafeToken("a\u0001b")); //$NON-NLS-1$
-        assertTrue("nor is DEL", HttpTransport.isTransportSafeToken("a\u007fb")); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isTransportSafeToken("a\u0001b")); //$NON-NLS-1$
+        assertTrue("nor is DEL", HttpAuthorization.isTransportSafeToken("a\u007fb")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("so the page must not warn about it on loopback", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("\u00e9", LOOPBACK)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("\u00e9", LOOPBACK)); //$NON-NLS-1$
         assertFalse("nor on a remote listener, where it authorizes just the same", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("\u00e9", REMOTE)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("\u00e9", REMOTE)); //$NON-NLS-1$
         // Which is only true because the authorizer really does accept it - the gate must not be
         // deciding something isAuthorized would answer differently.
         assertTrue("the authorizer itself accepts the header that carries it", //$NON-NLS-1$
-            HttpTransport.isAuthorized("\u00e9", "Bearer \u00e9", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
+            HttpAuthorization.isAuthorized("\u00e9", "Bearer \u00e9", REMOTE)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -245,13 +245,13 @@ public class HttpTransportTest
         // the client cannot present the credential to a loopback listener either. Both binds must
         // warn, so the page never labels that configuration ready.
         assertTrue("a token that cannot be sent refuses a remote listener", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("\u043f\u0430\u0440\u043e\u043b\u044c", REMOTE)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("\u043f\u0430\u0440\u043e\u043b\u044c", REMOTE)); //$NON-NLS-1$
         assertTrue("and a loopback one, where it is equally unpresentable", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("\u043f\u0430\u0440\u043e\u043b\u044c", LOOPBACK)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("\u043f\u0430\u0440\u043e\u043b\u044c", LOOPBACK)); //$NON-NLS-1$
         // The surrounding blanks are dropped before the question is asked, so a padded ASCII
         // token is still usable and must not be caught by this rule.
         assertFalse("trimming happens first, so padding is not a foreign character", //$NON-NLS-1$
-            HttpTransport.refusesItsOwnConfiguration("  s3cret  ", LOOPBACK)); //$NON-NLS-1$
+            HttpAuthorization.refusesItsOwnConfiguration("  s3cret  ", LOOPBACK)); //$NON-NLS-1$
     }
 
     @Test
@@ -262,9 +262,9 @@ public class HttpTransportTest
         for (String erased : new String[] { null, "", "   ", "\t\n" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertTrue("no token on loopback means authentication is off", //$NON-NLS-1$
-                HttpTransport.isAuthorized(erased, null, LOOPBACK));
+                HttpAuthorization.isAuthorized(erased, null, LOOPBACK));
             assertTrue("and a client sending one anyway is still served", //$NON-NLS-1$
-                HttpTransport.isAuthorized(erased, "Bearer anything", LOOPBACK)); //$NON-NLS-1$
+                HttpAuthorization.isAuthorized(erased, "Bearer anything", LOOPBACK)); //$NON-NLS-1$
         }
     }
 
@@ -275,13 +275,13 @@ public class HttpTransportTest
         // Authenticating it would answer 401 to every browser client before it could present the
         // token, which is now mandatory for a remote bind.
         assertFalse("the preflight must not be authenticated", //$NON-NLS-1$
-            HttpTransport.requiresAuthorization("OPTIONS")); //$NON-NLS-1$
+            HttpAuthorization.requiresAuthorization("OPTIONS")); //$NON-NLS-1$
 
         // The other edge: nothing else is exempt, and the exemption is not a spelling trick.
         for (String method : new String[] { "GET", "POST", "DELETE", "PUT", "HEAD", "options", "Options" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         {
             assertTrue(method + " must still carry the token", //$NON-NLS-1$
-                HttpTransport.requiresAuthorization(method));
+                HttpAuthorization.requiresAuthorization(method));
         }
     }
 
@@ -308,9 +308,9 @@ public class HttpTransportTest
     @Test
     public void testNormalizeTokenIsWhatBothDecisionsRead()
     {
-        assertEquals("", HttpTransport.normalizeToken(null)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("", HttpTransport.normalizeToken("  \t ")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("s3cret", HttpTransport.normalizeToken(" s3cret ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", HttpAuthorization.normalizeToken(null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", HttpAuthorization.normalizeToken("  \t ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("s3cret", HttpAuthorization.normalizeToken(" s3cret ")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

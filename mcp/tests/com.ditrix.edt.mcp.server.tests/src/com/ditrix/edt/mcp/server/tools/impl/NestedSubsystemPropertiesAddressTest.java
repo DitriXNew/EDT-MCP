@@ -12,6 +12,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataResolution;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -20,6 +22,7 @@ import java.util.List;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
@@ -136,7 +139,7 @@ public class NestedSubsystemPropertiesAddressTest
     {
         Rendered result = render("Subsystem.Sales.Subsystem.Missing", true);
         assertEquals("", result.body);
-        assertEquals(GetMetadataDetailsTool.NESTED_SUBSYSTEM_NOT_FOUND, result.reason());
+        assertEquals(MetadataResolution.NESTED_SUBSYSTEM_NOT_FOUND, result.reason());
     }
 
     @Test
@@ -273,7 +276,7 @@ public class NestedSubsystemPropertiesAddressTest
 
     private String modifyRefusal(String fqn)
     {
-        Object resolved = invoke(ModifyMetadataTool.class, "resolveModifyTarget",
+        Object resolved = invoke(ModificationTarget.class, "resolveModifyTarget",
             new Class<?>[] {MetadataScope.class, String.class, String.class},
             scope(), fqn, MetadataTypeUtils.normalizeFqn(fqn));
         return (String)field(resolved, "error");
@@ -304,13 +307,13 @@ public class NestedSubsystemPropertiesAddressTest
 
     private Rendered render(String fqn, boolean assignable)
     {
-        var context = new GetMetadataDetailsTool.RenderContext(null, scope(), null, "en", false, assignable, false, 0);
+        var context = new MetadataDetailsRead.RenderContext(null, scope(), null, "en", false, assignable, false, 0);
         StringBuilder body = new StringBuilder();
         List<String[]> failures = new ArrayList<>();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, body, failures, context);
+            MetadataDetailsRead.processFqn(fqn, body, failures, context);
         }
         finally
         {

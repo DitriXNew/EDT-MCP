@@ -27,6 +27,7 @@ import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -52,7 +53,7 @@ public class EdtDialogs
 
     public EdtDialogs()
     {
-        this(LaunchLifecycleUtils::workbenchDisplayOrNull);
+        this(LaunchShells::workbenchDisplayOrNull);
     }
 
     public EdtDialogs(java.util.function.Supplier<Display> displaySource)
@@ -252,9 +253,9 @@ public class EdtDialogs
     /** A known EDT question: any of its buttons may be pressed. */
     private static boolean questionAnswerable(Shell shell, Map<String, List<Button>> buttons, boolean complete)
     {
-        return LaunchUpdateDialogAutoConfirmer.isTargetTitle(shell.getText())
-            || LaunchUpdateDialogAutoConfirmer.isConflictTitle(shell.getText())
-            || LaunchUpdateDialogAutoConfirmer.isExclusiveLockQuestion(shell.getText(), buttons, complete);
+        return LaunchDialogTitles.isTargetTitle(shell.getText())
+            || LaunchDialogTitles.isConflictTitle(shell.getText())
+            || LaunchDialogTitles.isExclusiveLockQuestion(shell.getText(), buttons, complete);
     }
 
     /**
@@ -425,7 +426,7 @@ public class EdtDialogs
         AtomicBoolean committing = new AtomicBoolean();
         String result = onUi(BoundedUiCall.executorOrNull(displaySource.get()),
             active -> pressOnUi(dialogId, label, active, committing), UI_TIMEOUT_MS);
-        return committing.get() ? ToolResult.markErrorWithUnknownMutationOutcome(result) : result;
+        return committing.get() ? MutationMarkers.markErrorWithUnknownMutationOutcome(result) : result;
     }
 
     private String pressOnUi(String dialogId, String label, java.util.function.BooleanSupplier active,

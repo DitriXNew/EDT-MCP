@@ -19,7 +19,7 @@ import java.util.function.BooleanSupplier;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.UpdateArmingGuard;
+import com.ditrix.edt.mcp.server.utils.LaunchApplicationUpdate.UpdateArmingGuard;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.Recovery;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 

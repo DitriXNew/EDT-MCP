@@ -84,7 +84,7 @@ public class PaddedNameClaimRatchetTest
     private static final String NODE_TOOL = "tools/impl/GetComparisonNodeTool.java"; //$NON-NLS-1$
 
     /** The merge-rule key door. */
-    private static final String MERGE_RULES_TOOL = "tools/impl/MergeRulesTool.java"; //$NON-NLS-1$
+    private static final String MERGE_RULES_TOOL = "tools/compare/MergeRulesTool.java"; //$NON-NLS-1$
 
     /**
      * What a merge-rule key is made of - the fifth file, and the one this ratchet did not read
@@ -292,6 +292,25 @@ public class PaddedNameClaimRatchetTest
      */
     private static void assertAbsent(String relative, String phrase, String why)
     {
+        if (MERGE_RULES_TOOL.equals(relative))
+        {
+            assertAbsent("tools/compare/MergeRulesArguments.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesRead.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesFiles.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesContainer.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesReport.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRuleKeys.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulePaths.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRuleValidation.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRuleNodes.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/EngineRuleAuthority.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesVerification.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRuleDecisions.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesWrite.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesRequest.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesCheck.java", phrase, why); //$NON-NLS-1$
+            assertAbsent("tools/compare/MergeRulesConsent.java", phrase, why); //$NON-NLS-1$
+        }
         String source = normalized(relative);
 
         assertFalse(why + " - so '" + phrase + "' may not be stated in " + relative + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

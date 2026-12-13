@@ -44,7 +44,7 @@ import com.google.gson.JsonPrimitive;
  * <li>{@code code} / {@code order} length validation against {@code getCodeLength()} /
  * {@code getOrderLength()} - an over-length value is REJECTED, never truncated, and an at-limit value
  * is stored verbatim;</li>
- * <li>the read-side {@link PredefinedWriter#listAll} recursing the CONTAINMENT {@code childItems}
+ * <li>the read-side {@link PredefinedTree#listAll} recursing the CONTAINMENT {@code childItems}
  * hierarchy and rendering {@code isFolder=false} (the "Folder = -" precedent).</li>
  * </ul>
  * The platform-resolved SUCCESSFUL reference-resolution write path ({@code accountingFlags} /
@@ -235,7 +235,7 @@ public class PredefinedWriterChartOfAccountsTest
         props.codeSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.create(coa, "Cash", props, false); //$NON-NLS-1$
         assertFalse("exactly-at-limit must be accepted: " + result.error, result.isError()); //$NON-NLS-1$
-        assertEquals("101", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("101", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
         assertEquals("101", ((ChartOfAccountsPredefinedItem)result.item).getCode()); //$NON-NLS-1$
     }
 
@@ -294,7 +294,7 @@ public class PredefinedWriterChartOfAccountsTest
         child.setName("PettyCash"); //$NON-NLS-1$
         ((ChartOfAccountsPredefinedItem)parent.item).getChildItems().add(child);
 
-        List<PredefinedWriter.ItemRow> rows = PredefinedWriter.listAll(coa);
+        List<PredefinedTree.ItemRow> rows = PredefinedTree.listAll(coa);
         assertEquals(2, rows.size());
         assertEquals("Cash", rows.get(0).name); //$NON-NLS-1$
         assertEquals(0, rows.get(0).depth);
@@ -348,7 +348,7 @@ public class PredefinedWriterChartOfAccountsTest
         prop.addProperty("name", "extDimensionTypes"); //$NON-NLS-1$ //$NON-NLS-2$
         prop.add("value", rows); //$NON-NLS-1$
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(prop), true, out);
+        String err = PredefinedProperties.parseProperties(List.of(prop), true, out);
         assertNull("documented camelCase extDimensionTypes keys must parse: " + err, err); //$NON-NLS-1$
         assertTrue(out.extDimensionTypesSet);
         return out;
@@ -371,10 +371,10 @@ public class PredefinedWriterChartOfAccountsTest
         b.getChildItems().add(a);
 
         // The root is pre-marked, so the back-edge to it is skipped and the OTHER node is visited once.
-        assertEquals(1, PredefinedWriter.countDescendants(a));
-        assertEquals(1, PredefinedWriter.descendants(a).size());
-        assertEquals("B", PredefinedWriter.descendants(a).get(0).getName()); //$NON-NLS-1$
-        assertEquals(1, PredefinedWriter.descendantRows(a).size());
+        assertEquals(1, PredefinedTree.countDescendants(a));
+        assertEquals(1, PredefinedTree.descendants(a).size());
+        assertEquals("B", PredefinedTree.descendants(a).get(0).getName()); //$NON-NLS-1$
+        assertEquals(1, PredefinedTree.descendantRows(a).size());
     }
 
     // ==================== render is dangling-reference safe (issue #296 P3) =========================
@@ -398,7 +398,7 @@ public class PredefinedWriterChartOfAccountsTest
         ext.setCharacteristicType(dangling);
         item.getExtDimensionTypes().add(ext);
 
-        assertEquals("?", PredefinedWriter.displayExtDimensionTypes(item)); //$NON-NLS-1$
+        assertEquals("?", PredefinedAccountDisplay.displayExtDimensionTypes(item)); //$NON-NLS-1$
     }
 
     // ==================== extDimensionTypes.characteristicType must not be a FOLDER ================
@@ -469,6 +469,6 @@ public class PredefinedWriterChartOfAccountsTest
         // dangling.getName() left null
         item.getAccountingFlags().add(dangling);
 
-        assertEquals("?", PredefinedWriter.displayAccountingFlags(item)); //$NON-NLS-1$
+        assertEquals("?", PredefinedAccountDisplay.displayAccountingFlags(item)); //$NON-NLS-1$
     }
 }

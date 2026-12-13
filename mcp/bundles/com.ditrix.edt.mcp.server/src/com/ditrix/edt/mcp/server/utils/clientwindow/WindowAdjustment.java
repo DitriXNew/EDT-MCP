@@ -28,39 +28,23 @@ public final class WindowAdjustment
     {
         long deadline = clock.getAsLong() + timeoutMillis * 1_000_000;
         Set<String> adjusted = new HashSet<>();
-        boolean reapplied = false;
         try
         {
             do
             {
                 List<WindowController.Window> windows = controller.windows(pids.get());
-                for (WindowController.Window window : windows)
-                {
-                    if (adjusted.add(window.id()))
-                    {
-                        // A new window may still be transitioning; the final reapply verifies its state.
-                        controller.adjust(window, request.mode(), screen);
-                    }
-                }
+                adjustNewWindows(controller, request, screen, windows, adjusted);
                 long remaining = deadline - clock.getAsLong();
                 if (remaining <= 500_000_000 && !windows.isEmpty())
                 {
                     // Reapply once, including when an OS reuses the splash window's identifier.
-                    reapplied = true;
-                    for (WindowController.Window window : windows)
-                    {
-                        if (!controller.adjust(window, request.mode(), screen))
-                        {
-                            return new Outcome(false, "The client's final window did not keep the requested state.");
-                        }
-                    }
+                    return verify(controller, request, screen, windows);
                 }
-                if (remaining <= 0 || reapplied) { break; }
+                if (remaining <= 0) { break; }
                 pause.sleep(200);
             }
             while (true);
-            return reapplied ? new Outcome(true, null)
-                : new Outcome(false, "No client window was found before the deadline; check debug_status and the client process.");
+            return new Outcome(false, "No client window was found before the deadline; check debug_status and the client process.");
         }
         catch (InterruptedException e)
         {
@@ -71,5 +55,31 @@ public final class WindowAdjustment
         {
             return new Outcome(false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
+    }
+
+    private static void adjustNewWindows(WindowController controller, WindowRequest request,
+        WindowController.Screen screen, List<WindowController.Window> windows, Set<String> adjusted) throws Exception
+    {
+        for (WindowController.Window window : windows)
+        {
+            if (adjusted.add(window.id()))
+            {
+                // A new window may still be transitioning; the final reapply verifies its state.
+                controller.adjust(window, request.mode(), screen);
+            }
+        }
+    }
+
+    private static Outcome verify(WindowController controller, WindowRequest request,
+        WindowController.Screen screen, List<WindowController.Window> windows) throws Exception
+    {
+        for (WindowController.Window window : windows)
+        {
+            if (!controller.adjust(window, request.mode(), screen))
+            {
+                return new Outcome(false, "The client's final window did not keep the requested state.");
+            }
+        }
+        return new Outcome(true, null);
     }
 }

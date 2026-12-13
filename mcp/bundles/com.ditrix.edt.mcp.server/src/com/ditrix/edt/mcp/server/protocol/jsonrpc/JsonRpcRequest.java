@@ -12,7 +12,6 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
@@ -41,19 +40,6 @@ public class JsonRpcRequest
     private transient JsonElement idToken = JsonNull.INSTANCE;
 
     private transient boolean idMember;
-
-    /**
-     * Reads what decides how a message is treated - its version, its method, its id - from a message that is
-     * already parsed, by the same rules as {@link #fromJson}; the parameters are left out, so a message whose
-     * parameters cannot be read still yields the id its {@link #refusal} is answered under.
-     *
-     * @param message the parsed message
-     * @return its header
-     */
-    private static JsonRpcRequest headerOf(JsonObject message)
-    {
-        return JsonRpcRequestAdapter.header(message);
-    }
 
     /**
      * Whether this is a JSON-RPC 2.0 message that names a method: the version is the JSON string
@@ -124,13 +110,13 @@ public class JsonRpcRequest
         JsonElement id = JsonNull.INSTANCE;
         if (value.isJsonObject())
         {
-            JsonRpcRequest header = headerOf(value.getAsJsonObject());
+            JsonRpcRequest header = JsonRpcRequestAdapter.header(value.getAsJsonObject());
             if (header.hasAnswerableId())
             {
                 id = header.idToken();
             }
         }
-        return JsonRpcResponse.invalidRequest(id);
+        return JsonRpcErrors.invalidRequest(id);
     }
 
     /**
@@ -152,10 +138,10 @@ public class JsonRpcRequest
         }
         if (method.startsWith(McpConstants.NOTIFICATION_PREFIX))
         {
-            return id != null ? JsonRpcResponse.methodNotFound(idToken) : null;
+            return id != null ? JsonRpcErrors.methodNotFound(idToken) : null;
         }
         return id == null
-            ? JsonRpcResponse.invalidRequest(null)
+            ? JsonRpcErrors.invalidRequest(null)
             : null;
     }
 

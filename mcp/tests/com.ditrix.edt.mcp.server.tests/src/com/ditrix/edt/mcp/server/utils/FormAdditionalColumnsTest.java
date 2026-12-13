@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
-import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 
@@ -63,7 +62,7 @@ public class FormAdditionalColumnsTest
         assertTrue(ref.isAttributeColumn());
         assertTrue(ref.isAdditionalColumn());
         assertFalse(ref.isItemLevel());
-        assertNull(FormElementWriter.columnAddressingError(ref));
+        assertNull(FormAttributeUsage.columnAddressingError(ref));
     }
 
     @Test
@@ -90,8 +89,8 @@ public class FormAdditionalColumnsTest
         column.getTitle().put("en", "Displayed column");
         f.entry(ownerName, tableName).getColumns().add(column);
         String prefix = "CommonForm.F.Attribute." + ownerName + ".Column." + tableName + '.';
-        assertSame(column, FormElementWriter.resolveFormMember(f.form, AdditionalColumnFixture.ref(prefix + columnName)));
-        assertNull(FormElementWriter.resolveFormMember(f.form, AdditionalColumnFixture.ref(prefix + "Displayed column")));
+        assertSame(column, FormMemberLookup.resolveFormMember(f.form, AdditionalColumnFixture.ref(prefix + columnName)));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, AdditionalColumnFixture.ref(prefix + "Displayed column")));
     }
 
     @Test
@@ -99,9 +98,9 @@ public class FormAdditionalColumnsTest
     {
         FormAttributeColumn extra = AdditionalColumnFixture.column("Extra", 9);
         f.entry("Object", "Goods").getColumns().add(extra);
-        assertSame(extra, FormElementWriter.resolveFormMember(f.form, ref("Goods.Extra")));
-        assertNull(FormElementWriter.resolveFormMember(f.form, ref("Other.Extra")));
-        assertNull(FormElementWriter.resolveFormMember(f.form, ref("Goods.Nope")));
+        assertSame(extra, FormMemberLookup.resolveFormMember(f.form, ref("Goods.Extra")));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, ref("Other.Extra")));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, ref("Goods.Nope")));
     }
 
     @Test
@@ -109,11 +108,11 @@ public class FormAdditionalColumnsTest
     {
         FormAttributeColumn extra = AdditionalColumnFixture.column("Extra", 9);
         f.entry("object", "goods").getColumns().add(extra);
-        assertSame(extra, FormElementWriter.resolveFormMember(f.form, ref("Goods.extra")));
-        assertNull(FormElementWriter.resolveFormMember(f.form, ref("Good.Extra")));
+        assertSame(extra, FormMemberLookup.resolveFormMember(f.form, ref("Goods.extra")));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, ref("Good.Extra")));
         f.owner.getAdditionalColumns().clear();
         f.entry("Object", "Goods", "Nested").getColumns().add(extra);
-        assertNull(FormElementWriter.resolveFormMember(f.form, ref("Goods.Extra")));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, ref("Goods.Extra")));
     }
 
     @Test
@@ -121,13 +120,13 @@ public class FormAdditionalColumnsTest
     {
         FormAttributeColumn direct = AdditionalColumnFixture.column("Extra", 7);
         f.owner.getColumns().add(direct);
-        assertNull(FormElementWriter.resolveFormMember(f.form, ref("Goods.Extra")));
+        assertNull(FormMemberLookup.resolveFormMember(f.form, ref("Goods.Extra")));
         FormMemberRef directRef = AdditionalColumnFixture.ref(
             "Catalog.Catalog.Form.ItemForm.Attribute.Object.Column.Extra");
-        assertSame(direct, FormElementWriter.resolveFormMember(f.form, directRef));
+        assertSame(direct, FormMemberLookup.resolveFormMember(f.form, directRef));
         FormAttributeColumn additional = AdditionalColumnFixture.column("Extra", 9);
         f.entry("Object", "Goods").getColumns().add(additional);
-        assertSame(additional, FormElementWriter.resolveFormMember(f.form, ref("Goods.Extra")));
+        assertSame(additional, FormMemberLookup.resolveFormMember(f.form, ref("Goods.Extra")));
     }
 
     @Test
@@ -152,7 +151,7 @@ public class FormAdditionalColumnsTest
     @Test
     public void testTableTokenDoesNotAliasTheBindingArgument() throws Exception
     {
-        String error = FormElementWriter.createMember(f.form, Kind.COLUMN, "Direct", "Object", "Goods",
+        String error = FormMemberCreation.createMember(f.form, Kind.COLUMN, "Direct", "Object", "Goods",
             null, null, false, new String[1]);
         assertNotNull("legacy bindTarget must not be interpreted as a table token", error);
         assertTrue(f.owner.getAdditionalColumns().isEmpty());
@@ -171,7 +170,7 @@ public class FormAdditionalColumnsTest
         assertSame(entry, f.owner.getAdditionalColumns().get(0));
         // The reused entry keeps its stored spelling: its bound items' dataPaths depend on it.
         assertEquals(List.of("object", "goods"), entry.getTablePath().getSegments());
-        assertEquals("object.goods", FormElementWriter.tablePathOfAdditionalColumn(entry.getColumns().get(1)));
+        assertEquals("object.goods", FormColumnWriter.tablePathOfAdditionalColumn(entry.getColumns().get(1)));
         assertEquals(2, entry.getColumns().size());
         assertEquals("Second", entry.getColumns().get(1).getName());
     }
@@ -182,7 +181,7 @@ public class FormAdditionalColumnsTest
         f.owner.getColumns().add(AdditionalColumnFixture.column("Direct", 7));
         f.entry("Object", "Items").getColumns().add(AdditionalColumnFixture.column("Other", 9));
         assertNull(f.create("Extra", "Goods", new String[1]));
-        assertEquals(10, ((FormAttributeColumn)FormElementWriter.resolveFormMember(f.form, ref("Goods.Extra"))).getId());
+        assertEquals(10, ((FormAttributeColumn)FormMemberLookup.resolveFormMember(f.form, ref("Goods.Extra"))).getId());
     }
 
     @Test
@@ -287,8 +286,8 @@ public class FormAdditionalColumnsTest
         entry.getColumns().add(AdditionalColumnFixture.column("A", 4));
         f.entry("Object", "Other").getColumns().add(AdditionalColumnFixture.column("B", 5));
         f.owner.getColumns().add(AdditionalColumnFixture.column("C", 6));
-        assertEquals(entry.getColumns(), FormElementWriter.columnSiblingsOf(f.form, ref("Goods.A")));
-        assertTrue(FormElementWriter.columnSiblingsOf(f.form, ref("Absent.A")).isEmpty());
+        assertEquals(entry.getColumns(), FormColumnLookup.columnSiblingsOf(f.form, ref("Goods.A")));
+        assertTrue(FormColumnLookup.columnSiblingsOf(f.form, ref("Absent.A")).isEmpty());
     }
 
     @Test
@@ -296,34 +295,31 @@ public class FormAdditionalColumnsTest
     {
         f.entry("Object", "Goods");
         f.entry("Object", "Items");
-        String advice = FormElementWriter.additionalColumnAdvice(f.form, ref("Missing.Extra"));
+        String advice = FormColumnLookup.additionalColumnAdvice(f.form, ref("Missing.Extra"));
         assertRefusal(advice, "Object.Missing", "Object.Goods, Object.Items");
-        String routed = FormElementWriter.kindMismatchAdvice(f.form, ref("Missing.Extra"),
+        String routed = FormAddressAdvice.kindMismatchAdvice(f.form, ref("Missing.Extra"),
             AdditionalColumnFixture.PREFIX + "Missing.Extra");
         assertEquals(advice, routed);
         f.owner.setValueType(ComposerDataTreeFake.form("Rows", "ValueTree").getAttributes().get(0).getValueType());
-        assertRefusal(FormElementWriter.additionalColumnAdvice(f.form, ref("Goods.Extra")), "ValueTree", "Column.<Name>");
+        assertRefusal(FormColumnLookup.additionalColumnAdvice(f.form, ref("Goods.Extra")), "ValueTree", "Column.<Name>");
     }
 
     @Test
-    public void testBuildDataPathUsesTheSharedBuilder() throws Exception
+    public void testBuildDataPathUsesTheSharedBuilder()
     {
         // An item's binding and an entry's tablePath are the same DataPath for the same segments,
         // including the empty-segment filtering of a dotted path.
         for (String dotted : List.of("Object.Goods.Product", "Object..Goods.", "List"))
         {
             FormField item = FormFactory.eINSTANCE.createFormField();
-            Method build = FormElementWriter.class.getDeclaredMethod("buildDataPath", EObject.class,
-                EObject.class, String.class);
-            build.setAccessible(true);
-            build.invoke(null, f.form, item, dotted);
-            EObject shared = FormElementWriter.newDataPath(f.form, Arrays.asList(dotted.split("\\.")));
+            FormDataPathWriter.buildDataPath(f.form, item, dotted);
+            EObject shared = FormDataPathWriter.newDataPath(f.form, Arrays.asList(dotted.split("\\.")));
             assertNotNull(dotted, item.getDataPath());
             assertTrue(dotted + ": " + item.getDataPath().getSegments() + " vs "
                 + ((AbstractDataPath)shared).getSegments(), EcoreUtil.equals(item.getDataPath(), shared));
             assertFalse(dotted, item.getDataPath().getSegments().contains(""));
         }
-        assertEquals(List.of("Object", "Goods", "Product"), ((AbstractDataPath)FormElementWriter.newDataPath(f.form,
+        assertEquals(List.of("Object", "Goods", "Product"), ((AbstractDataPath)FormDataPathWriter.newDataPath(f.form,
             List.of("Object", "Goods", "Product"))).getSegments());
     }
 

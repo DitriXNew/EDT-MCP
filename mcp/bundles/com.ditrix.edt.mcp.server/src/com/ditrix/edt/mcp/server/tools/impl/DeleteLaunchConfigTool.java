@@ -12,7 +12,8 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchManager;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.tools.launch.CreateLaunchConfigTool;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -134,29 +135,13 @@ public class DeleteLaunchConfigTool implements IMcpTool
         // ── 6. Preview / confirm gate ──────────────────────────────────────────
         if (!confirm)
         {
-            ToolResult result = ToolResult.success()
-                .put(McpKeys.ACTION, "preview") //$NON-NLS-1$
-                .put("confirmationRequired", true) //$NON-NLS-1$
-                .put("name", configName); //$NON-NLS-1$
-            if (!project.isEmpty())
-            {
-                result.put(McpKeys.PROJECT, project);
-            }
-            if (!typeId.isEmpty())
-            {
-                result.put("type", typeId); //$NON-NLS-1$
-            }
-            result.put(McpKeys.MESSAGE, "PREVIEW: this would delete launch configuration '" //$NON-NLS-1$
-                + configName + "'" //$NON-NLS-1$
-                + (project.isEmpty() ? "" : " (project: " + project + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + ". Re-call with confirm=true to apply it."); //$NON-NLS-1$
-            return result.toJson();
+            return renderResult(configName, confirm, project, typeId);
         }
 
         // ── 7. Delete ──────────────────────────────────────────────────────────
         try
         {
-            Activator.logInfo("delete_launch_config: name=" + configName //$NON-NLS-1$
+            Log.info("delete_launch_config: name=" + configName //$NON-NLS-1$
                 + ", project=" + project); //$NON-NLS-1$
             config.delete();
 
@@ -176,10 +161,31 @@ public class DeleteLaunchConfigTool implements IMcpTool
         }
         catch (CoreException e)
         {
-            Activator.logError("Error deleting launch config: " + configName, e); //$NON-NLS-1$
+            Log.error("Error deleting launch config: " + configName, e); //$NON-NLS-1$
             return ToolResult.error("Failed to delete launch configuration '" + configName //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
+    }
+
+    private String renderResult(String configName, boolean confirm, String project, String typeId)
+    {
+        ToolResult result = ToolResult.success()
+            .put(McpKeys.ACTION, "preview") //$NON-NLS-1$
+            .put("confirmationRequired", true) //$NON-NLS-1$
+            .put("name", configName); //$NON-NLS-1$
+        if (!project.isEmpty())
+        {
+            result.put(McpKeys.PROJECT, project);
+        }
+        if (!typeId.isEmpty())
+        {
+            result.put("type", typeId); //$NON-NLS-1$
+        }
+        result.put(McpKeys.MESSAGE, "PREVIEW: this would delete launch configuration '" //$NON-NLS-1$
+            + configName + "'" //$NON-NLS-1$
+            + (project.isEmpty() ? "" : " (project: " + project + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + ". Re-call with confirm=true to apply it."); //$NON-NLS-1$
+        return result.toJson();
     }
 
     // -------------------------------------------------------------------------

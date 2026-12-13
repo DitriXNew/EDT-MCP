@@ -10,12 +10,14 @@ import java.util.Map;
 
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogAnalysis;
+import com.ditrix.edt.mcp.server.utils.techlog.TechLogEventTable;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogCapture;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogKnowledge;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader;
@@ -67,15 +69,15 @@ public class GetTechLogTool implements IMcpTool
             String problem = JsonUtils.extractStringArgument(params, "problem");
             String groupId = JsonUtils.extractStringArgument(params, "groupId");
             String occurrenceId = JsonUtils.extractStringArgument(params, "occurrenceId");
-            int minDuration = JsonUtils.extractStrictInt(params, "minDurationMs", 0, 0, Integer.MAX_VALUE);
+            int minDuration = JsonNumbers.extractStrictInt(params, "minDurationMs", 0, 0, Integer.MAX_VALUE);
             String contains = JsonUtils.extractStringArgument(params, "contains");
             String session = JsonUtils.extractStringArgument(params, "session");
             String from = JsonUtils.extractStringArgument(params, "from");
             String to = JsonUtils.extractStringArgument(params, "to");
-            int limit = Pagination.clampLimit(JsonUtils.extractStrictInt(params, McpKeys.LIMIT, 100, 1, Integer.MAX_VALUE), Pagination.MAX_LIMIT);
-            int offset = JsonUtils.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
-            int mb = JsonUtils.extractStrictInt(params, "readBudgetMb", 64, 1, TechLogReader.MAX_BUDGET_MB);
-            int seconds = JsonUtils.extractStrictInt(params, "readBudgetSeconds", 10, 1, TechLogReader.MAX_BUDGET_SECONDS);
+            int limit = Pagination.clampLimit(JsonNumbers.extractStrictInt(params, McpKeys.LIMIT, 100, 1, Integer.MAX_VALUE), Pagination.MAX_LIMIT);
+            int offset = JsonNumbers.extractStrictInt(params, "offset", 0, 0, Integer.MAX_VALUE);
+            int mb = JsonNumbers.extractStrictInt(params, "readBudgetMb", 64, 1, TechLogReader.MAX_BUDGET_MB);
+            int seconds = JsonNumbers.extractStrictInt(params, "readBudgetSeconds", 10, 1, TechLogReader.MAX_BUDGET_SECONDS);
             if (mode.equals("describe"))
             {
                 List<String> categories = new ArrayList<>(), ids = new ArrayList<>();
@@ -97,14 +99,14 @@ public class GetTechLogTool implements IMcpTool
                 if (mode.equals("details"))
                 {
                     if (!present(groupId)) throw new IllegalArgumentException("groupId is required in details; get it from summary for the same path and filters.");
-                    return header + TechLogAnalysis.renderEvents(TechLogAnalysis.details(index, groupId), limit, offset, reads);
+                    return header + TechLogEventTable.renderEvents(TechLogAnalysis.details(index, groupId), limit, offset, reads);
                 }
                 if (mode.equals("chain"))
                 {
                     if (!present(occurrenceId)) throw new IllegalArgumentException("occurrenceId is required in chain; get it from details or events.");
                     var chain = TechLogAnalysis.chain(index, occurrenceId);
                     var anchor = chain.events().stream().filter(e -> e.id().equals(occurrenceId)).findFirst().orElseThrow();
-                    return header + chain.completeness() + "\n\n" + TechLogAnalysis.renderEvents(chain.events(), limit, offset, reads, anchor.start());
+                    return header + chain.completeness() + "\n\n" + TechLogEventTable.renderEvents(chain.events(), limit, offset, reads, anchor.start());
                 }
                 if (present(contains) && !present(property))
                     throw new IllegalArgumentException("contains requires property in events; for example property=Context, contains=Module.");
@@ -119,7 +121,7 @@ public class GetTechLogTool implements IMcpTool
                         .toLowerCase(java.util.Locale.ROOT).contains(contains.toLowerCase(java.util.Locale.ROOT))) continue;
                     matches.add(e);
                 }
-                return header + TechLogAnalysis.renderEvents(matches, limit, offset, reads);
+                return header + TechLogEventTable.renderEvents(matches, limit, offset, reads);
             }
         }
         catch (Exception e) { return ToolResult.error(warning + "get_tech_log: " + e.getMessage()

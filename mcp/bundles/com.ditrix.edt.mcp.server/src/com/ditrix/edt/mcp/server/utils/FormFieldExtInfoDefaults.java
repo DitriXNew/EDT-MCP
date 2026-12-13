@@ -20,7 +20,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
  * {@code FormObjectFactory.newXxxFieldExtInfo} never leaves behind: it sets the sizes (and, for a
  * progress bar or a track bar, the range and the steps) when it builds the node. The plugin creates
  * an ext-info reflectively when a field's {@code type} changes, so it applies the same values here
- * - one place for the writer ({@link FormElementWriter#syncItemExtInfo}) and for the validator
+ * - one place for the writer ({@link FormItemPairing#syncItemExtInfo}) and for the validator
  * ({@link FormModelValidator}).</p>
  *
  * <p>Only what EDT's checks need is carried: the sizes and steps the per-class validators require to

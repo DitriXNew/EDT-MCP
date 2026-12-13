@@ -15,6 +15,7 @@ import java.util.stream.Stream;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.form.generator.FormFieldInfo;
 import com._1c.g5.v8.dt.form.generator.FormType;
@@ -32,7 +33,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.metadata.mdclass.Table;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Wizard generation and purpose-specific default references. Call model operations in a BM transaction. */
@@ -71,7 +71,7 @@ public final class FormGenerationSupport
         boolean generateContent, boolean setAsDefault, List<String> objectFields)
     {
         boolean supported = type == FormType.OBJECT
-            ? MetadataTypeBuilder.hasObjectFormMainAttribute(ownerEnglishType)
+            ? MetadataTypeObjects.hasObjectFormMainAttribute(ownerEnglishType)
             : type == FormType.RECORD_SET ? ownerEnglishType.endsWith("Register")
                 : defaultFeature(owner, type) != null;
         if (type == FormType.RECORD && owner instanceof InformationRegister
@@ -314,7 +314,7 @@ public final class FormGenerationSupport
         }
         catch (Exception | LinkageError e) // NOSONAR preserve the actionable field-generation refusal on incompatible EDT APIs
         {
-            Activator.logError("EDT field generation failed for formType " + type, e);
+            Log.error("EDT field generation failed for formType " + type, e);
             FormValidationException failure = invalid("EDT field generation failed for formType " + type
                 + ". Check the EDT Error Log and retry, or set generateContent=false to create an empty form.");
             failure.initCause(e);

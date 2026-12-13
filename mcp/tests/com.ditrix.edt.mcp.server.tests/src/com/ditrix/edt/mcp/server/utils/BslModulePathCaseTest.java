@@ -276,7 +276,7 @@ public class BslModulePathCaseTest
         String requested = "CommonModules/CALCULATION/Module.bsl";
 
         IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
-            () -> BslModuleUtils.loadModule(tree.project, requested));
+            () -> BslModuleModels.loadModule(tree.project, requested));
 
         assertRefusal(refusal, requested, "list_modules");
     }
@@ -436,7 +436,7 @@ public class BslModulePathCaseTest
 
         IFile resolve(String modulePath)
         {
-            return BslModuleUtils.resolveModuleFile(project, modulePath);
+            return BslModuleFiles.resolveModuleFile(project, modulePath);
         }
     }
 }

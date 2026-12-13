@@ -6,11 +6,11 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.LaunchApplications;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
-import com.ditrix.edt.mcp.server.utils.CredentialWriteControl;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -18,8 +18,9 @@ import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchManager;
 
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.CredentialWriteControl;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -32,7 +33,6 @@ import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.BoundedStoreResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.StoreResult;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
-import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -350,7 +350,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             return TargetResolution.error(ToolResult.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
                 + "' is not a runtime-client config — set_infobase_credentials requires one.").toJson()); //$NON-NLS-1$
         }
-        return resolveLaunchConfigTarget(cfg, LaunchLifecycleUtils::resolveDelegateApplicationId);
+        return resolveLaunchConfigTarget(cfg, LaunchApplications::resolveDelegateApplicationId);
     }
 
     /**
@@ -358,7 +358,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
      * application exactly as EDT's launch delegate does when only the project was persisted.
      *
      * <p>The resolver is an argument solely to keep this decision headless-testable. Production
-     * passes {@link LaunchLifecycleUtils#resolveDelegateApplicationId(ILaunchConfiguration, String)};
+     * passes {@link LaunchApplications#resolveDelegateApplicationId(ILaunchConfiguration, String)};
      * no target-resolution logic is duplicated here.
      *
      * @param cfg the configuration to inspect
@@ -420,7 +420,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             // platform API change looking exactly like a configuration that has no application -
             // with nothing anywhere to tell the two apart. WARNING, not ERROR: the caller's own
             // answer below is a legitimate refusal, not a server fault.
-            Activator.logWarning("Could not derive the application id for launch configuration '" //$NON-NLS-1$
+            Log.warning("Could not derive the application id for launch configuration '" //$NON-NLS-1$
                 + cfg.getName() + "' of project '" + cfgProject + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + e.getClass().getName() + ": " + e.getMessage()); //$NON-NLS-1$
         }

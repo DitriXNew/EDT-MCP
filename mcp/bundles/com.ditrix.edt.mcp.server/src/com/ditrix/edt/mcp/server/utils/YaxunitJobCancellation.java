@@ -13,7 +13,7 @@ import java.util.function.Consumer;
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.ILaunch;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
 
@@ -33,7 +33,7 @@ public final class YaxunitJobCancellation
 
     public YaxunitJobCancellation(Consumer<ILaunch> afterTermination)
     {
-        this(afterTermination, LaunchLifecycleUtils.getDefaultTerminateTimeoutSeconds());
+        this(afterTermination, LaunchTermination.getDefaultTerminateTimeoutSeconds());
     }
 
     /** Constructor with a bounded test/owner-selected termination wait. */
@@ -93,12 +93,12 @@ public final class YaxunitJobCancellation
                         + "this request could initiate the stop, and the job is collecting the " //$NON-NLS-1$
                         + "report."); //$NON-NLS-1$
             }
-            Activator.logError("Failed to initiate YAXUnit launch termination", e); //$NON-NLS-1$
+            Log.error("Failed to initiate YAXUnit launch termination", e); //$NON-NLS-1$
             return CommittedCancellation.notStopped(
                 "The YAXUnit job was NOT cancelled because its client process could not be " //$NON-NLS-1$
                     + "terminated: " + failureMessage(e)); //$NON-NLS-1$
         }
-        if (!LaunchLifecycleUtils.waitForTerminated(tracked.launch,
+        if (!LaunchTermination.waitForTerminated(tracked.launch,
             terminateTimeoutSeconds * 1000L))
         {
             String reason = Thread.currentThread().isInterrupted()
@@ -119,7 +119,7 @@ public final class YaxunitJobCancellation
         }
         catch (RuntimeException e) // NOSONAR cleanup failure does not undo the proven stop
         {
-            Activator.logError("YAXUnit launch stopped but its owner tracking cleanup failed", e); //$NON-NLS-1$
+            Log.error("YAXUnit launch stopped but its owner tracking cleanup failed", e); //$NON-NLS-1$
         }
         String result = "The YAXUnit client process was killed and the run was stopped. The " //$NON-NLS-1$
             + "infobase was NOT rolled back; it keeps whatever changes the tests had already " //$NON-NLS-1$

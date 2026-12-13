@@ -29,6 +29,7 @@ REGISTRAR = (
     / "mcp"
     / "server"
     / "tools"
+    / "registry"
     / "BuiltInToolRegistrar.java"
 )
 PROXY_TOOLS = {"router_status"}
@@ -242,7 +243,23 @@ def resolve_java_string(expression: str, errors: list[str], owner: Path) -> str 
 
 def registered_tool_names(errors: list[str]) -> set[str]:
     registrar = mask_java_structure(read_java_source(REGISTRAR, errors))
-    classes = re.findall(r"catalogue\.add\(new\s+([A-Za-z0-9_]+)\s*\(", registrar)
+    sections = re.findall(r"\b(\w+ToolCatalogue)\s*\.\s*appendTo\s*\(\s*catalogue\s*\)", registrar)
+    for path in sorted(REGISTRAR.parent.glob("*ToolCatalogue.java")):
+        if path.stem not in sections:
+            fail(errors, f"{path.relative_to(ROOT)}: section missing from BuiltInToolRegistrar")
+    classes: list[str] = []
+    for section in sections:
+        path = REGISTRAR.with_name(f"{section}.java")
+        if not path.is_file():
+            fail(errors, f"{path.relative_to(ROOT)}: missing tool catalogue")
+            continue
+        source = mask_java_structure(read_java_source(path, errors))
+        entries = re.findall(r"catalogue\s*\.\s*add\s*\(\s*new\s+([A-Za-z0-9_]+)\s*\(", source)
+        if not entries:
+            fail(errors, f"{path.relative_to(ROOT)}: empty tool catalogue")
+        classes.extend(entries)
+    if re.search(r"catalogue\s*\.\s*add\s*\(", registrar):
+        fail(errors, "Register tools in a catalogue section so their order can be checked")
     if not classes:
         fail(errors, f"{REGISTRAR.relative_to(ROOT)}: no registered tool classes found")
         return set()

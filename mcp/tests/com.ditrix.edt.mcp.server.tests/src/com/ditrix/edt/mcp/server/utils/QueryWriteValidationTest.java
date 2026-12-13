@@ -1,8 +1,11 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
+
 import java.util.List;
+
 import org.junit.Test;
+
 import com._1c.g5.v8.dt.dcs.model.schema.DcsFactory;
 import com.google.gson.JsonParser;
 
@@ -93,11 +96,11 @@ public class QueryWriteValidationTest
         registry.clear();
         try
         {
-            registry.register(new com.ditrix.edt.mcp.server.tools.impl.DcsTool()
+            registry.register(new com.ditrix.edt.mcp.server.tools.dcs.DcsTool()
             {
                 @Override public String execute(java.util.Map<String, String> params) { return batch.errorJson(); }
             });
-            var handler = new com.ditrix.edt.mcp.server.protocol.McpProtocolHandler();
+            var handler = new com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler();
             var wire = JsonParser.parseString(handler.processRequest("""
                 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dcs","arguments":{}}}
                 """)).getAsJsonObject().getAsJsonObject("result");

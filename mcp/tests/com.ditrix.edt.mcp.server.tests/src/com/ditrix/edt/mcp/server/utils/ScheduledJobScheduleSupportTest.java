@@ -364,12 +364,12 @@ public class ScheduledJobScheduleSupportTest
         java.util.List<MetadataPropertyApplier.PreparedChange> out = new java.util.ArrayList<>();
         com.google.gson.JsonObject prop = JsonParser.parseString(
             "{\"name\":\"schedule\",\"value\":{\"daysRepeatPeriod\":1}}").getAsJsonObject();
-        assertNull(MetadataPropertyApplier.prepareSchedule(job, prop, info, out));
+        assertNull(MetadataContainedPreparation.prepareSchedule(job, prop, info, out));
         assertEquals(1, out.size());
         assertNull(out.get(0).exportFqn());
         com.google.gson.JsonObject bad = JsonParser.parseString(
             "{\"name\":\"schedule\",\"value\":{\"periodicity\":\"daily\"}}").getAsJsonObject();
-        String error = MetadataPropertyApplier.prepareSchedule(job, bad, info, out);
+        String error = MetadataContainedPreparation.prepareSchedule(job, bad, info, out);
         assertNotNull(error);
         assertTrue(error.contains("periodicity"));
         assertEquals(1, out.size());
@@ -509,7 +509,7 @@ public class ScheduledJobScheduleSupportTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
         com.google.gson.JsonObject prop = JsonParser.parseString(
             "{\"name\":\"schedule\",\"value\":{}}").getAsJsonObject();
-        String error = MetadataPropertyApplier.prepareSchedule(job, prop, info, out);
+        String error = MetadataContainedPreparation.prepareSchedule(job, prop, info, out);
         assertNotNull(error);
         assertTrue(error, error.contains("adopted") && error.contains("base configuration"));
         assertTrue(out.isEmpty());

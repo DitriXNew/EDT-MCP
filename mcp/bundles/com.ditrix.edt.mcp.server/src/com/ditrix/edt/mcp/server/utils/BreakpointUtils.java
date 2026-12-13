@@ -30,7 +30,7 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Helpers for resolving 1C BSL modules to {@link IFile}s, autodetecting
@@ -149,17 +149,17 @@ public final class BreakpointUtils
                 return null;
             }
         }
-        return BslModuleUtils.resolveModuleFile(project, module);
+        return BslModuleFiles.resolveModuleFile(project, module);
     }
 
     /**
      * Heuristic: a string is treated as an absolute path if it starts with a slash,
      * a backslash, or matches a Windows drive prefix like {@code C:}. Delegates to
-     * the single implementation in {@link BslModuleUtils#looksLikeAbsolutePath(String)}.
+     * the single implementation in {@link BslModuleFiles#looksLikeAbsolutePath(String)}.
      */
     public static boolean looksLikeAbsolutePath(String s)
     {
-        return BslModuleUtils.looksLikeAbsolutePath(s);
+        return BslModuleFiles.looksLikeAbsolutePath(s);
     }
 
     /**
@@ -783,7 +783,7 @@ public final class BreakpointUtils
         Bundle debugCoreBundle = Platform.getBundle(BSL_DEBUG_CORE_BUNDLE);
         if (debugCoreBundle == null)
         {
-            Activator.logError("Bundle " + BSL_DEBUG_CORE_BUNDLE //$NON-NLS-1$
+            Log.error("Bundle " + BSL_DEBUG_CORE_BUNDLE //$NON-NLS-1$
                     + " not found — falling back to marker", new IllegalStateException("bundle missing")); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
@@ -841,7 +841,7 @@ public final class BreakpointUtils
         }
         catch (Exception ex)
         {
-            Activator.logError("Failed to instantiate " + className, ex); //$NON-NLS-1$
+            Log.error("Failed to instantiate " + className, ex); //$NON-NLS-1$
         }
         return null;
     }

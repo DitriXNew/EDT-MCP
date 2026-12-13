@@ -19,6 +19,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreparation;
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com.ditrix.edt.mcp.server.utils.FormExcludedCommandsFixture;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
@@ -83,7 +84,7 @@ public class ModifyMetadataToolExcludedCommandsTest
         fixture.seed("Add");
         JsonObject visible = property("false");
         visible.addProperty("name", "visible");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         String error = verdict(List.of(visible, property("[\"Copy\",\"NoSuchCommand\"]")), changes);
         assertNotNull(error);
         assertTrue(error, error.contains("NoSuchCommand"));
@@ -97,7 +98,7 @@ public class ModifyMetadataToolExcludedCommandsTest
     public void testDuplicatesIncludingBilingualAliasesAreRefused()
     {
         fixture.offer("ModelOnly", "PlatformAlias");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         String error = verdict(List.of(property("[\"ModelOnly\",\"PlatformAlias\"]")), changes);
         assertNotNull(error);
         assertTrue(error, error.contains("ModelOnly"));
@@ -235,7 +236,7 @@ public class ModifyMetadataToolExcludedCommandsTest
         {
             JsonObject sourceChange = property("\"AnotherSource\"");
             sourceChange.addProperty("name", name);
-            List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+            List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
             String error = verdict(List.of(property("[\"Copy\"]"), sourceChange), changes);
             assertNotNull(error);
             JsonObject parsed = JsonParser.parseString(error).getAsJsonObject();
@@ -246,15 +247,15 @@ public class ModifyMetadataToolExcludedCommandsTest
         }
     }
 
-    private List<ModifyMetadataTool.HolderChange> prepare(String value)
+    private List<FormMemberPreparation.HolderChange> prepare(String value)
     {
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(List.of(property(value)), changes));
         assertEquals(1, changes.size());
         return changes;
     }
 
-    private String verdict(List<JsonObject> properties, List<ModifyMetadataTool.HolderChange> changes)
+    private String verdict(List<JsonObject> properties, List<FormMemberPreparation.HolderChange> changes)
     {
         return new ModifyMetadataTool().formRetypeVerdict(null, null, fixture.target, properties,
             new MdNameNormalizer.Report(true), changes);

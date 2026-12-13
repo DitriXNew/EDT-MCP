@@ -23,9 +23,9 @@ public class FormElementWriterIntegralNumberTest
     @Test
     public void decimalAndExponentPositionsAreIndices()
     {
-        assertEquals(2, FormElementWriter.resolveMovePosition("2.0", SIBLINGS, "X"));
-        assertEquals(2, FormElementWriter.resolveMovePosition("2e0", SIBLINGS, "X"));
-        assertEquals(10, FormElementWriter.resolveMovePosition("1.0E1", SIBLINGS, "X"));
+        assertEquals(2, FormMovePosition.resolveMovePosition("2.0", SIBLINGS, "X"));
+        assertEquals(2, FormMovePosition.resolveMovePosition("2e0", SIBLINGS, "X"));
+        assertEquals(10, FormMovePosition.resolveMovePosition("1.0E1", SIBLINGS, "X"));
     }
 
     @Test
@@ -33,7 +33,7 @@ public class FormElementWriterIntegralNumberTest
     {
         String raw = "0".repeat(69) + "2";
         assertEquals(70, raw.length());
-        assertEquals(2, FormElementWriter.resolveMovePosition(raw, SIBLINGS, "X"));
+        assertEquals(2, FormMovePosition.resolveMovePosition(raw, SIBLINGS, "X"));
         String decimal = "0".repeat(67) + "2.0";
         assertTrue(refusal(decimal).contains("Invalid position '" + decimal + "'"));
     }
@@ -59,7 +59,7 @@ public class FormElementWriterIntegralNumberTest
     private static String refusal(String raw)
     {
         RuntimeException error = assertThrows(RuntimeException.class,
-            () -> FormElementWriter.resolveMovePosition(raw, SIBLINGS, "X"));
+            () -> FormMovePosition.resolveMovePosition(raw, SIBLINGS, "X"));
         assertEquals(error.getMessage(), Refusals.messageOf(error));
         return error.getMessage();
     }

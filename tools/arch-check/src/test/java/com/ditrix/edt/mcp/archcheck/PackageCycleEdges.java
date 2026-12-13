@@ -23,8 +23,7 @@ import com.tngtech.archunit.lang.SimpleConditionEvent;
 
 /**
  * Reports every package-to-package edge that lies inside a strongly connected component of the
- * package graph. One violation per edge, worded without counts or line numbers, so the frozen
- * baseline stays stable while unrelated code changes; a new edge on a cycle is a new violation.
+ * package graph. Each violation names both packages on the edge that needs to be broken.
  */
 final class PackageCycleEdges
 {

@@ -158,7 +158,7 @@ public class DcsTemplateBodyTest
         DataCompositionSchema schema = DcsStoredXmlTestSupport.schema();
         schema.getTemplates().add(built);
         DataCompositionSchemaGroupTemplate binding = DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate();
-        assertNull(DcsTemplateBody.applyBinding(binding,
+        assertNull(DcsTemplateBindingBody.applyBinding(binding,
             json("{\"groupName\":\"Customer\",\"templateType\":\"Footer\",\"template\":\"Totals\"}"), "b", true));
         schema.getGroupTemplates().add(binding);
 
@@ -183,7 +183,7 @@ public class DcsTemplateBodyTest
             + "{\"parameter\":\"P\",\"appearance\":{\"HorizontalAlign\":\"Right\",\"HorizontalMerge\":true,\"Details\":\"D\"}}]}],"
             + "\"parameters\":[{\"name\":\"P\",\"expression\":\"Amount\"},{\"name\":\"D\",\"kind\":\"details\"}]}", EN));
         DataCompositionSchemaGroupTemplate binding = DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate();
-        assertNull(DcsTemplateBody.applyBinding(binding,
+        assertNull(DcsTemplateBindingBody.applyBinding(binding,
             json("{\"groupFields\":[\"Customer\",\"Period\"],\"templateType\":\"OverallFooter\",\"template\":\"Footer662\"}"), "b", true));
         seeded.getGroupHeaderTemplates().add(binding);
         String fixture = DcsStoredXmlTestSupport.serialize(seeded);
@@ -195,7 +195,7 @@ public class DcsTemplateBodyTest
             context(EN), "restated", true, new LinkedHashSet<>()));
         rebuilt.getTemplates().add(template);
         DataCompositionSchemaGroupTemplate rebuiltBinding = DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate();
-        assertNull(DcsTemplateBody.applyBinding(rebuiltBinding,
+        assertNull(DcsTemplateBindingBody.applyBinding(rebuiltBinding,
             DcsTemplateBody.restate(read.getGroupHeaderTemplates().get(0)).body, "restated", true));
         rebuilt.getGroupHeaderTemplates().add(rebuiltBinding);
 

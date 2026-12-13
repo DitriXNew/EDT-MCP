@@ -25,8 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 
 /**
  * Small bounded registry for long-running MCP work whose result is polled by id.
@@ -1280,7 +1281,7 @@ public final class BackgroundJobs implements AutoCloseable
         catch (Error e) // NOSONAR fail the record before logging and rethrowing the Error
         {
             record.failFromWork(failureMessage(e), null);
-            Activator.logError("Background job " + record.id + " failed with an Error", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("Background job " + record.id + " failed with an Error", e); //$NON-NLS-1$ //$NON-NLS-2$
             throw e;
         }
     }

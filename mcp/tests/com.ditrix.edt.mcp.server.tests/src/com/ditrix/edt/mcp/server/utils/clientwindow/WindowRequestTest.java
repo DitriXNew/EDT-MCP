@@ -51,7 +51,7 @@ public class WindowRequestTest
     @Test public void wireSchemaKeepsTheDefaultAndMonitorIndexContract()
     {
         var schema = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact("launch",
-            com.google.gson.JsonParser.parseString(new com.ditrix.edt.mcp.server.tools.impl.LaunchTool().getInputSchema()))
+            com.google.gson.JsonParser.parseString(new com.ditrix.edt.mcp.server.tools.launch.LaunchTool().getInputSchema()))
             .getAsJsonObject().getAsJsonObject("properties");
         assertEquals("normal", schema.getAsJsonObject("windowMode").get("default").getAsString());
         assertTrue(schema.getAsJsonObject("screen").get("description").getAsString().contains("1-based"));

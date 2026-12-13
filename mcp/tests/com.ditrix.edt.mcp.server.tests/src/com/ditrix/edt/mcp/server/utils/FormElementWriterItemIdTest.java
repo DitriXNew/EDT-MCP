@@ -41,7 +41,7 @@ public class FormElementWriterItemIdTest
 
         for (int pass = 0; pass < 2; pass++)
         {
-            FormElementWriter.normalizeFormItemIds(form);
+            FormItemIds.normalizeFormItemIds(form);
 
             assertEquals("a unique negative field id is valid in EDT", -5, field.getId());
             assertEquals("the field's persisted context menu must keep its id", -6, menu.getId());
@@ -60,7 +60,7 @@ public class FormElementWriterItemIdTest
         ExtendedTooltip tooltip = FormFactory.eINSTANCE.createExtendedTooltip();
         field.setExtendedTooltip(tooltip);
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         Set<Integer> ids = new HashSet<>();
         for (FormItem item : List.of(field, menu, tooltip))
@@ -78,7 +78,7 @@ public class FormElementWriterItemIdTest
         FormField first = field(form, -5);
         FormField second = field(form, -5);
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         int preserved = (first.getId() == -5 ? 1 : 0) + (second.getId() == -5 ? 1 : 0);
         assertEquals("exactly one duplicate must retain the original negative id", 1, preserved);
@@ -92,7 +92,7 @@ public class FormElementWriterItemIdTest
         Form form = form();
         FormField field = field(form, -1);
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals("the root sentinel is reserved before visiting items", 1, field.getId());
         assertEquals(-1, form.getAutoCommandBar().getId());
@@ -106,7 +106,7 @@ public class FormElementWriterItemIdTest
             Form form = form();
             form.getAutoCommandBar().setId(id);
 
-            FormElementWriter.normalizeFormItemIds(form);
+            FormItemIds.normalizeFormItemIds(form);
 
             assertEquals("the root command bar always uses the platform sentinel", -1,
                 form.getAutoCommandBar().getId());
@@ -127,7 +127,7 @@ public class FormElementWriterItemIdTest
                 FormField ownItem = adoptedFirst ? second : first;
                 baseItem.setAdopted(adopted);
 
-                FormElementWriter.normalizeFormItemIds(form);
+                FormItemIds.normalizeFormItemIds(form);
 
                 assertEquals("an adopted negative id is immutable", -5, baseItem.getId());
                 assertEquals("own items must avoid even a later adopted negative id", 1, ownItem.getId());
@@ -144,7 +144,7 @@ public class FormElementWriterItemIdTest
         FormField positive = field(form, 42);
         FormField missing = field(form, 0);
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals(-5, negative.getId());
         assertEquals(42, positive.getId());
@@ -170,8 +170,8 @@ public class FormElementWriterItemIdTest
         baseCommand.setAdopted(Boolean.TRUE);
         form.getFormCommands().add(baseCommand);
 
-        FormElementWriter.normalizeFormAttributeIds(form);
-        FormElementWriter.normalizeFormCommandIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormCommandIds(form);
 
         assertEquals(1, ownAttribute.getId());
         assertEquals(1, ownCommand.getId());

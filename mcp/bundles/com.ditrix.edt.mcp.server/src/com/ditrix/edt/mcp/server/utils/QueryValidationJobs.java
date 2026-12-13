@@ -23,9 +23,10 @@ import java.util.function.Supplier;
 
 import org.eclipse.xtext.util.CancelIndicator;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
-import com.ditrix.edt.mcp.server.HeadlessLifetime.Lease;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime.Lease;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -426,7 +427,7 @@ public final class QueryValidationJobs implements AutoCloseable
                 catch (Error e)
                 {
                     failure = new IllegalStateException("EDT validator failed: " + e.getClass().getSimpleName(), e); //$NON-NLS-1$
-                    Activator.logError("Native query validation failed", e); //$NON-NLS-1$
+                    Log.error("Native query validation failed", e); //$NON-NLS-1$
                 }
                 return null;
             });

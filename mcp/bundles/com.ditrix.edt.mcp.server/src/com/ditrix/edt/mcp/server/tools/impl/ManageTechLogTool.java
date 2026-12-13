@@ -15,6 +15,8 @@ import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.ServerResponses;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -73,8 +75,8 @@ public class ManageTechLogTool implements IMcpTool
             String infobase = str(JsonUtils.extractStringArgument(params, "infobase"), "");
             boolean plans = JsonUtils.extractBooleanArgument(params, "plans", false);
             boolean dbmsLocks = JsonUtils.extractBooleanArgument(params, "dbmsLocks", false);
-            int history = JsonUtils.extractStrictInt(params, "historyHours", 1, 1, 24);
-            int rotation = JsonUtils.extractStrictInt(params, "rotationMb", 100, 1, 1024);
+            int history = JsonNumbers.extractStrictInt(params, "historyHours", 1, 1, 24);
+            int rotation = JsonNumbers.extractStrictInt(params, "rotationMb", 100, 1, 1024);
             String path = JsonUtils.extractStringArgument(params, "path");
             String output = JsonUtils.extractStringArgument(params, "outputPath");
             String exportKind = str(JsonUtils.extractStringArgument(params, "exportKind"), "events");
@@ -91,7 +93,7 @@ public class ManageTechLogTool implements IMcpTool
                 case "export" -> result = export(path, output, exportKind, from, to);
                 case "preview", "start" -> {
                     int ms = threshold == null ? TechLogKnowledge.entry("profiles", profile).get("thresholdMs").getAsInt()
-                        : JsonUtils.extractStrictInt(params, "thresholdMs", 0, 0, Integer.MAX_VALUE);
+                        : JsonNumbers.extractStrictInt(params, "thresholdMs", 0, 0, Integer.MAX_VALUE);
                     Path destination = location == null ? TechLogCapture.defaultLocation()
                         : WorkspacePaths.requireAllowed(Path.of(location), "location");
                     var options = new TechLogCapture.Options(profile, destination, ms,
@@ -104,7 +106,7 @@ public class ManageTechLogTool implements IMcpTool
             }
             // start/status/stop report the capture state themselves; a pre-operation warning would be stale.
             if (List.of("preview", "export").contains(mode)) warning = capture.warning();
-            if (JsonUtils.isErrorResponse(result))
+            if (ServerResponses.isErrorResponse(result))
             {
                 var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
                 error.addProperty("error", warning + error.get("error").getAsString());

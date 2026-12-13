@@ -85,7 +85,7 @@ public final class ScalarValueCodec
     }
 
     /**
-     * All JSON number write paths meet here. Like JsonUtils.parseExactDecimalLong, use exact
+     * All JSON number write paths meet here. Like JsonNumbers.parseExactDecimalLong, use exact
      * decimal arithmetic to remove an integral transport Double's fraction; retain real fractions
      * verbatim within the platform's Number limits. Check integer digits, fractional scale and
      * significant precision before expansion or model construction. Number qualifiers require
@@ -115,6 +115,11 @@ public final class ScalarValueCodec
         {
             throw numberValueFailure(raw, path);
         }
+        return validatePrecision(raw, path, decimal);
+    }
+
+    private static Value validatePrecision(JsonElement raw, String path, BigDecimal decimal)
+    {
         BigDecimal significant = decimal.stripTrailingZeros();
         if (significant.precision() > MetadataTypeBuilder.MAX_NUMBER_PRECISION)
         {

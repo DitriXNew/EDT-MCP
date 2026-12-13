@@ -48,7 +48,7 @@ Other source-exact error messages (each wrapped as the same `{success:false,erro
 - `Form editor opened but WYSIWYG page is not available. The form may still be loading.` — editor up but `wysiwygViewer` not ready (index/load race; retry once when `ready`).
 - `No active form editor page found. Specify formPath parameter to open a form automatically.` — no-`formPath` call with nothing focused.
 - `WYSIWYG viewer is not available` / `Form image data is not available` — viewer found but image extraction (primary `getFormImageData()` and the `Control.print()` fallback) both yielded `null`/zero-size. **This is the symptom of a missing JVM flag** (offscreen handler absent → no buffered image), not necessarily a code defect.
-- `Failed to capture form screenshot: <msg>` — caught exception (also logged via `Activator.logError`).
+- `Failed to capture form screenshot: <msg>` — caught exception (also logged via `Log.error`).
 
 **Gotchas.**
 - **Check startup mode and the buffer path.** On Windows, a missing launch flag or an unusable offscreen buffer path can prevent a screenshot. Read `get_server_status` -> `formRenderFlags.nativeFormBufferedLayoutRender.atStartup`; check `1cedt.ini` and the EDT log for `AccessDeniedException` on `dtgraphics-form.bin`. EDT concatenates `<java.io.tmpdir>dtgraphics-form.bin` without a separator, so keep a trailing separator in `-Djava.io.tmpdir`. Changing the launch flag or path requires an EDT restart.

@@ -25,8 +25,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginContext;
 
 /**
  * Helpers for relating filesystem paths to the Eclipse workspace, shared by the
@@ -380,6 +379,11 @@ public final class WorkspacePaths
                 return location;
             }
         }
+        return protectedHomeOverlap(home, caseSensitive, real);
+    }
+
+    private static Path protectedHomeOverlap(Path home, boolean caseSensitive, Path real)
+    {
         if (home != null)
         {
             try
@@ -407,8 +411,8 @@ public final class WorkspacePaths
         }
         try
         {
-            String configured = InstanceScope.INSTANCE.getNode(Activator.PLUGIN_ID)
-                .get(PreferenceConstants.PREF_ALLOWED_ROOTS, PreferenceConstants.DEFAULT_ALLOWED_ROOTS);
+            String configured = InstanceScope.INSTANCE.getNode(PluginContext.PLUGIN_ID)
+                .get(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
             Path workspace = configured.isBlank()
                 ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
             if (isAllowed(path, workspace, configured))

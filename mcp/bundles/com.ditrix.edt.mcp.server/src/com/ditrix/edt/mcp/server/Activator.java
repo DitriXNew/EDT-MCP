@@ -17,6 +17,13 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
 import com._1c.g5.v8.dt.core.event.IEventBroker;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -52,7 +59,7 @@ import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
-import com.ditrix.edt.mcp.server.utils.Log;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
@@ -64,10 +71,22 @@ import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
  * EDT MCP Server plugin activator.
  * Uses OSGi ServiceTracker to obtain EDT platform services.
  */
-public class Activator extends AbstractUIPlugin
+public class Activator extends AbstractUIPlugin implements PluginContext, EdtAccess.Services
 {
+    // Resolve lazily: a bundle stop must drop the live instance for every consumer.
+    static
+    {
+        PluginState.install(Activator::getDefault);
+        EdtAccess.install(Activator::getDefault);
+        GroupServices.install(Activator::getGroupServiceStatic);
+        ServerAccess.install(() -> {
+            Activator active = getDefault();
+            return active == null ? null : active.getMcpServer();
+        });
+    }
+
     /** Plugin ID */
-    public static final String PLUGIN_ID = "com.ditrix.edt.mcp.server"; //$NON-NLS-1$
+    public static final String PLUGIN_ID = PluginContext.PLUGIN_ID;
 
     /** Singleton instance */
     private static Activator plugin;
@@ -161,6 +180,9 @@ public class Activator extends AbstractUIPlugin
         boolean headless = isHeadless();
         if (!headless)
         {
+            com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.getInstance()
+                .setPromptFactory(com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog::new);
+
             // Register tools before publishing the bridge, so the service is never visible
             // with an empty catalogue at STARTUP. A later restart of the server re-runs
             // registerTools(), and that is safe for readers on its own: the registrar hands

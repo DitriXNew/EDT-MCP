@@ -31,7 +31,7 @@ public class DcsNumberExpansionLimitTest
         assertEquals(-100000000, received.scale());
         assertRefusedWithoutExpansion(body);
         // Only exercise the uninstrumented request after the probe has proved it cannot expand.
-        assertLimit(DcsSettingsWriter.buildValue(body, "value").error, "1e100000000");
+        assertLimit(DcsSettingsValues.buildValue(body, "value").error, "1e100000000");
     }
 
     @Test(timeout = 2000)
@@ -39,7 +39,7 @@ public class DcsNumberExpansionLimitTest
     {
         JsonObject body = number("1e2147483647");
         assertRefusedWithoutExpansion(body);
-        assertLimit(DcsSettingsWriter.buildValue(body, "value").error, "1e2147483647");
+        assertLimit(DcsSettingsValues.buildValue(body, "value").error, "1e2147483647");
     }
 
     @Test(timeout = 2000)
@@ -48,11 +48,11 @@ public class DcsNumberExpansionLimitTest
         DcsNumberExpansionProbe received = new DcsNumberExpansionProbe("1e-38");
         JsonObject body = number("1e-38");
         body.add("value", new JsonPrimitive(received));
-        ValueResult result = DcsSettingsWriter.buildValue(body, "value");
+        ValueResult result = DcsSettingsValues.buildValue(body, "value");
         assertNull(result.error, result.error);
         assertSame(received, ((NumberValue)result.value).getValue());
         assertFalse(received.expansionAttempted);
-        ValueResult ordinary = DcsSettingsWriter.buildValue(number("1e-38"), "value");
+        ValueResult ordinary = DcsSettingsValues.buildValue(number("1e-38"), "value");
         assertNull(ordinary.error, ordinary.error);
         assertEquals(new BigDecimal("1e-38"), ((NumberValue)ordinary.value).getValue());
     }
@@ -62,7 +62,7 @@ public class DcsNumberExpansionLimitTest
     {
         for (String literal : List.of("1e37", "-1e37", "99999999999999999999999999999999999999.000"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "value");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "value");
             assertNull(literal + ": " + result.error, result.error);
             BigDecimal stored = ((NumberValue)result.value).getValue();
             assertEquals(new BigDecimal(literal).setScale(0), stored);
@@ -75,7 +75,7 @@ public class DcsNumberExpansionLimitTest
     {
         for (String literal : List.of("1e38", "-1e38", "999999999999999999999999999999999999999"))
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(literal), "value");
+            ValueResult result = DcsSettingsValues.buildValue(number(literal), "value");
             assertLimit(result.error, literal);
             assertNull("a refused number must not be attached", result.value);
         }
@@ -87,13 +87,13 @@ public class DcsNumberExpansionLimitTest
         for (String[] sample : new String[][] {{"701.0", "701"}, {"1.50", "1.50"},
             {"1.234567890123456789", "1.234567890123456789"}, {"-0.0", "0"}})
         {
-            ValueResult result = DcsSettingsWriter.buildValue(number(sample[0]), "value");
+            ValueResult result = DcsSettingsValues.buildValue(number(sample[0]), "value");
             assertNull(result.error, result.error);
             assertEquals(new BigDecimal(sample[1]), ((NumberValue)result.value).getValue());
         }
         JsonObject zero = number("0");
         zero.add("value", new JsonPrimitive(new BigDecimal("0e100000000")));
-        ValueResult normalized = DcsSettingsWriter.buildValue(zero, "value");
+        ValueResult normalized = DcsSettingsValues.buildValue(zero, "value");
         assertNull(normalized.error, normalized.error);
         assertEquals(BigDecimal.ZERO, ((NumberValue)normalized.value).getValue());
     }
@@ -102,15 +102,15 @@ public class DcsNumberExpansionLimitTest
     public void testTypedOutputAndAppearanceNumbersUseTheSameLimit()
     {
         var declared = McoreFactory.eINSTANCE.createNumberValue();
-        assertLimit(DcsSettingsWriter.buildTypedParameterValue(number("1e38"), declared,
+        assertLimit(DcsSettingsValues.buildTypedParameterValue(number("1e38"), declared,
             null, "value").error, "1e38");
         var available = DcsReplaceTestCatalogues.available("Known", "KnownAlias", declared);
         var item = DcsStoredXmlTestSupport.SETTINGS.createSettingsParameterValue();
-        assertLimit(DcsSettingsWriter.applyOutputParameterItemForTest(item,
+        assertLimit(DcsParameterFixtures.applyOutputParameterItemForTest(item,
             json("{parameter:{kind:'parameter',value:'Known'},value:{kind:'number',value:1e38}}"),
             null, available), "1e38");
         assertTrue(item.getValues().isEmpty());
-        var appearance = DcsSettingsWriter.buildAppearanceForTest(
+        var appearance = DcsParameterFixtures.buildAppearanceForTest(
             json("{Known:{kind:'number',value:1e38}}"), null, null, available);
         assertLimit(appearance.error, "1e38");
     }
@@ -122,7 +122,7 @@ public class DcsNumberExpansionLimitTest
             "{values:[{kind:'number',value:1},{kind:'number',value:1e38}]}");
         assertLimit(result.error(), "1e38");
         assertTrue(result.error(), result.error().contains("values[1]"));
-        ValueResult list = DcsSettingsWriter.buildValue(JsonParser.parseString(
+        ValueResult list = DcsSettingsValues.buildValue(JsonParser.parseString(
             "{kind:'valueList',value:{items:[{value:{kind:'number',value:1e38}}]}}"), "value");
         assertLimit(list.error, "1e38");
         assertTrue(list.error, list.error.contains("items[0].value"));
@@ -157,7 +157,7 @@ public class DcsNumberExpansionLimitTest
         DcsNumberExpansionProbe received = new DcsNumberExpansionProbe("1e100000000");
         NumberValue stored = McoreFactory.eINSTANCE.createNumberValue();
         stored.setValue(received);
-        assertLimit(DcsSettingsWriter.untypedValueRefusal(stored), "1E+100000000");
+        assertLimit(DcsSettingsValues.untypedValueRefusal(stored), "1E+100000000");
         assertFalse(received.expansionAttempted);
     }
 
@@ -166,7 +166,7 @@ public class DcsNumberExpansionLimitTest
         DcsNumberExpansionProbe received = new DcsNumberExpansionProbe(original.get("value").getAsString());
         JsonObject instrumented = original.deepCopy();
         instrumented.add("value", new JsonPrimitive(received));
-        ValueResult result = DcsSettingsWriter.buildValue(instrumented, "value");
+        ValueResult result = DcsSettingsValues.buildValue(instrumented, "value");
         assertLimit(result.error, received.toString());
         assertFalse("setScale must not run for an oversized exponent", received.expansionAttempted);
     }

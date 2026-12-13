@@ -215,7 +215,7 @@ public final class ComparisonScopeBuilder
                 // message frames it that way rather than promising the caller's own request
                 // text. Adding the lead back would name a frame this class cannot stand behind:
                 // a scope that arrived as one comma-separated string had every entry trimmed by
-                // JsonUtils.extractArrayArgument before it got here, so the spaces this class
+                // JsonArrayArguments.extractArrayArgument before it got here, so the spaces this class
                 // could restore are not the ones the caller typed.
                 return refuse(paddedEntryMessage(i, entry, padded));
             }
@@ -385,7 +385,7 @@ public final class ComparisonScopeBuilder
      * spaces (U+0020 and below) are trimmed off its ends", which is true whatever the caller sent
      * and however {@code scope} reached this class. Naming the caller's own string instead was
      * measured and dropped: on the comma-separated shape of {@code scope},
-     * {@code JsonUtils.extractArrayArgument} trims every entry on the way in, so the leading
+     * {@code JsonArrayArguments.extractArrayArgument} trims every entry on the way in, so the leading
      * spaces this class could add back are not the ones the caller typed. It is the same unit the
      * merge-rules refusal uses, and {@link PaddedNames#codePointName(char)} says why that unit
      * rather than a code-point ordinal.

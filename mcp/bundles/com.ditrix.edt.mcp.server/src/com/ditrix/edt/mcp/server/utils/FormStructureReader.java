@@ -123,7 +123,7 @@ public final class FormStructureReader
     /**
      * EClass simple-name token identifying a button item. The concrete form-model button EClass is
      * {@code Button} (NOT {@code FormButton}, which is its platform-type presentation name); this mirrors
-     * {@code FormElementWriter.ELEM_BUTTON} and is matched against {@code item.eClass().getName()}.
+     * {@code FormModelNames.ELEM_BUTTON} and is matched against {@code item.eClass().getName()}.
      */
     private static final String ECLASS_BUTTON = "Button"; //$NON-NLS-1$
     /** EClass simple-name token identifying an inferred, non-persisted platform command. */
@@ -237,6 +237,11 @@ public final class FormStructureReader
             return scope.findObject(parts[0], parts[1]);
         }
 
+        return resolveNamedForm(scope, formPath, parts);
+    }
+
+    private static MdObject resolveNamedForm(MetadataScope scope, String formPath, String[] parts)
+    {
         // MetadataType.ObjectName.Forms.FormName — find the owner object, then its form.
         if (parts.length == 4)
         {
@@ -1182,7 +1187,7 @@ public final class FormStructureReader
 
     /**
      * The text of the Commands table's "Action handler" column. Package-visible so
-     * {@link FormElementWriter}'s refusal of a second command action names the bound procedure in
+     * {@link FormCommandAction}'s refusal of a second command action names the bound procedure in
      * exactly this text (issue #628).
      *
      * @return the BSL procedure name(s) bound to a form command's Action - the single
@@ -1359,6 +1364,11 @@ public final class FormStructureReader
         {
             config = config.eContainer();
         }
+        return configuredInterface(mdForm, config);
+    }
+
+    private static String configuredInterface(EObject mdForm, EObject config)
+    {
         if (config == null)
         {
             return ""; //$NON-NLS-1$
@@ -1456,23 +1466,28 @@ public final class FormStructureReader
         }
         if (ECLASS_BUTTON.equals(eClassName))
         {
-            EObject command = getSingleReference(item, FEATURE_COMMAND_NAME);
-            if (command == null)
-            {
-                return ""; //$NON-NLS-1$
-            }
-            String name = stringValue(getValue(command, FEATURE_NAME));
-            boolean standard = ECLASS_FORM_STANDARD_COMMAND.equals(command.eClass().getName());
-            if (name.isEmpty() && standard)
-            {
-                name = stringValue(getValue(command, FEATURE_NAME_RU));
-            }
-            // The two kinds are told apart by the LABEL, not by a parenthesised suffix: this string
-            // is escaped as a cell, so brackets would reach the caller as "\(standard\)".
-            return name.isEmpty() ? "" //$NON-NLS-1$
-                : (standard ? "standardCommand: " : "command: ") + name; //$NON-NLS-1$ //$NON-NLS-2$
+            return commandDetails(item);
         }
         return ""; //$NON-NLS-1$
+    }
+
+    private static String commandDetails(EObject item)
+    {
+        EObject command = getSingleReference(item, FEATURE_COMMAND_NAME);
+        if (command == null)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        String name = stringValue(getValue(command, FEATURE_NAME));
+        boolean standard = ECLASS_FORM_STANDARD_COMMAND.equals(command.eClass().getName());
+        if (name.isEmpty() && standard)
+        {
+            name = stringValue(getValue(command, FEATURE_NAME_RU));
+        }
+        // The two kinds are told apart by the LABEL, not by a parenthesised suffix: this string
+        // is escaped as a cell, so brackets would reach the caller as "\(standard\)".
+        return name.isEmpty() ? "" //$NON-NLS-1$
+            : (standard ? "standardCommand: " : "command: ") + name; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Builds the {@code group: ...} extras from a group's {@code extInfo} (EClass + group + behavior). */

@@ -50,8 +50,8 @@ public class InitializeResult
     {
         private Tools tools = new Tools();
         private Resources resources = new Resources();
-        private Object prompts;
-        private Object completions;
+        private java.util.Map<String, Boolean> prompts;
+        private java.util.Map<String, Boolean> completions;
 
         /** Enables only capabilities defined by the negotiated protocol revision. */
         public void enableGuidedWorkflows(String protocolVersion)
@@ -62,6 +62,16 @@ public class InitializeResult
             {
                 completions = java.util.Map.of();
             }
+        }
+
+        public java.util.Map<String, Boolean> getPrompts()
+        {
+            return prompts;
+        }
+
+        public java.util.Map<String, Boolean> getCompletions()
+        {
+            return completions;
         }
 
         public Tools getTools()

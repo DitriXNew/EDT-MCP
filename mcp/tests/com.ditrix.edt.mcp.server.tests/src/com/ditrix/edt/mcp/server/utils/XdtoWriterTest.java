@@ -148,13 +148,13 @@ public class XdtoWriterTest
     public void testFindObjectTypeIsExactCaseSensitiveMatch()
     {
         Package pkg = newPackage();
-        assertNull(XdtoWriter.findObjectType(pkg, "MyType")); //$NON-NLS-1$
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        assertNull(XdtoMembers.findObjectType(pkg, "MyType")); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         assertEquals("MyType", type.getName()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(1, pkg.getObjects().size());
-        assertEquals("an exact-case name must match", type, XdtoWriter.findObjectType(pkg, "MyType")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("an exact-case name must match", type, XdtoMembers.findObjectType(pkg, "MyType")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a differently-cased name must NOT match (XDTO/XML QName local names are " //$NON-NLS-1$
-            + "case-sensitive, unlike a 1C mdclass member name)", XdtoWriter.findObjectType(pkg, "mytype")); //$NON-NLS-1$ //$NON-NLS-2$
+            + "case-sensitive, unlike a 1C mdclass member name)", XdtoMembers.findObjectType(pkg, "mytype")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -163,23 +163,23 @@ public class XdtoWriterTest
         // "Order" and "order" must be able to coexist - a case-insensitive collision would wrongly block
         // creating the second one (or wrongly resolve one as a duplicate of the other).
         Package pkg = newPackage();
-        ObjectType upper = XdtoWriter.createObjectType(pkg, "Order"); //$NON-NLS-1$
+        ObjectType upper = XdtoMembers.createObjectType(pkg, "Order"); //$NON-NLS-1$
         assertNull("must not collide with the differently-cased sibling", //$NON-NLS-1$
-            XdtoWriter.findObjectType(pkg, "order")); //$NON-NLS-1$
-        ObjectType lower = XdtoWriter.createObjectType(pkg, "order"); //$NON-NLS-1$
+            XdtoMembers.findObjectType(pkg, "order")); //$NON-NLS-1$
+        ObjectType lower = XdtoMembers.createObjectType(pkg, "order"); //$NON-NLS-1$
         assertEquals(2, pkg.getObjects().size());
-        assertEquals(upper, XdtoWriter.findObjectType(pkg, "Order")); //$NON-NLS-1$
-        assertEquals(lower, XdtoWriter.findObjectType(pkg, "order")); //$NON-NLS-1$
+        assertEquals(upper, XdtoMembers.findObjectType(pkg, "Order")); //$NON-NLS-1$
+        assertEquals(lower, XdtoMembers.findObjectType(pkg, "order")); //$NON-NLS-1$
     }
 
     @Test
     public void testRemoveObjectTypeCascadesItsOwnProperties()
     {
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
-        XdtoWriter.createProperty(type.getProperties(), "Inner"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        XdtoMembers.createProperty(type.getProperties(), "Inner"); //$NON-NLS-1$
         assertEquals(1, type.getProperties().size());
-        XdtoWriter.removeObjectType(pkg, type);
+        XdtoMembers.removeObjectType(pkg, type);
         assertTrue(pkg.getObjects().isEmpty());
     }
 
@@ -187,21 +187,21 @@ public class XdtoWriterTest
     public void testFindPropertyIsExactCaseSensitiveMatch()
     {
         Package pkg = newPackage();
-        assertNull(XdtoWriter.findProperty(pkg.getProperties(), "MyProp")); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        assertNull(XdtoMembers.findProperty(pkg.getProperties(), "MyProp")); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         assertEquals("MyProp", property.getName()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(1, pkg.getProperties().size());
-        assertEquals(property, XdtoWriter.findProperty(pkg.getProperties(), "MyProp")); //$NON-NLS-1$
+        assertEquals(property, XdtoMembers.findProperty(pkg.getProperties(), "MyProp")); //$NON-NLS-1$
         assertNull("a differently-cased name must NOT match", //$NON-NLS-1$
-            XdtoWriter.findProperty(pkg.getProperties(), "myprop")); //$NON-NLS-1$
+            XdtoMembers.findProperty(pkg.getProperties(), "myprop")); //$NON-NLS-1$
     }
 
     @Test
     public void testRemoveProperty()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
-        XdtoWriter.removeProperty(pkg.getProperties(), property);
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        XdtoMembers.removeProperty(pkg.getProperties(), property);
         assertTrue(pkg.getProperties().isEmpty());
     }
 
@@ -211,7 +211,7 @@ public class XdtoWriterTest
     public void testObjectTypeFlagsApplyAndAreTracked()
     {
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type,
             List.of(json("{\"name\":\"open\",\"value\":true}"), //$NON-NLS-1$
                 json("{\"name\":\"abstract\",\"value\":false}"))); //$NON-NLS-1$
@@ -229,7 +229,7 @@ public class XdtoWriterTest
     public void testObjectTypeRejectsUnassignableProperty()
     {
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type,
             List.of(json("{\"name\":\"bogus\",\"value\":true}"))); //$NON-NLS-1$
         assertTrue("an unknown ObjectType property must be rejected", r.hasError()); //$NON-NLS-1$
@@ -241,7 +241,7 @@ public class XdtoWriterTest
     public void testObjectTypeRejectsNonBooleanFlag()
     {
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type,
             List.of(json("{\"name\":\"open\",\"value\":\"yes\"}"))); //$NON-NLS-1$
         assertTrue(r.hasError());
@@ -254,7 +254,7 @@ public class XdtoWriterTest
     public void testPropertyRequiresTypeOnCreate()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg, List.of(), true);
         assertTrue("a Property create without 'type' must be rejected", r.hasError()); //$NON-NLS-1$
         assertJsonError(r.error);
@@ -264,7 +264,7 @@ public class XdtoWriterTest
     public void testPropertyModifyDoesNotRequireType()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"nillable\",\"value\":true}")), false); //$NON-NLS-1$
         assertFalse(r.error, r.hasError());
@@ -276,7 +276,7 @@ public class XdtoWriterTest
     public void testPropertyTypePrimitiveShorthandUsesXsdNamespace()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"string\"}")), true); //$NON-NLS-1$
         assertFalse(r.error, r.hasError());
@@ -289,8 +289,8 @@ public class XdtoWriterTest
     public void testPropertyTypeSamePackageObjectTypeShorthandIsExactMatch()
     {
         Package pkg = newPackage();
-        XdtoWriter.createObjectType(pkg, "Address"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "Address"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"Address\"}")), true); //$NON-NLS-1$
         assertFalse(r.error, r.hasError());
@@ -299,7 +299,7 @@ public class XdtoWriterTest
             pkg.getNsUri(), property.getType().getNsUri());
 
         // A different-case token does NOT match "Address" and is not an XSD built-in either -> rejected.
-        Property other = XdtoWriter.createProperty(pkg.getProperties(), "Other"); //$NON-NLS-1$
+        Property other = XdtoMembers.createProperty(pkg.getProperties(), "Other"); //$NON-NLS-1$
         Result rejected = XdtoWriter.applyPropertyProperties(other, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"address\"}")), true); //$NON-NLS-1$
         assertTrue("a differently-cased ObjectType name must not silently resolve", rejected.hasError()); //$NON-NLS-1$
@@ -315,7 +315,7 @@ public class XdtoWriterTest
         Import dependency = XdtoFactory.eINSTANCE.createImport();
         dependency.setNamespace("http://custom/ns"); //$NON-NLS-1$
         pkg.getDependencies().add(dependency);
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":{\"nsUri\":\"http://custom/ns\",\"name\":\"Custom\"}}")), //$NON-NLS-1$
             true);
@@ -330,8 +330,8 @@ public class XdtoWriterTest
         Package pkg = newPackage();
         // The referenced ObjectType must exist: the own-namespace object form now validates the local
         // target (parity with the string shorthand), so the no-Import point is proven with a real one.
-        XdtoWriter.createObjectType(pkg, "Custom"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "Custom"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":{\"nsUri\":\"" + pkg.getNsUri() + "\",\"name\":\"Custom\"}}")), //$NON-NLS-1$ //$NON-NLS-2$
             true);
@@ -343,7 +343,7 @@ public class XdtoWriterTest
     public void testPropertyRejectsUnreachableNamespace()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":{\"nsUri\":\"http://not-imported/ns\",\"name\":\"X\"}}")), //$NON-NLS-1$
             true);
@@ -358,7 +358,7 @@ public class XdtoWriterTest
     {
         // codex #4: a typo like "Adress" must be REJECTED, never silently become invalid xs:Adress.
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"Adress\"}")), true); //$NON-NLS-1$
         assertTrue("an unknown bare-string type/ref token must be rejected, not silently namespaced " //$NON-NLS-1$
@@ -374,7 +374,7 @@ public class XdtoWriterTest
         for (String builtin : new String[] { "string", "boolean", "decimal", "dateTime", "date", "int", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             "anyURI", "base64Binary" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            Property property = XdtoWriter.createProperty(pkg.getProperties(), "P_" + builtin); //$NON-NLS-1$
+            Property property = XdtoMembers.createProperty(pkg.getProperties(), "P_" + builtin); //$NON-NLS-1$
             Result r = XdtoWriter.applyPropertyProperties(property, pkg,
                 List.of(json("{\"name\":\"type\",\"value\":\"" + builtin + "\"}")), true); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(builtin + ": " + r.error, r.hasError()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -391,7 +391,7 @@ public class XdtoWriterTest
         Package pkg = newPackage();
         for (String builtin : new String[] { "anySimpleType", "anyType" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            Property property = XdtoWriter.createProperty(pkg.getProperties(), "P_" + builtin); //$NON-NLS-1$
+            Property property = XdtoMembers.createProperty(pkg.getProperties(), "P_" + builtin); //$NON-NLS-1$
             Result r = XdtoWriter.applyPropertyProperties(property, pkg,
                 List.of(json("{\"name\":\"type\",\"value\":\"" + builtin + "\"}")), true); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(builtin + ": " + r.error, r.hasError()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -405,7 +405,7 @@ public class XdtoWriterTest
     public void testPropertyRefIsRejectedWithActionableMessage()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"ref\",\"value\":\"SomeGlobalProperty\"}")), false); //$NON-NLS-1$
         assertTrue("'ref' must be rejected - not yet supported for v1", r.hasError()); //$NON-NLS-1$
@@ -421,7 +421,7 @@ public class XdtoWriterTest
     {
         // 'ref' is rejected up front regardless of what else is in the same call.
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"string\"}"), //$NON-NLS-1$
                 json("{\"name\":\"ref\",\"value\":\"SomeGlobalProperty\"}")), //$NON-NLS-1$
@@ -438,7 +438,7 @@ public class XdtoWriterTest
         // SET one - 'ref' write support is deferred) - setting 'type' through modify_metadata must still
         // clear the stale 'ref' defensively, so the property never ends up carrying both.
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         QName importedRef = McoreFactory.eINSTANCE.createQName();
         importedRef.setNsUri(pkg.getNsUri());
         importedRef.setName("SomeGlobalProperty"); //$NON-NLS-1$
@@ -459,8 +459,8 @@ public class XdtoWriterTest
     public void testNestedPropertyAllAttributesLand()
     {
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"string\"}"), //$NON-NLS-1$
                 json("{\"name\":\"lowerBound\",\"value\":1}"), //$NON-NLS-1$
@@ -482,7 +482,7 @@ public class XdtoWriterTest
     public void testPackageGlobalPropertyRejectsOccurrenceBounds()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"lowerBound\",\"value\":0}")), false); //$NON-NLS-1$
         assertTrue("a package-global property must not accept occurrence bounds", r.hasError()); //$NON-NLS-1$
@@ -494,8 +494,8 @@ public class XdtoWriterTest
     public void testNegativeLowerBoundRejected()
     {
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"lowerBound\",\"value\":-1}")), false); //$NON-NLS-1$
         assertTrue(r.hasError());
@@ -506,8 +506,8 @@ public class XdtoWriterTest
     public void testUpperBoundBelowLowerBoundRejected()
     {
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"lowerBound\",\"value\":5}"), //$NON-NLS-1$
                 json("{\"name\":\"upperBound\",\"value\":2}")), //$NON-NLS-1$
@@ -521,8 +521,8 @@ public class XdtoWriterTest
     public void testUpperBoundUnboundedAllowsAnyLowerBound()
     {
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"lowerBound\",\"value\":3}"), //$NON-NLS-1$
                 json("{\"name\":\"upperBound\",\"value\":-1}")), //$NON-NLS-1$
@@ -536,8 +536,8 @@ public class XdtoWriterTest
         // A call that touches ONLY upperBound must still validate against the property's EXISTING
         // lowerBound (the effective post-change state), not just the value(s) supplied in this call.
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         // Both bounds together: a one-sided lowerBound=5 would now be rejected against the model
         // DEFAULT upperBound (the platform reads the default for a never-set side - codex finding).
         Result first = XdtoWriter.applyPropertyProperties(property, pkg,
@@ -560,8 +560,8 @@ public class XdtoWriterTest
         // so lowerBound=5 ALONE must be rejected when the default upperBound is below it, instead of
         // persisting an occurrence range the platform would refuse (codex finding).
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Object upperDefault = property.eClass().getEStructuralFeature("upperBound").getDefaultValue(); //$NON-NLS-1$
         if (upperDefault instanceof Integer && ((Integer)upperDefault).intValue() != -1
             && ((Integer)upperDefault).intValue() < 5)
@@ -579,8 +579,8 @@ public class XdtoWriterTest
         // codex review residual #4a: only -1 (unbounded) is a valid negative upperBound; -2 (or any other
         // negative) must be rejected even when lowerBound is never set (no cross-check available yet).
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"upperBound\",\"value\":-2}")), false); //$NON-NLS-1$
         assertTrue("upperBound=-2 is not valid XDTO (only -1 means unbounded)", r.hasError()); //$NON-NLS-1$
@@ -592,8 +592,8 @@ public class XdtoWriterTest
     public void testUpperBoundMinusOneAccepted()
     {
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"upperBound\",\"value\":-1}")), false); //$NON-NLS-1$
         assertFalse("-1 (unbounded) must be accepted even with no lowerBound known: " + r.error, r.hasError()); //$NON-NLS-1$
@@ -604,7 +604,7 @@ public class XdtoWriterTest
     public void testFixedTrueWithoutDefaultRejected()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"fixed\",\"value\":true}")), false); //$NON-NLS-1$
         assertTrue("fixed=true with no default (new or existing) must be rejected", r.hasError()); //$NON-NLS-1$
@@ -616,7 +616,7 @@ public class XdtoWriterTest
     public void testFixedTrueWithDefaultInSameCallAccepted()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"fixed\",\"value\":true}"), //$NON-NLS-1$
                 json("{\"name\":\"default\",\"value\":\"N/A\"}")), //$NON-NLS-1$
@@ -630,7 +630,7 @@ public class XdtoWriterTest
     public void testFixedTrueWithAlreadyExistingDefaultAccepted()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result seedDefault = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"default\",\"value\":\"N/A\"}")), false); //$NON-NLS-1$
         assertFalse(seedDefault.error, seedDefault.hasError());
@@ -649,8 +649,8 @@ public class XdtoWriterTest
         // absent - a later call editing an UNRELATED attribute on an already-fixed property must not
         // re-fire the fixed-needs-default check against it.
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result seed = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"fixed\",\"value\":true}"), //$NON-NLS-1$
                 json("{\"name\":\"default\",\"value\":\"\"}")), //$NON-NLS-1$
@@ -674,8 +674,8 @@ public class XdtoWriterTest
         // properties (lowerBound/nillable/fixed), not silently applied as setDefault(null) -
         // which would clear an existing default while still reporting it as applied.
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, "Owner"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, "Owner"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(owner.getProperties(), "MyProp"); //$NON-NLS-1$
         Result seed = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"string\"}"), //$NON-NLS-1$
                 json("{\"name\":\"default\",\"value\":\"N/A\"}")), //$NON-NLS-1$
@@ -696,7 +696,7 @@ public class XdtoWriterTest
     public void testPropertyRejectsUnassignableAttribute()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":\"string\"}"), //$NON-NLS-1$
                 json("{\"name\":\"bogus\",\"value\":1}")), //$NON-NLS-1$
@@ -710,7 +710,7 @@ public class XdtoWriterTest
     public void testPropertyRejectsMalformedType()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":42}")), true); //$NON-NLS-1$
         assertTrue(r.hasError());
@@ -805,7 +805,7 @@ public class XdtoWriterTest
     public void testObjectTypePropertyEntryWithoutValueIsHardError()
     {
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type, List.of(json("{\"name\":\"open\"}"))); //$NON-NLS-1$
         assertTrue("an entry with a name but no value must be a hard error, not silently dropped", //$NON-NLS-1$
             r.hasError());
@@ -819,7 +819,7 @@ public class XdtoWriterTest
     public void testPropertyEntryWithoutValueIsHardError()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"nillable\"}")), false); //$NON-NLS-1$
         assertTrue("an entry with a name but no value must be a hard error", r.hasError()); //$NON-NLS-1$
@@ -836,7 +836,7 @@ public class XdtoWriterTest
         // missing its 'value' - fail fast, no partial mutation (the same contract every other malformed
         // entry in this class already gets).
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type,
             List.of(json("{\"name\":\"open\",\"value\":true}"), json("{\"name\":\"abstract\"}"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(r.hasError());
@@ -849,7 +849,7 @@ public class XdtoWriterTest
         // An entry with NO (string) 'name' is malformed input and must be a hard error - silently
         // skipping it would report success while the intended flag never applied (codex finding).
         Package pkg = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(pkg, "MyType"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(pkg, "MyType"); //$NON-NLS-1$
         Result r = XdtoWriter.applyObjectTypeProperties(type,
             List.of(json("{\"value\":true}"), json("{\"name\":\"open\",\"value\":true}"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("an unnamed entry must be rejected, not skipped", r.hasError()); //$NON-NLS-1$
@@ -903,13 +903,13 @@ public class XdtoWriterTest
         Package pkg = newPackage();
         // Simulates the create-time storage: the ObjectType is stored under its ALREADY yo-normalized
         // name (as create_metadata's normalizeLeafName would produce for a name typed with "yo").
-        ObjectType type = XdtoWriter.createObjectType(pkg, zakazYeNormalized());
+        ObjectType type = XdtoMembers.createObjectType(pkg, zakazYeNormalized());
 
         // A LATER lookup still spells the name with the original "yo".
         String yoSpelledLookup = zakazYoSpelled();
         assertNotNull("an exact miss must fall back to the yo-normalized stored name", //$NON-NLS-1$
-            XdtoWriter.findObjectType(pkg, yoSpelledLookup));
-        assertEquals(type, XdtoWriter.findObjectType(pkg, yoSpelledLookup));
+            XdtoMembers.findObjectType(pkg, yoSpelledLookup));
+        assertEquals(type, XdtoMembers.findObjectType(pkg, yoSpelledLookup));
     }
 
     @Test
@@ -920,29 +920,29 @@ public class XdtoWriterTest
         // exact match.
         Package pkg = newPackage();
         String yoSpelledName = zakazYoSpelled();
-        ObjectType type = XdtoWriter.createObjectType(pkg, yoSpelledName);
-        assertEquals(type, XdtoWriter.findObjectType(pkg, yoSpelledName));
+        ObjectType type = XdtoMembers.createObjectType(pkg, yoSpelledName);
+        assertEquals(type, XdtoMembers.findObjectType(pkg, yoSpelledName));
     }
 
     @Test
     public void testFindObjectTypeStillReturnsNullWhenGenuinelyMissing()
     {
         Package pkg = newPackage();
-        XdtoWriter.createObjectType(pkg, "SomethingElse"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "SomethingElse"); //$NON-NLS-1$
         assertNull("a name with no yo and no match at all must still return null", //$NON-NLS-1$
-            XdtoWriter.findObjectType(pkg, "TotallyMissing")); //$NON-NLS-1$
+            XdtoMembers.findObjectType(pkg, "TotallyMissing")); //$NON-NLS-1$
     }
 
     @Test
     public void testFindPropertyToleratesYoSpelledLookupAgainstYeNormalizedStoredName()
     {
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), poleYeNormalized());
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), poleYeNormalized());
 
         String yoSpelledLookup = poleYoSpelled();
         assertNotNull("an exact miss must fall back to the yo-normalized stored Property name", //$NON-NLS-1$
-            XdtoWriter.findProperty(pkg.getProperties(), yoSpelledLookup));
-        assertEquals(property, XdtoWriter.findProperty(pkg.getProperties(), yoSpelledLookup));
+            XdtoMembers.findProperty(pkg.getProperties(), yoSpelledLookup));
+        assertEquals(property, XdtoMembers.findProperty(pkg.getProperties(), yoSpelledLookup));
     }
 
     @Test
@@ -953,13 +953,13 @@ public class XdtoWriterTest
         // that owner name is never the FQN leaf, so it is never yo-normalized on its own request, even
         // though the ObjectType itself WAS normalized when it was originally created.
         Package pkg = newPackage();
-        ObjectType owner = XdtoWriter.createObjectType(pkg, zakazYeNormalized());
-        Property nested = XdtoWriter.createProperty(owner.getProperties(), "Total"); //$NON-NLS-1$
+        ObjectType owner = XdtoMembers.createObjectType(pkg, zakazYeNormalized());
+        Property nested = XdtoMembers.createProperty(owner.getProperties(), "Total"); //$NON-NLS-1$
 
         String yoSpelledOwnerLookup = zakazYoSpelled();
-        ObjectType resolvedOwner = XdtoWriter.findObjectType(pkg, yoSpelledOwnerLookup);
+        ObjectType resolvedOwner = XdtoMembers.findObjectType(pkg, yoSpelledOwnerLookup);
         assertEquals("the owner ObjectType must resolve despite the yo-spelled lookup", owner, resolvedOwner); //$NON-NLS-1$
-        assertEquals(nested, XdtoWriter.findProperty(resolvedOwner.getProperties(), "Total")); //$NON-NLS-1$
+        assertEquals(nested, XdtoMembers.findProperty(resolvedOwner.getProperties(), "Total")); //$NON-NLS-1$
     }
 
     // ==================== namespace cascade: rewriteNamespaceReferences (Task 1, maintainer request) ====
@@ -981,7 +981,7 @@ public class XdtoWriterTest
     public void testRewriteNamespaceReferencesRewritesPackageGlobalPropertyTypeAndRef()
     {
         Package content = newPackage();
-        Property global = XdtoWriter.createProperty(content.getProperties(), "Global"); //$NON-NLS-1$
+        Property global = XdtoMembers.createProperty(content.getProperties(), "Global"); //$NON-NLS-1$
         global.setType(qname("http://old/ns", "Custom")); //$NON-NLS-1$ //$NON-NLS-2$
         global.setRef(qname("http://old/ns", "SomeGlobalProperty")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -995,8 +995,8 @@ public class XdtoWriterTest
     public void testRewriteNamespaceReferencesRewritesNestedObjectTypeProperty()
     {
         Package content = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(content, "Order"); //$NON-NLS-1$
-        Property nested = XdtoWriter.createProperty(type.getProperties(), "Item"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(content, "Order"); //$NON-NLS-1$
+        Property nested = XdtoMembers.createProperty(type.getProperties(), "Item"); //$NON-NLS-1$
         nested.setType(qname("http://old/ns", "ItemType")); //$NON-NLS-1$ //$NON-NLS-2$
 
         boolean changed = XdtoWriter.rewriteNamespaceReferences(content, "http://old/ns", "http://new/ns"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1008,7 +1008,7 @@ public class XdtoWriterTest
     public void testRewriteNamespaceReferencesRewritesObjectTypeBaseType()
     {
         Package content = newPackage();
-        ObjectType type = XdtoWriter.createObjectType(content, "Extended"); //$NON-NLS-1$
+        ObjectType type = XdtoMembers.createObjectType(content, "Extended"); //$NON-NLS-1$
         type.setBaseType(qname("http://old/ns", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
 
         boolean changed = XdtoWriter.rewriteNamespaceReferences(content, "http://old/ns", "http://new/ns"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1042,7 +1042,7 @@ public class XdtoWriterTest
         Import dependency = XdtoFactory.eINSTANCE.createImport();
         dependency.setNamespace("http://unrelated/ns"); //$NON-NLS-1$
         content.getDependencies().add(dependency);
-        Property global = XdtoWriter.createProperty(content.getProperties(), "Global"); //$NON-NLS-1$
+        Property global = XdtoMembers.createProperty(content.getProperties(), "Global"); //$NON-NLS-1$
         global.setType(qname("http://unrelated/ns", "Custom")); //$NON-NLS-1$ //$NON-NLS-2$
 
         boolean changed = XdtoWriter.rewriteNamespaceReferences(content, "http://old/ns", "http://new/ns"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1079,8 +1079,8 @@ public class XdtoWriterTest
         // OWN namespace must reference an ObjectType that actually exists - a typo must not silently
         // persist a dangling same-package reference.
         Package pkg = newPackage();
-        XdtoWriter.createObjectType(pkg, "Address"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "Address"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result bad = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{\"name\":\"type\",\"value\":{\"nsUri\":\"" + pkg.getNsUri() //$NON-NLS-1$
                 + "\",\"name\":\"Adress\"}}")), false); //$NON-NLS-1$
@@ -1102,8 +1102,8 @@ public class XdtoWriterTest
         // findObjectType tolerates the yo spelling, but the persisted QName must carry the STORED
         // ObjectType name - serializing the raw input would dangle against the stored spelling.
         Package pkg = newPackage();
-        XdtoWriter.createObjectType(pkg, "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{" + q("name") + ":" + q("type") + "," + q("value") + ":{"
                 + q("nsUri") + ":" + q(pkg.getNsUri()) + "," + q("name") + ":" + q("\u0401\u043B\u043A\u0430") + "}}")), //$NON-NLS-1$
@@ -1125,7 +1125,7 @@ public class XdtoWriterTest
         // {nsUri: 123, name: "string"} must be REJECTED - a present-but-non-string nsUri treated as
         // "omitted" would silently default to the XSD namespace (codex finding).
         Package pkg = newPackage();
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "MyProp"); //$NON-NLS-1$
         Result r = XdtoWriter.applyPropertyProperties(property, pkg,
             List.of(json("{" + q("name") + ":" + q("type") + "," + q("value") + ":{"
                 + q("nsUri") + ":123," + q("name") + ":" + q("string") + "}}")), false); //$NON-NLS-1$
@@ -1146,7 +1146,7 @@ public class XdtoWriterTest
         yoT.setName("\u0401\u043B\u043A\u0430"); //$NON-NLS-1$
         pkg.getTypes().add(yoT);
         assertSame("the exact yo-spelled ValueType must win over the earlier normalized one", //$NON-NLS-1$
-            yoT, XdtoWriter.findLocalType(pkg, "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
+            yoT, XdtoMembers.findLocalType(pkg, "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
     }
 
     @Test
@@ -1155,14 +1155,14 @@ public class XdtoWriterTest
         // Create-time duplicate checks must be character-sensitive: with normalizeYo=false a caller
         // may legitimately create a distinct name differing only by yo (codex finding).
         Package pkg = newPackage();
-        XdtoWriter.createObjectType(pkg, "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(pkg, "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
         assertNull("the yo spelling is NOT an exact duplicate of the ye-stored ObjectType", //$NON-NLS-1$
-            XdtoWriter.findObjectTypeExact(pkg, "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
-        Property property = XdtoWriter.createProperty(pkg.getProperties(), "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
+            XdtoMembers.findObjectTypeExact(pkg, "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
+        Property property = XdtoMembers.createProperty(pkg.getProperties(), "\u0415\u043B\u043A\u0430"); //$NON-NLS-1$
         assertNull("the yo spelling is NOT an exact duplicate of the ye-stored Property", //$NON-NLS-1$
-            XdtoWriter.findPropertyExact(pkg.getProperties(), "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
+            XdtoMembers.findPropertyExact(pkg.getProperties(), "\u0401\u043B\u043A\u0430")); //$NON-NLS-1$
         assertSame("the exact spelling still matches", property, //$NON-NLS-1$
-            XdtoWriter.findPropertyExact(pkg.getProperties(), "\u0415\u043B\u043A\u0430")); //$NON-NLS-1$
+            XdtoMembers.findPropertyExact(pkg.getProperties(), "\u0415\u043B\u043A\u0430")); //$NON-NLS-1$
     }
 
     @Test
@@ -1174,8 +1174,8 @@ public class XdtoWriterTest
         com._1c.g5.v8.dt.xdto.model.ValueType status = com._1c.g5.v8.dt.xdto.model.XdtoFactory.eINSTANCE.createValueType();
         status.setName("Status"); //$NON-NLS-1$
         pkg.getTypes().add(status);
-        assertSame(status, XdtoWriter.findValueTypeExact(pkg, "Status")); //$NON-NLS-1$
-        assertNull(XdtoWriter.findValueTypeExact(pkg, "status")); //$NON-NLS-1$
+        assertSame(status, XdtoMembers.findValueTypeExact(pkg, "Status")); //$NON-NLS-1$
+        assertNull(XdtoMembers.findValueTypeExact(pkg, "status")); //$NON-NLS-1$
     }
 
     @Test
@@ -1187,15 +1187,15 @@ public class XdtoWriterTest
         // type (P's) must be left for the cascade old->new rewrite - and imports stay untouched.
         Package q = XdtoFactory.eINSTANCE.createPackage();
         q.setNsUri("http://a"); //$NON-NLS-1$ (stale - own is http://q)
-        XdtoWriter.createObjectType(q, "LocalType"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(q, "LocalType"); //$NON-NLS-1$
         Import imp = XdtoFactory.eINSTANCE.createImport();
         imp.setNamespace("http://a"); //$NON-NLS-1$
         q.getDependencies().add(imp);
-        Property selfRef = XdtoWriter.createProperty(q.getProperties(), "SelfRef"); //$NON-NLS-1$
+        Property selfRef = XdtoMembers.createProperty(q.getProperties(), "SelfRef"); //$NON-NLS-1$
         com._1c.g5.v8.dt.mcore.QName selfQ = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createQName();
         selfQ.setNsUri("http://a"); selfQ.setName("LocalType"); //$NON-NLS-1$ //$NON-NLS-2$
         selfRef.setType(selfQ);
-        Property remoteRef = XdtoWriter.createProperty(q.getProperties(), "RemoteRef"); //$NON-NLS-1$
+        Property remoteRef = XdtoMembers.createProperty(q.getProperties(), "RemoteRef"); //$NON-NLS-1$
         com._1c.g5.v8.dt.mcore.QName remoteQ = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createQName();
         remoteQ.setNsUri("http://a"); remoteQ.setName("PType"); //$NON-NLS-1$ //$NON-NLS-2$
         remoteRef.setType(remoteQ);
@@ -1223,15 +1223,15 @@ public class XdtoWriterTest
         // a stale self-QName there must not be hijacked by the following broad old->new rewrite.
         Package q = XdtoFactory.eINSTANCE.createPackage();
         q.setNsUri("http://a"); //$NON-NLS-1$ (stale - own is http://q)
-        XdtoWriter.createObjectType(q, "LocalType"); //$NON-NLS-1$
-        XdtoWriter.createProperty(q.getProperties(), "GlobalProp"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(q, "LocalType"); //$NON-NLS-1$
+        XdtoMembers.createProperty(q.getProperties(), "GlobalProp"); //$NON-NLS-1$
 
         // ref naming a LOCAL global property -> self; ref naming a type (not a property) -> remote.
-        Property refSelf = XdtoWriter.createProperty(q.getProperties(), "RefSelf"); //$NON-NLS-1$
+        Property refSelf = XdtoMembers.createProperty(q.getProperties(), "RefSelf"); //$NON-NLS-1$
         com._1c.g5.v8.dt.mcore.QName rq = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createQName();
         rq.setNsUri("http://a"); rq.setName("GlobalProp"); //$NON-NLS-1$ //$NON-NLS-2$
         refSelf.setRef(rq);
-        Property refRemote = XdtoWriter.createProperty(q.getProperties(), "RefRemote"); //$NON-NLS-1$
+        Property refRemote = XdtoMembers.createProperty(q.getProperties(), "RefRemote"); //$NON-NLS-1$
         com._1c.g5.v8.dt.mcore.QName rr = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createQName();
         rr.setNsUri("http://a"); rr.setName("LocalType"); //$NON-NLS-1$ //$NON-NLS-2$ (a TYPE name - not a global property)
         refRemote.setRef(rr);
@@ -1267,9 +1267,9 @@ public class XdtoWriterTest
         // QName surface recursively - BOTH passes must walk them (codex finding).
         Package q = XdtoFactory.eINSTANCE.createPackage();
         q.setNsUri("http://a"); //$NON-NLS-1$ (stale - own is http://q)
-        XdtoWriter.createObjectType(q, "LocalType"); //$NON-NLS-1$
+        XdtoMembers.createObjectType(q, "LocalType"); //$NON-NLS-1$
         // A property with an ANONYMOUS nested ValueType whose baseType names the local type.
-        Property holder = XdtoWriter.createProperty(q.getProperties(), "Holder"); //$NON-NLS-1$
+        Property holder = XdtoMembers.createProperty(q.getProperties(), "Holder"); //$NON-NLS-1$
         com._1c.g5.v8.dt.xdto.model.ValueType nested = XdtoFactory.eINSTANCE.createValueType();
         com._1c.g5.v8.dt.mcore.QName nestedBase = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createQName();
         nestedBase.setNsUri("http://a"); nestedBase.setName("LocalType"); //$NON-NLS-1$ //$NON-NLS-2$

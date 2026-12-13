@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -239,7 +239,7 @@ public class GetApplicationsTool implements IMcpTool
         {
             // Not "no applications": the read never concluded, so nothing was measured. Reported as
             // an error precisely so the caller cannot read an empty list as an answer.
-            Activator.logError("Error getting applications for project: " + projectName //$NON-NLS-1$
+            Log.error("Error getting applications for project: " + projectName //$NON-NLS-1$
                 + " — " + e.getMessage(), null); //$NON-NLS-1$
             return ToolResult.error("Error getting applications: " + e.getMessage() //$NON-NLS-1$
                 + ". This says nothing about whether project '" + projectName //$NON-NLS-1$
@@ -247,7 +247,7 @@ public class GetApplicationsTool implements IMcpTool
         }
         catch (ApplicationException e)
         {
-            Activator.logError("Error getting applications for project: " + projectName, e); //$NON-NLS-1$
+            Log.error("Error getting applications for project: " + projectName, e); //$NON-NLS-1$
             return ToolResult.error("Error getting applications: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }
@@ -468,7 +468,7 @@ public class GetApplicationsTool implements IMcpTool
         {
             return new UpdateStates(cells, null);
         }
-        Activator.logError("get_applications: " + unknownReason, read.failure()); //$NON-NLS-1$
+        Log.error("get_applications: " + unknownReason, read.failure()); //$NON-NLS-1$
         return new UpdateStates(cells, unknownReason);
     }
 
@@ -603,7 +603,7 @@ public class GetApplicationsTool implements IMcpTool
         }
         catch (ApplicationException e)
         {
-            Activator.logError("Error getting update state for application: " + app.getId(), e); //$NON-NLS-1$
+            Log.error("Error getting update state for application: " + app.getId(), e); //$NON-NLS-1$
             stateObj.addProperty("updateState", "ERROR"); //$NON-NLS-1$ //$NON-NLS-2$
             stateObj.addProperty("updateStateError", e.getMessage()); //$NON-NLS-1$
         }
@@ -631,7 +631,7 @@ public class GetApplicationsTool implements IMcpTool
             ApplicationSupport.getDefaultApplicationIdBounded(appManager, project, timeoutMs);
         if (!read.concluded())
         {
-            Activator.logError("Error getting default application: " + read.deadlineFailure(), null); //$NON-NLS-1$
+            Log.error("Error getting default application: " + read.deadlineFailure(), null); //$NON-NLS-1$
             return new DefaultApplication(null, "The default application is UNKNOWN: " //$NON-NLS-1$
                 + read.deadlineFailure() + ". The applications above were read successfully."); //$NON-NLS-1$
         }
@@ -647,7 +647,7 @@ public class GetApplicationsTool implements IMcpTool
         {
             // A RAISED lookup establishes exactly as little as an expired one, so it must not fall
             // into the silence below, which is this tool's way of saying "there is no default".
-            Activator.logError("Error getting default application", e); //$NON-NLS-1$
+            Log.error("Error getting default application", e); //$NON-NLS-1$
             return new DefaultApplication(null, "The default application is UNKNOWN: the lookup " //$NON-NLS-1$
                 + "failed (" + e.getMessage() //$NON-NLS-1$
                 + "). The applications above were read successfully."); //$NON-NLS-1$

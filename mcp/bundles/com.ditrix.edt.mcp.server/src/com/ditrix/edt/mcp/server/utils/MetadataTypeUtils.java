@@ -405,7 +405,7 @@ public final class MetadataTypeUtils
         // structural segment of a form address, and modify/delete_metadata address form members by
         // these very tokens, so the kinds FormElementWriter accepts in a form-member FQN must
         // translate here too - otherwise a Russian-script address silently normalizes to nothing.
-        // MetadataTypeUtilsTest pins these against FormElementWriter.kindForToken so the two token
+        // MetadataTypeUtilsTest pins these against FormKindTokens.kindForToken so the two token
         // tables cannot drift apart.
         // Field (ru: pole / polya)
         putNestedKind(m, "Field", "Fields", //$NON-NLS-1$ //$NON-NLS-2$

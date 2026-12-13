@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -16,9 +17,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+
 import org.junit.Before;
 import org.junit.After;
 import org.junit.Test;
+
 import com._1c.g5.v8.dt.debug.model.base.data.DebugTargetType;
 import com._1c.g5.v8.dt.profiling.core.*;
 import com._1c.g5.v8.dt.profiling.core.compare.*;
@@ -103,7 +106,7 @@ public class GetProfilingResultsToolTest
     {
         assertEquals(ResponseType.MARKDOWN, tool.getResponseType());
         assertNull(tool.getOutputSchema());
-        assertTrue(com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier.classify(tool.getName()).getReadOnlyHint());
+        assertTrue(com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier.classify(tool.getName()).getReadOnlyHint());
         assertNull(tool.getAnnotations()); // Use the canonical read-only classification.
     }
     @Test public void profilingGoldenEntriesMatchTheProductionWireSchemas() throws Exception
@@ -123,7 +126,7 @@ public class GetProfilingResultsToolTest
             assertEquals(actual.getName(), entry.get("outputSchema"), actual.getOutputSchema() == null ? com.google.gson.JsonNull.INSTANCE
                 : com.ditrix.edt.mcp.server.protocol.OutputSchemaCompactor.compact(JsonParser.parseString(actual.getOutputSchema())));
             var annotations = actual.getAnnotations() == null
-                ? com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier.classify(actual.getName()) : actual.getAnnotations();
+                ? com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier.classify(actual.getName()) : actual.getAnnotations();
             assertEquals(actual.getName(), entry.get("annotations"), JsonParser.parseString(
                 com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(annotations)));
         }

@@ -73,7 +73,6 @@ public class GetMetadataObjectsToolPagingTest
         Resource resource = new ResourceImpl(URI.createURI("test:/configuration")); //$NON-NLS-1$
         resources.getResources().add(resource);
         resource.getContents().add(config);
-        @SuppressWarnings("unchecked")
         InternalEList<Role> list = (InternalEList<Role>)config.getRoles();
         for (int i = 0; i < roles; i++)
         {
@@ -148,7 +147,6 @@ public class GetMetadataObjectsToolPagingTest
     public void testTheAllListingLoadsOnlyThePageAcrossTypes()
     {
         Configuration config = configurationWithRoleProxies(300);
-        @SuppressWarnings("unchecked")
         InternalEList<Catalog> catalogs = (InternalEList<Catalog>)config.getCatalogs();
         for (int i = 0; i < 4; i++)
         {
@@ -168,7 +166,6 @@ public class GetMetadataObjectsToolPagingTest
     public void testAnAllPageContinuesIntoTheNextTypeAfterTheOffset()
     {
         Configuration config = configurationWithRoleProxies(5);
-        @SuppressWarnings("unchecked")
         InternalEList<Catalog> catalogs = (InternalEList<Catalog>)config.getCatalogs();
         for (int i = 0; i < 3; i++)
         {

@@ -935,7 +935,7 @@ public class SidecarProviderTest {
             session.check();
             String id = session.generationIdentity(), canaries = session.canaryHeader();
             explode.set(true);
-            var error = assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("CANCEL_TEST", id, canaries));
+            assertThrows(EmbeddingProvider.QueryNotReady.class, () -> session.query("CANCEL_TEST", id, canaries));
             awaitStartup(provider);
             assertTrue(provider.status(), provider.status().contains("synthetic startup fatal"));
             assertEquals(1, failures(provider));

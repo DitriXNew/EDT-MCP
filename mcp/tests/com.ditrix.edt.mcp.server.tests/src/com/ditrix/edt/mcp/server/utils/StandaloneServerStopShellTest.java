@@ -91,7 +91,7 @@ public class StandaloneServerStopShellTest
                 timeoutMs > 0 && timeoutMs <= 250L);
             long start = System.nanoTime();
             // The production wait, with the UI answer deliberately never delivered.
-            ShellProbe probe = LaunchLifecycleUtils.awaitShellAnswer(answered, new Shell[1], timeoutMs);
+            ShellProbe probe = LaunchShells.awaitShellAnswer(answered, new Shell[1], timeoutMs);
             assertEquals(hungUi ? ShellProbeOutcome.TIMED_OUT : ShellProbeOutcome.NO_SHELL,
                 probe.outcome());
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);

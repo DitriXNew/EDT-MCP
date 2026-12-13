@@ -104,7 +104,7 @@ public class ProjectCheckPartialChangesTest
     private Plan plan(String field, String value, boolean enabled, IssueSeverity severity)
     {
         doReturn(settings(enabled, severity)).when(repo).getSettings(uid, project);
-        return ProjectCheckSettingsSupport.prepare(repo, project, "Default",
+        return CheckSettingChanges.prepare(repo, project, "Default",
             "[{\"checkId\":\"begin-transaction|example.checks\",\"" + field + "\":" + value + "}]");
     }
 

@@ -20,7 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -180,7 +180,7 @@ public class SearchInDcsTool implements IMcpTool
         ResourceTextSearch search = new ResourceTextSearch(pattern, DCS_EXTENSION, fileMask, null,
             limit, contextLines, SearchResultFormatter.MODE_FULL.equals(outputMode)
                 || SearchResultFormatter.MODE_LINES.equals(outputMode),
-            BslModuleUtils::readFileLines, XmlEntityDecoder::decode);
+            BslModuleText::readFileLines, XmlEntityDecoder::decode);
         try
         {
             IResource srcFolder = project.findMember("src"); //$NON-NLS-1$

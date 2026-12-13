@@ -20,6 +20,8 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.equinox.app.IApplicationContext;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+
 public class StdioHostApplicationTest
 {
     /**
@@ -30,7 +32,7 @@ public class StdioHostApplicationTest
     private static class Context implements IApplicationContext {
         boolean running;
         public void applicationRunning() { running = true; }
-        public java.util.Map getArguments() { return null; }
+        public java.util.Map<String, Object> getArguments() { return null; }
         public String getBrandingApplication() { return null; }
         public String getBrandingName() { return null; }
         public String getBrandingDescription() { return null; }

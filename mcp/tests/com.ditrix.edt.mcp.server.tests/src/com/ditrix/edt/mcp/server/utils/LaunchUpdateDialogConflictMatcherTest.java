@@ -16,7 +16,7 @@ import java.util.List;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer.ConfirmAction;
+import com.ditrix.edt.mcp.server.utils.LaunchDialogButtons.ConfirmAction;
 
 /**
  * Tests for the external-changes conflict matcher of {@link LaunchUpdateDialogAutoConfirmer}:
@@ -55,56 +55,56 @@ public class LaunchUpdateDialogConflictMatcherTest
     @Test
     public void testMatchesBothShippedLocales()
     {
-        assertTrue(LaunchUpdateDialogAutoConfirmer.isConflictTitle("Infobase configuration changes")); //$NON-NLS-1$
-        assertTrue(LaunchUpdateDialogAutoConfirmer.isConflictTitle(CONFLICT_TITLE_RU));
+        assertTrue(LaunchDialogTitles.isConflictTitle("Infobase configuration changes")); //$NON-NLS-1$
+        assertTrue(LaunchDialogTitles.isConflictTitle(CONFLICT_TITLE_RU));
     }
 
     @Test
     public void testDoesNotMatchUnrelatedOrNearbyTitles()
     {
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle(null));
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle("")); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle("Application update")); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle("Restructure data")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isConflictTitle(null));
+        assertFalse(LaunchDialogTitles.isConflictTitle("")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isConflictTitle("Application update")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isConflictTitle("Restructure data")); //$NON-NLS-1$
         // Substrings must not match - the compare is whole-title.
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle("Infobase configuration")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isConflictTitle("Infobase configuration")); //$NON-NLS-1$
         assertFalse(
-            LaunchUpdateDialogAutoConfirmer.isConflictTitle("Infobase configuration changes found")); //$NON-NLS-1$
+            LaunchDialogTitles.isConflictTitle("Infobase configuration changes found")); //$NON-NLS-1$
     }
 
     @Test
     public void testConflictTitleIsDisjointFromTheOtherMatchers()
     {
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isTargetTitle("Infobase configuration changes")); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isRestructureTitle("Infobase configuration changes")); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.isConflictTitle(CONFLICT_TITLE_RU + " ")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isTargetTitle("Infobase configuration changes")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isRestructureTitle("Infobase configuration changes")); //$NON-NLS-1$
+        assertFalse(LaunchDialogTitles.isConflictTitle(CONFLICT_TITLE_RU + " ")); //$NON-NLS-1$
     }
 
     @Test
     public void testGatingFiresOnlyWhenTheConflictMatcherIsArmed()
     {
         String title = "Infobase configuration changes"; //$NON-NLS-1$
-        assertTrue(LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, false, true, title, null));
+        assertTrue(LaunchDialogMatcher.shouldAutoConfirm(false, false, false, true, title, null));
         // Armed for the other modals only: this dialog is left for a human.
-        assertFalse(LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, true, false, title, null));
+        assertFalse(LaunchDialogMatcher.shouldAutoConfirm(true, true, true, false, title, null));
     }
 
     @Test
     public void testOverrideAndImportPressTheirOwnLabelledButton()
     {
         assertEquals(ConfirmAction.PRESS_POLICY_BUTTON,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(ExternalInfobaseChangesPolicy.OVERRIDE, true));
+            LaunchConflictPolicy.chooseConflictAction(ExternalInfobaseChangesPolicy.OVERRIDE, true));
         assertEquals(ConfirmAction.PRESS_POLICY_BUTTON,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(ExternalInfobaseChangesPolicy.IMPORT, true));
+            LaunchConflictPolicy.chooseConflictAction(ExternalInfobaseChangesPolicy.IMPORT, true));
     }
 
     @Test
     public void testCancelPolicyClosesTheDialogInsteadOfPressingAnything()
     {
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(ExternalInfobaseChangesPolicy.CANCEL, true));
+            LaunchConflictPolicy.chooseConflictAction(ExternalInfobaseChangesPolicy.CANCEL, true));
         assertNull(
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.CANCEL));
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.CANCEL));
     }
 
     @Test
@@ -113,32 +113,32 @@ public class LaunchUpdateDialogConflictMatcherTest
         // The default button of this modal is "Import" (it rewrites the project sources),
         // so a label miss must never fall through to it.
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(ExternalInfobaseChangesPolicy.OVERRIDE, false));
+            LaunchConflictPolicy.chooseConflictAction(ExternalInfobaseChangesPolicy.OVERRIDE, false));
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(ExternalInfobaseChangesPolicy.IMPORT, false));
+            LaunchConflictPolicy.chooseConflictAction(ExternalInfobaseChangesPolicy.IMPORT, false));
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(null, true));
+            LaunchConflictPolicy.chooseConflictAction(null, true));
     }
 
     @Test
     public void testPolicyButtonLabelsCoverBothLocales()
     {
-        assertTrue(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel("Override", //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
-        assertTrue(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel(OVERRIDE_RU,
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
-        assertTrue(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel("Import", //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
-        assertTrue(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel(IMPORT_RU,
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
+        assertTrue(LaunchDialogButtons.matchesButtonLabel("Override", //$NON-NLS-1$
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
+        assertTrue(LaunchDialogButtons.matchesButtonLabel(OVERRIDE_RU,
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
+        assertTrue(LaunchDialogButtons.matchesButtonLabel("Import", //$NON-NLS-1$
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
+        assertTrue(LaunchDialogButtons.matchesButtonLabel(IMPORT_RU,
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
         // A mnemonic marker must not break the compare.
-        assertTrue(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel("&Override", //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
+        assertTrue(LaunchDialogButtons.matchesButtonLabel("&Override", //$NON-NLS-1$
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
         // The two policies never claim each other's button.
-        assertFalse(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel("Import", //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
-        assertFalse(LaunchUpdateDialogAutoConfirmer.matchesButtonLabel(null,
-            LaunchUpdateDialogAutoConfirmer.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
+        assertFalse(LaunchDialogButtons.matchesButtonLabel("Import", //$NON-NLS-1$
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.OVERRIDE)));
+        assertFalse(LaunchDialogButtons.matchesButtonLabel(null,
+            LaunchConflictPolicy.conflictButtonLabels(ExternalInfobaseChangesPolicy.IMPORT)));
     }
 
     @Test
@@ -148,10 +148,10 @@ public class LaunchUpdateDialogConflictMatcherTest
         // the modal carries no owner information, so acting on either arm would apply a
         // choice the other caller never asked for - and one of those choices rewrites
         // project sources. The ambiguous window must therefore resolve to CANCEL.
-        assertEquals(ConfirmAction.CANCEL_DIALOG, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ConfirmAction.CANCEL_DIALOG, LaunchConflictPolicy
             .chooseConflictAction(ExternalInfobaseChangesPolicy.CANCEL, true));
         // A single armed policy is unambiguous and is acted on.
-        assertEquals(ConfirmAction.PRESS_POLICY_BUTTON, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ConfirmAction.PRESS_POLICY_BUTTON, LaunchConflictPolicy
             .chooseConflictAction(ExternalInfobaseChangesPolicy.IMPORT, true));
     }
 
@@ -161,18 +161,18 @@ public class LaunchUpdateDialogConflictMatcherTest
         // A cancel raised by a CONCURRENT update of another application must not be readable as
         // this update's failure, and must not overwrite its reason.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch mine =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("mine-base"); //$NON-NLS-1$
+            LaunchConflictWatches.beginConflictWatch("mine-base"); //$NON-NLS-1$
             LaunchUpdateDialogAutoConfirmer.ConflictWatch theirs =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch("foreign-base")) //$NON-NLS-1$
+                LaunchConflictWatches.beginConflictWatch("foreign-base")) //$NON-NLS-1$
         {
-            LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+            LaunchDialogFixtures.recordConflictCancelForTest(
                 LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_POLICY, "foreign-base"); //$NON-NLS-1$
             assertFalse(mine.cancelled());
             assertTrue(theirs.cancelled());
             assertEquals(LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_POLICY, theirs.reason());
             assertNull(mine.reason());
 
-            LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+            LaunchDialogFixtures.recordConflictCancelForTest(
                 LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_BUTTON_NOT_FOUND, "mine-base"); //$NON-NLS-1$
             assertTrue(mine.cancelled());
             // Each window keeps ITS OWN reason - the other cancel did not overwrite it.
@@ -188,11 +188,11 @@ public class LaunchUpdateDialogConflictMatcherTest
         // treat a cancel in their window as a failure, so guessing an owner would fail a call whose
         // own update actually applied. Only a caller that could not resolve a name either sees it.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch named =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("mine-base"); //$NON-NLS-1$
+            LaunchConflictWatches.beginConflictWatch("mine-base"); //$NON-NLS-1$
             LaunchUpdateDialogAutoConfirmer.ConflictWatch unnamed =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null))
+                LaunchConflictWatches.beginConflictWatch(null))
         {
-            LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+            LaunchDialogFixtures.recordConflictCancelForTest(
                 LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_NOT_ATTRIBUTED, null);
             assertFalse(named.cancelled());
             assertTrue(unnamed.cancelled());
@@ -201,9 +201,9 @@ public class LaunchUpdateDialogConflictMatcherTest
         }
         // A closed window records nothing further.
         LaunchUpdateDialogAutoConfirmer.ConflictWatch closed =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("mine-base"); //$NON-NLS-1$
+            LaunchConflictWatches.beginConflictWatch("mine-base"); //$NON-NLS-1$
         closed.close();
-        LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+        LaunchDialogFixtures.recordConflictCancelForTest(
             LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_POLICY, "mine-base"); //$NON-NLS-1$
         assertFalse(closed.cancelled());
     }
@@ -250,26 +250,26 @@ public class LaunchUpdateDialogConflictMatcherTest
         // rewrite that project's sources.
         String body = "Infobase \"agent-base\" configuration was changed independent of the project " //$NON-NLS-1$
             + "since last EDT infobase interaction, possible with the Designer."; //$NON-NLS-1$
-        assertTrue(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body,
+        assertTrue(LaunchDialogText.bodyMentionsAny(body,
             Arrays.asList("agent-base"))); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body,
+        assertFalse(LaunchDialogText.bodyMentionsAny(body,
             Arrays.asList("other-base"))); //$NON-NLS-1$
         // A bare substring must NOT claim a dialog about a different infobase: the match is on
         // the QUOTED name EDT renders, so an armed "base" never captures "agent-base".
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body,
+        assertFalse(LaunchDialogText.bodyMentionsAny(body,
             Arrays.asList("base"))); //$NON-NLS-1$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(
+        assertFalse(LaunchDialogText.bodyMentionsAny(
             "Infobase configuration changes", Arrays.asList("configuration"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body, Arrays.asList()));
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body, null));
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(null,
+        assertFalse(LaunchDialogText.bodyMentionsAny(body, Arrays.asList()));
+        assertFalse(LaunchDialogText.bodyMentionsAny(body, null));
+        assertFalse(LaunchDialogText.bodyMentionsAny(null,
             Arrays.asList("agent-base"))); //$NON-NLS-1$
         // A blank armed name must not match everything.
-        assertFalse(LaunchUpdateDialogAutoConfirmer.bodyMentionsAny(body, Arrays.asList(""))); //$NON-NLS-1$
+        assertFalse(LaunchDialogText.bodyMentionsAny(body, Arrays.asList(""))); //$NON-NLS-1$
         // An unattributed dialog is CANCELLED, never pressed: cancelling writes nothing, while
         // leaving an application-modal dialog open would freeze the workbench and hang the call.
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(null, true));
+            LaunchConflictPolicy.chooseConflictAction(null, true));
     }
 
     @Test
@@ -277,12 +277,12 @@ public class LaunchUpdateDialogConflictMatcherTest
     {
         // Headless (no Display): arm() is a no-op, so nothing is ever armed here and the
         // filter can never claim a dialog.
-        assertNull(LaunchUpdateDialogAutoConfirmer.decideFor(BODY_A).policy);
-        LaunchUpdateDialogAutoConfirmer.arm(false, false, false, ExternalInfobaseChangesPolicy.OVERRIDE);
-        assertNull(LaunchUpdateDialogAutoConfirmer.decideFor(BODY_A).policy);
+        assertNull(LaunchConflictPolicy.decideFor(BODY_A).policy);
+        LaunchDialogDefaults.arm(false, false, false, ExternalInfobaseChangesPolicy.OVERRIDE);
+        assertNull(LaunchConflictPolicy.decideFor(BODY_A).policy);
         // An unbalanced disarm stays a no-op too.
-        LaunchUpdateDialogAutoConfirmer.disarm(false, false, false, ExternalInfobaseChangesPolicy.OVERRIDE);
-        assertNull(LaunchUpdateDialogAutoConfirmer.decideFor(BODY_A).policy);
+        LaunchDialogDefaults.disarm(false, false, false, ExternalInfobaseChangesPolicy.OVERRIDE);
+        assertNull(LaunchConflictPolicy.decideFor(BODY_A).policy);
     }
 
     @Test
@@ -291,16 +291,16 @@ public class LaunchUpdateDialogConflictMatcherTest
         // Two independent updates armed at once with DIFFERENT policies: each dialog must get
         // the policy of the arm that NAMED its infobase. Collapsing to CANCEL just because some
         // other policy is armed would break parallel runs of unrelated projects.
-        List<LaunchUpdateDialogAutoConfirmer.ConflictArm> arms = Arrays.asList(
+        List<LaunchConflictPolicy.ConflictArm> arms = Arrays.asList(
             arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE), //$NON-NLS-1$
             arm("other-base", ExternalInfobaseChangesPolicy.IMPORT)); //$NON-NLS-1$
         assertEquals(ExternalInfobaseChangesPolicy.OVERRIDE,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, arms));
+            LaunchConflictPolicy.choosePolicyFor(BODY_A, arms));
         assertEquals(ExternalInfobaseChangesPolicy.IMPORT,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_B, arms));
+            LaunchConflictPolicy.choosePolicyFor(BODY_B, arms));
         // A dialog about an infobase nobody armed is somebody else\'s: cancel, never a press.
-        assertNull(LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_C, arms));
-        assertNull(LaunchUpdateDialogAutoConfirmer.choosePolicyFor(null, arms));
+        assertNull(LaunchConflictPolicy.choosePolicyFor(BODY_C, arms));
+        assertNull(LaunchConflictPolicy.choosePolicyFor(null, arms));
     }
 
     @Test
@@ -309,12 +309,12 @@ public class LaunchUpdateDialogConflictMatcherTest
         // Two callers want DIFFERENT answers to the SAME dialog - the only case where acting
         // would apply a choice the other caller never asked for.
         assertEquals(ExternalInfobaseChangesPolicy.CANCEL,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, Arrays.asList(
+            LaunchConflictPolicy.choosePolicyFor(BODY_A, Arrays.asList(
                 arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE), //$NON-NLS-1$
                 arm("agent-base", ExternalInfobaseChangesPolicy.IMPORT)))); //$NON-NLS-1$
         // The same policy twice (nested arms) is not ambiguous.
         assertEquals(ExternalInfobaseChangesPolicy.OVERRIDE,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, Arrays.asList(
+            LaunchConflictPolicy.choosePolicyFor(BODY_A, Arrays.asList(
                 arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE), //$NON-NLS-1$
                 arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE)))); //$NON-NLS-1$
     }
@@ -325,30 +325,30 @@ public class LaunchUpdateDialogConflictMatcherTest
         // A window that could not resolve an infobase name is degraded to cancel by arm(), so an
         // unnamed arm can only ever decline - never write.
         assertEquals(ExternalInfobaseChangesPolicy.CANCEL,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, Arrays.asList(
+            LaunchConflictPolicy.choosePolicyFor(BODY_A, Arrays.asList(
                 arm(null, ExternalInfobaseChangesPolicy.CANCEL))));
         assertEquals(ExternalInfobaseChangesPolicy.CANCEL,
-            LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, Arrays.asList(
+            LaunchConflictPolicy.choosePolicyFor(BODY_A, Arrays.asList(
                 arm(null, ExternalInfobaseChangesPolicy.CANCEL),
                 arm(null, ExternalInfobaseChangesPolicy.CANCEL))));
         // A NAMED arm that does not match still yields "not ours" - and the press path answers
         // that by CANCELLING the dialog (this modal is application-modal: leaving it open would
         // freeze the workbench), which writes nothing on either side.
-        assertNull(LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_C, Arrays.asList(
+        assertNull(LaunchConflictPolicy.choosePolicyFor(BODY_C, Arrays.asList(
             arm(null, ExternalInfobaseChangesPolicy.CANCEL),
             arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE)))); //$NON-NLS-1$
         assertEquals(ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConflictAction(null, true));
-        assertNull(LaunchUpdateDialogAutoConfirmer.choosePolicyFor(BODY_A, Arrays.asList()));
+            LaunchConflictPolicy.chooseConflictAction(null, true));
+        assertNull(LaunchConflictPolicy.choosePolicyFor(BODY_A, Arrays.asList()));
     }
 
     @Test
     public void testDecisionReportsTheAttributedInfobase()
     {
         // The decision carries the name so the cancel can be counted for the right owner.
-        assertEquals("agent-base", LaunchUpdateDialogAutoConfirmer.decideFor(BODY_A, //$NON-NLS-1$
+        assertEquals("agent-base", LaunchConflictPolicy.decideFor(BODY_A, //$NON-NLS-1$
             Arrays.asList(arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE))).infobaseName); //$NON-NLS-1$
-        assertNull(LaunchUpdateDialogAutoConfirmer.decideFor(BODY_C,
+        assertNull(LaunchConflictPolicy.decideFor(BODY_C,
             Arrays.asList(arm("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE))).infobaseName); //$NON-NLS-1$
     }
 
@@ -371,16 +371,16 @@ public class LaunchUpdateDialogConflictMatcherTest
         // Without an infobase name nothing can be proven to be ours, so a WRITING answer is
         // degraded to cancel: the modal is still answered (the call cannot hang on it), but a
         // dialog whose ownership is unproven is never written through.
-        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchConflictPolicy
             .attributableAnswer(null, ExternalInfobaseChangesPolicy.OVERRIDE));
-        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchConflictPolicy
             .attributableAnswer("   ", ExternalInfobaseChangesPolicy.IMPORT)); //$NON-NLS-1$
-        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ExternalInfobaseChangesPolicy.CANCEL, LaunchConflictPolicy
             .attributableAnswer(null, ExternalInfobaseChangesPolicy.CANCEL));
         // With a name the caller's own answer stands.
-        assertEquals(ExternalInfobaseChangesPolicy.OVERRIDE, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ExternalInfobaseChangesPolicy.OVERRIDE, LaunchConflictPolicy
             .attributableAnswer("agent-base", ExternalInfobaseChangesPolicy.OVERRIDE)); //$NON-NLS-1$
-        assertEquals(ExternalInfobaseChangesPolicy.IMPORT, LaunchUpdateDialogAutoConfirmer
+        assertEquals(ExternalInfobaseChangesPolicy.IMPORT, LaunchConflictPolicy
             .attributableAnswer("agent-base", ExternalInfobaseChangesPolicy.IMPORT)); //$NON-NLS-1$
     }
 
@@ -392,11 +392,11 @@ public class LaunchUpdateDialogConflictMatcherTest
         // Both windows see the SAME cancel - the press path only ever sees a null name. What the
         // window adds is WHY its name was null, and the two carry opposite advice.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch expired =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null, null, true);
+            LaunchConflictWatches.beginConflictWatch(null, null, true);
             LaunchUpdateDialogAutoConfirmer.ConflictWatch nameless =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null, null, false))
+                LaunchConflictWatches.beginConflictWatch(null, null, false))
         {
-            LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+            LaunchDialogFixtures.recordConflictCancelForTest(
                 LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_NOT_ATTRIBUTED, null);
 
             assertEquals("an expired attribution reports its own reason", //$NON-NLS-1$
@@ -413,9 +413,9 @@ public class LaunchUpdateDialogConflictMatcherTest
         // Only the NOT_ATTRIBUTED reason is re-read: a missing button in the same window means
         // what it always meant.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch expired =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null, null, true))
+            LaunchConflictWatches.beginConflictWatch(null, null, true))
         {
-            LaunchUpdateDialogAutoConfirmer.recordConflictCancelForTest(
+            LaunchDialogFixtures.recordConflictCancelForTest(
                 LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_BUTTON_NOT_FOUND, null);
 
             assertEquals(LaunchUpdateDialogAutoConfirmer.CANCEL_REASON_BUTTON_NOT_FOUND,
@@ -449,9 +449,9 @@ public class LaunchUpdateDialogConflictMatcherTest
             nameless.contains("has to be restarted")); //$NON-NLS-1$
     }
 
-    private static LaunchUpdateDialogAutoConfirmer.ConflictArm arm(String infobase,
+    private static LaunchConflictPolicy.ConflictArm arm(String infobase,
         ExternalInfobaseChangesPolicy policy)
     {
-        return new LaunchUpdateDialogAutoConfirmer.ConflictArm(infobase, policy);
+        return new LaunchConflictPolicy.ConflictArm(infobase, policy);
     }
 }

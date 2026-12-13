@@ -95,10 +95,10 @@ public class CommandInterfaceExtensionStateTest
     @Test
     public void testServiceMissingIsRefused()
     {
-        String refusal = CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE,
+        String refusal = CommandExtensionState.extensionStateRefusal(owner, FEATURE,
             new ExtensionWrite(Version.V8_3_24, null, types), SECTION);
         assertTrue(refusal, refusal.contains("adopted-property service is not available")); //$NON-NLS-1$
-        assertTrue(CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE, null, SECTION)
+        assertTrue(CommandExtensionState.extensionStateRefusal(owner, FEATURE, null, SECTION)
             .contains("not available")); //$NON-NLS-1$
     }
 
@@ -108,7 +108,7 @@ public class CommandInterfaceExtensionStateTest
         Collection<MdPropertyType> none = Collections.emptyList();
         IMdPropertyTypeProvider noTypes = mock(IMdPropertyTypeProvider.class);
         when(noTypes.getPropertyTypes(any(EObject.class), any(), any(Version.class))).thenReturn(none);
-        String refusal = CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE,
+        String refusal = CommandExtensionState.extensionStateRefusal(owner, FEATURE,
             new ExtensionWrite(Version.V8_3_24, access, noTypes), SECTION);
         assertEquals(SECTION + ": the extension's compatibility mode " + Version.V8_3_24 //$NON-NLS-1$
             + " does not let an extension change this command interface.", refusal); //$NON-NLS-1$
@@ -119,9 +119,9 @@ public class CommandInterfaceExtensionStateTest
     public void testNoneAndExtendedAllowTheWrite()
     {
         state(MdPropertyState.NONE);
-        assertNull(CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE, ext, SECTION));
+        assertNull(CommandExtensionState.extensionStateRefusal(owner, FEATURE, ext, SECTION));
         state(MdPropertyState.EXTENDED);
-        assertNull(CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE, ext, SECTION));
+        assertNull(CommandExtensionState.extensionStateRefusal(owner, FEATURE, ext, SECTION));
         verify(access, never()).setPropertyState(any(), any(), any());
     }
 
@@ -129,7 +129,7 @@ public class CommandInterfaceExtensionStateTest
     public void testCheckedIsRefusedNamingTheState()
     {
         state(MdPropertyState.CHECKED);
-        String refusal = CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE, ext, SECTION);
+        String refusal = CommandExtensionState.extensionStateRefusal(owner, FEATURE, ext, SECTION);
         assertTrue(refusal, refusal.contains("is marked Checked in the extension, not Extended")); //$NON-NLS-1$
         verify(access, never()).setPropertyState(any(), any(), any());
     }
@@ -139,14 +139,14 @@ public class CommandInterfaceExtensionStateTest
     {
         owner.setExtension(null);
         state(MdPropertyState.NONE);
-        String refusal = CommandInterfaceSupport.extensionStateRefusal(owner, FEATURE, ext, SECTION);
+        String refusal = CommandExtensionState.extensionStateRefusal(owner, FEATURE, ext, SECTION);
         assertTrue(refusal, refusal.contains("no extension block")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("version control")); //$NON-NLS-1$
 
         Configuration root = MdClassFactory.eINSTANCE.createConfiguration();
         root.setObjectBelonging(ObjectBelonging.ADOPTED);
         EReference main = MdClassPackage.Literals.CONFIGURATION__MAIN_SECTION_COMMAND_INTERFACE;
-        String rootRefusal = CommandInterfaceSupport.extensionStateRefusal(root, main, ext, SECTION);
+        String rootRefusal = CommandExtensionState.extensionStateRefusal(root, main, ext, SECTION);
         assertTrue(rootRefusal, rootRefusal.contains("create_project")); //$NON-NLS-1$
     }
 
@@ -154,7 +154,7 @@ public class CommandInterfaceExtensionStateTest
     public void testNoneIsSwitchedToExtendedOnce()
     {
         state(MdPropertyState.NONE);
-        StateStep step = CommandInterfaceSupport.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
+        StateStep step = CommandExtensionState.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
         assertTrue(step.switched);
         verify(access, times(1)).setPropertyState(owner, FEATURE, MdPropertyState.EXTENDED);
     }
@@ -163,7 +163,7 @@ public class CommandInterfaceExtensionStateTest
     public void testExtendedIsLeftAlone()
     {
         state(MdPropertyState.EXTENDED);
-        StateStep step = CommandInterfaceSupport.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
+        StateStep step = CommandExtensionState.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
         assertFalse(step.switched);
         verify(access, never()).setPropertyState(any(), any(), any());
     }
@@ -174,7 +174,7 @@ public class CommandInterfaceExtensionStateTest
         state(MdPropertyState.NOTIFY);
         try
         {
-            CommandInterfaceSupport.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
+            CommandExtensionState.ensureExtendedInTx(txOf(owner), owner, FEATURE, ext, SECTION);
             fail("a Notify state must roll the write back"); //$NON-NLS-1$
         }
         catch (SectionChangedException e)
@@ -187,7 +187,7 @@ public class CommandInterfaceExtensionStateTest
     @Test
     public void testTopFqnOfAModelWithoutBmIsNull()
     {
-        assertNull(CommandInterfaceSupport.topFqnOf(owner));
+        assertNull(CommandExtensionState.topFqnOf(owner));
     }
 
     private static PlanResult planOf(String json)
@@ -207,7 +207,7 @@ public class CommandInterfaceExtensionStateTest
         for (MdPropertyState other : new MdPropertyState[] { MdPropertyState.CHECKED, MdPropertyState.NOTIFY })
         {
             state(other);
-            PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext,
+            PlanResult result = CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext,
                 SECTION);
             assertTrue(result.error, result.error.contains("not Extended")); //$NON-NLS-1$
         }
@@ -219,16 +219,16 @@ public class CommandInterfaceExtensionStateTest
     {
         state(MdPropertyState.NONE);
         owner.setExtension(null);
-        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION).error
+        assertTrue(CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION).error
             .contains("no extension block")); //$NON-NLS-1$
         owner.setExtension(MdClassExtensionFactory.eINSTANCE.createSubsystemExtension());
         IMdPropertyTypeProvider noTypes = mock(IMdPropertyTypeProvider.class);
         Collection<MdPropertyType> none = Collections.emptyList();
         when(noTypes.getPropertyTypes(any(EObject.class), any(), any(Version.class))).thenReturn(none);
-        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE,
+        assertTrue(CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE,
             new ExtensionWrite(Version.V8_3_24, access, noTypes), SECTION).error
                 .contains("compatibility mode")); //$NON-NLS-1$
-        assertTrue(CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, null, SECTION).error
+        assertTrue(CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, null, SECTION).error
             .contains("not available")); //$NON-NLS-1$
     }
 
@@ -236,7 +236,7 @@ public class CommandInterfaceExtensionStateTest
     public void testANoOpPlanOfAnOwnerInNoneStillNeedsTheStateWrite()
     {
         state(MdPropertyState.NONE);
-        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+        PlanResult result = CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
 
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
@@ -251,7 +251,7 @@ public class CommandInterfaceExtensionStateTest
     public void testANoOpPlanOfAnExtendedOwnerStaysANoOp()
     {
         state(MdPropertyState.EXTENDED);
-        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+        PlanResult result = CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
 
         assertNull(result.error, result.error);
         assertTrue(result.plan.isEmpty());
@@ -265,7 +265,7 @@ public class CommandInterfaceExtensionStateTest
     public void testAChangingPlanIsNotFlaggedAsStateOnly()
     {
         state(MdPropertyState.NONE);
-        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(
+        PlanResult result = CommandPlanning.adoptedPlanResult(
             planOf("[{command:'CommonCommand.Print', visible:false}]"), owner, FEATURE, ext, SECTION); //$NON-NLS-1$
 
         assertNull(result.error, result.error);
@@ -279,7 +279,7 @@ public class CommandInterfaceExtensionStateTest
     public void testAChangingPlanOfAnExtendedOwnerIsAnAdoptedSectionsToo()
     {
         state(MdPropertyState.EXTENDED);
-        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(
+        PlanResult result = CommandPlanning.adoptedPlanResult(
             planOf("[{command:'CommonCommand.Print', visible:false}]"), owner, FEATURE, ext, SECTION); //$NON-NLS-1$
 
         assertNull(result.error, result.error);
@@ -298,7 +298,7 @@ public class CommandInterfaceExtensionStateTest
 
         // An owner the state decision does not take for an adopted one has no state to switch or to report.
         owner.setObjectBelonging(ObjectBelonging.NATIVE);
-        PlanResult result = CommandInterfaceSupport.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
+        PlanResult result = CommandPlanning.adoptedPlanResult(planOf(NO_OP), owner, FEATURE, ext, SECTION);
         assertNull(result.error, result.error);
         assertFalse(result.adopted);
         assertFalse(result.stateWrite);
@@ -328,10 +328,10 @@ public class CommandInterfaceExtensionStateTest
         when(access.hasPropertyState(root, feature, MdPropertyState.NONE)).thenReturn(true);
         assertEquals(AdoptedModuleState.Verdict.Kind.SWITCH,
             AdoptedModuleState.decide(root, feature, access).kind);
-        assertTrue(CommandInterfaceSupport.adoptedPlanResult(plan, root, feature, ext, main).needsWrite());
+        assertTrue(CommandPlanning.adoptedPlanResult(plan, root, feature, ext, main).needsWrite());
         when(access.hasPropertyState(root, feature, MdPropertyState.NONE)).thenReturn(false);
         when(access.hasPropertyState(root, feature, MdPropertyState.CHECKED)).thenReturn(true);
-        PlanResult refused = CommandInterfaceSupport.adoptedPlanResult(plan, root, feature, ext, main);
+        PlanResult refused = CommandPlanning.adoptedPlanResult(plan, root, feature, ext, main);
         assertTrue(refused.error, refused.error.contains("Checked")); //$NON-NLS-1$
         assertNull(refused.plan);
         verify(access, never()).setPropertyState(any(), any(), any());

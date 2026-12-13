@@ -13,7 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
@@ -65,7 +65,7 @@ public final class YaxunitReportUtils
         }
         catch (Exception e)
         {
-            Activator.logError("Error parsing JUnit XML: " + junitXml, e); //$NON-NLS-1$
+            Log.error("Error parsing JUnit XML: " + junitXml, e); //$NON-NLS-1$
             return ToolResult.error("Failed to parse test results: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }
@@ -126,7 +126,7 @@ public final class YaxunitReportUtils
         }
         catch (IOException e)
         {
-            Activator.logError("Failed to write Markdown report to " + reportFile, e); //$NON-NLS-1$
+            Log.error("Failed to write Markdown report to " + reportFile, e); //$NON-NLS-1$
             return false;
         }
     }

@@ -1,20 +1,22 @@
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.ipc.*;
 import static org.junit.Assert.*;
+
 import java.io.*;
 import java.net.*;
 import java.nio.channels.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.*;
+
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.TestFrames;
-import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.google.gson.*;
 
 public class StdioBootstrapTest extends StdioTestSupport
@@ -273,6 +275,27 @@ public class StdioBootstrapTest extends StdioTestSupport
         assertThrows(IOException.class, () -> StdioBootstrap.explicitPath(new String[0], "-data"));
         assertThrows(IOException.class, () -> StdioBootstrap.explicitPath(new String[]{"-data", "."}, "-data"));
         assertEquals(temporary.getRoot().toPath(), StdioBootstrap.explicitPath(new String[]{"-data", temporary.getRoot().toString()}, "-data"));
+    }
+
+    @Test public void retiredNamesAreRefusedWithoutStartingEdt() throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        try (var bootstrap = new StdioBootstrap(() -> { fail("No workspace lookup"); return null; },
+            () -> { fail("No launch"); return null; }, output, catalog()))
+        {
+            bootstrap.accept(TestFrames.initialize("1"));
+            bootstrap.accept(TestFrames.initialized());
+            bootstrap.accept(TestFrames.call("2", "debug_launch"));
+            bootstrap.accept(TestFrames.call("3", "debug_yaxunit_tests"));
+        }
+        var answers = frames(output);
+        assertEquals(3, answers.size());
+        for (int i = 1; i < answers.size(); i++)
+        {
+            JsonObject answer = JsonParser.parseString(answers.get(i)).getAsJsonObject();
+            assertEquals(i + 1, answer.get("id").getAsInt());
+            assertEquals(McpConstants.ERROR_METHOD_NOT_FOUND, answer.getAsJsonObject("error").get("code").getAsInt());
+        }
     }
 
     @Test public void malformedBootstrapRequestsProduceErrorsWithoutStarting() throws Exception

@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import org.eclipse.core.runtime.jobs.Job;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 

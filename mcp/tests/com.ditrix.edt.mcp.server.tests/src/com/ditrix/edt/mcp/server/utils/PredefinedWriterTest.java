@@ -123,7 +123,7 @@ public class PredefinedWriterTest
     private static PredefinedWriter.ItemProps parse(List<JsonObject> properties, boolean isModify)
     {
         PredefinedWriter.ItemProps props = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(properties, isModify, props);
+        String err = PredefinedProperties.parseProperties(properties, isModify, props);
         assertNull("parseProperties must succeed: " + err, err); //$NON-NLS-1$
         return props;
     }
@@ -296,7 +296,7 @@ public class PredefinedWriterTest
     public void testParsePropertiesDescriptionRejectsNonString()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(numberProp("description", 5)), false, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(List.of(numberProp("description", 5)), false, out); //$NON-NLS-1$
         assertNotNull(err);
         assertTrue(err.contains("must be a JSON string")); //$NON-NLS-1$
     }
@@ -317,7 +317,7 @@ public class PredefinedWriterTest
         assertEquals(Boolean.TRUE, props.isFolder);
 
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(stringProp("isFolder", "true")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = PredefinedProperties.parseProperties(List.of(stringProp("isFolder", "true")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a JSON string 'true' must be rejected for isFolder (strict boolean)", err); //$NON-NLS-1$
         assertTrue(err.contains("JSON boolean")); //$NON-NLS-1$
     }
@@ -342,7 +342,7 @@ public class PredefinedWriterTest
         }
 
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(numberProp("parent", 1)), true, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(List.of(numberProp("parent", 1)), true, out); //$NON-NLS-1$
         assertNotNull("a non-string parent must be refused", err); //$NON-NLS-1$
         assertTrue(err.contains("'parent' must be a JSON string")); //$NON-NLS-1$
         assertFalse(out.parentSet);
@@ -352,12 +352,12 @@ public class PredefinedWriterTest
     public void testParsePropertiesNameAlwaysRefused()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String errCreate = PredefinedWriter.parseProperties(List.of(stringProp("name", "NewName")), false, //$NON-NLS-1$ //$NON-NLS-2$
+        String errCreate = PredefinedProperties.parseProperties(List.of(stringProp("name", "NewName")), false, //$NON-NLS-1$ //$NON-NLS-2$
             out);
         assertNotNull(errCreate);
         assertTrue(errCreate.contains("Rename it with rename_metadata_object")); //$NON-NLS-1$
 
-        String errModify = PredefinedWriter.parseProperties(List.of(stringProp("name", "NewName")), true, //$NON-NLS-1$ //$NON-NLS-2$
+        String errModify = PredefinedProperties.parseProperties(List.of(stringProp("name", "NewName")), true, //$NON-NLS-1$ //$NON-NLS-2$
             out);
         assertNotNull(errModify);
         assertTrue(errModify.contains("Rename it with rename_metadata_object")); //$NON-NLS-1$
@@ -367,7 +367,7 @@ public class PredefinedWriterTest
     @Test
     public void testParsePropertiesIdIsAStructuredRefusal()
     {
-        String err = PredefinedWriter.parseProperties(List.of(stringProp("id", "x")), false, //$NON-NLS-1$ //$NON-NLS-2$
+        String err = PredefinedProperties.parseProperties(List.of(stringProp("id", "x")), false, //$NON-NLS-1$ //$NON-NLS-2$
             new PredefinedWriter.ItemProps());
         assertTrue(err, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(err));
         assertTrue(err, err.contains("read-only predefined item identifier")); //$NON-NLS-1$
@@ -377,7 +377,7 @@ public class PredefinedWriterTest
     public void testParsePropertiesUnknownPropertyRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(stringProp("bogus", "x")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = PredefinedProperties.parseProperties(List.of(stringProp("bogus", "x")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(err);
         assertTrue(err.contains("'bogus'")); //$NON-NLS-1$
     }
@@ -388,7 +388,7 @@ public class PredefinedWriterTest
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
         JsonObject entry = new JsonObject();
         entry.add("value", new JsonPrimitive("x")); //$NON-NLS-1$ //$NON-NLS-2$
-        String err = PredefinedWriter.parseProperties(List.of(entry), false, out);
+        String err = PredefinedProperties.parseProperties(List.of(entry), false, out);
         assertNotNull(err);
         assertTrue(err.contains("non-empty 'name'")); //$NON-NLS-1$
     }
@@ -406,9 +406,9 @@ public class PredefinedWriterTest
         assertNotNull("id must be assigned (MANDATORY)", result.item.getId()); //$NON-NLS-1$
         assertEquals("Blue", result.item.getName()); //$NON-NLS-1$
         assertEquals("description defaults to the name when omitted", "Blue", result.item.getDescription()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("code omitted -> left UNSET, never invented", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertNull("code omitted -> left UNSET, never invented", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
 
-        PredefinedItem found = PredefinedWriter.findByName(catalog, "blue"); //$NON-NLS-1$
+        PredefinedItem found = PredefinedLookup.findByName(catalog, "blue"); //$NON-NLS-1$
         assertNotNull("find is case-insensitive", found); //$NON-NLS-1$
         assertEquals(result.item, found);
     }
@@ -426,7 +426,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Group", props, false); //$NON-NLS-1$
         assertFalse(result.isError());
         assertEquals("All colors", result.item.getDescription()); //$NON-NLS-1$
-        assertTrue(PredefinedWriter.isFolder(result.item));
+        assertTrue(PredefinedContainers.isFolder(result.item));
     }
 
     @Test
@@ -443,11 +443,11 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult child = PredefinedWriter.create(catalog, "Red", childProps, false); //$NON-NLS-1$
 
         assertFalse(child.isError());
-        PredefinedWriter.ItemLookup lookup = PredefinedWriter.lookup(catalog, "Red"); //$NON-NLS-1$
+        PredefinedLookup.ItemLookup lookup = PredefinedLookup.lookup(catalog, "Red"); //$NON-NLS-1$
         assertNotNull(lookup);
         assertEquals("Warm", lookup.parentName); //$NON-NLS-1$
         // Recursive find reaches the nested child directly by name, without needing its parent path.
-        assertNotNull(PredefinedWriter.findByName(catalog, "Red")); //$NON-NLS-1$
+        assertNotNull(PredefinedLookup.findByName(catalog, "Red")); //$NON-NLS-1$
     }
 
     @Test
@@ -491,8 +491,8 @@ public class PredefinedWriterTest
 
         assertFalse(first.isError());
         assertFalse("a yo/ye spelling variant must NOT be treated as a duplicate", second.isError()); //$NON-NLS-1$
-        assertNotNull(PredefinedWriter.findByName(catalog, yo));
-        assertNotNull(PredefinedWriter.findByName(catalog, ye));
+        assertNotNull(PredefinedLookup.findByName(catalog, yo));
+        assertNotNull(PredefinedLookup.findByName(catalog, ye));
     }
 
     @Test
@@ -507,11 +507,11 @@ public class PredefinedWriterTest
         PredefinedWriter.create(catalog, ye, new PredefinedWriter.ItemProps(), false);
 
         assertNotNull("the lenient lookup still reaches the stored item", //$NON-NLS-1$
-            PredefinedWriter.findByName(catalog, yo));
+            PredefinedLookup.findByName(catalog, yo));
         assertNull("the exact lookup must not answer for the other yo spelling", //$NON-NLS-1$
-            PredefinedWriter.findByNameExact(catalog, yo));
+            PredefinedLookup.findByNameExact(catalog, yo));
         assertNotNull("the exact lookup still finds the name as stored", //$NON-NLS-1$
-            PredefinedWriter.findByNameExact(catalog, ye));
+            PredefinedLookup.findByNameExact(catalog, ye));
     }
 
     @Test
@@ -562,7 +562,7 @@ public class PredefinedWriterTest
 
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Blue", props, false); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertEquals("00001", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("00001", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -601,7 +601,7 @@ public class PredefinedWriterTest
 
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Blue", props, false); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertEquals("42", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("42", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -640,7 +640,7 @@ public class PredefinedWriterTest
 
         PredefinedWriter.WriteResult result = PredefinedWriter.create(types, "Weight", props, false); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertEquals("W001", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("W001", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -686,7 +686,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult result = PredefinedWriter.modify(catalog, "Blue", mod); //$NON-NLS-1$
         assertFalse(result.isError());
         assertEquals("Sky blue", result.item.getDescription()); //$NON-NLS-1$
-        assertEquals("00099", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("00099", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -703,7 +703,7 @@ public class PredefinedWriterTest
         mod.codeSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.modify(catalog, "Blue", mod); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertNull(PredefinedWriter.displayCode(result.item));
+        assertNull(PredefinedDisplay.displayCode(result.item));
     }
 
     @Test
@@ -725,7 +725,7 @@ public class PredefinedWriterTest
         assertTrue(result.isError());
         assertTrue(result.error.contains("child item(s)")); //$NON-NLS-1$
         // The rejection must not have applied the flag.
-        assertTrue(PredefinedWriter.isFolder(PredefinedWriter.findByName(catalog, "Warm"))); //$NON-NLS-1$
+        assertTrue(PredefinedContainers.isFolder(PredefinedLookup.findByName(catalog, "Warm"))); //$NON-NLS-1$
     }
 
     @Test
@@ -742,7 +742,7 @@ public class PredefinedWriterTest
         mod.isFolderSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.modify(catalog, "Empty", mod); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertFalse(PredefinedWriter.isFolder(result.item));
+        assertFalse(PredefinedContainers.isFolder(result.item));
     }
 
     @Test
@@ -818,8 +818,8 @@ public class PredefinedWriterTest
 
         PredefinedWriter.WriteResult result = PredefinedWriter.delete(catalog, "Blue"); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertNull(PredefinedWriter.findByName(catalog, "Blue")); //$NON-NLS-1$
-        assertNotNull("the sibling must survive", PredefinedWriter.findByName(catalog, "Red")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(PredefinedLookup.findByName(catalog, "Blue")); //$NON-NLS-1$
+        assertNotNull("the sibling must survive", PredefinedLookup.findByName(catalog, "Red")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -836,9 +836,9 @@ public class PredefinedWriterTest
 
         PredefinedWriter.WriteResult result = PredefinedWriter.delete(catalog, "Warm"); //$NON-NLS-1$
         assertFalse(result.isError());
-        assertNull(PredefinedWriter.findByName(catalog, "Warm")); //$NON-NLS-1$
+        assertNull(PredefinedLookup.findByName(catalog, "Warm")); //$NON-NLS-1$
         assertNull("a folder delete must cascade its children", //$NON-NLS-1$
-            PredefinedWriter.findByName(catalog, "Red")); //$NON-NLS-1$
+            PredefinedLookup.findByName(catalog, "Red")); //$NON-NLS-1$
     }
 
     @Test
@@ -865,7 +865,7 @@ public class PredefinedWriterTest
         childProps.parentName = "Warm"; //$NON-NLS-1$
         PredefinedWriter.create(catalog, "Red", childProps, false); //$NON-NLS-1$
 
-        List<PredefinedWriter.ItemRow> rows = PredefinedWriter.listAll(catalog);
+        List<PredefinedTree.ItemRow> rows = PredefinedTree.listAll(catalog);
         assertEquals(3, rows.size());
         assertEquals("Blue", rows.get(0).name); //$NON-NLS-1$
         assertEquals(0, rows.get(0).depth);
@@ -881,7 +881,7 @@ public class PredefinedWriterTest
     public void testListAllEmptyWhenNoPredefinedContent()
     {
         Catalog catalog = newCatalog("Empty"); //$NON-NLS-1$
-        assertTrue(PredefinedWriter.listAll(catalog).isEmpty());
+        assertTrue(PredefinedTree.listAll(catalog).isEmpty());
     }
 
     // ---- a helper regression: countDescendants on a leaf item is 0, on a folder tallies the subtree ----
@@ -892,7 +892,7 @@ public class PredefinedWriterTest
         Catalog catalog = newCatalog("Colors"); //$NON-NLS-1$
         PredefinedWriter.WriteResult leaf =
             PredefinedWriter.create(catalog, "Blue", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
-        assertEquals(0, PredefinedWriter.countDescendants(leaf.item));
+        assertEquals(0, PredefinedTree.countDescendants(leaf.item));
     }
 
     // ==================== strict-value hardening (codex round 1) ====================
@@ -903,7 +903,7 @@ public class PredefinedWriterTest
     public void testParsePropertiesCodeWithoutValueRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(prop("code", null)), false, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(List.of(prop("code", null)), false, out); //$NON-NLS-1$
         assertNotNull("a 'code' entry with no 'value' must be rejected, not treated as a clear", err); //$NON-NLS-1$
         assertTrue(err.contains("needs a 'value'")); //$NON-NLS-1$
         assertFalse(out.codeSet);
@@ -914,12 +914,12 @@ public class PredefinedWriterTest
     public void testParsePropertiesDescriptionMissingOrNullValueRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String errMissing = PredefinedWriter.parseProperties(List.of(prop("description", null)), false, out); //$NON-NLS-1$
+        String errMissing = PredefinedProperties.parseProperties(List.of(prop("description", null)), false, out); //$NON-NLS-1$
         assertNotNull(errMissing);
         assertTrue(errMissing.contains("must be a JSON string")); //$NON-NLS-1$
 
         String errNull =
-            PredefinedWriter.parseProperties(List.of(prop("description", JsonNull.INSTANCE)), false, out); //$NON-NLS-1$
+            PredefinedProperties.parseProperties(List.of(prop("description", JsonNull.INSTANCE)), false, out); //$NON-NLS-1$
         assertNotNull(errNull);
         assertTrue(errNull.contains("must be a JSON string")); //$NON-NLS-1$
     }
@@ -929,15 +929,15 @@ public class PredefinedWriterTest
     public void testParsePropertiesParentStrictString()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String errNumber = PredefinedWriter.parseProperties(List.of(numberProp("parent", 5)), false, out); //$NON-NLS-1$
+        String errNumber = PredefinedProperties.parseProperties(List.of(numberProp("parent", 5)), false, out); //$NON-NLS-1$
         assertNotNull("a numeric 'parent' must be rejected, not string-coerced", errNumber); //$NON-NLS-1$
         assertTrue(errNumber.contains("non-empty JSON string")); //$NON-NLS-1$
 
         String errNull =
-            PredefinedWriter.parseProperties(List.of(prop("parent", JsonNull.INSTANCE)), false, out); //$NON-NLS-1$
+            PredefinedProperties.parseProperties(List.of(prop("parent", JsonNull.INSTANCE)), false, out); //$NON-NLS-1$
         assertNotNull("a JSON-null 'parent' must be rejected, not silently top-level", errNull); //$NON-NLS-1$
 
-        String errEmpty = PredefinedWriter.parseProperties(List.of(stringProp("parent", " ")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
+        String errEmpty = PredefinedProperties.parseProperties(List.of(stringProp("parent", " ")), false, out); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a blank 'parent' must be rejected (omit it for a top-level item)", errEmpty); //$NON-NLS-1$
     }
 
@@ -1051,9 +1051,9 @@ public class PredefinedWriterTest
             cursor = next;
         }
 
-        assertNotNull(PredefinedWriter.findByName(catalog, "N10000")); //$NON-NLS-1$
-        assertEquals(10_001, PredefinedWriter.listAll(catalog).size());
-        assertEquals(10_000, PredefinedWriter.countDescendants(root.item));
+        assertNotNull(PredefinedLookup.findByName(catalog, "N10000")); //$NON-NLS-1$
+        assertEquals(10_001, PredefinedTree.listAll(catalog).size());
+        assertEquals(10_000, PredefinedTree.countDescendants(root.item));
         assertEquals(10_000, PredefinedWriter.preview(catalog, "N0").descendantCount); //$NON-NLS-1$
     }
 
@@ -1102,7 +1102,7 @@ public class PredefinedWriterTest
         assertTrue(result.isError());
         assertTrue(result.error.contains("cannot be JSON null at create")); //$NON-NLS-1$
         assertNull("the refused create must not leave a half-attached item", //$NON-NLS-1$
-            PredefinedWriter.findByName(catalog, "Blue")); //$NON-NLS-1$
+            PredefinedLookup.findByName(catalog, "Blue")); //$NON-NLS-1$
     }
 
     /** A ZERO code with a pathological positive scale (0e-1000000000) is stored NORMALIZED - the
@@ -1116,7 +1116,7 @@ public class PredefinedWriterTest
         props.codeSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Zero", props, false); //$NON-NLS-1$
         assertFalse("an integer-valued zero must be accepted: " + result.error, result.isError()); //$NON-NLS-1$
-        assertEquals("0", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("0", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     // ==================== yo-fallback lookup (codex round on #296) ====================
@@ -1133,10 +1133,10 @@ public class PredefinedWriterTest
         String yo = fromCp(0x041c, 0x0451, 0x0434); // "Мёд" - the caller's original spelling
         PredefinedWriter.create(catalog, ye, new PredefinedWriter.ItemProps(), false);
 
-        assertNotNull("exact spelling must resolve", PredefinedWriter.findByName(catalog, ye)); //$NON-NLS-1$
+        assertNotNull("exact spelling must resolve", PredefinedLookup.findByName(catalog, ye)); //$NON-NLS-1$
         assertNotNull("the original 'yo' spelling must resolve via the fallback", //$NON-NLS-1$
-            PredefinedWriter.findByName(catalog, yo));
-        assertNotNull("lookup() must apply the same fallback", PredefinedWriter.lookup(catalog, yo)); //$NON-NLS-1$
+            PredefinedLookup.findByName(catalog, yo));
+        assertNotNull("lookup() must apply the same fallback", PredefinedLookup.lookup(catalog, yo)); //$NON-NLS-1$
     }
 
     /** modify addressed by the original 'ё' spelling mutates the stored 'е'-name item. */
@@ -1171,7 +1171,7 @@ public class PredefinedWriterTest
             PredefinedWriter.preview(catalog, yo).found);
         PredefinedWriter.WriteResult result = PredefinedWriter.delete(catalog, yo);
         assertFalse("delete via the 'yo' spelling must remove the stored item", result.isError()); //$NON-NLS-1$
-        assertNull("the item is gone", PredefinedWriter.findByName(catalog, ye)); //$NON-NLS-1$
+        assertNull("the item is gone", PredefinedLookup.findByName(catalog, ye)); //$NON-NLS-1$
     }
 
     /** A create-time 'parent' given in the original 'ё' spelling resolves a stored 'е'-name folder. */
@@ -1191,7 +1191,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Honey", child, false); //$NON-NLS-1$
         assertFalse("parent given in the 'yo' spelling must resolve the normalized folder", //$NON-NLS-1$
             result.isError());
-        PredefinedWriter.ItemLookup lookup = PredefinedWriter.lookup(catalog, "Honey"); //$NON-NLS-1$
+        PredefinedLookup.ItemLookup lookup = PredefinedLookup.lookup(catalog, "Honey"); //$NON-NLS-1$
         assertEquals("the child nests under the resolved folder", yeFolder, lookup.parentName); //$NON-NLS-1$
     }
 
@@ -1221,7 +1221,7 @@ public class PredefinedWriterTest
         Catalog catalog = newCatalog("Colors"); //$NON-NLS-1$
         PredefinedWriter.WriteResult leaf =
             PredefinedWriter.create(catalog, "Blue", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
-        assertTrue(PredefinedWriter.descendants(leaf.item).isEmpty());
+        assertTrue(PredefinedTree.descendants(leaf.item).isEmpty());
     }
 
     @Test
@@ -1250,7 +1250,7 @@ public class PredefinedWriterTest
         // Warm -> Reds -> Crimson, and Warm -> Orange: 3 descendant OBJECTS (mirrors
         // testDeletePreviewFolderCountsAllDescendants's cascade shape, but returning the items
         // themselves - what delete_metadata's reference scan needs - not just a count).
-        List<PredefinedItem> descendants = PredefinedWriter.descendants(folder.item);
+        List<PredefinedItem> descendants = PredefinedTree.descendants(folder.item);
         assertEquals(3, descendants.size());
         boolean hasReds = false;
         boolean hasCrimson = false;
@@ -1295,7 +1295,7 @@ public class PredefinedWriterTest
     public void testParsePropertiesValueTypeWithoutValueRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(List.of(prop("valueType", null)), false, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(List.of(prop("valueType", null)), false, out); //$NON-NLS-1$
         assertNotNull("a 'valueType' entry with no 'value' must be rejected", err); //$NON-NLS-1$
         assertTrue(err.contains("needs a 'value'")); //$NON-NLS-1$
     }
@@ -1446,9 +1446,9 @@ public class PredefinedWriterTest
     @Test
     public void testFormatValueTypeNullForNullOrEmptyDescription()
     {
-        assertNull(PredefinedWriter.formatValueType(null));
+        assertNull(PredefinedDisplay.formatValueType(null));
         TypeDescription empty = McoreFactory.eINSTANCE.createTypeDescription();
-        assertNull("no types in the list -> no rendered text", PredefinedWriter.formatValueType(empty)); //$NON-NLS-1$
+        assertNull("no types in the list -> no rendered text", PredefinedDisplay.formatValueType(empty)); //$NON-NLS-1$
     }
 
     @Test
@@ -1458,7 +1458,7 @@ public class PredefinedWriterTest
         Catalog catalog = newCatalog("Colors"); //$NON-NLS-1$
         PredefinedWriter.WriteResult result =
             PredefinedWriter.create(catalog, "Blue", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
-        assertNull(PredefinedWriter.displayValueType(result.item));
+        assertNull(PredefinedDisplay.displayValueType(result.item));
     }
 
     @Test
@@ -1468,7 +1468,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult result =
             PredefinedWriter.create(types, "Weight", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
         ChartOfCharacteristicTypesPredefinedItem item = (ChartOfCharacteristicTypesPredefinedItem)result.item;
-        assertNull("no value type until set", PredefinedWriter.displayValueType(item)); //$NON-NLS-1$
+        assertNull("no value type until set", PredefinedDisplay.displayValueType(item)); //$NON-NLS-1$
 
         // A BARE (unstubbed) mock proves NOTHING here: formatValueType's fallback chain is
         // McoreUtil.getTypeName -> McoreUtil.getTypeNameRu -> typeItem.getClass().getSimpleName(), and
@@ -1494,7 +1494,7 @@ public class PredefinedWriterTest
         item.setType(td);
 
         assertNotNull("getType() is now set", item.getType()); //$NON-NLS-1$
-        String rendered = PredefinedWriter.displayValueType(item);
+        String rendered = PredefinedDisplay.displayValueType(item);
         assertNotNull("a set value type must render as non-null text", rendered); //$NON-NLS-1$
         assertTrue("rendered text must CONTAIN the stubbed type name, proving the renderer chain " //$NON-NLS-1$
             + "actually ran (a bare unstubbed mock would satisfy a mere non-null check via its " //$NON-NLS-1$
@@ -1601,7 +1601,7 @@ public class PredefinedWriterTest
     public void testModifyCodeMissingValueClearsIt()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(java.util.List.of(prop("code", null)), true, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(java.util.List.of(prop("code", null)), true, out); //$NON-NLS-1$
         assertNull("a missing code value on modify must clear, not error: " + err, err); //$NON-NLS-1$
         assertTrue(out.codeSet);
         assertTrue("the cleared code is carried as JSON null", out.code != null && out.code.isJsonNull()); //$NON-NLS-1$
@@ -1612,7 +1612,7 @@ public class PredefinedWriterTest
     public void testCreateCodeMissingValueRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(java.util.List.of(prop("code", null)), false, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(java.util.List.of(prop("code", null)), false, out); //$NON-NLS-1$
         assertNotNull("a missing code value on create must be rejected", err); //$NON-NLS-1$
         assertTrue(err.contains("needs a 'value'")); //$NON-NLS-1$
     }
@@ -1622,7 +1622,7 @@ public class PredefinedWriterTest
     public void testModifyValueTypeMissingValueClearsIt()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(java.util.List.of(prop("valueType", null)), true, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(java.util.List.of(prop("valueType", null)), true, out); //$NON-NLS-1$
         assertNull("a missing valueType value on modify must clear, not error: " + err, err); //$NON-NLS-1$
         assertTrue(out.valueTypeSet);
         assertTrue("the cleared value type is carried as JSON null", //$NON-NLS-1$
@@ -1634,7 +1634,7 @@ public class PredefinedWriterTest
     public void testCreateValueTypeMissingValueRejected()
     {
         PredefinedWriter.ItemProps out = new PredefinedWriter.ItemProps();
-        String err = PredefinedWriter.parseProperties(java.util.List.of(prop("valueType", null)), false, out); //$NON-NLS-1$
+        String err = PredefinedProperties.parseProperties(java.util.List.of(prop("valueType", null)), false, out); //$NON-NLS-1$
         assertNotNull("a missing valueType value on create must be rejected", err); //$NON-NLS-1$
         assertTrue(err.contains("needs a 'value'")); //$NON-NLS-1$
     }
@@ -1761,7 +1761,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult folder = PredefinedWriter.create(types, "Sizes", folderProps, false); //$NON-NLS-1$
 
         assertFalse(folder.error, folder.isError());
-        assertTrue(PredefinedWriter.isFolder(folder.item));
+        assertTrue(PredefinedContainers.isFolder(folder.item));
         assertNull("a folder takes no value type, as EDT's folder wizard leaves it", //$NON-NLS-1$
             ((ChartOfCharacteristicTypesPredefinedItem)folder.item).getType());
 
@@ -1770,7 +1770,7 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult nested = PredefinedWriter.create(types, "Weight", nestedProps, false); //$NON-NLS-1$
 
         assertFalse(nested.error, nested.isError());
-        assertFalse(PredefinedWriter.isFolder(nested.item));
+        assertFalse(PredefinedContainers.isFolder(nested.item));
         TypeDescription nestedType = ((ChartOfCharacteristicTypesPredefinedItem)nested.item).getType();
         assertNotNull("a characteristic inside a folder still takes the chart's type", nestedType); //$NON-NLS-1$
         assertEquals(items.all(), nestedType.getTypes());
@@ -1795,7 +1795,7 @@ public class PredefinedWriterTest
             MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefinedItem();
         assertNull("precondition: the adopted chart has no own type", adopted.getType()); //$NON-NLS-1$
 
-        PredefinedWriter.inheritChartValueType(adopted, item);
+        PredefinedCharacteristicType.inheritChartValueType(adopted, item);
 
         assertNotNull("the item takes the type the extension gives the adopted chart", item.getType()); //$NON-NLS-1$
         assertNotSame(extensionType, item.getType());
@@ -1832,7 +1832,7 @@ public class PredefinedWriterTest
         explicit.getTypes().add(McoreFactory.eINSTANCE.createType());
         item.setType(explicit);
 
-        PredefinedWriter.inheritChartValueType(types, item);
+        PredefinedCharacteristicType.inheritChartValueType(types, item);
 
         assertSame("an explicit valueType must win over the chart's type", explicit, item.getType()); //$NON-NLS-1$
     }
@@ -1887,13 +1887,13 @@ public class PredefinedWriterTest
         assertSame(cold, red.eContainer());
         assertSame("the subtree moves with it", red, dark.eContainer()); //$NON-NLS-1$
         assertTrue(((CatalogPredefinedItem)warm).getContent().isEmpty());
-        assertEquals("under 'Cold'", PredefinedWriter.locationOf(red)); //$NON-NLS-1$
+        assertEquals("under 'Cold'", PredefinedLookup.locationOf(red)); //$NON-NLS-1$
 
         PredefinedWriter.WriteResult top = PredefinedWriter.modify(catalog, "Red", moveTo(null)); //$NON-NLS-1$
         assertFalse(top.error, top.isError());
         assertSame(catalog.getPredefined(), red.eContainer());
         assertEquals(id, red.getId());
-        assertEquals("top level", PredefinedWriter.locationOf(red)); //$NON-NLS-1$
+        assertEquals("top level", PredefinedLookup.locationOf(red)); //$NON-NLS-1$
     }
 
     @Test

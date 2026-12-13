@@ -136,10 +136,14 @@ final class SidecarProcess implements AutoCloseable {
     boolean alive() { return !closed && process.isAlive(); }
 
     static final class ProcessExited extends IOException {
+        private static final long serialVersionUID = 1L;
+
         ProcessExited(String reason, Throwable cause) { super(reason, cause); }
     }
 
     static final class RequestTimeout extends IOException {
+        private static final long serialVersionUID = 1L;
+
         RequestTimeout() { super("Sidecar request timed out"); }
     }
 

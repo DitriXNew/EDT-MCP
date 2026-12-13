@@ -921,7 +921,7 @@ public class EdtServices
      * ({@code HippoGenerator.readElement}) unconditionally reads for a
      * {@code CommandBarHolder}; when it is {@code null} the generator throws and the
      * form never renders. Creating the form through this factory (or, as a fallback,
-     * seeding the command bar manually — see {@code FormElementWriter.createForm})
+     * seeding the command bar manually — see {@code FormObjectWriter.createForm})
      * makes it render.
      * <p>
      * The factory is resolved as the OSGi {@code IModelObjectFactory} service carrying
@@ -1170,7 +1170,8 @@ public class EdtServices
      * {@code Object}, callers invoke via reflection. Returns null when
      * the underlying CLI API plugin is not installed.
      *
-     * @return import configuration files API (as Object) or null if not available
+     * @return import com.ditrix.edt.mcp.server.utils.FormObjectWriter;
+import configuration files API (as Object) or null if not available
      */
     public Object getImportConfigurationFilesApi()
     {

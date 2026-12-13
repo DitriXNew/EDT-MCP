@@ -39,7 +39,7 @@ public final class CommandInterfaceMainSectionAddition
         CommandsPlacementFragment target = null;
         for (CommandsPlacementFragment fragment : ci.getCommandsPlacement().getPlacementFragments())
         {
-            if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group))
+            if (CommandIdentity.sameGroup(fragment.getGroup(), group))
             {
                 target = fragment;
                 break;
@@ -66,8 +66,8 @@ public final class CommandInterfaceMainSectionAddition
         {
             for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
             {
-                if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group)
-                    && fragment.getCommands().stream().noneMatch(c -> CommandInterfaceSupport.sameObject(c, command)))
+                if (CommandIdentity.sameGroup(fragment.getGroup(), group)
+                    && fragment.getCommands().stream().noneMatch(c -> CommandIdentity.sameObject(c, command)))
                 {
                     fragment.getCommands().add(command);
                 }
@@ -84,7 +84,7 @@ public final class CommandInterfaceMainSectionAddition
             for (CommandsVisibilityFragment fragment :
                 new ArrayList<>(ci.getCommandsVisibility().getVisibilityFragments()))
             {
-                if (CommandInterfaceSupport.sameObject(fragment.getCommand(), command))
+                if (CommandIdentity.sameObject(fragment.getCommand(), command))
                 {
                     ci.getCommandsVisibility().getVisibilityFragments().remove(fragment);
                 }
@@ -106,7 +106,7 @@ public final class CommandInterfaceMainSectionAddition
             for (CommandsPlacementFragment fragment :
                 new ArrayList<>(ci.getCommandsPlacement().getPlacementFragments()))
             {
-                if (fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command)))
+                if (fragment.getCommands().removeIf(c -> CommandIdentity.sameObject(c, command)))
                 {
                     if (fragment.getCommands().isEmpty())
                     {
@@ -130,7 +130,7 @@ public final class CommandInterfaceMainSectionAddition
         }
         for (CommandsOrderFragment fragment : new ArrayList<>(ci.getCommandsOrder().getOrderFragments()))
         {
-            if (fragment.getCommands().removeIf(c -> CommandInterfaceSupport.sameObject(c, command)))
+            if (fragment.getCommands().removeIf(c -> CommandIdentity.sameObject(c, command)))
             {
                 if (fragment.getCommands().isEmpty())
                 {
@@ -155,7 +155,7 @@ public final class CommandInterfaceMainSectionAddition
         boolean found = false;
         for (CommandsOrderFragment fragment : ci.getCommandsOrder().getOrderFragments())
         {
-            if (CommandInterfaceSupport.sameGroup(fragment.getGroup(), group))
+            if (CommandIdentity.sameGroup(fragment.getGroup(), group))
             {
                 fragment.getCommands().clear();
                 fragment.getCommands().addAll(commands);

@@ -38,7 +38,7 @@ public class NamedColorAgreementTest
             assertNull(dcs.error);
             String name = AppearanceValueBuilder.colorReferenceName((ColorRef)form.value);
             assertEquals(name, AppearanceValueBuilder.colorReferenceName((ColorRef)((ColorValue)dcs.value).getValue()));
-            assertNull(name, DcsSettingsWriter.typedValueRefusal(McoreFactory.eINSTANCE.createColorValue(),
+            assertNull(name, DcsSettingsValues.typedValueRefusal(McoreFactory.eINSTANCE.createColorValue(),
                 dcs.value, null, resolver));
         }
     }

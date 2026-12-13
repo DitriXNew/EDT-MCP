@@ -13,14 +13,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
-
 /**
  * Static catalogue that groups every built-in tool into a named <em>toolset</em>,
  * the unit of progressive tool disclosure (dynamic toolsets).
  * <p>
- * When the {@link PreferenceConstants#PREF_PROGRESSIVE_DISCLOSURE} preference is on,
+ * When progressive disclosure is on,
  * {@code tools/list} exposes only the {@link #CORE} toolset plus whatever toolsets
  * were enabled at runtime ({@link ToolsetState}); when off (the default), the full
  * tool list is exposed exactly as before. The {@code list_toolsets} and
@@ -163,7 +160,7 @@ public final class Toolsets
             "terminate_launch"); //$NON-NLS-1$
 
         assign(TESTING,
-            "run_yaxunit_tests", "debug_yaxunit_tests", "ask_workmate", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "run_yaxunit_tests", "ask_workmate", //$NON-NLS-1$ //$NON-NLS-2$
             "get_job_status", "cancel_job"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assign(PROFILING,
@@ -315,10 +312,7 @@ public final class Toolsets
 
     /**
      * Whether progressive tool disclosure is enabled. The {@link #ENV_PROGRESSIVE_DISCLOSURE}
-     * environment variable wins when set; otherwise the
-     * {@link PreferenceConstants#PREF_PROGRESSIVE_DISCLOSURE} preference is read.
-     * Null-safe for a headless/test context with no Activator or preference store:
-     * defaults to {@link PreferenceConstants#DEFAULT_PROGRESSIVE_DISCLOSURE} (off).
+     * environment variable wins when set. Otherwise consult the live registry policy.
      *
      * @return {@code true} if progressive disclosure is on
      */
@@ -329,12 +323,6 @@ public final class Toolsets
             String v = System.getenv(ENV_PROGRESSIVE_DISCLOSURE).trim();
             return "true".equalsIgnoreCase(v) || "1".equals(v) || "yes".equalsIgnoreCase(v); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        Activator activator = Activator.getDefault();
-        if (activator == null || activator.getPreferenceStore() == null)
-        {
-            return PreferenceConstants.DEFAULT_PROGRESSIVE_DISCLOSURE;
-        }
-        return activator.getPreferenceStore()
-            .getBoolean(PreferenceConstants.PREF_PROGRESSIVE_DISCLOSURE);
+        return McpToolRegistry.getInstance().policy().storedProgressiveDisclosure();
     }
 }

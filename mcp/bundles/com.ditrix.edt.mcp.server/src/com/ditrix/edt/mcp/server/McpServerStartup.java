@@ -6,11 +6,11 @@
 
 package com.ditrix.edt.mcp.server;
 
-
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.ui.IStartup;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.preferences.UpdateChecker;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 
 /** Workbench startup adapter; core startup is shared with the windowless application. */
 public class McpServerStartup implements IStartup

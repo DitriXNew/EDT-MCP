@@ -61,9 +61,8 @@ import com._1c.g5.v8.dt.rights.model.RoleDescription;
 import com._1c.g5.v8.dt.rights.model.ObjectRight;
 import com._1c.g5.v8.dt.rights.model.Rls;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFieldDef;
-import com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService;
-import com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo;
-import com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceScanResult;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceScanResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -124,9 +123,7 @@ public final class MetadataClonePlan
     public static String requestError(String fqn, String newName, boolean confirm, String expectedHash,
         String rawTransfer)
     {
-        String normalized = fqn == null ? "" : MetadataTypeUtils.normalizeFqn(fqn);
-        String[] parts = normalized.split("\\.", -1);
-        if (parts.length != 2 || !SUPPORTED.contains(parts[0]) || parts[1].isBlank())
+        if (!supportedAddress(fqn))
         {
             return "Unsupported source '" + fqn + "'. Pass one top object as Type.Name (e.g. Catalog.Name) "
                 + "in a configuration or extension project; Type is one of " + KIND_LIST + ".";
@@ -141,46 +138,65 @@ public final class MetadataClonePlan
             return "expectedHash is required with confirm=true. Call clone_metadata_object without confirm "
                 + "first, then repeat the same newName and transfer selection with its contentHash.";
         }
-        if (rawTransfer != null)
+        return rawTransfer == null ? null : transferError(rawTransfer);
+    }
+
+    private static boolean supportedAddress(String fqn)
+    {
+        String normalized = fqn == null ? "" : MetadataTypeUtils.normalizeFqn(fqn);
+        String[] parts = normalized.split("\\.", -1);
+        return parts.length == 2 && SUPPORTED.contains(parts[0]) && !parts[1].isBlank();
+    }
+
+    private static String transferError(String rawTransfer)
+    {
+        try
         {
-            try
+            JsonElement parsed = JsonParser.parseString(rawTransfer);
+            if (!parsed.isJsonArray())
             {
-                JsonElement parsed = JsonParser.parseString(rawTransfer);
-                if (!parsed.isJsonArray())
+                return "transfer must be an array of {kind, owner}; use the owners from a fresh preview.";
+            }
+            Set<String> selected = new LinkedHashSet<>();
+            for (JsonElement element : parsed.getAsJsonArray())
+            {
+                String error = transferEntryError(element, selected);
+                if (error != null)
                 {
-                    return "transfer must be an array of {kind, owner}; use the owners from a fresh preview.";
-                }
-                Set<String> selected = new LinkedHashSet<>();
-                for (JsonElement element : parsed.getAsJsonArray())
-                {
-                    if (!element.isJsonObject())
-                    {
-                        return "Each transfer must be {kind, owner}; use the owners from a fresh preview.";
-                    }
-                    JsonObject entry = element.getAsJsonObject();
-                    if (!entry.keySet().equals(Set.of("kind", "owner")) || !string(entry, "kind")
-                        || !string(entry, "owner"))
-                    {
-                        return "Each transfer requires exactly the string fields kind and owner; use a fresh preview.";
-                    }
-                    String kind = entry.get("kind").getAsString();
-                    if (!Set.of("subsystem", "roleRights").contains(kind))
-                    {
-                        return "Transfer kind '" + kind + "' is reported only. Select subsystem or roleRights; "
-                            + "replicate other relations separately in EDT.";
-                    }
-                    String key = kind + ":" + MetadataTypeUtils.normalizeFqn(entry.get("owner").getAsString())
-                        .toLowerCase(Locale.ROOT);
-                    if (!selected.add(key))
-                    {
-                        return "Duplicate transfer '" + key + "'. Select each owner once.";
-                    }
+                    return error;
                 }
             }
-            catch (RuntimeException e)
-            {
-                return "Invalid transfer JSON. Pass an array of {kind, owner} from a fresh preview.";
-            }
+        }
+        catch (RuntimeException e)
+        {
+            return "Invalid transfer JSON. Pass an array of {kind, owner} from a fresh preview.";
+        }
+        return null;
+    }
+
+    private static String transferEntryError(JsonElement element, Set<String> selected)
+    {
+        if (!element.isJsonObject())
+        {
+            return "Each transfer must be {kind, owner}; use the owners from a fresh preview.";
+        }
+        JsonObject entry = element.getAsJsonObject();
+        if (!entry.keySet().equals(Set.of("kind", "owner")) || !string(entry, "kind")
+            || !string(entry, "owner"))
+        {
+            return "Each transfer requires exactly the string fields kind and owner; use a fresh preview.";
+        }
+        String kind = entry.get("kind").getAsString();
+        if (!Set.of("subsystem", "roleRights").contains(kind))
+        {
+            return "Transfer kind '" + kind + "' is reported only. Select subsystem or roleRights; "
+                + "replicate other relations separately in EDT.";
+        }
+        String key = kind + ":" + MetadataTypeUtils.normalizeFqn(entry.get("owner").getAsString())
+            .toLowerCase(Locale.ROOT);
+        if (!selected.add(key))
+        {
+            return "Duplicate transfer '" + key + "'. Select each owner once.";
         }
         return null;
     }
@@ -206,6 +222,12 @@ public final class MetadataClonePlan
             throw new IllegalArgumentException("Unsupported source '" + fqn
                 + "'. Use " + KIND_LIST + ".");
         }
+        checkCloneableSource(object);
+        return object;
+    }
+
+    private static void checkCloneableSource(MdObject object)
+    {
         if (ExtensionServices.isAdopted(object))
         {
             String address = object.eClass().getName() + "." + object.getName();
@@ -221,7 +243,6 @@ public final class MetadataClonePlan
                 + "does not allow. Clone a non-global common module instead, or create a new module and copy only "
                 + "the needed methods with write_module_source.");
         }
-        return object;
     }
 
     /** A source this tool never clones; retrying after a resync cannot change the answer. */
@@ -298,9 +319,7 @@ public final class MetadataClonePlan
     static List<String> kindWarningsFor(MdObject source, boolean sourceVisible, String sourceNote)
     {
         List<String> warnings = new ArrayList<>();
-        String coexistence = !sourceVisible ? null
-            : source instanceof CommonCommand ? commandWarning((CommonCommand)source)
-            : source instanceof FunctionalOption ? optionWarning((FunctionalOption)source) : null;
+        String coexistence = sourceVisible ? coexistenceWarning(source) : null;
         if (coexistence != null)
         {
             warnings.add(sourceNote == null ? coexistence : coexistence + " " + sourceNote);
@@ -320,6 +339,15 @@ public final class MetadataClonePlan
                 + "or set the clone's writeMode to Independent.");
         }
         return warnings;
+    }
+
+    private static String coexistenceWarning(MdObject source)
+    {
+        if (source instanceof CommonCommand command)
+        {
+            return commandWarning(command);
+        }
+        return source instanceof FunctionalOption option ? optionWarning(option) : null;
     }
 
     private static String commandWarning(CommonCommand command)
@@ -534,6 +562,11 @@ public final class MetadataClonePlan
         {
             return null;
         }
+        return sessionParameterWarning(name, where, generated);
+    }
+
+    private static String sessionParameterWarning(String name, String where, boolean generated)
+    {
         return "FunctionalOption." + name + (generated ? ", the name EDT would pick for the clone," : "")
             + " would repeat the name of SessionParameter." + name + " in " + where
             + "; EDT reports an option named like a session parameter as an error. "
@@ -640,12 +673,7 @@ public final class MetadataClonePlan
         }
         else
         {
-            destination.checkName(source, newName);
-            missing = destination.missingReferences(source, setTops);
-            if (!missing.isEmpty())
-            {
-                throw destination.missing(fqn, missing);
-            }
+            missing = checkDestination(destination, source, newName, setTops, fqn);
         }
         Map<String, EObject> graph = graph(source);
         StringBuilder content = new StringBuilder(fqn).append('\n').append(newName).append('\n');
@@ -657,36 +685,18 @@ public final class MetadataClonePlan
         requireFile(rootFile, "source metadata");
         if (destination == null)
         {
-            // Without newName the folder of EDT's generated name is checked: the native copy would stop on it
-            // only after it has started writing.
-            String name = effectiveName(config, source, newName);
-            if (rootFile.getParent().getParent().getFolder(new org.eclipse.core.runtime.Path(name)).exists())
-            {
-                throw new IllegalArgumentException("Destination folder for "
-                    + (newName == null ? "EDT's automatic name" : "newName") + " '" + name + "' already exists. "
-                    + "Inspect its files and choose an unused " + (newName == null ? "newName" : "name")
-                    + "; clone never overwrites a folder.");
-            }
+            checkLocalFolder(rootFile, config, source, newName);
         }
-        if (destination != null)
+        else
         {
-            String folder = rootFile.getParent().getParent().getProjectRelativePath()
-                .append(MetadataCloneDestination.effectiveName(source, newName)).toPortableString();
-            if (destination.folderExists(folder))
-            {
-                throw new IllegalArgumentException("Destination folder '" + folder + "' already exists in project '"
-                    + destination.projectName + "'. Inspect its files and choose an unused newName; clone never "
-                    + "overwrites a folder.");
-            }
+            checkDestinationFolder(rootFile, destination, source, newName);
             destination.appendFingerprint(content, source, missing);
         }
         Map<String, Resource> files = ownedFileHashes(graph, fs, rootFile);
         content.append(files).append('\n');
         List<String> topFqns = collectTopFqns(graph);
-        for (MdObject sibling : MetadataTypeUtils.getObjects(config, source.eClass().getName()))
-        {
-            content.append(sibling.getName()).append(':').append(sibling.getUuid()).append('\n');
-        }
+        // Keep the fingerprint order stable. Scanned references are reported only, after transfer selection.
+        appendSiblings(content, config, source);
         JsonArray relations = transferRelations(config, source);
         if (destination != null)
         {
@@ -694,6 +704,71 @@ public final class MetadataClonePlan
             relations.forEach(relation -> relation.getAsJsonObject().addProperty("transferSupport", "reportedOnly"));
         }
         content.append(relations).append('\n');
+        appendRoles(content, config);
+        appendTransfers(content, config, relations, transfer);
+        boolean complete = scanReferences && scanIncoming(project, model, source, fqn, graph, rootFile, relations);
+        if (!files.equals(ownedFileHashes(graph, fs, rootFile)))
+        {
+            throw new IllegalArgumentException("Source files changed while previewing '" + fqn
+                + "'. Wait for export to finish, then preview again.");
+        }
+        JsonArray incoming = groupedRelations(relations);
+        List<String> warnings = cloneWarnings(project, targetConfig, source, newName, extensionProject, destination);
+        return new MetadataClonePlan(fqn, content.toString(), incoming, complete, files, topFqns,
+            rootFile.getParent().getProjectRelativePath().toPortableString(),
+            rootFile.getProjectRelativePath().toPortableString(), String.valueOf(source.getUuid()),
+            graph.size(), warnings);
+    }
+
+    private static List<String> checkDestination(MetadataCloneDestination destination, MdObject source,
+        String newName, Set<String> setTops, String fqn)
+    {
+        destination.checkName(source, newName);
+        List<String> missing = destination.missingReferences(source, setTops);
+        if (!missing.isEmpty())
+        {
+            throw destination.missing(fqn, missing);
+        }
+        return missing;
+    }
+
+    private static void checkLocalFolder(IFile rootFile, Configuration config, MdObject source, String newName)
+    {
+        // Without newName the folder of EDT's generated name is checked: the native copy would stop on it
+        // only after it has started writing.
+        String name = effectiveName(config, source, newName);
+        if (rootFile.getParent().getParent().getFolder(new org.eclipse.core.runtime.Path(name)).exists())
+        {
+            throw new IllegalArgumentException("Destination folder for "
+                + (newName == null ? "EDT's automatic name" : "newName") + " '" + name + "' already exists. "
+                + "Inspect its files and choose an unused " + (newName == null ? "newName" : "name")
+                + "; clone never overwrites a folder.");
+        }
+    }
+
+    private static void checkDestinationFolder(IFile rootFile, MetadataCloneDestination destination,
+        MdObject source, String newName)
+    {
+        String folder = rootFile.getParent().getParent().getProjectRelativePath()
+            .append(MetadataCloneDestination.effectiveName(source, newName)).toPortableString();
+        if (destination.folderExists(folder))
+        {
+            throw new IllegalArgumentException("Destination folder '" + folder + "' already exists in project '"
+                + destination.projectName + "'. Inspect its files and choose an unused newName; clone never "
+                + "overwrites a folder.");
+        }
+    }
+
+    private static void appendSiblings(StringBuilder content, Configuration config, MdObject source)
+    {
+        for (MdObject sibling : MetadataTypeUtils.getObjects(config, source.eClass().getName()))
+        {
+            content.append(sibling.getName()).append(':').append(sibling.getUuid()).append('\n');
+        }
+    }
+
+    private static void appendRoles(StringBuilder content, Configuration config)
+    {
         for (Role role : config.getRoles())
         {
             content.append(role.getName()).append(':').append(role.getUuid());
@@ -706,6 +781,11 @@ public final class MetadataClonePlan
             }
             content.append('\n');
         }
+    }
+
+    private static void appendTransfers(StringBuilder content, Configuration config, JsonArray relations,
+        List<JsonObject> transfer)
+    {
         List<String> selected = new ArrayList<>();
         for (JsonObject entry : transfer)
         {
@@ -737,45 +817,57 @@ public final class MetadataClonePlan
         }
         Collections.sort(selected);
         content.append(selected);
-        boolean complete = false;
-        if (scanReferences)
+    }
+
+    private static boolean scanIncoming(IProject project, IBmModel model, MdObject source, String fqn,
+        Map<String, EObject> graph, IFile rootFile, JsonArray relations)
+    {
+        ReferenceScanResult scan = new MetadataReferenceService().collectReferencesForObjectStrict(
+            project, model, (IBmObject)source, Integer.MAX_VALUE / 100);
+        boolean complete = scan.complete;
+        for (ReferenceInfo ref : scan.refs)
         {
-            ReferenceScanResult scan = new MetadataReferenceService().collectReferencesForObjectStrict(
-                project, model, (IBmObject)source, Integer.MAX_VALUE / 100);
-            complete = scan.complete;
-            for (ReferenceInfo ref : scan.refs)
+            if (isOwnedReference(ref, fqn, graph,
+                rootFile.getFullPath().removeLastSegments(1).toPortableString()))
             {
-                if (isOwnedReference(ref, fqn, graph,
-                    rootFile.getFullPath().removeLastSegments(1).toPortableString()))
-                {
-                    continue;
-                }
-                JsonObject relation = new JsonObject();
-                String kind = "metadata";
-                if (ref.sourceObject != null)
-                {
-                    String type = ref.sourceObject.bmGetTopObject().eClass().getName();
-                    kind = Character.toLowerCase(type.charAt(0)) + type.substring(1);
-                }
-                relation.addProperty("kind", ref.isBslReference ? "code" : kind);
-                relation.addProperty("owner", ref.sourcePath);
-                relation.addProperty("category", ref.category);
-                relation.addProperty("feature", ref.feature);
-                relation.addProperty("line", ref.line);
-                relation.addProperty("transferSupport", "reportedOnly");
-                relations.add(relation);
+                continue;
             }
+            relations.add(reportedReference(ref));
         }
-        if (!files.equals(ownedFileHashes(graph, fs, rootFile)))
+        return complete;
+    }
+
+    private static JsonObject reportedReference(ReferenceInfo ref)
+    {
+        JsonObject relation = new JsonObject();
+        String kind = "metadata";
+        if (ref.sourceObject != null)
         {
-            throw new IllegalArgumentException("Source files changed while previewing '" + fqn
-                + "'. Wait for export to finish, then preview again.");
+            String type = ref.sourceObject.bmGetTopObject().eClass().getName();
+            kind = Character.toLowerCase(type.charAt(0)) + type.substring(1);
         }
+        relation.addProperty("kind", ref.isBslReference ? "code" : kind);
+        relation.addProperty("owner", ref.sourcePath);
+        relation.addProperty("category", ref.category);
+        relation.addProperty("feature", ref.feature);
+        relation.addProperty("line", ref.line);
+        relation.addProperty("transferSupport", "reportedOnly");
+        return relation;
+    }
+
+    private static JsonArray groupedRelations(JsonArray relations)
+    {
         List<JsonElement> grouped = new ArrayList<>();
         relations.forEach(grouped::add);
         grouped.sort(java.util.Comparator.comparing(item -> item.getAsJsonObject().get("kind").getAsString()));
         JsonArray incoming = new JsonArray();
         grouped.forEach(incoming::add);
+        return incoming;
+    }
+
+    private static List<String> cloneWarnings(IProject project, Configuration targetConfig, MdObject source,
+        String newName, boolean extensionProject, MetadataCloneDestination destination)
+    {
         // The clone meets its source in the same project, and in another project of the same configuration: an
         // extension and its base either way round, or two extensions of one base.
         String sourceNote = destination == null ? null : destination.sourceNote(project.getName());
@@ -788,15 +880,12 @@ public final class MetadataClonePlan
             warnings.add(sameName);
         }
         String prefix = !extensionProject ? null
-            : prefixWarning(destination == null ? config : destination.configuration, source, newName);
+            : prefixWarning(targetConfig, source, newName);
         if (prefix != null)
         {
             warnings.add(prefix);
         }
-        return new MetadataClonePlan(fqn, content.toString(), incoming, complete, files, topFqns,
-            rootFile.getParent().getProjectRelativePath().toPortableString(),
-            rootFile.getProjectRelativePath().toPortableString(), String.valueOf(source.getUuid()),
-            graph.size(), warnings);
+        return warnings;
     }
 
     private static boolean sourcePath(String path, String folder)
@@ -832,6 +921,11 @@ public final class MetadataClonePlan
                 return true;
             }
         }
+        return ownedSourcePath(ref, folder, sourceFqn);
+    }
+
+    private static boolean ownedSourcePath(ReferenceInfo ref, String folder, String sourceFqn)
+    {
         if (ref.isBslReference && ref.identityPath != null && ref.identityPath.replace('\\', '/').contains("/src/"))
         {
             return sourcePath(ref.identityPath, folder);
@@ -881,6 +975,18 @@ public final class MetadataClonePlan
             return;
         }
         nodes.put(path, object);
+        walkContents(object, path, nodes, seen);
+        for (EReference ref : object.eClass().getEAllReferences())
+        {
+            if (external(ref) && !ref.isContainment() && !ref.isDerived() && modeledExternal(object, ref))
+            {
+                walkExternal(object.eGet(ref), ref, path, nodes, seen);
+            }
+        }
+    }
+
+    private static void walkContents(EObject object, String path, Map<String, EObject> nodes, Set<EObject> seen)
+    {
         Map<String, Integer> indexes = new java.util.HashMap<>();
         for (EObject child : PersistedContents.of(object))
         {
@@ -892,28 +998,25 @@ public final class MetadataClonePlan
             int index = indexes.merge(feature.getName(), 1, Integer::sum) - 1;
             walk(child, path + "/" + feature.getName() + (feature.isMany() ? "/" + index : ""), nodes, seen);
         }
-        for (EReference ref : object.eClass().getEAllReferences())
+    }
+
+    private static void walkExternal(Object value, EReference ref, String path, Map<String, EObject> nodes,
+        Set<EObject> seen)
+    {
+        if (value instanceof Collection<?>)
         {
-            if (!external(ref) || ref.isContainment() || ref.isDerived() || !modeledExternal(object, ref))
+            int index = 0;
+            for (Object child : (Collection<?>)value)
             {
-                continue;
-            }
-            Object value = object.eGet(ref);
-            if (value instanceof Collection<?>)
-            {
-                int index = 0;
-                for (Object child : (Collection<?>)value)
+                if (child instanceof EObject)
                 {
-                    if (child instanceof EObject)
-                    {
-                        walk((EObject)child, path + "/" + ref.getName() + "/" + index++, nodes, seen);
-                    }
+                    walk((EObject)child, path + "/" + ref.getName() + "/" + index++, nodes, seen);
                 }
             }
-            else if (value instanceof EObject)
-            {
-                walk((EObject)value, path + "/" + ref.getName(), nodes, seen);
-            }
+        }
+        else if (value instanceof EObject)
+        {
+            walk((EObject)value, path + "/" + ref.getName(), nodes, seen);
         }
     }
 
@@ -1090,26 +1193,7 @@ public final class MetadataClonePlan
         {
             if (row.getObject() == source)
             {
-                Map<EObject, EObject> remapped = new IdentityHashMap<>();
-                for (Map.Entry<String, EObject> entry : originals.entrySet())
-                {
-                    EObject counterpart = copies.get(entry.getKey());
-                    if (counterpart != null)
-                    {
-                        remapped.put(entry.getValue(), counterpart);
-                    }
-                }
-                EcoreUtil.Copier copier = new EcoreUtil.Copier()
-                {
-                    private static final long serialVersionUID = 1L;
-
-                    @Override
-                    public EObject get(Object key)
-                    {
-                        EObject mapped = remapped.get(key);
-                        return mapped == null ? super.get(key) : mapped;
-                    }
-                };
+                EcoreUtil.Copier copier = rightsCopier(originals, copies);
                 ObjectRights copied = (ObjectRights)copier.copy(row);
                 copier.copyReferences();
                 copied.setObject(clone);
@@ -1117,22 +1201,7 @@ public final class MetadataClonePlan
                 {
                     for (Rls rls : right.getRestrictionsByCondition())
                     {
-                        if (!rls.getFields().isEmpty())
-                        {
-                            List<DbViewFieldDef> fields = new ArrayList<>();
-                            for (DbViewFieldDef field : rls.getFields())
-                            {
-                                org.eclipse.emf.common.util.URI uri = EcoreUtil.getURI(field);
-                                DbViewFieldDef proxy = (DbViewFieldDef)EcoreUtil.create(field.eClass());
-                                org.eclipse.emf.common.util.URI replacement = retargetRlsFieldUri(uri,
-                                    ((IBmObject)source).bmGetFqn(), ((IBmObject)clone).bmGetFqn(),
-                                    ((IBmObject)clone).bmGetEngine().getId());
-                                ((org.eclipse.emf.ecore.InternalEObject)proxy).eSetProxyURI(replacement);
-                                fields.add(proxy);
-                            }
-                            rls.getFields().clear();
-                            rls.getFields().addAll(fields);
-                        }
+                        retargetFields(rls, source, clone);
                     }
                 }
                 role.getRights().removeIf(existing -> existing.getObject() == clone);
@@ -1141,6 +1210,51 @@ public final class MetadataClonePlan
             }
         }
         throw new IllegalArgumentException("The selected role no longer has a source rights row. Run preview again.");
+    }
+
+    private static EcoreUtil.Copier rightsCopier(Map<String, EObject> originals, Map<String, EObject> copies)
+    {
+        Map<EObject, EObject> remapped = new IdentityHashMap<>();
+        for (Map.Entry<String, EObject> entry : originals.entrySet())
+        {
+            EObject counterpart = copies.get(entry.getKey());
+            if (counterpart != null)
+            {
+                remapped.put(entry.getValue(), counterpart);
+            }
+        }
+        return new EcoreUtil.Copier()
+        {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public EObject get(Object key)
+            {
+                EObject mapped = remapped.get(key);
+                return mapped == null ? super.get(key) : mapped;
+            }
+        };
+    }
+
+    private static void retargetFields(Rls rls, EObject source, EObject clone)
+    {
+        if (rls.getFields().isEmpty())
+        {
+            return;
+        }
+        List<DbViewFieldDef> fields = new ArrayList<>();
+        for (DbViewFieldDef field : rls.getFields())
+        {
+            org.eclipse.emf.common.util.URI uri = EcoreUtil.getURI(field);
+            DbViewFieldDef proxy = (DbViewFieldDef)EcoreUtil.create(field.eClass());
+            org.eclipse.emf.common.util.URI replacement = retargetRlsFieldUri(uri,
+                ((IBmObject)source).bmGetFqn(), ((IBmObject)clone).bmGetFqn(),
+                ((IBmObject)clone).bmGetEngine().getId());
+            ((org.eclipse.emf.ecore.InternalEObject)proxy).eSetProxyURI(replacement);
+            fields.add(proxy);
+        }
+        rls.getFields().clear();
+        rls.getFields().addAll(fields);
     }
 
     /** Like native field copying, keep the generated field path and change its owning top FQN. */
@@ -1181,50 +1295,72 @@ public final class MetadataClonePlan
         for (Map.Entry<String, EObject> entry : graph.entrySet())
         {
             EObject node = entry.getValue();
-            if (entry.getKey().isEmpty() || (node instanceof IBmObject && ((IBmObject)node).bmIsTop()))
-            {
-                addFile(result, entry.getKey() + "@model", fs.getFile(node));
-            }
-            if (node instanceof HelpPage || node instanceof HtmlDocumentPage)
-            {
-                addFile(result, entry.getKey() + "@file", fs.getFile(node));
-            }
-            if (entry.getKey().isEmpty() && node instanceof CommonPicture)
-            {
-                addPictureContent(result, fs.getFile(node), source);
-            }
-            if (node instanceof FormPicture && PictureExtension.getType(node) != null)
-            {
-                IFile file = fs.getFile(node);
-                if (file == null)
-                {
-                    String fqn = PictureFqnUtil.buildFormPictureBlobFqn((FormPicture)node);
-                    if (fqn == null)
-                    {
-                        throw new IllegalArgumentException("Cannot identify an owned form picture. "
-                            + "Open the source form in EDT and repair its picture before cloning.");
-                    }
-                    PictureFqnParts parts = PictureFqnUtil.extractFormPictureBlobFqnParts(fqn);
-                    IFile form = fs.getFile(((IBmObject)node).bmGetTopObject());
-                    String items = StringUtils.capitalize(FormPackage.Literals.FORM_ITEM_CONTAINER__ITEMS.getName());
-                    file = form.getProject().getFile(form.getProjectRelativePath().removeLastSegments(1)
-                        .append(items).append(parts.getItem()).append(parts.getFeature())
-                        .addFileExtension(PictureExtension.getType(node)));
-                }
-                addFile(result, entry.getKey() + "@picture", file);
-            }
-            for (EReference ref : node.eClass().getEAllReferences())
-            {
-                if (!external(ref) || ref.isDerived()
-                    || com._1c.g5.v8.dt.md.MdUtil.isSuppressSettingsFeature(ref))
-                {
-                    continue;
-                }
-                addFile(result, entry.getKey() + "@" + ref.getName(),
-                    source ? externalFile(node, ref, fs) : fs.getFile(node, ref));
-            }
+            addModelFiles(result, entry.getKey(), node, fs);
+            addPictures(result, entry.getKey(), node, fs, source);
+            addExternalFiles(result, entry.getKey(), node, fs, source);
         }
         return result;
+    }
+
+    private static void addModelFiles(Map<String, IFile> result, String path, EObject node, IProjectFileSystemSupport fs)
+    {
+        if (path.isEmpty() || (node instanceof IBmObject && ((IBmObject)node).bmIsTop()))
+        {
+            addFile(result, path + "@model", fs.getFile(node));
+        }
+        if (node instanceof HelpPage || node instanceof HtmlDocumentPage)
+        {
+            addFile(result, path + "@file", fs.getFile(node));
+        }
+    }
+
+    private static void addPictures(Map<String, IFile> result, String path, EObject node,
+        IProjectFileSystemSupport fs, boolean source)
+    {
+        if (path.isEmpty() && node instanceof CommonPicture)
+        {
+            addPictureContent(result, fs.getFile(node), source);
+        }
+        if (node instanceof FormPicture && PictureExtension.getType(node) != null)
+        {
+            addFile(result, path + "@picture", pictureFile(node, fs));
+        }
+    }
+
+    private static IFile pictureFile(EObject node, IProjectFileSystemSupport fs)
+    {
+        IFile file = fs.getFile(node);
+        if (file == null)
+        {
+            String fqn = PictureFqnUtil.buildFormPictureBlobFqn((FormPicture)node);
+            if (fqn == null)
+            {
+                throw new IllegalArgumentException("Cannot identify an owned form picture. "
+                    + "Open the source form in EDT and repair its picture before cloning.");
+            }
+            PictureFqnParts parts = PictureFqnUtil.extractFormPictureBlobFqnParts(fqn);
+            IFile form = fs.getFile(((IBmObject)node).bmGetTopObject());
+            String items = StringUtils.capitalize(FormPackage.Literals.FORM_ITEM_CONTAINER__ITEMS.getName());
+            file = form.getProject().getFile(form.getProjectRelativePath().removeLastSegments(1)
+                .append(items).append(parts.getItem()).append(parts.getFeature())
+                .addFileExtension(PictureExtension.getType(node)));
+        }
+        return file;
+    }
+
+    private static void addExternalFiles(Map<String, IFile> result, String path, EObject node,
+        IProjectFileSystemSupport fs, boolean source)
+    {
+        for (EReference ref : node.eClass().getEAllReferences())
+        {
+            if (!external(ref) || ref.isDerived()
+                || com._1c.g5.v8.dt.md.MdUtil.isSuppressSettingsFeature(ref))
+            {
+                continue;
+            }
+            addFile(result, path + "@" + ref.getName(),
+                source ? externalFile(node, ref, fs) : fs.getFile(node, ref));
+        }
     }
 
     /** Marker in a resource key of a picture content file: it is exported by EDT, not copied byte for byte. */

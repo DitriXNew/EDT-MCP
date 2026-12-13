@@ -19,8 +19,9 @@ import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.ui.handlers.HandlerUtil;
 
+import com.ditrix.edt.mcp.server.tags.TagConstants;
 import com.ditrix.edt.mcp.server.tags.TagService;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 
 /**
@@ -35,19 +36,9 @@ import com.ditrix.edt.mcp.server.tags.model.Tag;
  */
 public class ToggleTagByIndexHandler extends AbstractTagHandler {
     
-    /**
-     * Command ID for the toggle tag command.
-     */
-    public static final String COMMAND_ID = "com.ditrix.edt.mcp.server.tags.toggleTag";
-    
-    /**
-     * Command parameter ID for the tag index (1-10, where 10 is represented as 0).
-     */
-    public static final String PARAM_TAG_INDEX = "com.ditrix.edt.mcp.server.tags.toggleTag.index";
-    
     @Override
     public Object execute(ExecutionEvent event) throws ExecutionException {
-        String indexParam = event.getParameter(PARAM_TAG_INDEX);
+        String indexParam = event.getParameter(TagConstants.PARAM_TAG_INDEX);
         if (indexParam == null) {
             return null;
         }
@@ -116,10 +107,10 @@ public class ToggleTagByIndexHandler extends AbstractTagHandler {
         List<ObjectInfo> objectsToProcess = new ArrayList<>();
         for (Iterator<?> it = ssel.iterator(); it.hasNext();) {
             Object element = it.next();
-            EObject mdObject = TagUtils.extractMdObject(element);
+            EObject mdObject = NavigatorObjects.extractMdObject(element);
             if (mdObject != null) {
-                IProject project = TagUtils.extractProjectFromElement(element);
-                String fqn = TagUtils.extractFqn(mdObject);
+                IProject project = NavigatorObjects.extractProjectFromElement(element);
+                String fqn = NavigatorObjects.extractFqn(mdObject);
                 if (project != null && fqn != null) {
                     objectsToProcess.add(new ObjectInfo(project, fqn));
                 }

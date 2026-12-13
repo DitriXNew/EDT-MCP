@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
@@ -20,7 +21,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Language;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * The ROOT a metadata FQN resolves against for one EDT project.
@@ -143,7 +143,7 @@ public final class MetadataScope
         {
             return null;
         }
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null)
         {
             return null;
@@ -225,6 +225,11 @@ public final class MetadataScope
             return null;
         }
         String eClassName = externalEClassName(typeToken);
+        return findObjectsByClass(eClassName);
+    }
+
+    private List<? extends MdObject> findObjectsByClass(String eClassName)
+    {
         if (eClassName == null)
         {
             // A configuration type token addressed inside an external-objects project: this root
@@ -347,7 +352,7 @@ public final class MetadataScope
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not read the base project of an external-objects project", //$NON-NLS-1$
+            Log.error("Could not read the base project of an external-objects project", //$NON-NLS-1$
                 e);
             return null;
         }
@@ -400,7 +405,7 @@ public final class MetadataScope
             // nothing" - and every caller would then report a real object as missing. The whole
             // point of this class is that "unknown" and "empty" are different answers, so the
             // failure travels instead of being flattened into data.
-            Activator.logError("Could not read the external objects of the project", e); //$NON-NLS-1$
+            Log.error("Could not read the external objects of the project", e); //$NON-NLS-1$
             throw new IllegalStateException("Could not read the external data processors / " //$NON-NLS-1$
                 + "reports of project '" + projectLabel() + "': " + rootCause(e) //$NON-NLS-1$ //$NON-NLS-2$
                 + ". The project may be starting or stopping - check list_projects for its state " //$NON-NLS-1$
@@ -467,7 +472,7 @@ public final class MetadataScope
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not read the project's declared languages", e); //$NON-NLS-1$
+            Log.error("Could not read the project's declared languages", e); //$NON-NLS-1$
         }
         return codes;
     }
@@ -532,7 +537,7 @@ public final class MetadataScope
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not read the project's default language", e); //$NON-NLS-1$
+            Log.error("Could not read the project's default language", e); //$NON-NLS-1$
         }
         List<String> declared = declaredLanguageOverride();
         return declared == null || declared.isEmpty() ? null : declared.get(0);
@@ -699,7 +704,7 @@ public final class MetadataScope
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not read the project's script variant", e); //$NON-NLS-1$
+            Log.error("Could not read the project's script variant", e); //$NON-NLS-1$
             return null;
         }
     }

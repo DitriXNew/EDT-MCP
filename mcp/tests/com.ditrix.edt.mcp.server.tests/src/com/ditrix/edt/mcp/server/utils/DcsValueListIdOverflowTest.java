@@ -24,7 +24,7 @@ public class DcsValueListIdOverflowTest
     @Test
     public void testOmittedIdAfterMaximumIsRefusedWithTheItemPath()
     {
-        var result = DcsSettingsWriter.buildValue(list("[{id:2147483647},{}]"), "sample");
+        var result = DcsSettingsValues.buildValue(list("[{id:2147483647},{}]"), "sample");
         assertOverflow(result.error, "sample.value.items[1]");
         assertNull("the partially built list must not escape", result.value);
     }
@@ -32,7 +32,7 @@ public class DcsValueListIdOverflowTest
     @Test
     public void testMaximumRemainsTheCeilingAfterALowerExplicitId()
     {
-        var result = DcsSettingsWriter.buildValue(list("[{id:2147483647},{id:5},{}]"), "sample");
+        var result = DcsSettingsValues.buildValue(list("[{id:2147483647},{id:5},{}]"), "sample");
         assertOverflow(result.error, "sample.value.items[2]");
         assertNull(result.value);
     }
@@ -40,7 +40,7 @@ public class DcsValueListIdOverflowTest
     @Test
     public void testNullIdAlsoRequiresExplicitIdsWhenTheRangeIsExhausted()
     {
-        var result = DcsSettingsWriter.buildValue(list("[{id:2147483647},{id:null},{}]"), "sample");
+        var result = DcsSettingsValues.buildValue(list("[{id:2147483647},{id:null},{}]"), "sample");
         assertOverflow(result.error, "sample.value.items[1]");
         assertNull(result.value);
     }
@@ -102,7 +102,7 @@ public class DcsValueListIdOverflowTest
 
     private static TypedValueList built(String items)
     {
-        var result = DcsSettingsWriter.buildValue(list(items), "sample");
+        var result = DcsSettingsValues.buildValue(list(items), "sample");
         assertNull(result.error, result.error);
         return (TypedValueList)result.value;
     }

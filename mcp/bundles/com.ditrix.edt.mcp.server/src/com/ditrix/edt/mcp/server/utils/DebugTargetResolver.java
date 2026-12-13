@@ -117,35 +117,7 @@ public final class DebugTargetResolver
         //    launch resolve here and wait event-driven via the suspend registry.
         if (applicationId != null && !applicationId.isEmpty())
         {
-            IDebugTarget launchTarget = DebugSessionRegistry.findActiveTarget(applicationId);
-            if (launchTarget != null && !launchTarget.isTerminated())
-            {
-                // A launch-owned target is exposed through the server-target view
-                // only when it genuinely IS a server target (a debug-mode standalone
-                // server — live SERVER-typed thread — whose suspends only the poll
-                // bridge observes). A plain launch-owned client session yields null
-                // here (listServerTargets excludes it), so it never takes the poll
-                // path and never reports serverTarget:true.
-                DebugServerTargetSupport.ServerTarget sameObject = serverTargetForTarget(launchTarget);
-                return new Resolution(launchTarget,
-                    canonicalIdFor(launchTarget, sameObject, applicationId), sameObject, false);
-            }
-
-            // 2) Server-target view: ServerApplication.<app>, bare app name, URL.
-            //    Do NOT echo the caller's raw id and do NOT blindly use the minted
-            //    ServerApplication.<app> id: when the same session is also owned by an
-            //    Eclipse launch, the registry keys its snapshots by the LAUNCH id, and
-            //    a second key form would split one session across two snapshot keys
-            //    (otherwise resume cleared one key while wait_for_break read the
-            //    other, returning a stale pre-resume snapshot as a fresh hit).
-            DebugServerTargetSupport.ServerTarget st = DebugServerTargetSupport.resolve(applicationId);
-            if (st != null && st.target != null && !st.target.isTerminated())
-            {
-                return new Resolution(st.target, canonicalIdFor(st.target, st, st.applicationId), st, false);
-            }
-            // Concrete id given but nothing matched — do NOT silently fall back to a
-            // lone session; the caller asked for a specific session.
-            return null;
+            return findLaunchTarget(applicationId);
         }
 
         // 3) Blank id — auto-resolve a single obvious session.
@@ -165,6 +137,39 @@ public final class DebugTargetResolver
         {
             return new Resolution(lone.target, canonicalIdFor(lone.target, lone, lone.applicationId), lone, true);
         }
+        return null;
+    }
+
+    private static Resolution findLaunchTarget(String applicationId)
+    {
+        IDebugTarget launchTarget = DebugSessionRegistry.findActiveTarget(applicationId);
+        if (launchTarget != null && !launchTarget.isTerminated())
+        {
+            // A launch-owned target is exposed through the server-target view
+            // only when it genuinely IS a server target (a debug-mode standalone
+            // server — live SERVER-typed thread — whose suspends only the poll
+            // bridge observes). A plain launch-owned client session yields null
+            // here (listServerTargets excludes it), so it never takes the poll
+            // path and never reports serverTarget:true.
+            DebugServerTargetSupport.ServerTarget sameObject = serverTargetForTarget(launchTarget);
+            return new Resolution(launchTarget,
+                canonicalIdFor(launchTarget, sameObject, applicationId), sameObject, false);
+        }
+
+        // 2) Server-target view: ServerApplication.<app>, bare app name, URL.
+        //    Do NOT echo the caller's raw id and do NOT blindly use the minted
+        //    ServerApplication.<app> id: when the same session is also owned by an
+        //    Eclipse launch, the registry keys its snapshots by the LAUNCH id, and
+        //    a second key form would split one session across two snapshot keys
+        //    (otherwise resume cleared one key while wait_for_break read the
+        //    other, returning a stale pre-resume snapshot as a fresh hit).
+        DebugServerTargetSupport.ServerTarget st = DebugServerTargetSupport.resolve(applicationId);
+        if (st != null && st.target != null && !st.target.isTerminated())
+        {
+            return new Resolution(st.target, canonicalIdFor(st.target, st, st.applicationId), st, false);
+        }
+        // Concrete id given but nothing matched — do NOT silently fall back to a
+        // lone session; the caller asked for a specific session.
         return null;
     }
 

@@ -85,8 +85,11 @@ jobs:
       - name: Maven build
         working-directory: mcp
         env:
-          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
+          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC -Duser.language=en -Duser.country=US
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+
+      - name: Check Tycho compiler warnings
+        run: python3 .github/scripts/check_tycho_warnings.py "$RUNNER_TEMP/mvn.log"
 
       - name: Verify full p2 metadata
         run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository full
@@ -139,7 +142,7 @@ jobs:
           name: MCP-EDT.v${{ steps.version.outputs.version }}
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository/
 
-      # Layering rules over the compiled bundle; frozen rules fail only on a NEW violation.
+      # Strict layering and package cycle checks over the compiled bundle.
       - name: Architecture rules (ArchUnit)
         run: mvn --batch-mode --no-transfer-progress -f tools/arch-check/pom.xml test
 

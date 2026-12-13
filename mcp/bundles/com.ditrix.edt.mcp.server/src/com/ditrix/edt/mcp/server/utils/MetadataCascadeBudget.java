@@ -9,17 +9,14 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
-import com.ditrix.edt.mcp.server.tools.base.WriteExportBarrier;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * The phase registry of every bounded synchronous path, and the caps derived from it.
  * <p>
- * Each HTTP path first pays McpServer.TOOL_QUEUE_WAIT_MS, then the envelopes of its {@link Path#phases phases}
- * in order, then McpServer.TOOL_CANCELLATION_RESERVE_MS (outer BoundedJob cancellation graces) and
- * McpServer.TOOL_DELIVERY_RESERVE_MS. That sum is at most McpServer.DEFERRED_RESPONSE_DEADLINE_MS (570s)
+ * Each HTTP path first pays ServerTiming.TOOL_QUEUE_WAIT_MS, then the envelopes of its {@link Path#phases phases}
+ * in order, then ServerTiming.TOOL_CANCELLATION_RESERVE_MS (outer BoundedJob cancellation graces) and
+ * ServerTiming.TOOL_DELIVERY_RESERVE_MS. That sum is at most ServerTiming.DEFERRED_RESPONSE_DEADLINE_MS (570s)
  * for every accepted timeout T and both host kinds: every MAX_* below is DERIVED from the registry.
  * <p>
  * An {@link Kind#ENVELOPE} phase is timed by us around inner waits with their own answers (settle, lookup,
@@ -73,7 +70,7 @@ public final class MetadataCascadeBudget
     {
         DELETE_PREVIEW(60), DELETE_CONFIRM(60), RENAME_CONFIRM(60), RENAME_PREVIEW_POLL(0),
         EXTENSIONS_READ(10), EXTENSIONS_CONFIRM(10), DEBUG(1), CONSENT_STANDALONE(
-            PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+            ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
 
         /** Smallest accepted T, in seconds. */
         public final int minSeconds;
@@ -143,7 +140,7 @@ public final class MetadataCascadeBudget
         public int maxSeconds()
         {
             long fixed = Math.max(totalMs(0L, HostKind.WINDOWED), totalMs(0L, HostKind.HEADLESS));
-            return (int)((McpServer.DEFERRED_RESPONSE_DEADLINE_MS - fixed) / 1000L);
+            return (int)((ServerTiming.DEFERRED_RESPONSE_DEADLINE_MS - fixed) / 1000L);
         }
 
         private static Phase preflight()
@@ -164,8 +161,8 @@ public final class MetadataCascadeBudget
     }
 
     /** Admission, cancellation graces and delivery around every path's phases. */
-    public static final long RESERVES_MS = McpServer.TOOL_QUEUE_WAIT_MS + McpServer.TOOL_CANCELLATION_RESERVE_MS
-        + McpServer.TOOL_DELIVERY_RESERVE_MS;
+    public static final long RESERVES_MS = ServerTiming.TOOL_QUEUE_WAIT_MS + ServerTiming.TOOL_CANCELLATION_RESERVE_MS
+        + ServerTiming.TOOL_DELIVERY_RESERVE_MS;
 
     /** The post-delete export waits: one windowed, the export and its headless retry headless. */
     public static long deletePostWaitMs(HostKind host)

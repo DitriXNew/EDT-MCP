@@ -7,6 +7,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -120,7 +122,7 @@ public class RenamePreviewJobTest
                     settles.incrementAndGet();
                     return null;
                 });
-                RenameMetadataObjectTool.IRenameAction blocked = (progress, monitor) -> {
+                HostedRename.IRenameAction blocked = (progress, monitor) -> {
                     release.await();
                     return PREVIEW;
                 };
@@ -148,7 +150,7 @@ public class RenamePreviewJobTest
         try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
         {
             RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> null);
-            RenameMetadataObjectTool.IRenameAction work = (progress, monitor) -> "preview " + runs.incrementAndGet();
+            HostedRename.IRenameAction work = (progress, monitor) -> "preview " + runs.incrementAndGet();
             assertEquals("preview 1", start(tool, "Catalog.Products", "Goods", 5, 5_000, work));
             assertEquals("preview 2", start(tool, "Catalog.Products", "Goods", 5, 5_000, work));
         }
@@ -163,7 +165,7 @@ public class RenamePreviewJobTest
             try
             {
                 RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> null);
-                RenameMetadataObjectTool.IRenameAction blocked = (progress, monitor) -> {
+                HostedRename.IRenameAction blocked = (progress, monitor) -> {
                     release.await();
                     return PREVIEW;
                 };
@@ -291,7 +293,7 @@ public class RenamePreviewJobTest
             try
             {
                 RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> null);
-                RenameMetadataObjectTool.IRenameAction blocked = (progress, monitor) -> {
+                HostedRename.IRenameAction blocked = (progress, monitor) -> {
                     release.await();
                     return PREVIEW;
                 };
@@ -310,26 +312,26 @@ public class RenamePreviewJobTest
     }
 
     private static RenameMetadataObjectTool tool(BackgroundJobs jobs,
-        RenameMetadataObjectTool.CascadeSettler settler) throws Exception
+        RenamePreflight.CascadeSettler settler) throws Exception
     {
         Constructor<RenameMetadataObjectTool> ctor = RenameMetadataObjectTool.class.getDeclaredConstructor(
-            RenameMetadataObjectTool.CascadeSettler.class, BackgroundJobs.class);
+            RenamePreflight.CascadeSettler.class, BackgroundJobs.class);
         ctor.setAccessible(true);
         return ctor.newInstance(settler, jobs);
     }
 
     private static String start(RenameMetadataObjectTool tool, String fqn, String name, int wait,
-        long timeout, RenameMetadataObjectTool.IRenameAction action) throws Exception
+        long timeout, HostedRename.IRenameAction action) throws Exception
     {
         return start(tool, fqn, name, false, 20, wait, timeout, action);
     }
 
     private static String start(RenameMetadataObjectTool tool, String fqn, String name, boolean exclude,
-        int maxResults, int wait, long timeout, RenameMetadataObjectTool.IRenameAction action) throws Exception
+        int maxResults, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            RenameMetadataObjectTool.IRenameAction.class);
+            HostedRename.IRenameAction.class);
         method.setAccessible(true);
         return (String)method.invoke(tool, "Demo", fqn, name, exclude, maxResults, wait, timeout, action);
     }

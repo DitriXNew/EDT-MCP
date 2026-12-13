@@ -4,15 +4,19 @@ package com.ditrix.edt.mcp.server.preferences;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
@@ -25,6 +29,7 @@ public class HeadlessToolSettingsTest
         var registry = McpToolRegistry.getInstance();
         var savedTools = registry.getAllTools();
         var settings = ToolSettingsService.getInstance();
+        registry.setPolicy(settings);
         var savedEnvironment = settings.environment;
         Field preset = ToolSettingsService.class.getDeclaredField("sessionPreset");
         preset.setAccessible(true);

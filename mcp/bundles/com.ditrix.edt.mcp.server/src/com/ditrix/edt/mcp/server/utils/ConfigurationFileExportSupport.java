@@ -20,6 +20,7 @@ import java.util.Locale;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IConfigurationAware;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -42,7 +43,6 @@ import com._1c.g5.v8.dt.platform.services.core.runtimes.execution.RuntimeExecuti
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.RuntimeInstallation;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Platform side of {@code export_configuration_to_file}: the output-file rules, the reading of
@@ -176,6 +176,11 @@ public final class ConfigurationFileExportSupport
             return new OutputFile(null, key + " '" + path + "' must name a file ending in .cf " //$NON-NLS-1$ //$NON-NLS-2$
                 + "(a configuration) or .cfe (an extension)."); //$NON-NLS-1$
         }
+        return validateOutputParent(key, path);
+    }
+
+    private static OutputFile validateOutputParent(String key, Path path)
+    {
         Path parent = path.getParent();
         if (parent == null || !Files.isDirectory(parent))
         {
@@ -334,7 +339,7 @@ public final class ConfigurationFileExportSupport
         }
         catch (IOException | RuntimeException e)
         {
-            Activator.logInfo("export_configuration_to_file: could not remove " + path + ": " //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("export_configuration_to_file: could not remove " + path + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + e.getMessage());
             return false;
         }
@@ -406,7 +411,7 @@ public final class ConfigurationFileExportSupport
         }
         catch (RuntimeException e)
         {
-            Activator.logError("export_configuration_to_file: could not read the synchronization " //$NON-NLS-1$
+            Log.error("export_configuration_to_file: could not read the synchronization " //$NON-NLS-1$
                 + "state of project " + projectName, e); //$NON-NLS-1$
             return new SyncReading(SyncState.UNKNOWN, "the synchronization state of project '" //$NON-NLS-1$
                 + projectName + "' could not be read: " + PlatformFailures.describe(e)); //$NON-NLS-1$

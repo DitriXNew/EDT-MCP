@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataAppearanceChanges;
+import com.ditrix.edt.mcp.server.utils.MetadataAppearancePreparation;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static org.junit.Assert.assertEquals;
@@ -254,7 +256,7 @@ public class ModifyMetadataToolAppearanceTest
         IBmTransaction tx = Mockito.mock(IBmTransaction.class);
         Mockito.doReturn(inTx).when(tx).getObjectById(42L);
 
-        MetadataPropertyApplier.PreparedChange.picture(feature, null, Long.valueOf(42L)).applyTo(button, tx);
+        MetadataAppearanceChanges.picture(feature, null, Long.valueOf(42L)).applyTo(button, tx);
 
         EObject pictureRef = (EObject)button.eGet(feature);
         assertSame(inTx, pictureRef.eGet(McorePackage.Literals.PICTURE_REF__PICTURE, false));
@@ -269,7 +271,7 @@ public class ModifyMetadataToolAppearanceTest
         EObject proxy = MdClassFactory.eINSTANCE.createCommonPicture();
         ((InternalEObject)proxy).eSetProxyURI(URI.createURI("v8:/Pictures/v8.3.27#/StdPicture.Add")); //$NON-NLS-1$
 
-        MetadataPropertyApplier.PreparedChange.picture(feature, proxy, null).applyTo(button, null);
+        MetadataAppearanceChanges.picture(feature, proxy, null).applyTo(button, null);
 
         EObject pictureRef = (EObject)button.eGet(feature);
         assertSame(proxy, pictureRef.eGet(McorePackage.Literals.PICTURE_REF__PICTURE, false));
@@ -283,11 +285,11 @@ public class ModifyMetadataToolAppearanceTest
         EStructuralFeature feature = button.eClass().getEStructuralFeature("picture"); //$NON-NLS-1$
         EObject proxy = MdClassFactory.eINSTANCE.createCommonPicture();
         ((InternalEObject)proxy).eSetProxyURI(URI.createURI("v8:/Pictures/v8.3.27#/StdPicture.Add")); //$NON-NLS-1$
-        MetadataPropertyApplier.PreparedChange.picture(feature, proxy, null).applyTo(button, null);
+        MetadataAppearanceChanges.picture(feature, proxy, null).applyTo(button, null);
         assertTrue("precondition: the button has a picture", button.eIsSet(feature)); //$NON-NLS-1$
 
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
-        assertNull(MetadataPropertyApplier.preparePictureClear("picture", //$NON-NLS-1$
+        assertNull(MetadataAppearancePreparation.preparePictureClear("picture", //$NON-NLS-1$
             JsonParser.parseString("{clear:true}"), feature, out)); //$NON-NLS-1$
         assertEquals("a clear queues exactly one change", 1, out.size()); //$NON-NLS-1$
         out.get(0).applyTo(button, null);
@@ -309,7 +311,7 @@ public class ModifyMetadataToolAppearanceTest
         Button button = FormFactory.eINSTANCE.createButton();
         EStructuralFeature feature = button.eClass().getEStructuralFeature("picture"); //$NON-NLS-1$
 
-        MetadataPropertyApplier.PreparedChange.pictureClear(feature).applyTo(button, null);
+        MetadataAppearanceChanges.pictureClear(feature).applyTo(button, null);
 
         assertFalse(button.eIsSet(feature));
     }
@@ -332,7 +334,7 @@ public class ModifyMetadataToolAppearanceTest
     {
         FormField field = FormFactory.eINSTANCE.createFormField();
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
-        String error = MetadataPropertyApplier.prepareAppearanceWith(true, "titleTextColor", //$NON-NLS-1$
+        String error = MetadataAppearancePreparation.prepareAppearanceWith(true, "titleTextColor", //$NON-NLS-1$
             JsonParser.parseString("{color:'Web.NoSuchColor'}"), null, //$NON-NLS-1$
             catalogue("v8:/Colors/Web/v8.3.27", "Web.AliceBlue"), //$NON-NLS-1$ //$NON-NLS-2$
             field.eClass().getEStructuralFeature("titleTextColor"), out); //$NON-NLS-1$
@@ -349,7 +351,7 @@ public class ModifyMetadataToolAppearanceTest
         Configuration items, IEObjectProvider catalogue, EObject holder)
     {
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
-        String error = MetadataPropertyApplier.prepareAppearanceWith(color, property,
+        String error = MetadataAppearancePreparation.prepareAppearanceWith(color, property,
             JsonParser.parseString(json), items, catalogue,
             holder.eClass().getEStructuralFeature(property), out);
         assertNull(error, error);

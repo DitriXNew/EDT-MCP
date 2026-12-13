@@ -251,24 +251,24 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        SlotClaim first = registry.claimSlot("Trade"); //$NON-NLS-1$
+        SlotClaim first = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
         // Nothing has been registered yet - this is exactly the window the whole preparation used
         // to run in, with the slot free as far as every reading was concerned.
-        SlotClaim second = registry.claimSlot("Erp"); //$NON-NLS-1$
+        SlotClaim second = registry.registration().claimSlot("Erp"); //$NON-NLS-1$
 
         assertTrue("the first launch must get the slot", first.granted()); //$NON-NLS-1$
         assertFalse("and the second must not, even though nothing is registered yet", //$NON-NLS-1$
             second.granted());
-        assertEquals("no session exists yet, so nothing may claim one does", 0, registry.size()); //$NON-NLS-1$
+        assertEquals("no session exists yet, so nothing may claim one does", 0, registry.lookup().size()); //$NON-NLS-1$
     }
 
     @Test
     public void testTheRefusedLaunchIsToldALaunchIsInFlightAndNotToCancelAComparison()
     {
         ComparisonSessionRegistry registry = registry();
-        registry.claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().claimSlot("Trade"); //$NON-NLS-1$
 
-        String message = registry.claimSlot("Erp").refusal().toJson(); //$NON-NLS-1$
+        String message = registry.registration().claimSlot("Erp").refusal().toJson(); //$NON-NLS-1$
 
         assertTrue("the refusal must name the project being prepared: " + message, //$NON-NLS-1$
             message.contains("Trade")); //$NON-NLS-1$
@@ -283,24 +283,24 @@ public class ComparisonSessionRegistryTest
     public void testTheGrantedIdIsTheIdTheComparisonKeeps()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim claim = registry.claimSlot("Trade"); //$NON-NLS-1$
+        SlotClaim claim = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
 
-        String id = registry.adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry.registration().adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
 
         assertEquals("the caller quotes the id the slot was reserved under, or the reservation " //$NON-NLS-1$
             + "and the comparison are two different things to the reader", //$NON-NLS-1$
             claim.comparisonId(), id);
-        assertNotNull("and it must resolve to the session", registry.handle(id)); //$NON-NLS-1$
+        assertNotNull("and it must resolve to the session", registry.lookup().handle(id)); //$NON-NLS-1$
     }
 
     @Test
     public void testAnAdoptedClaimStopsBlockingTheNextLaunchAndTheSessionTakesOver()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim claim = registry.claimSlot("Trade"); //$NON-NLS-1$
-        registry.adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
+        SlotClaim claim = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
 
-        String message = registry.claimSlot("Erp").refusal().toJson(); //$NON-NLS-1$
+        String message = registry.registration().claimSlot("Erp").refusal().toJson(); //$NON-NLS-1$
 
         assertTrue("now there IS a comparison, so the refusal is the one that names it: " //$NON-NLS-1$
             + message, message.contains(claim.comparisonId()));
@@ -310,12 +310,12 @@ public class ComparisonSessionRegistryTest
     public void testWithdrawingAClaimGivesTheSlotToTheNextLaunch()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim first = registry.claimSlot("Trade"); //$NON-NLS-1$
+        SlotClaim first = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
 
         assertTrue("the launch that took the claim gives it back", //$NON-NLS-1$
-            registry.withdrawClaim(first.comparisonId()));
+            registry.registration().withdrawClaim(first.comparisonId()));
 
-        assertTrue("and the slot is free again", registry.claimSlot("Erp").granted()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("and the slot is free again", registry.registration().claimSlot("Erp").granted()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -327,13 +327,13 @@ public class ComparisonSessionRegistryTest
     public void testWithdrawingNeverDropsARegisteredSession()
     {
         ComparisonSessionRegistry registry = registry();
-        String registered = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String registered = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
         assertFalse("a registered comparison is not a claim and cannot be withdrawn as one", //$NON-NLS-1$
-            registry.withdrawClaim(registered));
+            registry.registration().withdrawClaim(registered));
         assertEquals("the record of a comparison EDT may be running must survive", 1, //$NON-NLS-1$
-            registry.size());
-        assertNotNull(registry.handle(registered));
+            registry.lookup().size());
+        assertNotNull(registry.lookup().handle(registered));
     }
 
     /**
@@ -346,24 +346,24 @@ public class ComparisonSessionRegistryTest
     public void testWithdrawingAnAdoptedClaimDoesNothingAtAll()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim claim = registry.claimSlot("Trade"); //$NON-NLS-1$
-        registry.adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
+        SlotClaim claim = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
 
         assertFalse("the claim is spent; what stands now is a session", //$NON-NLS-1$
-            registry.withdrawClaim(claim.comparisonId()));
-        assertEquals(1, registry.size());
+            registry.registration().withdrawClaim(claim.comparisonId()));
+        assertEquals(1, registry.lookup().size());
     }
 
     @Test
     public void testAWithdrawnClaimCannotBeAdopted()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim claim = registry.claimSlot("Trade"); //$NON-NLS-1$
-        registry.withdrawClaim(claim.comparisonId());
+        SlotClaim claim = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().withdrawClaim(claim.comparisonId());
 
         try
         {
-            registry.adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
+            registry.registration().adoptClaim(claim.comparisonId(), handle("Trade"), batch()); //$NON-NLS-1$
             fail("a launch that gave the slot back must not be able to register under it"); //$NON-NLS-1$
         }
         catch (IllegalStateException expected)
@@ -371,7 +371,7 @@ public class ComparisonSessionRegistryTest
             assertTrue(expected.getMessage(),
                 expected.getMessage().contains("no longer holds EDT's single comparison slot")); //$NON-NLS-1$
         }
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     @Test
@@ -380,9 +380,9 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
-        String live = registry.register(handle, batch());
+        String live = registry.registration().register(handle, batch());
 
-        SlotClaim claim = registry.claimSlot("Erp"); //$NON-NLS-1$
+        SlotClaim claim = registry.registration().claimSlot("Erp"); //$NON-NLS-1$
 
         assertFalse(claim.granted());
         assertTrue(claim.refusal().toJson(), claim.refusal().toJson().contains(live));
@@ -397,15 +397,15 @@ public class ComparisonSessionRegistryTest
     public void testAClaimNobodyCameBackForIsReclaimed()
     {
         ComparisonSessionRegistry registry = registry();
-        registry.claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().claimSlot("Trade"); //$NON-NLS-1$
 
         assertFalse("inside the budget the claim still holds the slot", //$NON-NLS-1$
-            registry.claimSlot("Erp").granted()); //$NON-NLS-1$
+            registry.registration().claimSlot("Erp").granted()); //$NON-NLS-1$
 
         clock.now += 5L * 60L * 1000L;
 
         assertTrue("past it, the slot goes to the launch that is actually here", //$NON-NLS-1$
-            registry.claimSlot("Erp").granted()); //$NON-NLS-1$
+            registry.registration().claimSlot("Erp").granted()); //$NON-NLS-1$
     }
 
     /**
@@ -437,7 +437,7 @@ public class ComparisonSessionRegistryTest
                     Thread.currentThread().interrupt();
                     return;
                 }
-                if (registry.claimSlot("Trade").granted()) //$NON-NLS-1$
+                if (registry.registration().claimSlot("Trade").granted()) //$NON-NLS-1$
                 {
                     granted.incrementAndGet();
                 }
@@ -465,10 +465,10 @@ public class ComparisonSessionRegistryTest
     public void testAWithdrawnClaimsIdIsNeverIssuedAgain()
     {
         ComparisonSessionRegistry registry = registry();
-        SlotClaim withdrawn = registry.claimSlot("Trade"); //$NON-NLS-1$
-        registry.withdrawClaim(withdrawn.comparisonId());
+        SlotClaim withdrawn = registry.registration().claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().withdrawClaim(withdrawn.comparisonId());
 
-        String registered = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String registered = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
         assertNotEquals("a claim and a registration draw on the SAME counter: an id a client " //$NON-NLS-1$
             + "kept from a refused launch must never come back naming a different comparison", //$NON-NLS-1$
@@ -580,7 +580,7 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
@@ -595,7 +595,7 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
@@ -610,12 +610,12 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
-        assertEquals("the comparison is still running, so its record must stay", 1, registry.size()); //$NON-NLS-1$
-        assertTrue("and it must still be findable under its id", registry.find(id).isPresent()); //$NON-NLS-1$
+        assertEquals("the comparison is still running, so its record must stay", 1, registry.lookup().size()); //$NON-NLS-1$
+        assertTrue("and it must still be findable under its id", registry.lookup().find(id).isPresent()); //$NON-NLS-1$
     }
 
     /**
@@ -631,13 +631,13 @@ public class ComparisonSessionRegistryTest
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
         launchProgress.beginsAfterAsks = 3;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
         assertEquals("once EDT is under way the comparison is ended for real", //$NON-NLS-1$
             SlotHandback.Verdict.FREED, handback.verdict());
-        assertEquals("and the record goes, because the slot is confirmed free", 0, registry.size()); //$NON-NLS-1$
+        assertEquals("and the record goes, because the slot is confirmed free", 0, registry.lookup().size()); //$NON-NLS-1$
     }
 
     @Test
@@ -648,7 +648,7 @@ public class ComparisonSessionRegistryTest
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
         launchProgress.beginsAfterAsks = 3;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
@@ -667,7 +667,7 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
@@ -689,7 +689,7 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.reachable = false;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
 
@@ -709,14 +709,14 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        registry.register(handle, batch());
+        registry.registration().register(handle, batch());
         clock.now += TTL + 1;
 
-        int reclaimed = registry.sweep();
+        int reclaimed = registry.cleanup().sweep();
 
         assertEquals("nothing was reclaimed, because nothing was ended", 0, reclaimed); //$NON-NLS-1$
         assertTrue("and EDT was asked for nothing", releaser.released.isEmpty()); //$NON-NLS-1$
-        assertEquals("the record stays, so a later sweep can retry", 1, registry.size()); //$NON-NLS-1$
+        assertEquals("the record stays, so a later sweep can retry", 1, registry.lookup().size()); //$NON-NLS-1$
     }
 
     @Test
@@ -726,9 +726,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        registry.register(handle, batch());
+        registry.registration().register(handle, batch());
 
-        int freed = registry.releaseAll();
+        int freed = registry.cleanup().releaseAll();
 
         assertEquals("nothing could be given back", 0, freed); //$NON-NLS-1$
         assertTrue("and the bundle stopping is not a reason to brick EDT's comparison support", //$NON-NLS-1$
@@ -741,20 +741,20 @@ public class ComparisonSessionRegistryTest
     public void testWithdrawingAnUnstartedLaunchDropsTheRecord()
     {
         ComparisonSessionRegistry registry = registry();
-        String id = registry.register(handle("Main"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Main"), batch()); //$NON-NLS-1$
 
         SlotHandback handback = registry.withdrawUnstartedLaunch(id);
 
         assertEquals(SlotHandback.Verdict.NEVER_STARTED, handback.verdict());
         assertEquals("a reservation for a launch that never happened must not survive it", //$NON-NLS-1$
-            0, registry.size());
+            0, registry.lookup().size());
     }
 
     @Test
     public void testWithdrawingAnUnstartedLaunchAsksThePlatformNothing()
     {
         ComparisonSessionRegistry registry = registry();
-        String id = registry.register(handle("Main"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Main"), batch()); //$NON-NLS-1$
 
         registry.withdrawUnstartedLaunch(id);
 
@@ -790,14 +790,14 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBackRefusedLaunch(id, SlotHandback.Ending.CLOSED);
 
         assertEquals("a refusal plus an answer of 'not running it' is a refusal, not an unknown", //$NON-NLS-1$
             SlotHandback.Verdict.LAUNCH_REFUSED, handback.verdict());
         assertEquals("the reservation for a refused launch must not outlive it and refuse every " //$NON-NLS-1$
-            + "later launch until the idle TTL expires", 0, registry.size()); //$NON-NLS-1$
+            + "later launch until the idle TTL expires", 0, registry.lookup().size()); //$NON-NLS-1$
     }
 
     @Test
@@ -807,7 +807,7 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         registry.handBackRefusedLaunch(id, SlotHandback.Ending.CLOSED);
 
@@ -826,12 +826,12 @@ public class ComparisonSessionRegistryTest
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.reachable = false;
         releaser.serviceGone = true;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBackRefusedLaunch(id, SlotHandback.Ending.CLOSED);
 
         assertEquals(SlotHandback.Verdict.UNREACHABLE, handback.verdict());
-        assertEquals("nothing was established, so the record stays", 1, registry.size()); //$NON-NLS-1$
+        assertEquals("nothing was established, so the record stays", 1, registry.lookup().size()); //$NON-NLS-1$
     }
 
     @Test
@@ -843,13 +843,13 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         releaser.explode = true;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBackRefusedLaunch(id, SlotHandback.Ending.CLOSED);
 
         assertEquals(SlotHandback.Verdict.NOT_FREED, handback.verdict());
         assertEquals("a failed hand-back keeps the record on this path like on every other", //$NON-NLS-1$
-            1, registry.size());
+            1, registry.lookup().size());
     }
 
     @Test
@@ -858,7 +858,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBackRefusedLaunch(id, SlotHandback.Ending.CLOSED);
 
@@ -934,8 +934,8 @@ public class ComparisonSessionRegistryTest
     @Test
     public void testTwoRegistryLivesDoNotIssueTheSameId()
     {
-        String first = registry().register(handle("Main"), batch()); //$NON-NLS-1$
-        String second = registry().register(handle("Main"), batch()); //$NON-NLS-1$
+        String first = registry().registration().register(handle("Main"), batch()); //$NON-NLS-1$
+        String second = registry().registration().register(handle("Main"), batch()); //$NON-NLS-1$
 
         assertNotEquals("the first id of a new registry must not repeat the first id of the old", //$NON-NLS-1$
             first, second);
@@ -946,8 +946,8 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        String first = registry.register(handle("Main"), batch()); //$NON-NLS-1$
-        String second = registry.register(handle("Main"), batch()); //$NON-NLS-1$
+        String first = registry.registration().register(handle("Main"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(handle("Main"), batch()); //$NON-NLS-1$
 
         String token = first.substring("cmp-".length(), first.lastIndexOf('-')); //$NON-NLS-1$
         assertFalse("an id without a registry token is the collision this test exists for: " //$NON-NLS-1$
@@ -962,7 +962,7 @@ public class ComparisonSessionRegistryTest
     @Test
     public void testIdStaysShortAndReadable()
     {
-        String id = registry().register(handle("Main"), batch()); //$NON-NLS-1$
+        String id = registry().registration().register(handle("Main"), batch()); //$NON-NLS-1$
 
         assertTrue("an id must read as cmp-<token>-<n>: " + id, //$NON-NLS-1$
             id.matches("cmp-[0-9a-z]+-[0-9]+")); //$NON-NLS-1$
@@ -976,9 +976,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
 
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        Optional<ComparisonSession> found = registry.find(id);
+        Optional<ComparisonSession> found = registry.lookup().find(id);
         assertTrue(found.isPresent());
         assertSame(handle, found.get().handle());
         assertEquals("Trade", found.get().projectName()); //$NON-NLS-1$
@@ -989,11 +989,11 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        String first = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        String second = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String first = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
         assertFalse(first.equals(second));
-        assertEquals(2, registry.size());
+        assertEquals(2, registry.lookup().size());
     }
 
     /**
@@ -1007,15 +1007,15 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL + 1;
-        int swept = registry.sweep();
+        int swept = registry.cleanup().sweep();
 
         assertEquals(1, swept);
         assertEquals(Collections.singletonList(id), releaser.released);
-        assertEquals(0, registry.size());
-        assertFalse(registry.find(id).isPresent());
+        assertEquals(0, registry.lookup().size());
+        assertFalse(registry.lookup().find(id).isPresent());
     }
 
     @Test
@@ -1024,13 +1024,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL - 1;
 
-        assertEquals(0, registry.sweep());
+        assertEquals(0, registry.cleanup().sweep());
         assertTrue(releaser.released.isEmpty());
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
     }
 
     /** Using a comparison must keep it alive; otherwise a long read would be swept mid-way. */
@@ -1040,13 +1040,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL - 1;
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
         clock.now += TTL - 1;
 
-        assertEquals(0, registry.sweep());
+        assertEquals(0, registry.cleanup().sweep());
         assertTrue(releaser.released.isEmpty());
     }
 
@@ -1058,13 +1058,13 @@ public class ComparisonSessionRegistryTest
     public void releaseAllReleasesEverySession()
     {
         ComparisonSessionRegistry registry = registry();
-        String first = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        String second = registry.register(handle("Erp"), batch()); //$NON-NLS-1$
+        String first = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(handle("Erp"), batch()); //$NON-NLS-1$
 
-        assertEquals(2, registry.releaseAll());
+        assertEquals(2, registry.cleanup().releaseAll());
 
         assertEquals(Arrays.asList(first, second), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1081,14 +1081,14 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         releaser.explode = true;
-        String first = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        String second = registry.register(handle("Erp"), batch()); //$NON-NLS-1$
+        String first = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(handle("Erp"), batch()); //$NON-NLS-1$
 
         assertEquals("a hand-back that failed is not a session confirmed free", 0, //$NON-NLS-1$
-            registry.releaseAll());
+            registry.cleanup().releaseAll());
 
         assertEquals(Arrays.asList(first, second), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     @Test
@@ -1096,15 +1096,15 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle keptHandle = handle("Erp"); //$NON-NLS-1$
-        String first = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        String second = registry.register(keptHandle, batch());
+        String first = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(keptHandle, batch());
         liveHandles.live = Collections.singletonList(keptHandle);
 
         assertEquals(SlotHandback.Verdict.FREED,
             registry.handBack(first, SlotHandback.Ending.CLOSED).verdict());
 
         assertEquals(Collections.singletonList(first), releaser.released);
-        assertTrue(registry.find(second).isPresent());
+        assertTrue(registry.lookup().find(second).isPresent());
     }
 
     // ============ A shut-down registry owns nothing and may not be given anything ============
@@ -1120,11 +1120,11 @@ public class ComparisonSessionRegistryTest
     public void registeringIsRefusedOnceTheRegistryHasBeenShutDown()
     {
         ComparisonSessionRegistry registry = registry();
-        registry.closeAndReleaseAll();
+        registry.cleanup().closeAndReleaseAll();
 
         try
         {
-            registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+            registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
             fail("a shut-down registry must refuse to own a comparison"); //$NON-NLS-1$
         }
         catch (IllegalStateException expected)
@@ -1132,7 +1132,7 @@ public class ComparisonSessionRegistryTest
             assertTrue("the refusal must say nothing was started", //$NON-NLS-1$
                 expected.getMessage().contains("Nothing was started")); //$NON-NLS-1$
         }
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /** Shutting down still releases what was there: closing is added to releaseAll, not instead. */
@@ -1140,13 +1140,13 @@ public class ComparisonSessionRegistryTest
     public void shuttingDownReleasesEverySessionItHolds()
     {
         ComparisonSessionRegistry registry = registry();
-        String first = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        String second = registry.register(handle("Erp"), batch()); //$NON-NLS-1$
+        String first = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String second = registry.registration().register(handle("Erp"), batch()); //$NON-NLS-1$
 
-        assertEquals(2, registry.closeAndReleaseAll());
+        assertEquals(2, registry.cleanup().closeAndReleaseAll());
 
         assertEquals(Arrays.asList(first, second), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     @Test
@@ -1173,9 +1173,9 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
 
         assertEquals("the answer must come from EDT on every lookup, not from the map", 1, //$NON-NLS-1$
             liveHandles.asked);
@@ -1194,15 +1194,15 @@ public class ComparisonSessionRegistryTest
         // Seen alive FIRST: an absence is a disappearance only after a presence, so the sequence
         // this test is about - EDT had it, EDT lost it - has to include the "had it" half.
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
 
         liveHandles.live = Collections.emptyList();
 
-        assertFalse(registry.find(id).isPresent());
+        assertFalse(registry.lookup().find(id).isPresent());
 
         assertTrue(releaser.released.isEmpty());
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1217,20 +1217,20 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         liveHandles.live = Collections.emptyList();
 
         assertTrue("a launch that has not surfaced yet is not a launch that ended", //$NON-NLS-1$
-            registry.find(id).isPresent());
-        assertEquals(1, registry.size());
+            registry.lookup().find(id).isPresent());
+        assertEquals(1, registry.lookup().size());
         assertTrue("and nothing may be handed back on the strength of it", //$NON-NLS-1$
             releaser.released.isEmpty());
 
         // ... and the moment EDT does list it, the ordinary rule applies again.
         liveHandles.live = Collections.singletonList(handle);
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
         liveHandles.live = Collections.emptyList();
-        assertFalse("once seen, an absence IS a disappearance", registry.find(id).isPresent()); //$NON-NLS-1$
+        assertFalse("once seen, an absence IS a disappearance", registry.lookup().find(id).isPresent()); //$NON-NLS-1$
     }
 
     /**
@@ -1242,11 +1242,11 @@ public class ComparisonSessionRegistryTest
     public void aSessionEdtHasNotListedYetStillHoldsTheSlot()
     {
         ComparisonSessionRegistry registry = registry();
-        String id = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
         liveHandles.live = Collections.emptyList();
 
-        assertEquals(id, registry.activeComparisonId());
-        assertEquals(Collections.singletonList(id), registry.ids());
+        assertEquals(id, registry.lookup().activeComparisonId());
+        assertEquals(Collections.singletonList(id), registry.lookup().ids());
     }
 
     /**
@@ -1259,14 +1259,14 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         liveHandles.failure = new IllegalStateException("workspace is closed"); //$NON-NLS-1$
 
-        Optional<ComparisonSession> found = registry.find(id);
+        Optional<ComparisonSession> found = registry.lookup().find(id);
 
         assertTrue(found.isPresent());
         assertSame(handle, found.get().handle());
-        assertEquals(1, registry.size());
+        assertEquals(1, registry.lookup().size());
     }
 
     @Test
@@ -1274,8 +1274,8 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        assertFalse(registry.find("cmp-999").isPresent()); //$NON-NLS-1$
-        assertFalse(registry.find(null).isPresent());
+        assertFalse(registry.lookup().find("cmp-999").isPresent()); //$NON-NLS-1$
+        assertFalse(registry.lookup().find(null).isPresent());
         assertEquals("an unknown id must not consult EDT at all", 0, liveHandles.asked); //$NON-NLS-1$
     }
 
@@ -1285,13 +1285,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle firstHandle = handle("Trade"); //$NON-NLS-1$
         ComparisonProcessHandle secondHandle = handle("Erp"); //$NON-NLS-1$
-        String first = registry.register(firstHandle, batch());
-        String second = registry.register(secondHandle, batch());
+        String first = registry.registration().register(firstHandle, batch());
+        String second = registry.registration().register(secondHandle, batch());
         liveHandles.live = Arrays.asList(firstHandle, secondHandle);
 
-        assertEquals(Arrays.asList(first, second), registry.ids());
+        assertEquals(Arrays.asList(first, second), registry.lookup().ids());
         assertEquals(Arrays.asList(first, second),
-            Arrays.asList(registry.list().get(0).comparisonId(), registry.list().get(1).comparisonId()));
+            Arrays.asList(registry.lookup().list().get(0).comparisonId(), registry.lookup().list().get(1).comparisonId()));
     }
 
     /**
@@ -1307,15 +1307,15 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle forgotten = handle("Trade"); //$NON-NLS-1$
         ComparisonProcessHandle held = handle("Erp"); //$NON-NLS-1$
         liveHandles.live = Arrays.asList(forgotten, held);
-        String forgottenId = registry.register(forgotten, batch());
-        String heldId = registry.register(held, batch());
-        assertEquals(Arrays.asList(forgottenId, heldId), registry.ids());
+        String forgottenId = registry.registration().register(forgotten, batch());
+        String heldId = registry.registration().register(held, batch());
+        assertEquals(Arrays.asList(forgottenId, heldId), registry.lookup().ids());
         // EDT stops listing the first one - it ended without going through us.
         liveHandles.live = Collections.singletonList(held);
 
-        assertEquals(Collections.singletonList(heldId), registry.ids());
-        assertEquals("the forgotten session must not stay in the map either", 1, registry.size()); //$NON-NLS-1$
-        assertFalse(registry.find(forgottenId).isPresent());
+        assertEquals(Collections.singletonList(heldId), registry.lookup().ids());
+        assertEquals("the forgotten session must not stay in the map either", 1, registry.lookup().size()); //$NON-NLS-1$
+        assertFalse(registry.lookup().find(forgottenId).isPresent());
     }
 
     /**
@@ -1329,13 +1329,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL - 1;
-        assertEquals(Collections.singletonList(id), registry.ids());
+        assertEquals(Collections.singletonList(id), registry.lookup().ids());
         clock.now += 2;
 
-        assertEquals(1, registry.sweep());
+        assertEquals(1, registry.cleanup().sweep());
         assertEquals(Collections.singletonList(id), releaser.released);
     }
 
@@ -1347,11 +1347,11 @@ public class ComparisonSessionRegistryTest
     public void idsThatCannotBeCheckedAreStillNamed()
     {
         ComparisonSessionRegistry registry = registry();
-        String id = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
         liveHandles.failure = new IllegalStateException("workspace is closed"); //$NON-NLS-1$
 
-        assertEquals(Collections.singletonList(id), registry.ids());
-        assertEquals(1, registry.size());
+        assertEquals(Collections.singletonList(id), registry.lookup().ids());
+        assertEquals(1, registry.lookup().size());
     }
 
     @Test
@@ -1362,10 +1362,10 @@ public class ComparisonSessionRegistryTest
         CompareMergeProcessBatch batch = batch();
         liveHandles.live = Collections.singletonList(handle);
 
-        String id = registry.register(handle, batch);
+        String id = registry.registration().register(handle, batch);
 
-        assertSame(handle, registry.handle(id));
-        assertSame(batch, registry.batch(id));
+        assertSame(handle, registry.lookup().handle(id));
+        assertSame(batch, registry.lookup().batch(id));
     }
 
     /**
@@ -1379,13 +1379,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertNotNull(registry.handle(id));
+        String id = registry.registration().register(handle, batch());
+        assertNotNull(registry.lookup().handle(id));
 
         liveHandles.live = Collections.emptyList();
 
-        assertNull(registry.handle(id));
-        assertNull(registry.batch(id));
+        assertNull(registry.lookup().handle(id));
+        assertNull(registry.lookup().batch(id));
     }
 
     @Test
@@ -1393,8 +1393,8 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        assertNull(registry.handle("cmp-999")); //$NON-NLS-1$
-        assertNull(registry.batch("cmp-999")); //$NON-NLS-1$
+        assertNull(registry.lookup().handle("cmp-999")); //$NON-NLS-1$
+        assertNull(registry.lookup().batch("cmp-999")); //$NON-NLS-1$
     }
 
     /**
@@ -1409,15 +1409,15 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle first = handle("Trade"); //$NON-NLS-1$
         ComparisonProcessHandle second = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Arrays.asList(first, second);
-        String firstId = registry.register(first, batch());
-        String secondId = registry.register(second, batch());
-        assertEquals(secondId, registry.activeComparisonId());
+        String firstId = registry.registration().register(first, batch());
+        String secondId = registry.registration().register(second, batch());
+        assertEquals(secondId, registry.lookup().activeComparisonId());
         liveHandles.live = Collections.singletonList(second);
 
-        assertEquals(secondId, registry.activeComparisonId());
+        assertEquals(secondId, registry.lookup().activeComparisonId());
 
         assertFalse("the session EDT forgot must not stay in the map", //$NON-NLS-1$
-            registry.ids().contains(firstId));
+            registry.lookup().ids().contains(firstId));
     }
 
     /**
@@ -1432,13 +1432,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        registry.register(handle, batch());
-        assertNotNull(registry.activeComparisonId());
+        registry.registration().register(handle, batch());
+        assertNotNull(registry.lookup().activeComparisonId());
 
         liveHandles.live = Collections.emptyList();
 
-        assertNull(registry.activeComparisonId());
-        assertEquals(0, registry.size());
+        assertNull(registry.lookup().activeComparisonId());
+        assertEquals(0, registry.lookup().size());
     }
 
     // === the sweep is reached, not merely available ===
@@ -1456,15 +1456,15 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle abandoned = handle("Trade"); //$NON-NLS-1$
         ComparisonProcessHandle fresh = handle("Erp"); //$NON-NLS-1$
         liveHandles.live = Arrays.asList(abandoned, fresh);
-        String abandonedId = registry.register(abandoned, batch());
+        String abandonedId = registry.registration().register(abandoned, batch());
 
         clock.now += TTL + 1;
-        String freshId = registry.register(fresh, batch());
+        String freshId = registry.registration().register(fresh, batch());
 
-        assertTrue(registry.find(freshId).isPresent());
+        assertTrue(registry.lookup().find(freshId).isPresent());
         assertEquals("the abandoned session must be released by the lookup itself", //$NON-NLS-1$
             Collections.singletonList(abandonedId), releaser.released);
-        assertEquals(1, registry.size());
+        assertEquals(1, registry.lookup().size());
     }
 
     /**
@@ -1478,13 +1478,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL + 1;
 
-        assertFalse(registry.find(id).isPresent());
+        assertFalse(registry.lookup().find(id).isPresent());
         assertEquals(Collections.singletonList(id), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1498,11 +1498,11 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL + 1;
 
-        assertNull(registry.activeComparisonId());
+        assertNull(registry.lookup().activeComparisonId());
         assertEquals(Collections.singletonList(id), releaser.released);
     }
 
@@ -1516,11 +1516,11 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL + 1;
 
-        assertTrue(registry.ids().isEmpty());
+        assertTrue(registry.lookup().ids().isEmpty());
         assertEquals(Collections.singletonList(id), releaser.released);
     }
 
@@ -1535,15 +1535,15 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         clock.now += TTL - 1;
 
-        assertTrue(registry.find(id).isPresent());
-        assertEquals(id, registry.activeComparisonId());
-        assertEquals(Collections.singletonList(id), registry.ids());
+        assertTrue(registry.lookup().find(id).isPresent());
+        assertEquals(id, registry.lookup().activeComparisonId());
+        assertEquals(Collections.singletonList(id), registry.lookup().ids());
         assertTrue(releaser.released.isEmpty());
-        assertEquals(1, registry.size());
+        assertEquals(1, registry.lookup().size());
     }
 
     // === a release says what it achieved, not merely that a record existed ===
@@ -1566,7 +1566,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         releaser.explode = true;
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CLOSED);
@@ -1576,9 +1576,9 @@ public class ComparisonSessionRegistryTest
         assertTrue("and the record is kept so the caller can retry", handback.recordKept()); //$NON-NLS-1$
         assertEquals("the stop was attempted", Collections.singletonList(id), releaser.released); //$NON-NLS-1$
         assertEquals("the session is still registered, so it can still be named and retried", 1, //$NON-NLS-1$
-            registry.size());
+            registry.lookup().size());
         assertEquals("and it still holds EDT's single slot as far as anybody here knows", id, //$NON-NLS-1$
-            registry.activeComparisonId());
+            registry.lookup().activeComparisonId());
     }
 
     /**
@@ -1597,7 +1597,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         releaser.serviceGone = true;
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
@@ -1607,9 +1607,9 @@ public class ComparisonSessionRegistryTest
             handback.slotIsFree());
         assertTrue(handback.recordKept());
         assertEquals("the session must survive a request the platform never received", 1, //$NON-NLS-1$
-            registry.size());
+            registry.lookup().size());
         assertTrue("and stay addressable, because retrying is the only way back", //$NON-NLS-1$
-            registry.find(id).isPresent());
+            registry.lookup().find(id).isPresent());
     }
 
     /**
@@ -1623,7 +1623,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         releaser.explode = true;
 
         String sentence = registry.handBack(id, SlotHandback.Ending.CLOSED).sentence();
@@ -1641,7 +1641,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         releaser.serviceGone = true;
 
         String sentence = registry.handBack(id, SlotHandback.Ending.CLOSED).sentence();
@@ -1662,7 +1662,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CLOSED);
 
@@ -1684,8 +1684,8 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle first = handle("Trade"); //$NON-NLS-1$
         ComparisonProcessHandle second = handle("Erp"); //$NON-NLS-1$
         liveHandles.live = Arrays.asList(first, second);
-        String cancelled = registry.register(first, batch());
-        String closed = registry.register(second, batch());
+        String cancelled = registry.registration().register(first, batch());
+        String closed = registry.registration().register(second, batch());
 
         SlotHandback afterCancel = registry.handBack(cancelled, SlotHandback.Ending.CANCELLED);
         SlotHandback afterClose = registry.handBack(closed, SlotHandback.Ending.CLOSED);
@@ -1707,8 +1707,8 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         liveHandles.live = Collections.emptyList();
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CLOSED);
@@ -1718,7 +1718,7 @@ public class ComparisonSessionRegistryTest
             handback.slotIsFree());
         assertTrue("a handle the platform has forgotten must not be handed back to it", //$NON-NLS-1$
             releaser.released.isEmpty());
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1763,11 +1763,11 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         // The lookup is part of the fixture, not decoration: "gone" means EDT was seen holding the
         // handle FIRST, so without one reading that saw it live, a later absence is read as "not
         // listed yet" and the hand-back reaches the platform instead.
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
         liveHandles.live = Collections.emptyList();
 
         SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CLOSED);
@@ -1783,13 +1783,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         assertEquals(SlotHandback.Verdict.FREED,
             registry.handBack(id, SlotHandback.Ending.CLOSED).verdict());
 
         assertEquals(Collections.singletonList(id), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1804,14 +1804,14 @@ public class ComparisonSessionRegistryTest
         ComparisonEngine.uninstall();
         ComparisonSessionRegistry shared = ComparisonSessionRegistry.shared();
 
-        assertNull(shared.handle("cmp-1")); //$NON-NLS-1$
-        assertNull(shared.activeComparisonId());
+        assertNull(shared.lookup().handle("cmp-1")); //$NON-NLS-1$
+        assertNull(shared.lookup().activeComparisonId());
         assertEquals(SlotHandback.Verdict.NOT_REGISTERED,
             shared.handBack("cmp-1", SlotHandback.Ending.CLOSED).verdict()); //$NON-NLS-1$
 
         try
         {
-            shared.register(handle("Trade"), batch()); //$NON-NLS-1$
+            shared.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
             fail("the detached registry must refuse to own a session"); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -1837,18 +1837,18 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         // Seen alive once, so a LATER absence would count - this is the state in which the defect
         // fired, and without it the never-seen latch would mask the answer being tested.
-        assertTrue(registry.find(id).isPresent());
+        assertTrue(registry.lookup().find(id).isPresent());
 
         liveHandles.reachable = false;
 
         assertTrue("the session must survive a question nobody could ask", //$NON-NLS-1$
-            registry.find(id).isPresent());
-        assertEquals(id, registry.activeComparisonId());
-        assertEquals(Collections.singletonList(id), registry.ids());
-        assertEquals(1, registry.size());
+            registry.lookup().find(id).isPresent());
+        assertEquals(id, registry.lookup().activeComparisonId());
+        assertEquals(Collections.singletonList(id), registry.lookup().ids());
+        assertEquals(1, registry.lookup().size());
         assertTrue("and nothing may be handed back on the strength of an unasked question", //$NON-NLS-1$
             releaser.released.isEmpty());
     }
@@ -1863,13 +1863,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
 
         liveHandles.live = Collections.emptyList();
 
-        assertFalse(registry.find(id).isPresent());
-        assertEquals(0, registry.size());
+        assertFalse(registry.lookup().find(id).isPresent());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -1888,8 +1888,8 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         liveHandles.reachable = false;
         releaser.explode = true;
 
@@ -1899,7 +1899,7 @@ public class ComparisonSessionRegistryTest
         assertEquals("the hand-back was attempted, not skipped as 'already gone'", //$NON-NLS-1$
             Collections.singletonList(id), releaser.released);
         assertEquals("and the record is kept, because nothing was confirmed free", 1, //$NON-NLS-1$
-            registry.size());
+            registry.lookup().size());
     }
 
     // ============ a read in flight is not idle ============
@@ -1916,17 +1916,17 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        try (ComparisonSessionRegistry.Lease lease = registry.lease(id))
+        try (ComparisonSessionRegistry.Lease lease = registry.lookup().lease(id))
         {
             assertTrue(lease.held());
             assertEquals(handle, lease.handle());
             clock.now += TTL + 1;
 
-            assertEquals("a leased session is not idle", 0, registry.sweep()); //$NON-NLS-1$
+            assertEquals("a leased session is not idle", 0, registry.cleanup().sweep()); //$NON-NLS-1$
             assertTrue("and must not have been handed back", releaser.released.isEmpty()); //$NON-NLS-1$
-            assertEquals(1, registry.size());
+            assertEquals(1, registry.lookup().size());
         }
     }
 
@@ -1940,19 +1940,19 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        ComparisonSessionRegistry.Lease lease = registry.lease(id);
+        ComparisonSessionRegistry.Lease lease = registry.lookup().lease(id);
         clock.now += TTL + 1;
         lease.close();
         // Closing TOUCHES the session, so the TTL restarts from the end of the read: a read that
         // outlasted the TTL has just proved the comparison is in use, and reclaiming it on the very
         // next sweep would only move the defect one call later.
-        assertEquals("the TTL restarts when the read ends", 0, registry.sweep()); //$NON-NLS-1$
+        assertEquals("the TTL restarts when the read ends", 0, registry.cleanup().sweep()); //$NON-NLS-1$
 
         clock.now += TTL + 1;
 
-        assertEquals(1, registry.sweep());
+        assertEquals(1, registry.cleanup().sweep());
         assertEquals(Collections.singletonList(id), releaser.released);
     }
 
@@ -1962,7 +1962,7 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
 
-        try (ComparisonSessionRegistry.Lease lease = registry.lease("cmp-nope")) //$NON-NLS-1$
+        try (ComparisonSessionRegistry.Lease lease = registry.lookup().lease("cmp-nope")) //$NON-NLS-1$
         {
             assertFalse(lease.held());
             assertNull(lease.handle());
@@ -1980,20 +1980,20 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        ComparisonSessionRegistry.Lease outer = registry.lease(id);
-        ComparisonSessionRegistry.Lease inner = registry.lease(id);
+        ComparisonSessionRegistry.Lease outer = registry.lookup().lease(id);
+        ComparisonSessionRegistry.Lease inner = registry.lookup().lease(id);
         inner.close();
         inner.close();
         clock.now += TTL + 1;
 
-        assertEquals("the outer read still holds it", 0, registry.sweep()); //$NON-NLS-1$
+        assertEquals("the outer read still holds it", 0, registry.cleanup().sweep()); //$NON-NLS-1$
 
         outer.close();
         clock.now += TTL + 1;
 
-        assertEquals(1, registry.sweep());
+        assertEquals(1, registry.cleanup().sweep());
     }
 
     // ============ The sweep may not lose what it could not give back ============
@@ -2002,7 +2002,7 @@ public class ComparisonSessionRegistryTest
      * The defect: the sweep removed every expired record unconditionally and discarded what the
      * hand-back reported. A TTL that fell while the service was away, or a stop that threw, made
      * the session vanish from this map while its virtual project and private BM store could still
-     * be open - {@link ComparisonSessionRegistry#activeComparisonId()} then answered "nothing
+     * be open - {@link ComparisonSessionRegistry.Lookup#activeComparisonId()} then answered "nothing
      * holds the slot", the next launch was let through, and EDT's one-comparison-per-instance
      * assertion refused it with no sentence anybody could act on.
      */
@@ -2012,17 +2012,17 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         releaser.explode = true;
         clock.now += TTL + 1L;
 
-        assertEquals("nothing was reclaimed, so nothing may be counted", 0, registry.sweep()); //$NON-NLS-1$
+        assertEquals("nothing was reclaimed, so nothing may be counted", 0, registry.cleanup().sweep()); //$NON-NLS-1$
 
         assertEquals("the stop WAS attempted", Collections.singletonList(id), releaser.released); //$NON-NLS-1$
-        assertEquals("and the record stays: it may still hold the slot", 1, registry.size()); //$NON-NLS-1$
+        assertEquals("and the record stays: it may still hold the slot", 1, registry.lookup().size()); //$NON-NLS-1$
         assertEquals("so a refusal can still name it, with a remedy attached", id, //$NON-NLS-1$
-            registry.activeComparisonId());
+            registry.lookup().activeComparisonId());
     }
 
     /** The next sweep retries, so a session stranded by a passing failure reclaims itself. */
@@ -2032,17 +2032,17 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         releaser.explode = true;
         clock.now += TTL + 1L;
-        assertEquals(0, registry.sweep());
+        assertEquals(0, registry.cleanup().sweep());
 
         releaser.explode = false;
 
-        assertEquals(1, registry.sweep());
-        assertEquals(0, registry.size());
-        assertNull(registry.activeComparisonId());
+        assertEquals(1, registry.cleanup().sweep());
+        assertEquals(0, registry.lookup().size());
+        assertNull(registry.lookup().activeComparisonId());
     }
 
     /**
@@ -2055,14 +2055,14 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         clock.now += TTL + 1L;
 
-        assertEquals(1, registry.sweep());
+        assertEquals(1, registry.cleanup().sweep());
 
         assertEquals(Collections.singletonList(id), releaser.released);
-        assertEquals(0, registry.size());
+        assertEquals(0, registry.lookup().size());
     }
 
     /**
@@ -2076,16 +2076,16 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
-        assertTrue(registry.find(id).isPresent());
+        String id = registry.registration().register(handle, batch());
+        assertTrue(registry.lookup().find(id).isPresent());
         liveHandles.live = Collections.emptyList();
         clock.now += TTL + 1L;
 
-        assertEquals(1, registry.sweep());
+        assertEquals(1, registry.cleanup().sweep());
 
         assertTrue(releaser.released.isEmpty());
-        assertEquals(0, registry.size());
-        assertNull(registry.activeComparisonId());
+        assertEquals(0, registry.lookup().size());
+        assertNull(registry.lookup().activeComparisonId());
     }
 
     // ==================== The bundle stopping is the LAST call, so it is not an ordinary one ====================
@@ -2110,9 +2110,9 @@ public class ComparisonSessionRegistryTest
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
         launchProgress.beginsAfterAsks = 3;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        int freed = registry.closeAndReleaseAll();
+        int freed = registry.cleanup().closeAndReleaseAll();
 
         assertEquals("a launch that got under way during the wait must be ENDED, not abandoned " //$NON-NLS-1$
             + "with its virtual project still on EDT", 1, freed); //$NON-NLS-1$
@@ -2128,9 +2128,9 @@ public class ComparisonSessionRegistryTest
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
         launchProgress.beginsAfterAsks = 3;
-        registry.register(handle, batch());
+        registry.registration().register(handle, batch());
 
-        registry.closeAndReleaseAll();
+        registry.cleanup().closeAndReleaseAll();
 
         assertTrue("the shutdown must poll the platform rather than decide on one reading", //$NON-NLS-1$
             pause.paused > 0);
@@ -2146,11 +2146,11 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         launchProgress.begun = Boolean.FALSE;
-        registry.register(handle("Trade"), batch()); //$NON-NLS-1$
-        registry.register(handle("Erp"), batch()); //$NON-NLS-1$
-        registry.register(handle("Retail"), batch()); //$NON-NLS-1$
+        registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
+        registry.registration().register(handle("Erp"), batch()); //$NON-NLS-1$
+        registry.registration().register(handle("Retail"), batch()); //$NON-NLS-1$
 
-        registry.closeAndReleaseAll();
+        registry.cleanup().closeAndReleaseAll();
 
         // Three sessions against one budget: a per-session wait would spend three of them, and the
         // fake pause advances the fake clock so the count IS the budget in poll-sized steps.
@@ -2172,9 +2172,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        registry.register(handle, batch());
+        registry.registration().register(handle, batch());
 
-        int freed = registry.closeAndReleaseAll();
+        int freed = registry.cleanup().closeAndReleaseAll();
 
         assertEquals("nothing could be given back", 0, freed); //$NON-NLS-1$
         assertTrue("and the bundle stopping is not a reason to brick EDT's comparison support", //$NON-NLS-1$
@@ -2198,9 +2198,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        List<IStatus> recorded = record(bundle, registry::closeAndReleaseAll);
+        List<IStatus> recorded = record(bundle, registry.cleanup()::closeAndReleaseAll);
 
         assertNotNull("the comparison EDT kept must be named, or it is lost silently: " //$NON-NLS-1$
             + recorded, noticeAbout(recorded, id));
@@ -2216,9 +2216,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        IStatus about = noticeAbout(record(bundle, registry::closeAndReleaseAll), id);
+        IStatus about = noticeAbout(record(bundle, registry.cleanup()::closeAndReleaseAll), id);
 
         assertNotNull(about);
         assertTrue("the project must be in the line: " + about.getMessage(), //$NON-NLS-1$
@@ -2235,9 +2235,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        IStatus about = noticeAbout(record(bundle, registry::closeAndReleaseAll), id);
+        IStatus about = noticeAbout(record(bundle, registry.cleanup()::closeAndReleaseAll), id);
 
         assertNotNull(about);
         assertTrue("the operator must be told what is still allocated: " + about.getMessage(), //$NON-NLS-1$
@@ -2258,9 +2258,9 @@ public class ComparisonSessionRegistryTest
         ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
         liveHandles.live = new ArrayList<>(Arrays.asList(handle));
         launchProgress.begun = Boolean.FALSE;
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
-        IStatus about = noticeAbout(record(bundle, registry::closeAndReleaseAll), id);
+        IStatus about = noticeAbout(record(bundle, registry.cleanup()::closeAndReleaseAll), id);
 
         assertNotNull(about);
         assertFalse("there is nothing left to repeat the request into: " + about.getMessage(), //$NON-NLS-1$
@@ -2279,9 +2279,9 @@ public class ComparisonSessionRegistryTest
         assertNotNull(bundle);
         ComparisonSessionRegistry registry = registry();
         releaser.explode = true;
-        String id = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
-        List<IStatus> recorded = record(bundle, registry::closeAndReleaseAll);
+        List<IStatus> recorded = record(bundle, registry.cleanup()::closeAndReleaseAll);
 
         assertTrue("the shutdown's own notice must be there, and not merely the release failure " //$NON-NLS-1$
             + "the releaser already logs: " + recorded, //$NON-NLS-1$
@@ -2296,9 +2296,9 @@ public class ComparisonSessionRegistryTest
         Bundle bundle = FrameworkUtil.getBundle(ComparisonSessionRegistry.class);
         assertNotNull(bundle);
         ComparisonSessionRegistry registry = registry();
-        String id = registry.register(handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry.registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
-        List<IStatus> recorded = record(bundle, registry::closeAndReleaseAll);
+        List<IStatus> recorded = record(bundle, registry.cleanup()::closeAndReleaseAll);
 
         assertNull("a comparison that WAS given back may not be reported as stranded: " + recorded, //$NON-NLS-1$
             noticeAbout(recorded, id));
@@ -2380,19 +2380,19 @@ public class ComparisonSessionRegistryTest
     public void testAClockCorrectedBackwardsDoesNotKeepAnAbandonedClaimAlive()
     {
         ComparisonSessionRegistry registry = registry();
-        registry.claimSlot("Trade"); //$NON-NLS-1$
+        registry.registration().claimSlot("Trade"); //$NON-NLS-1$
 
         // Corrected backwards, and OBSERVED - a step nobody looks at is a step nobody can decline
         // to charge for.
         clock.now -= AN_HOUR;
         assertFalse("a correction is not elapsed time, so the claim is still inside its budget", //$NON-NLS-1$
-            registry.claimSlot("Erp").granted()); //$NON-NLS-1$
+            registry.registration().claimSlot("Erp").granted()); //$NON-NLS-1$
 
         clock.now += CLAIM_BUDGET + 1;
 
         assertTrue("a whole claim budget of REAL time has passed since the claim was taken, and " //$NON-NLS-1$
             + "that is what the budget is about - not where the clock happens to point", //$NON-NLS-1$
-            registry.claimSlot("Erp").granted()); //$NON-NLS-1$
+            registry.registration().claimSlot("Erp").granted()); //$NON-NLS-1$
     }
 
     /**
@@ -2406,15 +2406,15 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        registry.register(handle, batch());
+        registry.registration().register(handle, batch());
 
         clock.now -= AN_HOUR;
-        assertEquals("a correction ages nothing: no time has passed", 0, registry.sweep()); //$NON-NLS-1$
+        assertEquals("a correction ages nothing: no time has passed", 0, registry.cleanup().sweep()); //$NON-NLS-1$
 
         clock.now += TTL + 1;
 
         assertEquals("the session then sat untouched for a whole TTL of REAL time, and that is " //$NON-NLS-1$
-            + "what the TTL is about", 1, registry.sweep()); //$NON-NLS-1$
+            + "what the TTL is about", 1, registry.cleanup().sweep()); //$NON-NLS-1$
     }
 
     /**
@@ -2432,7 +2432,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.singletonList(handle);
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
         launchProgress.begun = Boolean.FALSE;
         pause.stepBackOnFirstPauseMillis = AN_HOUR;
 
@@ -2527,8 +2527,8 @@ public class ComparisonSessionRegistryTest
     @Test
     public void testTwoRegistriesDoNotGetTokensOneApart()
     {
-        long first = tokenValue(registry().register(handle("Trade"), batch())); //$NON-NLS-1$
-        long second = tokenValue(registry().register(handle("Erp"), batch())); //$NON-NLS-1$
+        long first = tokenValue(registry().registration().register(handle("Trade"), batch())); //$NON-NLS-1$
+        long second = tokenValue(registry().registration().register(handle("Erp"), batch())); //$NON-NLS-1$
 
         assertNotEquals("a token one greater than the last one is a counter, and a counter is " //$NON-NLS-1$
             + "exactly what the wall-clock seed was there to carry across JVMs", 1L, //$NON-NLS-1$
@@ -2539,7 +2539,7 @@ public class ComparisonSessionRegistryTest
     public void testTheIdTokenIsNotDrawnFromTheWallClock()
     {
         long before = System.currentTimeMillis();
-        long token = tokenValue(registry().register(handle("Trade"), batch())); //$NON-NLS-1$
+        long token = tokenValue(registry().registration().register(handle("Trade"), batch())); //$NON-NLS-1$
         long after = System.currentTimeMillis();
 
         // An hour either way, because the seed was taken when this class was LOADED rather than
@@ -2558,7 +2558,7 @@ public class ComparisonSessionRegistryTest
     @Test
     public void testTheIdKeepsTheShapeTheWireExpects()
     {
-        String id = registry().register(handle("Trade"), batch()); //$NON-NLS-1$
+        String id = registry().registration().register(handle("Trade"), batch()); //$NON-NLS-1$
 
         assertTrue("the id must stay cmp-<eight base-36 characters>-<counter>: " + id, //$NON-NLS-1$
             id.matches("cmp-[0-9a-z]{8}-\\d+")); //$NON-NLS-1$
@@ -2571,7 +2571,7 @@ public class ComparisonSessionRegistryTest
         Set<String> tokens = new HashSet<>();
         for (int i = 0; i < 64; i++)
         {
-            tokens.add(tokenOf(registry().register(handle("Trade"), batch()))); //$NON-NLS-1$
+            tokens.add(tokenOf(registry().registration().register(handle("Trade"), batch()))); //$NON-NLS-1$
         }
 
         assertEquals("two registries sharing a token would issue the same ids from their two " //$NON-NLS-1$
@@ -2613,13 +2613,13 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         ComparisonProcessHandle handle = handle("Trade"); //$NON-NLS-1$
         liveHandles.live = Collections.emptyList();
-        String id = registry.register(handle, batch());
+        String id = registry.registration().register(handle, batch());
 
         assertFalse("EDT has not listed it, so the launch has not surfaced yet", //$NON-NLS-1$
-            registry.find(id).get().seenAliveByEdt());
+            registry.lookup().find(id).get().seenAliveByEdt());
 
         liveHandles.live = Collections.singletonList(handle);
 
-        assertTrue(registry.find(id).get().seenAliveByEdt());
+        assertTrue(registry.lookup().find(id).get().seenAliveByEdt());
     }
 }

@@ -2,24 +2,19 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils.clientwindow;
 
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.Function;
 
-import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.ILaunch;
 import org.eclipse.debug.core.ILaunchConfiguration;
-import org.eclipse.debug.core.ILaunchManager;
 import org.eclipse.debug.core.model.IProcess;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
-import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
@@ -27,7 +22,6 @@ import com.google.gson.Gson;
 import com.google.gson.JsonParser;
 import com._1c.g5.v8.dt.debug.core.launchconfigurations.DtLaunch;
 import com._1c.g5.v8.dt.debug.core.model.IDebugMonitoringManager;
-import com._1c.g5.wiring.ServiceAccess;
 
 /** Thin LaunchTool integration: dispatch normally, or prepare EDT then own an isolated process. */
 public final class ClientWindowLaunch
@@ -40,7 +34,7 @@ public final class ClientWindowLaunch
             var json = JsonParser.parseString(response).getAsJsonObject();
             Gson gson = new Gson();
             fields.forEach((key, value) -> json.add(key, gson.toJsonTree(value)));
-            return ToolResult.toJsonStatic(json);
+            return GsonProvider.toJson(json);
         }
     }
     /** Dispatch result; window polling must run only after the operation lease is released. */
@@ -66,15 +60,7 @@ public final class ClientWindowLaunch
             }
             else
             {
-                if (os == ClientPlatforms.Os.LINUX && "wayland".equals(System.getenv("XDG_SESSION_TYPE")))
-                {
-                    return "Window adjustment requires X11; use an X11 session or windowMode 'isolated' with xvfb on Wayland.";
-                }
-                WindowController controller = ClientPlatforms.controller(os, WindowCommands.system());
-                if (request.mode() == WindowRequest.Mode.OTHER_SCREEN)
-                {
-                    WindowController.selectScreen(controller.screens(), request.screen());
-                }
+                return checkController(request, os);
             }
         }
         catch (ClientPlatforms.UnsupportedHostException e)
@@ -85,6 +71,20 @@ public final class ClientWindowLaunch
         catch (Exception | LinkageError e)
         {
             if (request.mode() == WindowRequest.Mode.ISOLATED) { return message(e); }
+        }
+        return null;
+    }
+
+    private static String checkController(WindowRequest request, ClientPlatforms.Os os) throws Exception
+    {
+        if (os == ClientPlatforms.Os.LINUX && "wayland".equals(System.getenv("XDG_SESSION_TYPE")))
+        {
+            return "Window adjustment requires X11; use an X11 session or windowMode 'isolated' with xvfb on Wayland.";
+        }
+        WindowController controller = ClientPlatforms.controller(os, WindowCommands.system());
+        if (request.mode() == WindowRequest.Mode.OTHER_SCREEN)
+        {
+            WindowController.selectScreen(controller.screens(), request.screen());
         }
         return null;
     }
@@ -119,106 +119,9 @@ public final class ClientWindowLaunch
         }
         if (request.mode() == WindowRequest.Mode.ISOLATED)
         {
-            return new Started(isolated(config, request, mode, update, policy, portPolicy, overrides, os));
+            return new Started(IsolatedClientDispatch.start(config, request, mode, update, policy, portPolicy, overrides, os));
         }
-        WindowController controller = null;
-        WindowController.Screen screen = null;
-        String unavailable = null;
-        try
-        {
-            controller = ClientPlatforms.controller(os, WindowCommands.system());
-            if (request.mode() == WindowRequest.Mode.OTHER_SCREEN)
-            {
-                screen = WindowController.selectScreen(controller.screens(), request.screen());
-            }
-        }
-        catch (IllegalArgumentException e) { return new Started(error(e.getMessage())); }
-        catch (Exception | LinkageError e) { unavailable = message(e); }
-
-        var manager = LaunchConfigUtils.getLaunchManager();
-        Set<ILaunch> previous = manager == null ? Set.of() : new HashSet<>(Arrays.asList(manager.getLaunches()));
-        ClientWindowRegistry.Tracking tracking;
-        try { tracking = ClientWindowRegistry.track(config, request); }
-        catch (Exception e)
-        {
-            return new Started(new Execution(normalDispatch.apply(config), fields(request,
-                new WindowAdjustment.Outcome(false, "Cannot track the window request: " + message(e)), null)));
-        }
-        String failure;
-        try { failure = normalDispatch.apply(tracking.config()); }
-        catch (RuntimeException | Error e) { tracking.cancel(); throw e; }
-        if (failure != null) { tracking.cancel(); return new Started(new Execution(failure, Map.of())); }
-        WindowController resolvedController = controller;
-        WindowController.Screen resolvedScreen = screen;
-        String adjustmentUnavailable = unavailable;
-        return new Started(null, () -> {
-            Supplier<ILaunch> launched = () -> findNewLaunch(tracking.config(), previous);
-            WindowAdjustment.Outcome outcome = adjustmentUnavailable != null
-                ? new WindowAdjustment.Outcome(false, adjustmentUnavailable)
-                : WindowAdjustment.apply(resolvedController, request, resolvedScreen, () -> pids(launched.get()), 20_000);
-            ILaunch launch = launched.get();
-            Set<Long> ids = pids(launch);
-            Long pid = ids.isEmpty() ? null : ids.iterator().next();
-            tracking.finish(outcome, launch, pid);
-            return new Execution(null, fields(request, outcome, pid));
-        });
-    }
-
-    private static Execution isolated(ILaunchConfiguration config, WindowRequest request, String mode,
-        boolean update, ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
-        LaunchOverrides.Prepared overrides, ClientPlatforms.Os os)
-    {
-        IsolatedClientLauncher.OwnedClient owner = null;
-        OwnedClientProcess process = null;
-        ILaunch launch = null;
-        var manager = LaunchConfigUtils.getLaunchManager();
-        try
-        {
-            // Resolve prerequisites before the update changes the infobase.
-            IsolatedClientLauncher launcher = ClientPlatforms.isolated(os, WindowCommands.system());
-            IDebugMonitoringManager monitoring = ServiceAccess.get(IDebugMonitoringManager.class);
-            if (monitoring == null || manager == null)
-            {
-                return error("EDT's debug launch services are unavailable; enable the EDT debugger and retry.");
-            }
-            launch = ownedLaunch(config, mode, monitoring);
-            DebugSessionRegistry.get().ensureListenerRegistered();
-            manager.addLaunch(launch);
-            InfobaseAuthDialogSuppressor.markActivityStart();
-            EdtClientCommand.Command command;
-            try { command = EdtClientPreparation.prepare(config, launch, update, policy, portPolicy, overrides); }
-            finally { InfobaseAuthDialogSuppressor.markActivityEnd(); }
-            owner = launcher.start(command.arguments());
-            process = new OwnedClientProcess(owner);
-            ClientWindowRegistry.owned(launch, request, owner, process);
-            DebugPlugin.newProcess(launch, process, "1C client (isolated)", Map.of(IProcess.ATTR_PROCESS_ID, "" + owner.pid()));
-            Map<String, Object> fields = fields(request, new WindowAdjustment.Outcome(true, owner.limitation()), owner.pid());
-            boolean alive = process.isAlive();
-            fields.put("status", alive ? "running" : "terminated");
-            fields.put("message", isolatedMessage(alive, owner.pid(), ILaunchManager.DEBUG_MODE.equals(mode)));
-            return new Execution(null, fields);
-        }
-        catch (Exception | LinkageError e)
-        {
-            if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
-            String reason = "Could not launch the isolated client: " + message(e);
-            try
-            {
-                if (process != null) { process.destroy(); }
-                else if (owner != null) { owner.close(); }
-            }
-            catch (RuntimeException cleanup) { reason += ". Process cleanup failed: " + message(cleanup); }
-            if (launch != null)
-            {
-                // An attach target may have existed before this call; failed client startup must not terminate it.
-                for (var target : launch.getDebugTargets()) { launch.removeDebugTarget(target); }
-                try { launch.terminate(); }
-                catch (Exception cleanup) { reason += ". EDT lifecycle cleanup failed: " + message(cleanup); }
-            }
-            try { if (manager != null && launch != null) { manager.removeLaunch(launch); } }
-            catch (RuntimeException cleanup) { reason += ". Launch cleanup failed: " + message(cleanup); }
-            return error(reason);
-        }
+        return AdjustedClientDispatch.start(config, request, os, normalDispatch);
     }
 
     /** The isolated client is already started when the call returns, unlike EDT's asynchronous launch. */
@@ -240,12 +143,12 @@ public final class ClientWindowLaunch
         return new DtLaunch(config, mode, "Client", monitoring);
     }
 
-    private static Execution error(String message) { return new Execution(message, Map.of()); }
-    private static String message(Throwable error)
+    static Execution error(String message) { return new Execution(message, Map.of()); }
+    static String message(Throwable error)
     {
         return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
     }
-    private static Map<String, Object> fields(WindowRequest request, WindowAdjustment.Outcome outcome, Long pid)
+    static Map<String, Object> fields(WindowRequest request, WindowAdjustment.Outcome outcome, Long pid)
     {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowMode", request.mode().token());
@@ -253,21 +156,6 @@ public final class ClientWindowLaunch
         if (outcome.reason() != null) { result.put("windowModeReason", outcome.reason()); }
         if (pid != null) { result.put("pid", pid); }
         return result;
-    }
-
-    private static ILaunch findNewLaunch(ILaunchConfiguration config, Set<ILaunch> previous)
-    {
-        var manager = LaunchConfigUtils.getLaunchManager();
-        if (manager == null) { return null; }
-        for (ILaunch launch : manager.getLaunches())
-        {
-            if (previous.contains(launch) || launch.getLaunchConfiguration() == null) { continue; }
-            if (ClientWindowRegistry.sameRequest(config, launch.getLaunchConfiguration()))
-            {
-                return launch;
-            }
-        }
-        return null;
     }
 
     static Set<Long> pids(ILaunch launch)

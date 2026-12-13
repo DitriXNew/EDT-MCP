@@ -5,8 +5,6 @@
  */
 package com.ditrix.edt.mcp.server.transport;
 
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
-
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.StandardProtocolFamily;
@@ -23,19 +21,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
+
+import com.ditrix.edt.mcp.server.execution.ToolsChangedListeners;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.IpcHandshake;
 import com.ditrix.edt.mcp.server.ipc.JsonFrames;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 /** Independently owned plugin-side listener. Starting/stopping HTTP cannot stop IPC. */
 public final class IpcListener implements AutoCloseable
 {
     private final EndpointRegistry registry;
-    private final McpServer mcpServer;
+    private final ServerRuntime mcpServer;
     private final HeadlessLifetime lifetime;
     private final EndpointRegistry.Endpoint endpoint;
     private final ServerSocketChannel server;
@@ -44,14 +45,10 @@ public final class IpcListener implements AutoCloseable
     private final ScheduledExecutorService deadlines =
         DaemonThreads.timer(DaemonThreads.named("edt-mcp-ipc-deadlines"), DaemonThreads.IDLE_THREAD_SECONDS);
 
-    public IpcListener(EndpointRegistry registry, String pluginVersion) throws IOException
-    { this(registry, pluginVersion, null); }
-
     public IpcListener(EndpointRegistry registry, String pluginVersion, Path bootstrap) throws IOException
-    { this(registry, pluginVersion, bootstrap, Activator.getDefault() != null
-        ? Activator.getDefault().getMcpServer() : new McpServer()); }
+    { this(registry, pluginVersion, bootstrap, ServerAccess.current()); }
 
-    IpcListener(EndpointRegistry registry, String pluginVersion, Path bootstrap, McpServer mcpServer) throws IOException
+    IpcListener(EndpointRegistry registry, String pluginVersion, Path bootstrap, ServerRuntime mcpServer) throws IOException
     {
         this.registry = registry;
         this.mcpServer = mcpServer;

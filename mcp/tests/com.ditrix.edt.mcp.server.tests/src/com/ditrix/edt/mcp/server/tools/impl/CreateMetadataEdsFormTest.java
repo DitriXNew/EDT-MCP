@@ -25,7 +25,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
+import com.ditrix.edt.mcp.server.utils.FormObjectWriter;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormObjectRef;
 import com.ditrix.edt.mcp.server.utils.FormGenerationSupport;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -46,15 +47,15 @@ public class CreateMetadataEdsFormTest
     @Test
     public void parsesTableCubeAndDimensionTableFormAddresses()
     {
-        FormObjectRef table = FormElementWriter.parseNestedFormObjectCreate(TABLE + ".Form.ItemForm"); //$NON-NLS-1$
+        FormObjectRef table = FormMemberAddress.parseNestedFormObjectCreate(TABLE + ".Form.ItemForm"); //$NON-NLS-1$
         assertNotNull(table);
         assertEquals(TABLE, table.ownerFqn());
         assertEquals("ItemForm", table.formName); //$NON-NLS-1$
         assertTrue(table.isNested());
-        FormObjectRef cube = FormElementWriter.parseNestedFormObjectCreate(CUBE + ".Forms.RecordForm"); //$NON-NLS-1$
+        FormObjectRef cube = FormMemberAddress.parseNestedFormObjectCreate(CUBE + ".Forms.RecordForm"); //$NON-NLS-1$
         assertEquals(CUBE, cube.ownerFqn());
         assertEquals("RecordForm", cube.formName); //$NON-NLS-1$
-        FormObjectRef dimension = FormElementWriter.parseNestedFormObjectCreate(DIMENSION_TABLE + ".Form.ListForm"); //$NON-NLS-1$
+        FormObjectRef dimension = FormMemberAddress.parseNestedFormObjectCreate(DIMENSION_TABLE + ".Form.ListForm"); //$NON-NLS-1$
         assertEquals(DIMENSION_TABLE, dimension.ownerFqn());
         assertEquals("ListForm", dimension.formName); //$NON-NLS-1$
     }
@@ -63,13 +64,13 @@ public class CreateMetadataEdsFormTest
     public void parsesRussianTokensAfterNormalization()
     {
         String fqn = RU_EDS + ".Eds." + RU_TABLE + ".T." + RU_FORM + ".F"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        FormObjectRef ref = FormElementWriter.parseNestedFormObjectCreate(MetadataTypeUtils.normalizeFqn(fqn));
+        FormObjectRef ref = FormMemberAddress.parseNestedFormObjectCreate(MetadataTypeUtils.normalizeFqn(fqn));
         assertNotNull(ref);
         assertEquals("F", ref.formName); //$NON-NLS-1$
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
         assertSame(f.table, MetadataNodeResolver.resolveUniqueAddress(f.scope(), ref.ownerFqn(), false));
         String ruDimension = RU_EDS + ".Eds." + RU_CUBE + ".C." + RU_DIMENSION_TABLE + ".DT." + RU_FORM + ".F"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        FormObjectRef dimension = FormElementWriter.parseNestedFormObjectCreate(
+        FormObjectRef dimension = FormMemberAddress.parseNestedFormObjectCreate(
             MetadataTypeUtils.normalizeFqn(ruDimension));
         assertNotNull(dimension);
         assertSame(f.dimensionTable, MetadataNodeResolver.resolveUniqueAddress(f.scope(), dimension.ownerFqn(), false));
@@ -79,16 +80,16 @@ public class CreateMetadataEdsFormTest
     public void otherAddressesAreNotNestedFormCreates()
     {
         // The exact 4-part grammar and the form-member grammar stay with their own parsers.
-        assertNull(FormElementWriter.parseNestedFormObjectCreate("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseNestedFormObjectCreate(EDS + ".Form.F")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseNestedFormObjectCreate("Catalog.Products.Attribute.A.Form.F")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseNestedFormObjectCreate(TABLE + ".Field.F")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseNestedFormObjectCreate(TABLE + ".Form.F.Attribute.A")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseNestedFormObjectCreate(TABLE));
-        assertNull(FormElementWriter.parseNestedFormObjectCreate(null));
-        assertNull(FormElementWriter.parseFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseFormObjectCreate(DIMENSION_TABLE + ".Form.F")); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.parseFormObjectCreate(EDS + ".Form.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate(EDS + ".Form.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate("Catalog.Products.Attribute.A.Form.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate(TABLE + ".Field.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate(TABLE + ".Form.F.Attribute.A")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate(TABLE));
+        assertNull(FormMemberAddress.parseNestedFormObjectCreate(null));
+        assertNull(FormMemberAddress.parseFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate(DIMENSION_TABLE + ".Form.F")); //$NON-NLS-1$
+        assertNotNull(FormMemberAddress.parseFormObjectCreate(EDS + ".Form.F")); //$NON-NLS-1$
     }
 
     @Test
@@ -271,8 +272,8 @@ public class CreateMetadataEdsFormTest
             ExternalDataSourceFixtures.named(MdClassFactory.eINSTANCE.createDimensionTableForm(), "Dup")); //$NON-NLS-1$
         for (MdObject owner : new MdObject[] {f.table, f.cube, f.dimensionTable})
         {
-            assertNotNull(FormElementWriter.findOwnedForm(owner, "dup")); //$NON-NLS-1$
-            assertNull(FormElementWriter.findOwnedForm(owner, "Other")); //$NON-NLS-1$
+            assertNotNull(FormObjectWriter.findOwnedForm(owner, "dup")); //$NON-NLS-1$
+            assertNull(FormObjectWriter.findOwnedForm(owner, "Other")); //$NON-NLS-1$
         }
     }
 

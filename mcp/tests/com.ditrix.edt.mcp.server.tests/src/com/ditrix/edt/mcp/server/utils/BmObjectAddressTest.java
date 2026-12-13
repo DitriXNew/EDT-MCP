@@ -20,9 +20,9 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.ENamedElement;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 
 /** Top-only BM access, referenceable child addresses and the shared delete labels. */
 public class BmObjectAddressTest
@@ -165,7 +165,7 @@ public class BmObjectAddressTest
         when(((MdObject)child).getName()).thenReturn("Weight"); //$NON-NLS-1$
         IBmObject owner = top();
         when(child.bmGetTopObject()).thenReturn(owner);
-        Method method = DeleteMetadataTool.class.getDeclaredMethod("bmFqnSafe", IBmObject.class); //$NON-NLS-1$
+        Method method = DeleteProblems.class.getDeclaredMethod("bmFqnSafe", IBmObject.class); //$NON-NLS-1$
         method.setAccessible(true);
         assertEquals("Catalog.Goods (Weight)", method.invoke(null, child)); //$NON-NLS-1$
         assertEquals(BmObjectAddress.labelOrNull(child), method.invoke(null, child));

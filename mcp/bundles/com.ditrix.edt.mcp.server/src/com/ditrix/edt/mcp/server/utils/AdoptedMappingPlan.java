@@ -86,6 +86,11 @@ public record AdoptedMappingPlan(String operation, AdoptedMappingPlan.Context co
                 : "uuidDiffers"; //$NON-NLS-1$
         String to = DISABLE.equals(operation) ? NONE : CHECKED;
         boolean offered = ref.stateAvailable() && (DISABLE.equals(operation) || ref.checkedOffered());
+        return describeOffer(operation, ref, base, link, to, offered);
+    }
+
+    private static Row describeOffer(String operation, Ref ref, UUID base, String link, String to, boolean offered)
+    {
         String reason = !offered ? "stateNotOffered" //$NON-NLS-1$
             : RELINK.equals(operation) && base == null ? "missingInBase" : null; //$NON-NLS-1$
         boolean changes = reason == null && (!to.equals(ref.state())

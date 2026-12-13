@@ -3,7 +3,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import org.eclipse.core.runtime.Platform;
 import org.osgi.framework.Bundle;
-import com.ditrix.edt.mcp.server.Activator;
+
+import com.ditrix.edt.mcp.server.host.Log;
 
 /** Installed EDT version shared by tools and transports. */
 public final class EdtVersion
@@ -49,7 +50,7 @@ public final class EdtVersion
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to get EDT version", e); //$NON-NLS-1$
+            Log.error("Failed to get EDT version", e); //$NON-NLS-1$
         }
 
         return "Unknown"; //$NON-NLS-1$

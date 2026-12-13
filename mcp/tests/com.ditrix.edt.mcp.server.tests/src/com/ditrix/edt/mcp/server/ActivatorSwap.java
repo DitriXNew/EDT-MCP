@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 
 import org.eclipse.jface.preference.PreferenceStore;
 
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+
 /** Installs a mocked {@link Activator} as the plugin's instance, and restores the real one on close. */
 public final class ActivatorSwap implements AutoCloseable
 {

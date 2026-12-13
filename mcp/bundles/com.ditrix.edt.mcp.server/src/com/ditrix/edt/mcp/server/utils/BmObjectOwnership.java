@@ -32,6 +32,11 @@ public final class BmObjectOwnership
         {
             return store == tx.getNamespace().getPrimaryStore();
         }
+        return isWritablePrimary(tx, object);
+    }
+
+    private static boolean isWritablePrimary(IBmTransaction tx, IBmObject object)
+    {
         if (tx.isReadOnly())
         {
             return false;

@@ -42,6 +42,8 @@ final class ModelStore {
     private final HttpClient http;
     private final List<Asset> assets;
     static final class ModelUnavailable extends IOException {
+        private static final long serialVersionUID = 1L;
+
         ModelUnavailable(String message) { super(message); }
         ModelUnavailable(String message, Throwable cause) { super(message, cause); }
     }

@@ -6,9 +6,9 @@ replaces the `return "...";` expression inside `public String getDescription()` 
 class under tools/impl. Nothing else in the file is touched.
 
 THIS MIGRATION HAS ALREADY BEEN APPLIED, and v4_final.json is a SNAPSHOT of that moment,
-not a live source of truth. Descriptions have moved on since - run_yaxunit_tests and
-debug_yaxunit_tests carry background-job clauses (jobId, Pending, the repeated-start rule)
-that postdate the snapshot - so a plain re-run would silently REVERT them. It therefore
+not a live source of truth. The run_yaxunit_tests background-job contract (jobId, Pending,
+the repeated-start rule) postdates that snapshot, as does the removal of its debug alias.
+A plain re-run would silently revert current descriptions. The script therefore
 refuses to write unless --force is given, and --check shows what it would do.
 
 Rewriting a description now is an edit to the Java source plus a measurement, not a re-run

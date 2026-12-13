@@ -18,6 +18,8 @@ import java.util.Map;
 import org.junit.Test;
 import org.w3c.dom.Element;
 
+import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
+import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.SecureXml;
 import com.google.gson.JsonObject;
@@ -36,15 +38,15 @@ public class DeleteMetadataToolSubsystemBareRegistrationTest
     public void testBareNameRegistrationIsMatchedIgnoringCase() throws Exception
     {
         Element parent = xml("<Subsystem><subsystems> b </subsystems><subsystems>C</subsystems></Subsystem>");
-        assertTrue(DeleteMetadataTool.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.B"));
-        assertFalse(DeleteMetadataTool.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.D"));
+        assertTrue(MetadataRegistration.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.B"));
+        assertFalse(MetadataRegistration.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.D"));
     }
 
     @Test
     public void testDeepParentUsesTheImmediateChildsBareName() throws Exception
     {
         Element parent = xml("<Subsystem><subsystems>C</subsystems></Subsystem>");
-        assertTrue(DeleteMetadataTool.containsRegistration(parent,
+        assertTrue(MetadataRegistration.containsRegistration(parent,
             "Subsystem.A.Subsystem.B", "Subsystem.A.Subsystem.B.Subsystem.C"));
     }
 
@@ -52,7 +54,7 @@ public class DeleteMetadataToolSubsystemBareRegistrationTest
     public void testRussianNameAndTypeMatchTheBareRegistration() throws Exception
     {
         Element parent = xml("<Subsystem><subsystems>\u0417\u0430\u043a\u0430\u0437</subsystems></Subsystem>");
-        assertTrue(DeleteMetadataTool.containsRegistration(parent, "Subsystem.A",
+        assertTrue(MetadataRegistration.containsRegistration(parent, "Subsystem.A",
             "Subsystem.A.\u041f\u043e\u0434\u0441\u0438\u0441\u0442\u0435\u043c\u0430.\u0437\u0430\u043a\u0430\u0437"));
     }
 
@@ -62,12 +64,12 @@ public class DeleteMetadataToolSubsystemBareRegistrationTest
         Element parent = xml("<Subsystem><subsystems>B</subsystems></Subsystem>");
         DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> ConsentDecision.ALLOW,
             (name, timeout) -> null, (project, container) -> true, base -> Collections.emptyList(),
-            (project, file, container, target) -> DeleteMetadataTool.containsRegistration(parent, container, target)
+            (project, file, container, target) -> MetadataRegistration.containsRegistration(parent, container, target)
                 ? DeleteMetadataTool.RegistrationState.PRESENT : DeleteMetadataTool.RegistrationState.ABSENT);
         String executed = "{\"success\":true,\"action\":\"executed\",\"forced\":true,"
             + "\"fqn\":\"Subsystem.A.Subsystem.B\",\"registeringContainer\":\"Subsystem.A\","
             + "\"registeringFile\":\"src/Subsystems/A/A.mdo\",\"message\":\"Deleted.\"}";
-        String refreshed = tool.refreshAfterExportAwait(Map.of("projectName", "TestConfiguration"), executed, true);
+        String refreshed = MetadataWriteTestAccess.refreshAfterExportAwait(tool, Map.of("projectName", "TestConfiguration"), executed, true);
         JsonObject result = JsonParser.parseString(refreshed).getAsJsonObject();
         assertTrue(refreshed, result.has("persisted"));
         assertFalse(refreshed, result.get("persisted").getAsBoolean());
@@ -78,13 +80,13 @@ public class DeleteMetadataToolSubsystemBareRegistrationTest
     public void testFullChainRegistrationRemainsTolerated() throws Exception
     {
         Element parent = xml("<Subsystem><subsystems>Subsystem.A.Subsystem.B</subsystems></Subsystem>");
-        assertTrue(DeleteMetadataTool.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.B"));
+        assertTrue(MetadataRegistration.containsRegistration(parent, "Subsystem.A", "Subsystem.A.Subsystem.B"));
     }
 
     @Test
     public void testBareNameToleranceDoesNotApplyToOtherFeatures() throws Exception
     {
         Element parent = xml("<Catalog><attributes>B</attributes></Catalog>");
-        assertFalse(DeleteMetadataTool.containsRegistration(parent, "Catalog.A", "Catalog.A.Attribute.B"));
+        assertFalse(MetadataRegistration.containsRegistration(parent, "Catalog.A", "Catalog.A.Attribute.B"));
     }
 }

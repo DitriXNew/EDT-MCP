@@ -18,6 +18,7 @@ import java.util.List;
 import org.eclipse.emf.ecore.EClass;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationPropertyTargets;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.HTTPMethod;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
@@ -43,20 +44,20 @@ public class CreateMetadataToolHttpRoutePropertiesTest
     @Test
     public void theRouteNodesTakeModifysPropertiesInBothLanguages()
     {
-        assertSame(MdClassPackage.Literals.URL_TEMPLATE, CreateMetadataTool.writerClass(TEMPLATE_FQN));
-        assertSame(MdClassPackage.Literals.METHOD, CreateMetadataTool.writerClass(METHOD_FQN));
+        assertSame(MdClassPackage.Literals.URL_TEMPLATE, CreationPropertyTargets.writerClass(TEMPLATE_FQN));
+        assertSame(MdClassPackage.Literals.METHOD, CreationPropertyTargets.writerClass(METHOD_FQN));
         // HTTPСервис.Orders.ШаблонURL.Item.Метод.Post
-        assertSame(MdClassPackage.Literals.METHOD, CreateMetadataTool.writerClass(
+        assertSame(MdClassPackage.Literals.METHOD, CreationPropertyTargets.writerClass(
             "HTTPСервис.Orders.ШаблонURL.Item." //$NON-NLS-1$
                 + "Метод.Post")); //$NON-NLS-1$
-        assertSame(MdClassPackage.Literals.SCHEDULED_JOB, CreateMetadataTool.writerClass("ScheduledJob.Nightly")); //$NON-NLS-1$
-        assertSame(MdClassPackage.Literals.SUBSYSTEM, CreateMetadataTool.writerClass("Subsystem.Sales")); //$NON-NLS-1$
+        assertSame(MdClassPackage.Literals.SCHEDULED_JOB, CreationPropertyTargets.writerClass("ScheduledJob.Nightly")); //$NON-NLS-1$
+        assertSame(MdClassPackage.Literals.SUBSYSTEM, CreationPropertyTargets.writerClass("Subsystem.Sales")); //$NON-NLS-1$
         for (String other : new String[] {"HTTPService.Orders", "Catalog.Products", //$NON-NLS-1$ //$NON-NLS-2$
             "WebService.Orders.Operation.Get", "HTTPService.Orders.URLTemplate.Item.Method", //$NON-NLS-1$ //$NON-NLS-2$
             "Catalog.Products.Attribute.Price"}) //$NON-NLS-1$
         {
-            assertNull(other, CreateMetadataTool.writerClass(other));
-            assertTrue(other, !CreateMetadataTool.takesWriterProperties(other));
+            assertNull(other, CreationPropertyTargets.writerClass(other));
+            assertTrue(other, !CreationPropertyTargets.takesWriterProperties(other));
         }
     }
 
@@ -66,13 +67,13 @@ public class CreateMetadataToolHttpRoutePropertiesTest
         CreateMetadataTool.Props props = new CreateMetadataTool.Props();
         String error = new CreateMetadataTool().parseProperties(
             list("{name:'httpMethod', value:'POST'}", "{name:'handler', value:'ItemPost'}"), props, //$NON-NLS-1$ //$NON-NLS-2$
-            new MdNameNormalizer.Report(true), CreateMetadataTool.takesWriterProperties(METHOD_FQN));
+            new MdNameNormalizer.Report(true), CreationPropertyTargets.takesWriterProperties(METHOD_FQN));
         assertNull(error);
         assertEquals(2, props.writerProperties.size());
 
         String refused = new CreateMetadataTool().parseProperties(list("{name:'template', value:'/items'}"), //$NON-NLS-1$
             new CreateMetadataTool.Props(), new MdNameNormalizer.Report(true),
-            CreateMetadataTool.takesWriterProperties("WebService.Orders.Operation.Get")); //$NON-NLS-1$
+            CreationPropertyTargets.takesWriterProperties("WebService.Orders.Operation.Get")); //$NON-NLS-1$
         assertNotNull("another service child still refuses it by name", refused);
         assertTrue(refused, refused.contains("'template' is not supported yet in create_metadata")); //$NON-NLS-1$
     }

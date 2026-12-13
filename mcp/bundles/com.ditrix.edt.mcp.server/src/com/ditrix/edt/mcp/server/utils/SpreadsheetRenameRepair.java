@@ -26,7 +26,7 @@ import com._1c.g5.v8.dt.refactoring.core.IRenameRefactoringContributor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringOperationDescriptor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringSettings;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetRenameGuard.LanguageKey;
 
 /** Preserves verified saved descriptions in the same native BM transaction as the owner rename. */

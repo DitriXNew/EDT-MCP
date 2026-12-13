@@ -7,7 +7,6 @@
 package com.ditrix.edt.mcp.server.preferences;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -17,15 +16,20 @@ import java.util.stream.Collectors;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
+import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
  * Service managing tool enablement state.
  * Keeps stored preferences separate from the effective launch-preset view used for tool enablement.
  * Thread-safe: the launch selection is resolved once and published as one enum constant in a volatile field.
  */
-public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
+public final class ToolSettingsService implements ToolPolicy // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
 {
     private static final Set<String> STORED_PROFILE_V1_ADDITIONS = Set.of(
         "git"); //$NON-NLS-1$
@@ -202,15 +206,11 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
      * tools, so a user who enabled git is still recognized, and apply_quick_fix is in none of them,
      * so version 4 still recognizes a read-only store whose user deliberately re-enabled it.
      *
-     * They name {@code launch}, not the historical {@code debug_launch}, ONLY because the version 5
-     * rename step runs before every shape check, so a store reaching one already spells the new
-     * name. A RENAMED tool must be handled that way - by migrating the stored list first - never by
-     * editing a shape to match the live preset.
+     * Only names common to every supported snapshot participate. Older snapshots predate
+     * {@code launch}, and retired tools are irrelevant to the current selection.
      */
     static final Set<String> ANALYSIS_ONLY_RECOGNITION_SHAPE = Set.of(
-        "launch", //$NON-NLS-1$
         "debug_status", //$NON-NLS-1$
-        "debug_yaxunit_tests", //$NON-NLS-1$
         "evaluate_expression", //$NON-NLS-1$
         "get_applications", //$NON-NLS-1$
         "get_form_screenshot", //$NON-NLS-1$
@@ -238,9 +238,7 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
         "write_module_source"); //$NON-NLS-1$
 
     static final Set<String> CODE_REVIEW_RECOGNITION_SHAPE = Set.of(
-        "launch", //$NON-NLS-1$
         "debug_status", //$NON-NLS-1$
-        "debug_yaxunit_tests", //$NON-NLS-1$
         "evaluate_expression", //$NON-NLS-1$
         "get_applications", //$NON-NLS-1$
         "get_profiling_results", //$NON-NLS-1$
@@ -259,7 +257,6 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
 
     static final Set<String> DEVELOPMENT_RECOGNITION_SHAPE = Set.of(
         "debug_status", //$NON-NLS-1$
-        "debug_yaxunit_tests", //$NON-NLS-1$
         "evaluate_expression", //$NON-NLS-1$
         "get_profiling_results", //$NON-NLS-1$
         "get_variables", //$NON-NLS-1$
@@ -338,7 +335,7 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
             {
                 if (preset == ToolPreset.CUSTOM)
                 {
-                    Activator.logInfo("EDT_MCP_TOOL_PRESET=custom uses the stored tool selection; " //$NON-NLS-1$
+                    Log.info("EDT_MCP_TOOL_PRESET=custom uses the stored tool selection; " //$NON-NLS-1$
                         + "no launch override."); //$NON-NLS-1$
                     return null;
                 }
@@ -348,16 +345,25 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
         String validIds = Arrays.stream(ToolPreset.values())
             .filter(preset -> preset != ToolPreset.CUSTOM)
             .map(ToolPreset::getId).collect(Collectors.joining(", ")); //$NON-NLS-1$
-        Activator.logWarning("Invalid EDT_MCP_TOOL_PRESET value: " + value //$NON-NLS-1$
+        Log.warning("Invalid EDT_MCP_TOOL_PRESET value: " + value //$NON-NLS-1$
             + ". Valid preset ids: " + validIds //$NON-NLS-1$
             + ". Unset or custom uses the stored tool selection. Ignoring launch override."); //$NON-NLS-1$
         return null;
+    }
+
+    @Override
+    public boolean storedProgressiveDisclosure()
+    {
+        IPreferenceStore store = getStore();
+        return store == null ? PreferenceConstants.DEFAULT_PROGRESSIVE_DISCLOSURE
+            : store.getBoolean(PreferenceConstants.PREF_PROGRESSIVE_DISCLOSURE);
     }
 
     /**
      * Returns the effective disabled set for registry reads and call enablement.
      * A predefined launch preset bypasses the store and its migrations.
      */
+    @Override
     public Set<String> getDisabledTools()
     {
         ToolPreset preset = getSessionPreset();
@@ -431,7 +437,7 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
      * an Analysis Only store.
      *
      * <p>
-     * Version 13 records provenance once, AFTER the frozen v1-v12 steps and the v5 rename,
+     * Version 13 records provenance once, AFTER the frozen v1-v12 steps,
      * by containment of the bare historical shapes, most restrictive first. Later additions and
      * stale names do not date a profile. Default-valued stores keep no ID. Existing IDs are never
      * overwritten; a missing ID on a store already at version 13 is custom without another guess.
@@ -485,15 +491,6 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
             // re-run an EARLIER one an installation already passed through.
             // The tool names are used as literals here on purpose: the preferences layer must not
             // depend on tools/impl (see the architecture rules).
-            // FIRST, before any shape-based step: the rename debug_launch -> launch. Every stored
-            // list predating this build spells the tool the old way, while the frozen recognition
-            // shapes below and every later lookup spell it the new way, so renaming here is what
-            // keeps both a deliberate disable AND preset recognition working across the rename.
-            if (storedVersion < 5 && disabled.remove("debug_launch")) //$NON-NLS-1$
-            {
-                disabled.add("launch"); //$NON-NLS-1$
-                changed = true;
-            }
             if (storedVersion < 1)
             {
                 changed |= disabled.addAll(STORED_PROFILE_V1_ADDITIONS);
@@ -560,7 +557,7 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
             }
             if (storedVersion < 13 && !store.contains(PreferenceConstants.PREF_TOOL_PRESET_ID))
             {
-                // Resolve once toward the historical preset's promise, after the launch rename.
+                // Resolve once toward the historical preset's promise.
                 // Stale names and missing later additions cannot defeat the frozen shapes.
                 store.setValue(PreferenceConstants.PREF_TOOL_PRESET_ID,
                     recognizeStoredPreset(disabled).getId());
@@ -1185,38 +1182,19 @@ public final class ToolSettingsService // NOSONAR intentional singleton (Eclipse
         return enabled;
     }
 
-    /**
-     * Parses a comma-separated string of disabled tool names.
-     */
     static Set<String> parseDisabledTools(String value)
     {
-        if (value == null || value.isBlank())
-        {
-            return Collections.emptySet();
-        }
-        return Arrays.stream(value.split(",")) //$NON-NLS-1$
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .collect(Collectors.toUnmodifiableSet());
+        return ToolPreferences.parseToolNames(value);
     }
 
-    /**
-     * Serializes a set of disabled tool names to a comma-separated string.
-     */
     static String serializeDisabledTools(Set<String> disabledTools)
     {
-        if (disabledTools == null || disabledTools.isEmpty())
-        {
-            return ""; //$NON-NLS-1$
-        }
-        return disabledTools.stream()
-            .sorted()
-            .collect(Collectors.joining(",")); //$NON-NLS-1$
+        return ToolPreferences.serializeToolNames(disabledTools);
     }
 
     private IPreferenceStore getStore()
     {
-        Activator activator = Activator.getDefault();
+        PluginContext activator = PluginState.current();
         return activator != null ? activator.getPreferenceStore() : null;
     }
 }

@@ -34,14 +34,14 @@ public class WorkmateVersionCompatTest
     @Test
     public void testLegacyRequestAndAiContextSelectProjectIdLikeParameter()
     {
-        Constructor<?> request = WorkmateGateway.findConversationRequestConstructor(
+        Constructor<?> request = WorkmateCompatibility.findConversationRequestConstructor(
             LegacyRequest.class, FakeSession.class);
         assertNotNull(request);
         assertSame(FakeProjectId.class, request.getParameterTypes()[0]);
-        assertFalse(WorkmateGateway.takesEclipseProject(request.getParameterTypes()[0]));
+        assertFalse(WorkmateCompatibility.takesEclipseProject(request.getParameterTypes()[0]));
 
         Constructor<?> context =
-            WorkmateGateway.findAiContextConstructor(LegacyAiContext.class, IDocument.class);
+            WorkmateCompatibility.findAiContextConstructor(LegacyAiContext.class, IDocument.class);
         assertNotNull(context);
         assertSame(FakeProjectId.class, context.getParameterTypes()[0]);
         assertSame(IDocument.class, context.getParameterTypes()[11]);
@@ -51,16 +51,16 @@ public class WorkmateVersionCompatTest
     @Test
     public void testModernRequestAndAiContextSelectEclipseProjectParameter()
     {
-        Constructor<?> request = WorkmateGateway.findConversationRequestConstructor(
+        Constructor<?> request = WorkmateCompatibility.findConversationRequestConstructor(
             ModernRequest.class, FakeSession.class);
         assertNotNull(request);
         assertSame(IProject.class, request.getParameterTypes()[0]);
-        assertTrue(WorkmateGateway.takesEclipseProject(request.getParameterTypes()[0]));
-        assertFalse(WorkmateGateway.takesEclipseProject(IResource.class));
-        assertFalse(WorkmateGateway.takesEclipseProject(Object.class));
+        assertTrue(WorkmateCompatibility.takesEclipseProject(request.getParameterTypes()[0]));
+        assertFalse(WorkmateCompatibility.takesEclipseProject(IResource.class));
+        assertFalse(WorkmateCompatibility.takesEclipseProject(Object.class));
 
         Constructor<?> context =
-            WorkmateGateway.findAiContextConstructor(ModernAiContext.class, IDocument.class);
+            WorkmateCompatibility.findAiContextConstructor(ModernAiContext.class, IDocument.class);
         assertNotNull(context);
         assertSame(IProject.class, context.getParameterTypes()[0]);
         assertSame(IDocument.class, context.getParameterTypes()[11]);
@@ -70,14 +70,14 @@ public class WorkmateVersionCompatTest
     @Test
     public void testSendAsyncSelectsOldAndNewArities()
     {
-        Method legacy = WorkmateGateway.findSendAsync(LegacyFacade.class,
+        Method legacy = WorkmateCompatibility.findSendAsync(LegacyFacade.class,
             LegacyRequest.class, FakeToken.class);
         assertNotNull(legacy);
         assertEquals(2, legacy.getParameterCount());
         assertSame(LegacyRequest.class, legacy.getParameterTypes()[0]);
         assertSame(FakeToken.class, legacy.getParameterTypes()[1]);
 
-        Method modern = WorkmateGateway.findSendAsync(ModernFacade.class,
+        Method modern = WorkmateCompatibility.findSendAsync(ModernFacade.class,
             ModernRequest.class, FakeToken.class);
         assertNotNull(modern);
         assertEquals(3, modern.getParameterCount());
@@ -85,7 +85,7 @@ public class WorkmateVersionCompatTest
         assertSame(FakeToken.class, modern.getParameterTypes()[1]);
         assertSame(FakeProgressListener.class, modern.getParameterTypes()[2]);
 
-        Method preferred = WorkmateGateway.findSendAsync(BothFacade.class,
+        Method preferred = WorkmateCompatibility.findSendAsync(BothFacade.class,
             ModernRequest.class, FakeToken.class);
         assertNotNull(preferred);
         assertEquals("the two-argument overload must win when both are public", //$NON-NLS-1$
@@ -97,16 +97,16 @@ public class WorkmateVersionCompatTest
     {
         Object request = new Object();
         Object token = new Object();
-        Method legacy = WorkmateGateway.findSendAsync(LegacyFacade.class,
+        Method legacy = WorkmateCompatibility.findSendAsync(LegacyFacade.class,
             LegacyRequest.class, FakeToken.class);
-        Object[] legacyArguments = WorkmateGateway.sendAsyncArguments(legacy, request, token);
+        Object[] legacyArguments = WorkmateCompatibility.sendAsyncArguments(legacy, request, token);
         assertEquals(2, legacyArguments.length);
         assertSame(request, legacyArguments[0]);
         assertSame(token, legacyArguments[1]);
 
-        Method modern = WorkmateGateway.findSendAsync(ModernFacade.class,
+        Method modern = WorkmateCompatibility.findSendAsync(ModernFacade.class,
             ModernRequest.class, FakeToken.class);
-        Object[] modernArguments = WorkmateGateway.sendAsyncArguments(modern, request, token);
+        Object[] modernArguments = WorkmateCompatibility.sendAsyncArguments(modern, request, token);
         assertEquals(3, modernArguments.length);
         assertSame(request, modernArguments[0]);
         assertSame(token, modernArguments[1]);
@@ -118,7 +118,7 @@ public class WorkmateVersionCompatTest
     {
         try
         {
-            WorkmateGateway.projectArgument(IProject.class, null, "SendUserMessageRequest"); //$NON-NLS-1$
+            WorkmateCompatibility.projectArgument(IProject.class, null, "SendUserMessageRequest"); //$NON-NLS-1$
             fail("a modern conversation without a project must be refused"); //$NON-NLS-1$
         }
         catch (GatewayException e)
@@ -128,18 +128,18 @@ public class WorkmateVersionCompatTest
         }
 
         IProject project = projectProxy();
-        assertSame(project, WorkmateGateway.projectArgument(IProject.class, project,
+        assertSame(project, WorkmateCompatibility.projectArgument(IProject.class, project,
             "SendUserMessageRequest")); //$NON-NLS-1$
     }
 
     @Test
     public void testLegacyProjectArgumentUsesDefaultOrCreatesWrapper() throws Exception
     {
-        assertTrue(WorkmateGateway.isLegacyProjectWrapper(FakeProjectId.class));
-        assertSame(FakeProjectId.Default, WorkmateGateway.projectArgument(
+        assertTrue(WorkmateCompatibility.isLegacyProjectWrapper(FakeProjectId.class));
+        assertSame(FakeProjectId.Default, WorkmateCompatibility.projectArgument(
             FakeProjectId.class, null, "SendUserMessageRequest")); //$NON-NLS-1$
 
-        Object wrapped = WorkmateGateway.projectArgument(
+        Object wrapped = WorkmateCompatibility.projectArgument(
             FakeProjectId.class, projectProxy(), "SendUserMessageRequest"); //$NON-NLS-1$
         assertTrue(wrapped instanceof FakeProjectId);
         assertNotSame(FakeProjectId.Default, wrapped);
@@ -148,10 +148,10 @@ public class WorkmateVersionCompatTest
     @Test
     public void testUnsupportedProjectArgumentNamesBothSupportedShapes() throws Exception
     {
-        assertFalse(WorkmateGateway.isLegacyProjectWrapper(String.class));
+        assertFalse(WorkmateCompatibility.isLegacyProjectWrapper(String.class));
         try
         {
-            WorkmateGateway.projectArgument(String.class, projectProxy(), "AIContext"); //$NON-NLS-1$
+            WorkmateCompatibility.projectArgument(String.class, projectProxy(), "AIContext"); //$NON-NLS-1$
             fail("an unsupported project parameter must be refused"); //$NON-NLS-1$
         }
         catch (GatewayException e)
@@ -168,11 +168,11 @@ public class WorkmateVersionCompatTest
     @Test
     public void testMissingShapesReturnNullWithoutThrowing()
     {
-        assertNull(WorkmateGateway.findConversationRequestConstructor(
+        assertNull(WorkmateCompatibility.findConversationRequestConstructor(
             NeitherShape.class, FakeSession.class));
-        assertNull(WorkmateGateway.findAiContextConstructor(
+        assertNull(WorkmateCompatibility.findAiContextConstructor(
             NeitherShape.class, IDocument.class));
-        assertNull(WorkmateGateway.findSendAsync(
+        assertNull(WorkmateCompatibility.findSendAsync(
             NeitherShape.class, ModernRequest.class, FakeToken.class));
     }
 
@@ -185,14 +185,14 @@ public class WorkmateVersionCompatTest
     @Test
     public void testBundleStateIsNamedSoAnUnresolvedBundleIsNotReadAsAMissingClass()
     {
-        assertEquals("UNINSTALLED", WorkmateGateway.bundleStateName(1)); //$NON-NLS-1$
-        assertEquals("INSTALLED", WorkmateGateway.bundleStateName(2)); //$NON-NLS-1$
-        assertEquals("RESOLVED", WorkmateGateway.bundleStateName(4)); //$NON-NLS-1$
-        assertEquals("STARTING", WorkmateGateway.bundleStateName(8)); //$NON-NLS-1$
-        assertEquals("STOPPING", WorkmateGateway.bundleStateName(16)); //$NON-NLS-1$
-        assertEquals("ACTIVE", WorkmateGateway.bundleStateName(32)); //$NON-NLS-1$
+        assertEquals("UNINSTALLED", WorkmateBundles.bundleStateName(1)); //$NON-NLS-1$
+        assertEquals("INSTALLED", WorkmateBundles.bundleStateName(2)); //$NON-NLS-1$
+        assertEquals("RESOLVED", WorkmateBundles.bundleStateName(4)); //$NON-NLS-1$
+        assertEquals("STARTING", WorkmateBundles.bundleStateName(8)); //$NON-NLS-1$
+        assertEquals("STOPPING", WorkmateBundles.bundleStateName(16)); //$NON-NLS-1$
+        assertEquals("ACTIVE", WorkmateBundles.bundleStateName(32)); //$NON-NLS-1$
         assertEquals("an unknown state must still be reported, not swallowed", //$NON-NLS-1$
-            "state 7", WorkmateGateway.bundleStateName(7)); //$NON-NLS-1$
+            "state 7", WorkmateBundles.bundleStateName(7)); //$NON-NLS-1$
     }
 
     public static final class FakeProjectId

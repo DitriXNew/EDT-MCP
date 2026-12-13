@@ -23,6 +23,7 @@ import org.eclipse.emf.common.util.BasicEList;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteTarget;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
@@ -76,7 +77,7 @@ public class DeleteMetadataToolNestedSubsystemTest
     {
         try
         {
-            Method method = DeleteMetadataTool.class.getDeclaredMethod(name, types);
+            Method method = DeleteTarget.class.getDeclaredMethod(name, types);
             method.setAccessible(true);
             return method.invoke(null, arguments);
         }
@@ -313,6 +314,5 @@ public class DeleteMetadataToolNestedSubsystemTest
         String address = "Subsystem.A.Subsystem.\u0401\u043b\u043a\u0430";
         assertRefused(target(address), address, SubsystemUtils.addressingHint());
     }
-
 
 }

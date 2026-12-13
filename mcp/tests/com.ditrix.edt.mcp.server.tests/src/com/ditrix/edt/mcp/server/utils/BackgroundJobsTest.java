@@ -43,7 +43,7 @@ public class BackgroundJobsTest
     {
         var field = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin");
         field.setAccessible(true); var previous = field.get(null);
-        var lifetime = new com.ditrix.edt.mcp.server.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
+        var lifetime = new com.ditrix.edt.mcp.server.host.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
         var activator = mock(com.ditrix.edt.mcp.server.Activator.class);
         when(activator.getHeadlessLifetime()).thenReturn(lifetime);
         var running = lifetime.tool();

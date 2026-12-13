@@ -38,7 +38,8 @@ import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
+import com.ditrix.edt.mcp.server.utils.FormMemberLookup;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormMemberRef;
 
 /**
@@ -79,7 +80,7 @@ public class MetadataRenameServiceTest
         BmModelResolver.Resolution resolution =
             BmModelResolver.resolve(dependentProject, modelManager);
 
-        String json = new MetadataRenameService().prepareMdClassRename(project,
+        String json = new MdClassRename(new MetadataRenameService()).prepareMdClassRename(project,
             "CommonModule.Calc", "Calculator", object, false, null, null, 0, null, //$NON-NLS-1$ //$NON-NLS-2$
             refactoringService, resolution);
 
@@ -114,7 +115,7 @@ public class MetadataRenameServiceTest
             .thenThrow(new NullPointerException(
                 "Cannot invoke \"IBmModel.getId()\" because \"model\" is null")); //$NON-NLS-1$
 
-        String json = new MetadataRenameService(false, ignored -> null).prepareMdClassRename(project,
+        String json = new MdClassRename(new MetadataRenameService(false, ignored -> null)).prepareMdClassRename(project,
             "CommonModule.Calc", "Calculator", object, false, null, null, 0, null, //$NON-NLS-1$ //$NON-NLS-2$
             refactoringService, resolution);
 
@@ -335,7 +336,7 @@ public class MetadataRenameServiceTest
     public void testACaseOnlyRenameOfTheElementItselfIsNotADuplicate() throws Exception
     {
         EObject form = newForm();
-        EObject price = FormElementWriter.findFormAttribute(form, "Price"); //$NON-NLS-1$
+        EObject price = FormMemberLookup.findFormAttribute(form, "Price"); //$NON-NLS-1$
         assertNotNull("fixture must carry the Price attribute", price); //$NON-NLS-1$
 
         assertNull("renaming Price to price must not clash with Price itself", //$NON-NLS-1$
@@ -532,7 +533,7 @@ public class MetadataRenameServiceTest
 
     private static String formRenameIneligibility(FormMemberRef ref) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod(
+        Method method = RenameFormRules.class.getDeclaredMethod(
             "formRenameIneligibility", FormMemberRef.class); //$NON-NLS-1$
         method.setAccessible(true);
         return (String)method.invoke(null, ref);
@@ -548,7 +549,7 @@ public class MetadataRenameServiceTest
 
     private static String designerChildRefusal(EObject member, FormMemberRef ref) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod(
+        Method method = RenameFormRules.class.getDeclaredMethod(
             "designerChildRefusal", EObject.class, FormMemberRef.class); //$NON-NLS-1$
         method.setAccessible(true);
         return (String)method.invoke(null, member, ref);
@@ -568,7 +569,7 @@ public class MetadataRenameServiceTest
     private static String duplicateNameRefusal(EObject formModel, EObject member, FormMemberRef ref,
         String newName) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod(
+        Method method = RenameFormRules.class.getDeclaredMethod(
             "duplicateNameRefusal", EObject.class, EObject.class, FormMemberRef.class, //$NON-NLS-1$
             String.class);
         method.setAccessible(true);
@@ -578,7 +579,7 @@ public class MetadataRenameServiceTest
     /** Parses a probe FQN through the writer's OWN parser - the same one the branch calls. */
     private static FormMemberRef ref(String fqn)
     {
-        FormMemberRef parsed = FormElementWriter.parse(fqn);
+        FormMemberRef parsed = FormMemberAddress.parse(fqn);
         assertNotNull("the probe FQN must parse as a form member: " + fqn, parsed); //$NON-NLS-1$
         return parsed;
     }
@@ -734,16 +735,16 @@ public class MetadataRenameServiceTest
 
     @Test public void unreadableExactMatchesAreCountedAndMarkdownCellsStayOnOneLine() throws Exception
     {
-        var service = new MetadataRenameService(false, ignored -> null);
-        var method = MetadataRenameService.class.getDeclaredMethod("createFileExactMatchInfo", Object.class);
+        var service = new RenameMatchReader();
+        var method = RenameMatchReader.class.getDeclaredMethod("createFileExactMatchInfo", Object.class);
         method.setAccessible(true);
         assertNull(method.invoke(service, new BrokenExactMatch()));
         assertNull(method.invoke(service, new BrokenExactMatch()));
-        var count = MetadataRenameService.class.getDeclaredField("droppedMatchCount"); count.setAccessible(true);
+        var count = RenameMatchReader.class.getDeclaredField("droppedMatchCount"); count.setAccessible(true);
         assertEquals(2, count.getInt(service));
         assertNull(method.invoke(service, new Object()));
         assertEquals(3, count.getInt(service));
-        var escape = MetadataRenameService.class.getDeclaredMethod("escapeMarkdownCell", String.class);
+        var escape = RenamePreviewMarkdown.class.getDeclaredMethod("escapeMarkdownCell", String.class);
         escape.setAccessible(true);
         assertEquals("a\\|b next", escape.invoke(null, "a|b\r\nnext"));
     }

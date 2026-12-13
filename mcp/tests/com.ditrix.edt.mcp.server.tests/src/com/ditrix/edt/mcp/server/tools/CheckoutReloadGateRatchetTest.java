@@ -14,7 +14,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.Test;
@@ -28,8 +31,8 @@ import org.junit.Test;
  */
 public class CheckoutReloadGateRatchetTest
 {
-    private static final String IMPL_DIR =
-        "mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/tools/impl"; //$NON-NLS-1$
+    private static final String TOOLS_DIR =
+        "mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/tools"; //$NON-NLS-1$
 
     /** What writing the model looks like in a tool's source. */
     private static final List<String> MODEL_WRITE_MARKERS = List.of(
@@ -60,39 +63,97 @@ public class CheckoutReloadGateRatchetTest
     /** {@code create_project} writes only the project it creates: no previous-branch model can be in it. */
     private static final Set<String> EXEMPT = Set.of("CreateProjectTool"); //$NON-NLS-1$
 
+    // Match individual write delegates to the tool that admits the write. A new delegate with a write marker
+    // must have its own gate or be accounted for here. A gate elsewhere in the same package is insufficient.
+    private record WritePath(String tool, String gateOwner, List<String> delegates) { }
+
+    private static final List<WritePath> DELEGATED_WRITES = List.of(
+        new WritePath("AdoptMetadataObjectTool", "AdoptMetadataObjectTool",
+            List.of("AdoptionTransaction", "FormAdoptionFailure")),
+        new WritePath("CloneMetadataObjectTool", "AbstractMetadataCloneTool", List.of("CloneWrite")),
+        new WritePath("CloneMetadataSetTool", "AbstractMetadataCloneTool", List.of("CloneSetWrite")),
+        new WritePath("CreateMetadataTool", "CreateMetadataService", List.of("CreateExternalRoot",
+            "CreateMetadataMember", "CreateNestedSubsystem", "CreateOwnedForm", "CreatePredefinedItem",
+            "CreateTopObject", "XdtoMemberCreation")),
+        new WritePath("DeleteMetadataTool", "DeleteMetadataService", List.of("DeleteMetadataService",
+            "FormObjectDelete", "PredefinedItemDelete", "XdtoMemberDelete")),
+        new WritePath("ModifyMetadataTool", "ModifyMetadataService", List.of("MembershipWrite",
+            "PredefinedModification", "PropertyModification", "PropertyStateEdit", "RoleModification",
+            "SectionCommandEdit", "SubsystemModification", "XdtoModification")),
+        new WritePath("DcsTool", "DcsDispatch", List.of("DcsFormMutation", "DcsListVerification",
+            "DcsSchemaExport", "DcsSchemaMutation")),
+        new WritePath("RenameMetadataObjectTool", "RenamePreflight", List.of("HeadlessRename")),
+        new WritePath("ResyncToDiskTool", "ResyncToDiskTool",
+            List.of("DanglingReferences", "ResaveTargets", "ResyncSweep")));
+
     @Test
     public void everyModelWriterAsksAReloadAwareGate() throws IOException
     {
-        File dir = locate(IMPL_DIR);
-        assertNotNull("could not locate " + IMPL_DIR + " from user.dir=" + System.getProperty("user.dir"), dir); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        File[] sources = dir.listFiles((d, name) -> name.endsWith(".java")); //$NON-NLS-1$
-        assertNotNull(sources);
+        File dir = locate(TOOLS_DIR);
+        assertNotNull("could not locate " + TOOLS_DIR + " from user.dir=" + System.getProperty("user.dir"), dir);
+        Map<String, String> sources = readSources(dir);
+        Set<String> writes = new HashSet<>();
+        sources.forEach((name, text) -> {
+            if (MODEL_WRITE_MARKERS.stream().anyMatch(text::contains))
+            {
+                writes.add(name);
+            }
+        });
+        Set<String> writers = new HashSet<>(MODEL_DERIVED_WRITERS);
+        for (WritePath path : DELEGATED_WRITES)
+        {
+            for (String delegate : path.delegates())
+            {
+                assertTrue("write delegate missing or marker changed: " + delegate, writes.remove(delegate));
+            }
+            writers.add(path.tool());
+        }
+        writers.addAll(writes);
+        writers.removeAll(EXEMPT);
 
-        List<String> writers = new ArrayList<>();
         List<String> ungated = new ArrayList<>();
-        for (File source : sources)
+        for (String writer : writers)
         {
-            String name = source.getName().substring(0, source.getName().length() - ".java".length()); //$NON-NLS-1$
-            String text = Files.readString(source.toPath(), StandardCharsets.UTF_8);
-            boolean writes = MODEL_DERIVED_WRITERS.contains(name)
-                || MODEL_WRITE_MARKERS.stream().anyMatch(text::contains);
-            if (!writes || EXEMPT.contains(name))
+            String tool = sources.get(writer);
+            assertNotNull("listed writer not found (renamed?): " + writer, tool);
+            String owner = DELEGATED_WRITES.stream().filter(path -> path.tool().equals(writer))
+                .map(WritePath::gateOwner).findFirst().orElse(writer);
+            String gate = sources.get(owner);
+            assertNotNull("missing gate for " + writer + ": " + owner, gate);
+            if (!usesGate(writer, tool, owner, sources) || RELOAD_AWARE_GATES.stream().noneMatch(gate::contains))
             {
-                continue;
-            }
-            writers.add(name);
-            if (RELOAD_AWARE_GATES.stream().noneMatch(text::contains))
-            {
-                ungated.add(name);
+                ungated.add(writer);
             }
         }
-        for (String expected : MODEL_DERIVED_WRITERS)
+        assertTrue("the marker scan found too few writers to mean anything: " + writers, writers.size() >= 12);
+        assertTrue("tools that write the model but ask no checkout-reload gate (#922): " + ungated, ungated.isEmpty());
+    }
+
+    private static boolean usesGate(String writer, String tool, String owner, Map<String, String> sources)
+    {
+        if (writer.equals(owner)) return true;
+        if (writer.equals("DcsTool"))
         {
-            assertTrue("listed writer not found (renamed?): " + expected, writers.contains(expected)); //$NON-NLS-1$
+            return tool.contains("DcsCommands.executeCall(") && sources.get("DcsCommands").contains("DcsDispatch.Call");
         }
-        assertTrue("the marker scan found too few writers to mean anything: " + writers, writers.size() >= 12); //$NON-NLS-1$
-        assertTrue("tools that write the model but ask no checkout-reload gate (#922): " + ungated, //$NON-NLS-1$
-            ungated.isEmpty());
+        if (writer.equals("RenameMetadataObjectTool")) return tool.contains("RenamePreflight.productionSettler()");
+        return tool.contains("extends " + owner);
+    }
+
+    private static Map<String, String> readSources(File dir) throws IOException
+    {
+        Map<String, String> sources = new HashMap<>();
+        try (var files = Files.walk(dir.toPath()))
+        {
+            for (var path : files.filter(file -> file.toString().endsWith(".java")).toList())
+            {
+                String file = path.getFileName().toString();
+                String name = file.substring(0, file.length() - ".java".length());
+                String text = Files.readString(path, StandardCharsets.UTF_8);
+                assertTrue("ambiguous writer or gate owner: " + name, sources.putIfAbsent(name, text) == null);
+            }
+        }
+        return sources;
     }
 
     /**
@@ -102,7 +163,7 @@ public class CheckoutReloadGateRatchetTest
     @Test
     public void adoptionAsksAboutTheExtensionItWritesInto() throws IOException
     {
-        File source = locate(IMPL_DIR + "/AdoptMetadataObjectTool.java"); //$NON-NLS-1$
+        File source = locate(TOOLS_DIR + "/impl/AdoptMetadataObjectTool.java"); //$NON-NLS-1$
         assertNotNull(source);
         String text = Files.readString(source.toPath(), StandardCharsets.UTF_8);
         assertTrue(text.contains("ProjectStateChecker.checkoutReloadErrorOrNull(target.getProject())")); //$NON-NLS-1$

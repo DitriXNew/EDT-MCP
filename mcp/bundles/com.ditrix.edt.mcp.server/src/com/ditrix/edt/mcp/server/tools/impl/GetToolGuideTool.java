@@ -14,10 +14,10 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.ditrix.edt.mcp.server.utils.GuideSections.Section;
-import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
 /**
  * Serves the on-demand how-to guide for any registered tool: its

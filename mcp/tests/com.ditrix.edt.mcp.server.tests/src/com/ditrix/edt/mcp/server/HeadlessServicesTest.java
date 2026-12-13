@@ -3,11 +3,15 @@
 package com.ditrix.edt.mcp.server;
 
 import static org.junit.Assert.*;
+
 import java.util.ArrayList;
 import java.util.List;
+
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 public class HeadlessServicesTest
 {

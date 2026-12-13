@@ -9,14 +9,16 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.jobs.Job;
+
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
@@ -326,7 +328,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot read the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Cannot read the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
             return Snapshot.notApplicable();
         }
     }
@@ -370,7 +372,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Cannot check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -601,7 +603,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot re-check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Cannot re-check the lifecycle of project '" + projectName + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -676,7 +678,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot read pending restarts of project '" + project.getName() + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Cannot read pending restarts of project '" + project.getName() + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -728,7 +730,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot read the restarts underway in the workspace: " + e); //$NON-NLS-1$
+            Log.info("Cannot read the restarts underway in the workspace: " + e); //$NON-NLS-1$
             return null;
         }
     }
@@ -768,14 +770,14 @@ public final class ProjectLifecycle
         @Override
         public Boolean contextStarted(IProject project)
         {
-            return ProjectStateChecker.readStarted(Activator.getDefault(), project);
+            return ProjectStateChecker.readStarted(EdtAccess.projects(), project);
         }
 
         /** See {@link ProjectLifecycle#restartPending(IProject, RestartReads)}. */
         @Override
         public Boolean restartPending(IProject project)
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             IDtProjectResourceLifecycleBootstrap bootstrap =
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
@@ -826,7 +828,7 @@ public final class ProjectLifecycle
         @Override
         public Boolean ownRestartQueued(IProject project)
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             IDtProjectResourceLifecycleBootstrap bootstrap =
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
@@ -848,7 +850,7 @@ public final class ProjectLifecycle
         @Override
         public Boolean anyRestartUnderway()
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             IDtProjectResourceLifecycleBootstrap bootstrap =
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
@@ -870,7 +872,7 @@ public final class ProjectLifecycle
         @Override
         public Boolean bmModelRegistered(IProject project)
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
             if (manager == null)
             {
@@ -888,7 +890,7 @@ public final class ProjectLifecycle
 
         private static IDtProjectManager dtProjectManager()
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             return activator == null ? null : activator.getDtProjectManager();
         }
     }

@@ -13,6 +13,7 @@ import com._1c.g5.v8.dt.profiling.core.IProfilingService;
 import com._1c.g5.v8.dt.profiling.core.compare.ICompareService;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -134,7 +135,7 @@ public class GetProfilingResultsTool implements IMcpTool
     private static int integer(String raw, String name, int fallback, int minimum, int maximum)
     {
         if (raw == null) { return fallback; }
-        Integer value = JsonUtils.parseIntegralInt(raw);
+        Integer value = JsonNumbers.parseIntegralInt(raw);
         if (value == null || value < minimum || value > maximum)
         {
             throw new IllegalArgumentException(name + " '" + raw + "' is invalid. Supply an integer in " + minimum + ".." + maximum + ".");

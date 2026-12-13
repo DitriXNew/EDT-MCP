@@ -48,7 +48,7 @@ public class MetadataBatchModelLookupTest
 
     private Boolean has(String fqn)
     {
-        return MetadataBatchRunner.modelHas(scope, fqn, false);
+        return MetadataBatchModel.modelHas(scope, fqn, false);
     }
 
     @Test
@@ -86,9 +86,9 @@ public class MetadataBatchModelLookupTest
     public void yoIsReadAsYeOnlyWhenTheStepNormalisesIt()
     {
         String yo = "Catalog.Ёлка"; // Ёлка
-        assertEquals(Boolean.TRUE, MetadataBatchRunner.modelHas(scope, yo, true));
-        assertEquals(Boolean.FALSE, MetadataBatchRunner.modelHas(scope, yo, false));
+        assertEquals(Boolean.TRUE, MetadataBatchModel.modelHas(scope, yo, true));
+        assertEquals(Boolean.FALSE, MetadataBatchModel.modelHas(scope, yo, false));
         assertEquals("the owner is found through yo, its missing member is certain",
-            Boolean.FALSE, MetadataBatchRunner.modelHas(scope, yo + ".Attribute.X", true));
+            Boolean.FALSE, MetadataBatchModel.modelHas(scope, yo + ".Attribute.X", true));
     }
 }

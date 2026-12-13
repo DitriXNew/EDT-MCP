@@ -39,7 +39,7 @@ public class DcsIntegralNumberWriteTest
         for (String literal : new String[] {"701", "1.5", "-0.0"})
         {
             JsonObject body = transport("{kind:'number',value:" + literal + "}");
-            var result = DcsSettingsWriter.buildTypedParameterValue(body,
+            var result = DcsSettingsValues.buildTypedParameterValue(body,
                 McoreFactory.eINSTANCE.createNumberValue(), null, "value");
             assertNull(result.error);
             assertNumber("-0.0".equals(literal) ? "0" : literal, (NumberValue)result.value);
@@ -74,7 +74,7 @@ public class DcsIntegralNumberWriteTest
     {
         JsonObject body = transport("{kind:'valueList',value:{items:["
             + "{value:{kind:'number',value:701}},{value:{kind:'number',value:1.5}}]}}");
-        var result = DcsSettingsWriter.buildValue(body, "value");
+        var result = DcsSettingsValues.buildValue(body, "value");
         assertNull(result.error);
         var items = ((TypedValueList)result.value).getItems();
         assertNumber("701", (NumberValue)items.get(0).getValue());
@@ -110,7 +110,7 @@ public class DcsIntegralNumberWriteTest
 
     private static NumberValue untyped(JsonObject body)
     {
-        var result = DcsSettingsWriter.buildValue(body, "value");
+        var result = DcsSettingsValues.buildValue(body, "value");
         assertNull(result.error);
         return (NumberValue)result.value;
     }

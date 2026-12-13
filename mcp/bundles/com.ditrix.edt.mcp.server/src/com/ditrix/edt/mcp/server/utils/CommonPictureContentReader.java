@@ -937,6 +937,11 @@ public final class CommonPictureContentReader
             return null;
         }
         String selector = variant.trim();
+        return namedVariant(names, selector);
+    }
+
+    private static String namedVariant(List<String> names, String selector)
+    {
         if (VARIANT_SVG.equalsIgnoreCase(selector))
         {
             for (String name : names)

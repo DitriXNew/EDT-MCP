@@ -214,7 +214,7 @@ public class DcsStandardValueKindsRoundTripTest
 
     private static Value built(String body)
     {
-        DcsSettingsWriter.ValueResult result = DcsSettingsWriter.buildValue(JsonParser.parseString(body), "value");
+        DcsSettingsWriter.ValueResult result = DcsSettingsValues.buildValue(JsonParser.parseString(body), "value");
         assertNull(body, result.error);
         return result.value;
     }

@@ -2,11 +2,14 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
-
 import static org.junit.Assert.*;
+
 import java.util.Map;
+
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.MetadataTypeChanges;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 
@@ -28,7 +31,7 @@ public class HeadlessWritePreparationTest
                 "Prepare reference type", () -> {
                     var description = com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createTypeDescription();
                     description.getTypes().add(oldType);
-                    return MetadataPropertyApplier.PreparedChange.typeDescription(feature, description);
+                    return MetadataTypeChanges.typeDescription(feature, description);
                 });
             var value = (com._1c.g5.v8.dt.mcore.TypeDescription)change.value();
             com.ditrix.edt.mcp.server.utils.ReadBoundaryAssertions.assertNoLiveBmValue(value.getTypes());
@@ -178,7 +181,7 @@ public class HeadlessWritePreparationTest
             {
                 return (project, timeout) -> com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState.DRAINED;
             }
-            String finish(String result, com.ditrix.edt.mcp.server.tools.base.WriteScope scope)
+            String finish(String result, com.ditrix.edt.mcp.server.utils.WriteScope scope)
             {
                 return awaitDiskExport(Map.of(), result, scope);
             }
@@ -190,9 +193,9 @@ public class HeadlessWritePreparationTest
             java.nio.file.Files.createDirectories(path.getParent());
             String xml = "<Configuration><commonModules>CommonModule.EnglishName</commonModules>";
             java.nio.file.Files.writeString(path, xml + "</Configuration>");
-            var scope = new com.ditrix.edt.mcp.server.tools.base.WriteScope();
-            com.ditrix.edt.mcp.server.tools.base.WriteScope.runWithScope(scope, () ->
-                com.ditrix.edt.mcp.server.tools.base.WriteScope.recordExportSubmission(fixture.project(),
+            var scope = new com.ditrix.edt.mcp.server.utils.WriteScope();
+            com.ditrix.edt.mcp.server.utils.WriteScope.runWithScope(scope, () ->
+                com.ditrix.edt.mcp.server.utils.WriteScope.recordExportSubmission(fixture.project(),
                     java.util.List.of("Configuration", "CommonModule.EnglishName", "CommonModule.Код")));
             String success = com.ditrix.edt.mcp.server.protocol.ToolResult.success().put("action", "adopted")
                 .put("fqn", "CommonModule.EnglishName").put("extensionProject", fixture.name()).toJson();

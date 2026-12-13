@@ -21,11 +21,12 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.launch.RunYaxunitTestsTool;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -151,19 +152,38 @@ public class GetToolGuideToolReviewTest
     }
 
     @Test
-    public void testBodyH1IntroductionCanBeSelectedAndQueriedInRealDebugGuide()
+    public void testBodyH1IntroductionCanBeSelectedAndQueriedInRunGuide()
     {
-        DebugYaxunitTestsTool target = new DebugYaxunitTestsTool();
-        assertFalse(GuideLoader.load("debug_yaxunit_tests").isEmpty());
+        RunYaxunitTestsTool target = new RunYaxunitTestsTool()
+        {
+            @Override
+            public String getGuide()
+            {
+                return "# Running tests\n" + super.getGuide();
+            }
+        };
+        assertFalse(GuideLoader.load("run_yaxunit_tests").isEmpty());
         String full = GuideRenderer.render(target);
-        String result = execute(target, "query", "The job resolves and prepares the application");
+        String result = execute(target, "query", "Starts a named background job");
         assertTrue(result.startsWith("1 matching line in 1 section;"));
-        assertTrue(result.contains("debug_yaxunit_tests (deprecated) (#debug_yaxunit_tests-deprecated)"));
+        assertTrue(result.contains("Running tests (#running-tests)"));
         assertFalse(result.contains("## Parameter details"));
         assertEquals("## Guide\n", execute(target, "section", "Guide"));
-        int start = full.indexOf("# debug_yaxunit_tests (deprecated)\n");
+        int start = full.indexOf("# Running tests\n");
         assertTrue(start >= 0);
-        assertEquals(full.substring(start), execute(target, "section", "debug_yaxunit_tests (deprecated)"));
+        assertEquals(full.substring(start), execute(target, "section", "Running tests"));
+    }
+
+    @Test
+    public void testRunGuideDebugSectionCanBeSelectedByAnchor()
+    {
+        RunYaxunitTestsTool target = new RunYaxunitTestsTool();
+        String full = GuideRenderer.render(target);
+        int start = full.indexOf("## Debug mode (debug=true)\n");
+        assertTrue(start >= 0);
+        String section = execute(target, "section", "#debug-mode-debugtrue");
+        assertEquals(full.substring(start, full.indexOf("\n## ", start + 1) + 1), section);
+        assertTrue(section.contains("wait_for_break"));
     }
 
     @Test

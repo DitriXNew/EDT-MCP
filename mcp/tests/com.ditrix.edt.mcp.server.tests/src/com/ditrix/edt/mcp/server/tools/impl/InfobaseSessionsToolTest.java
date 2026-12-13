@@ -515,7 +515,7 @@ public class InfobaseSessionsToolTest
     public void successfulSessionPayloadKeepsPersonalFieldsForTheWireRedactor()
     {
         JsonObject session = JsonParser.parseString(
-            com.ditrix.edt.mcp.server.protocol.ToolResult.toJsonStatic(
+            com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(
                 InfobaseSessionsTool.sessionMaps(List.of(CLIENT))))
             .getAsJsonArray().get(0).getAsJsonObject();
 
@@ -532,7 +532,7 @@ public class InfobaseSessionsToolTest
             "Ivanov", 42L, "Ivanov Ivanovich <ivanov@corp>", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "started yesterday", "active whenever", false, "+42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         JsonObject session = JsonParser.parseString(
-            com.ditrix.edt.mcp.server.protocol.ToolResult.toJsonStatic(
+            com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(
                 InfobaseSessionsTool.sessionMaps(List.of(observed))))
             .getAsJsonArray().get(0).getAsJsonObject();
 

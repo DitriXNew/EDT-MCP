@@ -139,8 +139,9 @@ public class ProjectStateCheckerSearchScopeWaitTest
     public void anUndeterminedRegistryIsRetriedUntilItIsDeterminedAndReady()
     {
         Scope scope = new Scope();
-        when(scope.env.getOpenDtProjects()).thenReturn(List.of(scope.base, scope.extension),
-            List.of(scope.base, scope.extension, scope.external));
+        when(scope.env.getOpenDtProjects())
+            .thenReturn(List.of(scope.base, scope.extension))
+            .thenReturn(List.of(scope.base, scope.extension, scope.external));
         when(scope.env.getProjectState(scope.external)).thenReturn(state(ProjectState.READY));
 
         assertTrue(scope.await(1_000).isAllReady());

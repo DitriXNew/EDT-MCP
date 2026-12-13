@@ -126,6 +126,11 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
             awaitPublication();
             observed = snapshot.get();
         }
+        return publicationResult(answered, observed);
+    }
+
+    private String publicationResult(String answered, Snapshot observed)
+    {
         if (observed.phase() == Phase.PUBLISHED) return observed.inventory().result(answered);
 
         JsonObject result;

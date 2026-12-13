@@ -16,6 +16,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.form.model.AbstractDataPath;
 import com._1c.g5.v8.dt.form.model.DataPath;
 import com._1c.g5.v8.dt.form.model.Form;
@@ -30,7 +31,6 @@ import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -166,6 +166,11 @@ public final class UseAlwaysSupport
             return "'" + PROPERTY + "' takes a non-empty object of '<attribute>.<path>': true|false " //$NON-NLS-1$ //$NON-NLS-2$
                 + "(the designer's 'Use always' checkbox per path), " + example + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
+        return parseMembers(attributeName, value, out, example);
+    }
+
+    private static String parseMembers(String attributeName, JsonElement value, List<Request> out, String example)
+    {
         for (Map.Entry<String, JsonElement> entry : value.getAsJsonObject().entrySet())
         {
             String key = entry.getKey();
@@ -248,8 +253,8 @@ public final class UseAlwaysSupport
                 // The item may spell the field in either language: compare with both of the
                 // platform's spellings of the resolved field, every language of a legacy item path.
                 List<List<String>> spellings = spellings(info);
-                EObject item = FormElementWriter.itemBoundTo(form,
-                    bound -> FormElementWriter.bindsAnySpelling(bound, spellings));
+                EObject item = FormDataPathUsage.itemBoundTo(form,
+                    bound -> FormAttributePaths.bindsAnySpelling(bound, spellings));
                 if (item != null)
                 {
                     return "'" + PROPERTY + "' cannot turn 'Use always' off for '" + request.key //$NON-NLS-1$ //$NON-NLS-2$
@@ -313,6 +318,11 @@ public final class UseAlwaysSupport
                 + "' is not inside a form model."); //$NON-NLS-1$
         }
         Form form = (Form)formModel;
+        return renderIdentity(attribute, formAttribute, form);
+    }
+
+    private static String[] renderIdentity(EObject attribute, FormAttribute formAttribute, Form form)
+    {
         JsonObject text = new JsonObject();
         List<String> identity = new ArrayList<>();
         try
@@ -347,7 +357,7 @@ public final class UseAlwaysSupport
         }
         catch (RuntimeException e)
         {
-            Activator.logError("useAlways read-back of form attribute '" + formAttribute.getName() //$NON-NLS-1$
+            Log.error("useAlways read-back of form attribute '" + formAttribute.getName() //$NON-NLS-1$
                 + "' failed in the platform", e); //$NON-NLS-1$
             throw e;
         }
@@ -449,7 +459,7 @@ public final class UseAlwaysSupport
 
     private static boolean isDynamicList(FormAttribute attribute)
     {
-        if (FormElementWriter.isDynamicListAttribute(attribute))
+        if (FormDynamicListWriter.isDynamicListAttribute(attribute))
         {
             return true;
         }

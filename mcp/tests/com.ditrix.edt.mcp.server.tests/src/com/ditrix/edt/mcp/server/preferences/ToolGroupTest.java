@@ -195,7 +195,8 @@ public class ToolGroupTest
         // Pausing a running session is the counterpart of resume, so it rides the same group.
         assertTrue(tools.contains("debug_pause")); //$NON-NLS-1$
         assertTrue(tools.contains("manage_profiling_results")); //$NON-NLS-1$
-        assertEquals(17, tools.size());
+        assertFalse(tools.contains("debug_yaxunit_tests"));
+        assertEquals(16, tools.size());
     }
 
     @Test

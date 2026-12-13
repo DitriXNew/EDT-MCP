@@ -257,6 +257,12 @@ public final class ExtensionRootBuilder
         {
             return Result.failure(adopterRefused(spec.baseProjectName, reason(e)));
         }
+        return checkBaseCompatibility(spec, baseMode, languageCode, root);
+    }
+
+    private static Result checkBaseCompatibility(Spec spec, CompatibilityMode baseMode,
+        String languageCode, Configuration root)
+    {
         if (root == null)
         {
             return Result.failure(adopterRefused(spec.baseProjectName, "it returned no root")); //$NON-NLS-1$
@@ -502,6 +508,11 @@ public final class ExtensionRootBuilder
             missing.add("the name and namePrefix of the root this create built (not known to the look)"); //$NON-NLS-1$
             return missing;
         }
+        return compareSavedName(text, expected, missing);
+    }
+
+    private static List<String> compareSavedName(String text, RootIdentity expected, List<String> missing)
+    {
         String name = elementText(text, "name"); //$NON-NLS-1$
         if (!String.valueOf(expected.name).equals(name))
         {

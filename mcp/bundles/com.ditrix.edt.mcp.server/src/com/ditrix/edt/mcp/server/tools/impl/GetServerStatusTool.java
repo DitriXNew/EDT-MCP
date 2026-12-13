@@ -6,9 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.EdtVersion;
-import com.ditrix.edt.mcp.server.HostKind;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,17 +16,22 @@ import java.util.function.Supplier;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
-import com.ditrix.edt.mcp.server.protocol.InFlightToolCalls;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.EdtVersion;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
-import com.ditrix.edt.mcp.server.transport.HttpTransport;
+import com.ditrix.edt.mcp.server.transport.HttpAuthorization;
 import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
 import com.ditrix.edt.mcp.server.transport.TransportStatus;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -59,22 +61,22 @@ import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
  * Read-only: the {@code get_} name prefix lets the central
  * {@code ToolAnnotationClassifier} mark this tool read-only and idempotent.
  * {@code execute()} is null-safe for a headless context (a missing
- * {@link Activator} or {@link McpServer} degrades to {@code unknown}/{@code false}
+ * {@link PluginContext} or {@link ServerRuntime} degrades to {@code unknown}/{@code false}
  * rather than throwing).
  */
 public class GetServerStatusTool implements IMcpTool
 {
-    private final Supplier<McpServer> httpServer;
+    private final Supplier<? extends ServerRuntime> httpServer;
     private final BooleanSupplier ipcRunning;
     private final Supplier<InFlightToolCalls.Report> activeCalls;
     private final Supplier<List<JobSnapshot>> runningJobs;
 
     public GetServerStatusTool()
     {
-        this(() -> Activator.getDefault() == null ? null : Activator.getDefault().getMcpServer(), StdioPluginSupport::isIpcRunning);
+        this(ServerAccess::current, StdioPluginSupport::isIpcRunning);
     }
 
-    GetServerStatusTool(Supplier<McpServer> httpServer, BooleanSupplier ipcRunning)
+    GetServerStatusTool(Supplier<? extends ServerRuntime> httpServer, BooleanSupplier ipcRunning)
     {
         // The caller's own call is left out: it is running by definition, and listing it would
         // make every answer report one call more than the server was busy with.
@@ -88,7 +90,7 @@ public class GetServerStatusTool implements IMcpTool
             });
     }
 
-    GetServerStatusTool(Supplier<McpServer> httpServer, BooleanSupplier ipcRunning,
+    GetServerStatusTool(Supplier<? extends ServerRuntime> httpServer, BooleanSupplier ipcRunning,
         Supplier<InFlightToolCalls.Report> activeCalls, Supplier<List<JobSnapshot>> runningJobs)
     {
         this.httpServer = httpServer;
@@ -180,7 +182,7 @@ public class GetServerStatusTool implements IMcpTool
     {
         try
         {
-            Activator activator = Activator.getDefault();
+            PluginContext activator = PluginState.current();
 
             // Tool counts come from the singleton registry; getEnabledTools()
             // applies the per-tool enablement preference, getToolCount() is the total.
@@ -191,7 +193,7 @@ public class GetServerStatusTool implements IMcpTool
             ToolResult result = ToolResult.success();
 
             // Port: read from the live server when available; null-safe for headless.
-            McpServer server = httpServer.get();
+            ServerRuntime server = httpServer.get();
             TransportStatus transports = TransportStatus.read(server, ipcRunning);
             boolean http = transports.http();
             boolean ipc = transports.ipc();
@@ -208,7 +210,7 @@ public class GetServerStatusTool implements IMcpTool
             result.put("totalTools", totalTools); //$NON-NLS-1$
 
             // Preference-backed flags. Degrade to defaults/false when the
-            // preference store is unavailable (headless / no Activator).
+            // preference store is unavailable (headless / no PluginContext).
             boolean plainTextMode = PreferenceConstants.DEFAULT_PLAIN_TEXT_MODE;
             boolean checksFolderConfigured = false;
             boolean authEnabled = false;
@@ -227,9 +229,9 @@ public class GetServerStatusTool implements IMcpTool
 
                     // Only whether auth is on, never the token value - and "on" means what the
                     // authorizer means by it, so a preference of blanks reports auth OFF here
-                    // instead of promising a check that HttpTransport does not perform.
+                    // instead of promising a check that HttpAuthorization does not perform.
                     String authToken = store.getString(PreferenceConstants.PREF_AUTH_TOKEN);
-                    authEnabled = !HttpTransport.normalizeToken(authToken).isEmpty();
+                    authEnabled = !HttpAuthorization.normalizeToken(authToken).isEmpty();
                 }
             }
             result.put("plainTextMode", plainTextMode); //$NON-NLS-1$
@@ -253,7 +255,7 @@ public class GetServerStatusTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in get_server_status", e); //$NON-NLS-1$
+            Log.error("Error in get_server_status", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }

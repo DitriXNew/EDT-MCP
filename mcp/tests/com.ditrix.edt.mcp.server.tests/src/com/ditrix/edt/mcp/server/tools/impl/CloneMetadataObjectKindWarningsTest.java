@@ -8,6 +8,9 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.ClonePreview;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProjects;
 import java.util.List;
 
 import org.eclipse.core.resources.IFile;
@@ -51,14 +54,14 @@ public class CloneMetadataObjectKindWarningsTest
         MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
             "NightlyCopy", List.of(), fs, false);
         assertEquals(MetadataClonePlan.kindWarningsFor(job), plan.kindWarnings);
-        String warning = CloneMetadataObjectTool.withKindWarnings("Base warning.", plan);
+        String warning = ClonePreview.withKindWarnings("Base warning.", plan);
         assertTrue(warning, warning.startsWith("Base warning. "));
         assertTrue(warning, warning.contains("both jobs will run the same method"));
 
         job.setUse(false);
         MetadataClonePlan quiet = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
             "NightlyCopy", List.of(), fs, false);
-        assertEquals("Base warning.", CloneMetadataObjectTool.withKindWarnings("Base warning.", quiet));
+        assertEquals("Base warning.", ClonePreview.withKindWarnings("Base warning.", quiet));
     }
 
     /** Issue #1057: a same-project clone of an option with storage and content carries the shared-storage warning. */
@@ -86,7 +89,7 @@ public class CloneMetadataObjectKindWarningsTest
         MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option,
             "PremiumCopy", List.of(), fs, false);
         assertEquals(1, plan.kindWarnings.size());
-        String warning = CloneMetadataObjectTool.withKindWarnings("Base warning.", plan);
+        String warning = ClonePreview.withKindWarnings("Base warning.", plan);
         assertTrue(warning, warning.startsWith("Base warning. "));
         assertTrue(warning, warning.contains("location Constant.Flag"));
         assertTrue(warning, warning.contains("both options read the same storage"));
@@ -157,14 +160,14 @@ public class CloneMetadataObjectKindWarningsTest
         com._1c.g5.v8.bm.core.IBmTransaction tx = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
         when(tx.getObjectByUri(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("BaseNs", "Configuration")))
             .thenReturn((com._1c.g5.v8.bm.core.IBmObject)base);
-        assertSame(base, CloneMetadataObjectTool.baseOf(tx, true, "BaseNs", "Main", "Ext"));
+        assertSame(base, CloneProjects.baseOf(tx, true, "BaseNs", "Main", "Ext"));
 
         com._1c.g5.v8.bm.core.IBmTransaction untouched = mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
-        assertNull("A configuration project has no base", CloneMetadataObjectTool.baseOf(untouched, false, "BaseNs",
+        assertNull("A configuration project has no base", CloneProjects.baseOf(untouched, false, "BaseNs",
             "Main", "Main"));
         try
         {
-            CloneMetadataObjectTool.baseOf(untouched, true, null, "Main", "Ext");
+            CloneProjects.baseOf(untouched, true, null, "Main", "Ext");
             fail("Without the base the inherited names cannot be checked");
         }
         catch (MetadataClonePlan.Refusal expected)
@@ -184,15 +187,15 @@ public class CloneMetadataObjectKindWarningsTest
         IProject destinationBase = mock(IProject.class);
         IProject other = mock(IProject.class);
         assertEquals("The source extends the destination configuration", "DstNs",
-            CloneMetadataObjectTool.sourceBaseNamespace(destination, destination, "DstNs", null, null));
+            CloneProjects.sourceBaseNamespace(destination, destination, "DstNs", null, null));
         assertEquals("The source and the destination extend one configuration", "BaseNs",
-            CloneMetadataObjectTool.sourceBaseNamespace(destinationBase, destination, "DstNs", destinationBase,
+            CloneProjects.sourceBaseNamespace(destinationBase, destination, "DstNs", destinationBase,
                 "BaseNs"));
         assertNull("The source extends some other configuration",
-            CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", destinationBase, "BaseNs"));
-        assertNull(CloneMetadataObjectTool.sourceBaseNamespace(other, destination, "DstNs", null, null));
+            CloneProjects.sourceBaseNamespace(other, destination, "DstNs", destinationBase, "BaseNs"));
+        assertNull(CloneProjects.sourceBaseNamespace(other, destination, "DstNs", null, null));
         assertNull("The source is not an extension",
-            CloneMetadataObjectTool.sourceBaseNamespace(null, destination, "DstNs", destinationBase, "BaseNs"));
+            CloneProjects.sourceBaseNamespace(null, destination, "DstNs", destinationBase, "BaseNs"));
     }
 
     /** Review #940: a partial apply may leave the clone in place, so its kind warning must survive. */
@@ -213,10 +216,10 @@ public class CloneMetadataObjectKindWarningsTest
         assertTrue(partial, response.get("mutationOutcomeUnknown").getAsBoolean());
         assertEquals(partial, warning, response.get("warning").getAsString());
 
-        String direct = CloneMetadataObjectTool.partial("ScheduledJob.NightlyCopy", "export refused.", warning);
+        String direct = CloneProblems.partial("ScheduledJob.NightlyCopy", "export refused.", warning);
         assertEquals(warning, com.google.gson.JsonParser.parseString(direct).getAsJsonObject()
             .get("warning").getAsString());
-        assertFalse(CloneMetadataObjectTool.partial("Catalog.Copy", "export refused.").contains("\"warning\""));
+        assertFalse(CloneProblems.partial("Catalog.Copy", "export refused.").contains("\"warning\""));
     }
 
     @Test
@@ -224,12 +227,12 @@ public class CloneMetadataObjectKindWarningsTest
     {
         RuntimeException wrapped = new IllegalStateException("BM read failed",
             new MetadataClonePlan.Refusal("CommonModule.Globals is global (global=true): refused."));
-        String refusal = CloneMetadataObjectTool.previewError("CommonModule.Globals", wrapped);
+        String refusal = ClonePreview.previewError("CommonModule.Globals", wrapped);
         assertTrue(refusal, refusal.contains("global=true"));
         assertFalse(refusal, refusal.contains("resync_to_disk"));
         assertFalse(refusal, refusal.contains("BM read failed"));
 
-        String stale = CloneMetadataObjectTool.previewError("Catalog.Source",
+        String stale = ClonePreview.previewError("Catalog.Source",
             new IllegalStateException("Cannot read 'src/Catalogs/Source/Source.mdo'."));
         assertTrue(stale, stale.contains("resync_to_disk"));
         assertTrue(stale, stale.contains("Source.mdo"));

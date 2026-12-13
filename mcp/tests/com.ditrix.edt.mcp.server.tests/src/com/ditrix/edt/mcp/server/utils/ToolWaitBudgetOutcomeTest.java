@@ -19,6 +19,7 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -133,6 +134,6 @@ public class ToolWaitBudgetOutcomeTest
                 error.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
         }
         assertEquals("classification is idempotent", answer, //$NON-NLS-1$
-            ToolResult.markErrorAfterAdmittedMutation(answer, admitted || prior));
+            MutationMarkers.markErrorAfterAdmittedMutation(answer, admitted || prior));
     }
 }

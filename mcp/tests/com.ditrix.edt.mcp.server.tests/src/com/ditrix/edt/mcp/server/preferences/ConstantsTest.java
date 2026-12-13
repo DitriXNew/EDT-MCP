@@ -10,7 +10,10 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.groups.GroupConstants;
+import com.ditrix.edt.mcp.server.navigator.NavigatorConstants;
 import com.ditrix.edt.mcp.server.tags.TagConstants;
 
 /**
@@ -26,7 +29,7 @@ public class ConstantsTest
     {
         assertNotNull(PreferenceConstants.PREF_PORT);
         assertNotNull(PreferenceConstants.PREF_AUTO_START);
-        assertNotNull(PreferenceConstants.PREF_CHECKS_FOLDER);
+        assertNotNull(ToolPreferences.PREF_CHECKS_FOLDER);
         assertNotNull(PreferenceConstants.PREF_PLAIN_TEXT_MODE);
         assertNotNull(PreferenceConstants.PREF_DISABLED_TOOLS);
     }
@@ -138,22 +141,22 @@ public class ConstantsTest
     }
 
     @Test
-    public void testTagBmUriScheme()
+    public void testNavigatorBmUriScheme()
     {
-        assertEquals("bm://", TagConstants.BM_URI_SCHEME);
+        assertEquals("bm://", NavigatorConstants.BM_URI_SCHEME);
     }
 
     @Test
-    public void testTagNavigatorViewId()
+    public void testNavigatorViewId()
     {
-        assertNotNull(TagConstants.NAVIGATOR_VIEW_ID);
-        assertFalse(TagConstants.NAVIGATOR_VIEW_ID.isEmpty());
+        assertNotNull(NavigatorConstants.NAVIGATOR_VIEW_ID);
+        assertFalse(NavigatorConstants.NAVIGATOR_VIEW_ID.isEmpty());
     }
 
     @Test
-    public void testTagReflectionMethodNames()
+    public void testNavigatorReflectionMethodNames()
     {
-        assertEquals("getModel", TagConstants.METHOD_GET_MODEL);
-        assertEquals("getProject", TagConstants.METHOD_GET_PROJECT);
+        assertEquals("getModel", NavigatorConstants.METHOD_GET_MODEL);
+        assertEquals("getProject", NavigatorConstants.METHOD_GET_PROJECT);
     }
 }

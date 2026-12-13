@@ -160,7 +160,7 @@ tree or essentially just the form root.
   `"No active form editor page found. Specify formPath to open a form automatically."`,
   `"Form editor opened but WYSIWYG page is not available…"`, `"WYSIWYG viewer is not available"`,
   `"WYSIWYG representation is not available"`, `"WYSIWYG layout model is not available"`, plus the
-  open-form errors surfaced from `EditorScreenshotHelper.openAndActivateForm` (e.g. `"Project not
+  open-form errors surfaced from `EditorScreenshotHelper.openForm` (e.g. `"Project not
   found: <name>"`, `"Form file not found: <path> in project <name>"`, `"Cannot resolve form path:
   <formPath>…"`) — these are extracted from the open helper's JSON via `extractToolErrorMessage`
   and re-wrapped as YAML `error`.

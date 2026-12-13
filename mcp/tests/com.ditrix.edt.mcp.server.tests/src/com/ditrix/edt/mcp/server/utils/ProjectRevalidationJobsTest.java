@@ -38,7 +38,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs.Submission;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 
 /** Terminal status is pollable before the owner releases its slot; admission must wait for both. */
 public class ProjectRevalidationJobsTest

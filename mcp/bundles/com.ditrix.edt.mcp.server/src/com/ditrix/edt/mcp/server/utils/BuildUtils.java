@@ -38,11 +38,11 @@ import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Utility class for build-related operations.
@@ -146,7 +146,7 @@ public final class BuildUtils
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            Activator.logError("Wait for build jobs interrupted", e); //$NON-NLS-1$
+            Log.error("Wait for build jobs interrupted", e); //$NON-NLS-1$
         }
     }
     
@@ -798,7 +798,7 @@ public final class BuildUtils
         }
         catch (RuntimeException e) // NOSONAR reported as UNKNOWN: a probe that failed is not "pending"
         {
-            Activator.logWarning("Could not probe the validation state: " + e); //$NON-NLS-1$
+            Log.warning("Could not probe the validation state: " + e); //$NON-NLS-1$
             return Validation.UNKNOWN;
         }
     }
@@ -850,7 +850,7 @@ public final class BuildUtils
                 }
                 catch (OperationCanceledException e)
                 {
-                    Activator.logInfo("The workspace build did not finish within " + timeoutMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.info("The workspace build did not finish within " + timeoutMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
                     return BuildWait.TIMED_OUT;
                 }
                 catch (InterruptedException e)
@@ -870,7 +870,7 @@ public final class BuildUtils
         }
         if (waited)
         {
-            Activator.logInfo("Waited " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) //$NON-NLS-1$
+            Log.info("Waited " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) //$NON-NLS-1$
                 + " ms for the workspace build"); //$NON-NLS-1$
         }
         return BuildWait.DRAINED;
@@ -1060,16 +1060,16 @@ public final class BuildUtils
             // "Revalidation completed" on the strength of it. Waiting only for the model would let
             // both claim something that has not happened. The model-only probe lives in
             // ProjectStateChecker.isModelDataComputed, bounded and non-blocking, for the write gate.
-            Activator.logInfo("Waiting for derived data computations for: " + projectName); //$NON-NLS-1$
+            Log.info("Waiting for derived data computations for: " + projectName); //$NON-NLS-1$
             boolean completed = ddManager.waitAllComputations(timeoutMs);
 
             if (completed)
             {
-                Activator.logInfo("Derived data computations completed for: " + projectName); //$NON-NLS-1$
+                Log.info("Derived data computations completed for: " + projectName); //$NON-NLS-1$
             }
             else
             {
-                Activator.logInfo("Derived data wait timed out for: " + projectName); //$NON-NLS-1$
+                Log.info("Derived data wait timed out for: " + projectName); //$NON-NLS-1$
             }
             return completed ? DerivedDataState.COMPUTED : DerivedDataState.PENDING;
         }
@@ -1080,7 +1080,7 @@ public final class BuildUtils
         }
         catch (Exception e)
         {
-            Activator.logError("Error waiting for derived data", e); //$NON-NLS-1$
+            Log.error("Error waiting for derived data", e); //$NON-NLS-1$
             return DerivedDataState.UNOBSERVABLE;
         }
     }
@@ -1237,7 +1237,7 @@ public final class BuildUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error resolving the derived data manager for disk export", e); //$NON-NLS-1$
+            Log.error("Error resolving the derived data manager for disk export", e); //$NON-NLS-1$
             return DiskExportState.UNOBSERVABLE;
         }
         if (ddManager == null)
@@ -1254,7 +1254,7 @@ public final class BuildUtils
         AtomicBoolean returned = beginExportWait(key, timeoutMs, holdBasisMs);
         if (returned == null)
         {
-            Activator.logInfo("A previous .mdo export wait for " + key //$NON-NLS-1$
+            Log.info("A previous .mdo export wait for " + key //$NON-NLS-1$
                 + " has not returned yet; not starting another one"); //$NON-NLS-1$
             return DiskExportState.PENDING;
         }
@@ -1298,10 +1298,10 @@ public final class BuildUtils
             // own thread, not this one, so the caller's interrupt flag must be left alone. The one
             // outcome where the CALLER was interrupted is INTERRUPTED, and BoundedJob has already
             // restored the flag for it before returning.
-            Activator.logError("Error waiting for the .mdo export of " + project.getName(), //$NON-NLS-1$
+            Log.error("Error waiting for the .mdo export of " + project.getName(), //$NON-NLS-1$
                 result.getFailure());
         }
-        Activator.logInfo("Disk export did not drain for " + project.getName() + " (" //$NON-NLS-1$ //$NON-NLS-2$
+        Log.info("Disk export did not drain for " + project.getName() + " (" //$NON-NLS-1$ //$NON-NLS-2$
             + result.getOutcome() + " after " + result.getElapsedMs() + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
         if (result.getOutcome() == BoundedJob.Outcome.NOT_RUN)
         {
@@ -1405,7 +1405,7 @@ public final class BuildUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Could not resolve the derived data manager for validation: " + e); //$NON-NLS-1$
+            Log.warning("Could not resolve the derived data manager for validation: " + e); //$NON-NLS-1$
             return ValidationState.UNOBSERVABLE;
         }
         if (ddManager == null)
@@ -1431,7 +1431,7 @@ public final class BuildUtils
         AtomicBoolean returned = beginValidationWait(key, platformTimeoutMs);
         if (returned == null)
         {
-            Activator.logInfo("A previous validation wait for " + key //$NON-NLS-1$
+            Log.info("A previous validation wait for " + key //$NON-NLS-1$
                 + " has not returned yet; not starting another one"); //$NON-NLS-1$
             return ValidationState.PENDING;
         }
@@ -1457,7 +1457,7 @@ public final class BuildUtils
         {
             if (state[0] == ValidationState.UNOBSERVABLE)
             {
-                Activator.logInfo("Validation of the written objects in " + key //$NON-NLS-1$
+                Log.info("Validation of the written objects in " + key //$NON-NLS-1$
                     + " is not observable: no registered validation segment, or a failed record"); //$NON-NLS-1$
             }
             return state[0];
@@ -1466,7 +1466,7 @@ public final class BuildUtils
         {
             // The pipeline was never successfully asked: unobserved, not pending. Not an ERROR -
             // it degrades a write's marker report, it does not fail the write.
-            Activator.logWarning("Validation wait for " + key + " was not observable (" //$NON-NLS-1$ //$NON-NLS-2$
+            Log.warning("Validation wait for " + key + " was not observable (" //$NON-NLS-1$ //$NON-NLS-2$
                 + result.getOutcome() + ", " + result.getFailure() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
             return ValidationState.UNOBSERVABLE;
         }
@@ -1801,35 +1801,36 @@ public final class BuildUtils
      */
     static IDerivedDataManager resolveDerivedDataManager(IProject project)
     {
-        if (project == null || Activator.getDefault() == null)
+        var services = EdtAccess.projects();
+        if (project == null || services == null)
         {
             return null;
         }
-        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManagerProvider ddProvider = services.getDerivedDataManagerProvider();
         if (ddProvider == null)
         {
-            Activator.logInfo("IDerivedDataManagerProvider not available, skipping DD wait"); //$NON-NLS-1$
+            Log.info("IDerivedDataManagerProvider not available, skipping DD wait"); //$NON-NLS-1$
             return null;
         }
 
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+        IDtProjectManager dtProjectManager = services.getDtProjectManager();
         if (dtProjectManager == null)
         {
-            Activator.logInfo("IDtProjectManager not available, skipping DD wait"); //$NON-NLS-1$
+            Log.info("IDtProjectManager not available, skipping DD wait"); //$NON-NLS-1$
             return null;
         }
 
         IDtProject dtProject = dtProjectManager.getDtProject(project);
         if (dtProject == null)
         {
-            Activator.logInfo("Not a DtProject, skipping DD wait: " + project.getName()); //$NON-NLS-1$
+            Log.info("Not a DtProject, skipping DD wait: " + project.getName()); //$NON-NLS-1$
             return null;
         }
 
         IDerivedDataManager ddManager = ddProvider.get(dtProject);
         if (ddManager == null)
         {
-            Activator.logInfo("IDerivedDataManager not available for project: " + project.getName()); //$NON-NLS-1$
+            Log.info("IDerivedDataManager not available for project: " + project.getName()); //$NON-NLS-1$
         }
         return ddManager;
     }

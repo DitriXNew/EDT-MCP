@@ -10,10 +10,11 @@ import java.util.Comparator;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
+import com.ditrix.edt.mcp.server.host.BridgeActivity;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;

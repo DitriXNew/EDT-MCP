@@ -14,7 +14,7 @@ import java.util.Map;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 
@@ -399,7 +399,7 @@ public class InfobaseAuthDialogSuppressorTest
 
     /**
      * End-to-end (headless) proof of the #270 fix at the real dispatch seam
-     * {@code McpProtocolHandler.executeToolTimed}: a {@code tools/call} for a tool flagged
+     * {@code ToolInvocation.executeToolTimed}: a {@code tools/call} for a tool flagged
      * {@link IMcpTool#connectsToInfobase()} increments {@link #IN_FLIGHT} for the duration of
      * {@code execute()}, while a tool left on the {@code false} default does not — so
      * continuous polling by a plain read tool no longer keeps the auth-dialog suppression

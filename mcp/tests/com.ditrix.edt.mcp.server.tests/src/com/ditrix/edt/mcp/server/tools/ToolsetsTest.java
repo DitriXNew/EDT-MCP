@@ -18,6 +18,8 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+
 /**
  * Catalogue ratchet for {@link Toolsets}: every registered tool must be EXPLICITLY
  * assigned to a toolset, and every assigned name must be a real registered tool —

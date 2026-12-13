@@ -14,10 +14,13 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.FormDetails;
 import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModificationRoute;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModuleLocation;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Table;
@@ -38,16 +41,16 @@ public class EdsNestedFormToolsTest
     @Test
     public void notFoundReasonNamesTheNestedOwnerAndKeepsTheOldTexts()
     {
-        String nested = GetMetadataDetailsTool.formRootNotFoundReason(TABLE + ".forms.F"); //$NON-NLS-1$
+        String nested = FormDetails.formRootNotFoundReason(TABLE + ".forms.F"); //$NON-NLS-1$
         assertTrue(nested, nested.startsWith("Form 'F' not found on owner '" + TABLE + "'.")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(nested, ModifyMetadataTool.formRootNotFoundError(TABLE + ".forms.F") //$NON-NLS-1$
+        assertEquals(nested, FormModificationRoute.formRootNotFoundError(TABLE + ".forms.F") //$NON-NLS-1$
             .replaceAll("^\\{\"success\":false,\"error\":\"|\"\\}$", "")); //$NON-NLS-1$ //$NON-NLS-2$
         // Top-level and common texts are byte-identical to what they were.
         assertEquals("Form 'F' not found on owner 'Catalog.X'. Use get_metadata_details on 'Catalog.X' to list " //$NON-NLS-1$
             + "its forms, or get_metadata_objects to verify the owner FQN.", //$NON-NLS-1$
-            GetMetadataDetailsTool.formRootNotFoundReason("Catalog.X.forms.F")); //$NON-NLS-1$
+            FormDetails.formRootNotFoundReason("Catalog.X.forms.F")); //$NON-NLS-1$
         assertEquals("Common form 'F' not found. Use get_metadata_objects to list available CommonForm FQNs.", //$NON-NLS-1$
-            GetMetadataDetailsTool.formRootNotFoundReason("CommonForm.F")); //$NON-NLS-1$
+            FormDetails.formRootNotFoundReason("CommonForm.F")); //$NON-NLS-1$
     }
 
     @Test
@@ -55,8 +58,8 @@ public class EdsNestedFormToolsTest
     {
         ExternalDataSourceFixtures f = new ExternalDataSourceFixtures();
         TableForm tf = form(f, "TF"); //$NON-NLS-1$
-        assertSame(tf, GetMetadataDetailsTool.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.TF")); //$NON-NLS-1$
-        assertNull(GetMetadataDetailsTool.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.Nope")); //$NON-NLS-1$
+        assertSame(tf, FormDetails.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.TF")); //$NON-NLS-1$
+        assertNull(FormDetails.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.Nope")); //$NON-NLS-1$
     }
 
     @Test
@@ -67,7 +70,7 @@ public class EdsNestedFormToolsTest
         f.eds.getTables().add(second);
         try
         {
-            GetMetadataDetailsTool.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.TF"); //$NON-NLS-1$
+            FormDetails.resolveFormRootForAssignable(f.scope(), TABLE + ".Form.TF"); //$NON-NLS-1$
             fail("ambiguous owner must not resolve silently"); //$NON-NLS-1$
         }
         catch (IllegalArgumentException expected)
@@ -79,9 +82,9 @@ public class EdsNestedFormToolsTest
     @Test
     public void nestedFormRootIsDispatchedToTheFormBranch()
     {
-        assertTrue(ModifyMetadataTool.shouldDispatchFormRoot(TABLE + ".forms.F", null, List.of())); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.shouldDispatchFormRoot(DIMENSION_TABLE + ".forms.F", null, List.of())); //$NON-NLS-1$
-        assertFalse(ModifyMetadataTool.shouldDispatchFormRoot(TABLE + ".Field.F", null, List.of())); //$NON-NLS-1$
+        assertTrue(FormModificationRoute.shouldDispatchFormRoot(TABLE + ".forms.F", null, List.of())); //$NON-NLS-1$
+        assertTrue(FormModificationRoute.shouldDispatchFormRoot(DIMENSION_TABLE + ".forms.F", null, List.of())); //$NON-NLS-1$
+        assertFalse(FormModificationRoute.shouldDispatchFormRoot(TABLE + ".Field.F", null, List.of())); //$NON-NLS-1$
     }
 
     @Test
@@ -92,16 +95,16 @@ public class EdsNestedFormToolsTest
         // The caller typed another case: the path is built from the model's names.
         String typed = TABLE.toLowerCase() + ".forms.tf"; //$NON-NLS-1$
         assertEquals("src/ExternalDataSources/Eds/Tables/T/Forms/TF/Module.bsl", //$NON-NLS-1$
-            CreateMetadataTool.formModulePath(typed, tf));
-        assertEquals("ExternalDataSource.Eds", CreateMetadataTool.formOwnerAddress(typed, tf)); //$NON-NLS-1$
+            FormModuleLocation.formModulePath(typed, tf));
+        assertEquals("ExternalDataSource.Eds", FormModuleLocation.formOwnerAddress(typed, tf)); //$NON-NLS-1$
         com._1c.g5.v8.dt.metadata.mdclass.DimensionTableForm df = ExternalDataSourceFixtures.named(
             MdClassFactory.eINSTANCE.createDimensionTableForm(), "DF"); //$NON-NLS-1$
         f.dimensionTable.getForms().add(df);
         assertEquals("src/ExternalDataSources/Eds/Cubes/C/DimensionTables/DT/Forms/DF/Module.bsl", //$NON-NLS-1$
-            CreateMetadataTool.formModulePath(DIMENSION_TABLE + ".forms.DF", df)); //$NON-NLS-1$
+            FormModuleLocation.formModulePath(DIMENSION_TABLE + ".forms.DF", df)); //$NON-NLS-1$
         // Top-level forms keep their module path.
         assertEquals("src/CommonForms/F/Module.bsl", //$NON-NLS-1$
-            CreateMetadataTool.formModulePath("CommonForm.F", ExternalDataSourceFixtures.named( //$NON-NLS-1$
+            FormModuleLocation.formModulePath("CommonForm.F", ExternalDataSourceFixtures.named( //$NON-NLS-1$
                 MdClassFactory.eINSTANCE.createTableForm(), "F"))); //$NON-NLS-1$
     }
 

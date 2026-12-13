@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.launch.CreateLaunchConfigTool;
+import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
+
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 

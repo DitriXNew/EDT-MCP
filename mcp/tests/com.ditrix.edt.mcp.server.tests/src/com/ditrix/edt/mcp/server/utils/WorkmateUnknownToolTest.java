@@ -12,6 +12,8 @@ import static org.junit.Assert.fail;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Test;
 
@@ -28,6 +30,43 @@ import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 public class WorkmateUnknownToolTest
 {
     @Test
+    public void testCompletedUnknownCallKeepsItsVerdictAfterTheDeadline()
+    {
+        Result result = new Result();
+        result.unknownCalls.add("NoSuchTool");
+        AtomicBoolean cancelled = new AtomicBoolean();
+        try
+        {
+            WorkmateToolResult.readToolResult(CompletableFuture.completedFuture(result), System.nanoTime(),
+                cancelled, "NoSuchTool", message -> { });
+            fail("an unknown tool must be refused");
+        }
+        catch (GatewayException e)
+        {
+            assertTrue(e.getKind() == WorkmateGateway.FailureKind.UNKNOWN_TOOL);
+            assertTrue("a completed tool must not be cancelled", !cancelled.get());
+        }
+    }
+
+    @Test
+    public void testAnUnfinishedToolIsCancelledAndNeverReportedAsRetryable()
+    {
+        CompletableFuture<Result> future = new CompletableFuture<>();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        try
+        {
+            WorkmateToolResult.readToolResult(future, System.nanoTime(), cancelled, "Example", message -> { });
+            fail("an expired wait must report a timeout");
+        }
+        catch (GatewayException e)
+        {
+            assertTrue(e.getKind() == WorkmateGateway.FailureKind.TIMED_OUT_AFTER_DISPATCH);
+            assertTrue(cancelled.get());
+            assertTrue(future.isCancelled());
+        }
+    }
+
+    @Test
     public void testARejectedNameIsRetryableAndSaysWhatToFix()
     {
         Result result = new Result();
@@ -35,7 +74,7 @@ public class WorkmateUnknownToolTest
 
         try
         {
-            WorkmateGateway.rejectUnknownTool(result, "NoSuchTool"); //$NON-NLS-1$
+            WorkmateToolResult.rejectUnknownTool(result, "NoSuchTool"); //$NON-NLS-1$
             fail("an unknown tool name must not be reported as a successful call");
         }
         catch (GatewayException e)
@@ -55,7 +94,7 @@ public class WorkmateUnknownToolTest
         Result result = new Result();
         result.unknownCalls = new ArrayList<>();
 
-        WorkmateGateway.rejectUnknownTool(result, "JShellSession"); //$NON-NLS-1$
+        WorkmateToolResult.rejectUnknownTool(result, "JShellSession"); //$NON-NLS-1$
     }
 
     @Test
@@ -63,8 +102,8 @@ public class WorkmateUnknownToolTest
     {
         // Tolerance, not silence-by-accident: an older build simply gives no evidence here, and
         // the result is then read the ordinary way rather than failing on a missing field.
-        WorkmateGateway.rejectUnknownTool(new Object(), "JShellSession"); //$NON-NLS-1$
-        WorkmateGateway.rejectUnknownTool(null, "JShellSession"); //$NON-NLS-1$
+        WorkmateToolResult.rejectUnknownTool(new Object(), "JShellSession"); //$NON-NLS-1$
+        WorkmateToolResult.rejectUnknownTool(null, "JShellSession"); //$NON-NLS-1$
     }
 
     /** Stands in for Workmate's {@code McpCallToolsResult}: read reflectively, by field name. */

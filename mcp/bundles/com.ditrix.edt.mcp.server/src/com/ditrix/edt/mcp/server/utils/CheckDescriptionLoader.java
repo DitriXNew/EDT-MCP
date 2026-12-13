@@ -20,8 +20,9 @@ import org.eclipse.jface.preference.IPreferenceStore;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Resolves the Markdown description of an EDT validation check, by its symbolic dash-cased id.
@@ -294,7 +295,7 @@ public final class CheckDescriptionLoader
      * space.
      * </p>
      * <p>
-     * A missing Activator or store (headless, or a plain-classpath unit test) reads as "no
+     * A missing PluginContext or store (headless, or a plain-classpath unit test) reads as "no
      * override" rather than throwing, so the shipped descriptions still answer there.
      * </p>
      *
@@ -302,13 +303,13 @@ public final class CheckDescriptionLoader
      */
     private static String overrideFolder()
     {
-        Activator activator = Activator.getDefault();
+        PluginContext activator = PluginState.current();
         IPreferenceStore store = activator != null ? activator.getPreferenceStore() : null;
         if (store == null)
         {
             return null;
         }
-        String folder = store.getString(PreferenceConstants.PREF_CHECKS_FOLDER);
+        String folder = store.getString(ToolPreferences.PREF_CHECKS_FOLDER);
         if (folder == null || folder.trim().isEmpty())
         {
             return null;

@@ -18,8 +18,7 @@ import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * Identities, not UI titles, of the extra owners in EDT's metadata rename cascade.
@@ -89,7 +88,7 @@ public final class SpreadsheetRenameOwners
         {
             BaseIdentity base = ReadToolExecution.readOnHost(project, "Resolve spreadsheet rename base owner", //$NON-NLS-1$
                 () -> baseIdentity(owner, bmOwner));
-            var activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             if (base == null || activator == null || activator.getDtProjectManager() == null
                 || activator.getV8ProjectManager() == null)
             {

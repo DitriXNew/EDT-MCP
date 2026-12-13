@@ -17,6 +17,8 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModificationRoute;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
@@ -25,7 +27,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
 import com._1c.g5.v8.dt.metadata.mdclass.DataProcessorForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -99,7 +101,7 @@ public class ModifyMetadataOwnedFormObjectTest
 
     static String path(String fqn)
     {
-        return FormElementWriter.parseFormPath(MetadataTypeUtils.normalizeFqn(fqn));
+        return FormMemberAddress.parseFormPath(MetadataTypeUtils.normalizeFqn(fqn));
     }
 
     // ==================== routing by property name ====================
@@ -109,7 +111,7 @@ public class ModifyMetadataOwnedFormObjectTest
     {
         Fixture f = new Fixture();
         assertFalse("synonym is a property of the form's metadata object, not of Form.form", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(path("Catalog.Goods.Form.ItemForm"), f.itemForm, //$NON-NLS-1$
+            FormModificationRoute.shouldDispatchFormRoot(path("Catalog.Goods.Form.ItemForm"), f.itemForm, //$NON-NLS-1$
                 props("synonym"))); //$NON-NLS-1$
     }
 
@@ -118,12 +120,12 @@ public class ModifyMetadataOwnedFormObjectTest
     {
         Fixture f = new Fixture();
         String fqn = RU_CATALOG + "." + RU_GOODS + "." + RU_FORM + "." + RU_ITEM_FORM; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertSame(f.ruForm, ModifyMetadataTool.resolveFormRootForDispatch(f.scope,
+        assertSame(f.ruForm, FormModificationRoute.resolveFormRootForDispatch(f.scope,
             MetadataTypeUtils.normalizeFqn(fqn)));
-        assertFalse(ModifyMetadataTool.shouldDispatchFormRoot(path(fqn), f.ruForm,
+        assertFalse(FormModificationRoute.shouldDispatchFormRoot(path(fqn), f.ruForm,
             props("comment", "usePurposes"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a data processor's form follows the same rule", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(path("DataProcessor.Import.Form.Main"), //$NON-NLS-1$
+            FormModificationRoute.shouldDispatchFormRoot(path("DataProcessor.Import.Form.Main"), //$NON-NLS-1$
                 f.processorForm, props("synonym"))); //$NON-NLS-1$
     }
 
@@ -131,7 +133,7 @@ public class ModifyMetadataOwnedFormObjectTest
     public void testContentRootPropertiesOfAResolvedOwnedFormStayOnTheContentRoot()
     {
         Fixture f = new Fixture();
-        assertTrue(ModifyMetadataTool.shouldDispatchFormRoot(path("Catalog.Goods.Form.ItemForm"), f.itemForm, //$NON-NLS-1$
+        assertTrue(FormModificationRoute.shouldDispatchFormRoot(path("Catalog.Goods.Form.ItemForm"), f.itemForm, //$NON-NLS-1$
             props("title", "autoTitle"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -140,9 +142,9 @@ public class ModifyMetadataOwnedFormObjectTest
     {
         // Before resolution the owned address goes to the form branch, which reports a missing form with
         // its owner; a common form waits for the mdclass resolution.
-        assertTrue(ModifyMetadataTool.shouldDispatchFormRoot(path("Catalog.Goods.Form.Nope"), null, //$NON-NLS-1$
+        assertTrue(FormModificationRoute.shouldDispatchFormRoot(path("Catalog.Goods.Form.Nope"), null, //$NON-NLS-1$
             props("synonym"))); //$NON-NLS-1$
-        assertFalse(ModifyMetadataTool.shouldDispatchFormRoot(path("CommonForm.Shared"), null, //$NON-NLS-1$
+        assertFalse(FormModificationRoute.shouldDispatchFormRoot(path("CommonForm.Shared"), null, //$NON-NLS-1$
             props("autoTitle"))); //$NON-NLS-1$
     }
 
@@ -150,12 +152,12 @@ public class ModifyMetadataOwnedFormObjectTest
     public void testACommonFormKeepsItsRule()
     {
         Fixture f = new Fixture();
-        assertFalse(ModifyMetadataTool.shouldDispatchFormRoot(path("CommonForm.Shared"), f.common, //$NON-NLS-1$
+        assertFalse(FormModificationRoute.shouldDispatchFormRoot(path("CommonForm.Shared"), f.common, //$NON-NLS-1$
             props("comment"))); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.shouldDispatchFormRoot(path("CommonForm.Shared"), f.common, //$NON-NLS-1$
+        assertTrue(FormModificationRoute.shouldDispatchFormRoot(path("CommonForm.Shared"), f.common, //$NON-NLS-1$
             props("autoTitle"))); //$NON-NLS-1$
         assertFalse("an object that is no form never goes to a content root", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(path("CommonForm.Shared"), f.catalog, //$NON-NLS-1$
+            FormModificationRoute.shouldDispatchFormRoot(path("CommonForm.Shared"), f.catalog, //$NON-NLS-1$
                 Collections.emptyList()));
     }
 
@@ -165,7 +167,7 @@ public class ModifyMetadataOwnedFormObjectTest
     public void testTheWriteNodeOfAnOwnedFormIsItsMetadataObjectInTheOwnersForms()
     {
         Fixture f = new Fixture();
-        MetadataNodeResolver.MetadataNode node = ModifyMetadataTool.resolveGenericWriteNode(f.scope,
+        MetadataNodeResolver.MetadataNode node = ModificationTarget.resolveGenericWriteNode(f.scope,
             MetadataTypeUtils.normalizeFqn("Catalog.Goods.Form.ItemForm")); //$NON-NLS-1$
         assertNotNull("the headless write must find the form it writes", node); //$NON-NLS-1$
         assertSame(f.itemForm, node.object);
@@ -178,12 +180,12 @@ public class ModifyMetadataOwnedFormObjectTest
     public void testTheWriteNodeResolvesRussianTokensAndNames()
     {
         Fixture f = new Fixture();
-        MetadataNodeResolver.MetadataNode node = ModifyMetadataTool.resolveGenericWriteNode(f.scope,
+        MetadataNodeResolver.MetadataNode node = ModificationTarget.resolveGenericWriteNode(f.scope,
             MetadataTypeUtils.normalizeFqn(RU_CATALOG + "." + RU_GOODS + "." + RU_FORM + "." + RU_ITEM_FORM)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull(node);
         assertSame(f.ruForm, node.object);
         assertSame(f.ruCatalog, node.owner);
-        MetadataNodeResolver.MetadataNode processor = ModifyMetadataTool.resolveGenericWriteNode(f.scope,
+        MetadataNodeResolver.MetadataNode processor = ModificationTarget.resolveGenericWriteNode(f.scope,
             "DataProcessor.Import.Form.Main"); //$NON-NLS-1$
         assertNotNull(processor);
         assertSame(f.processorForm, processor.object);

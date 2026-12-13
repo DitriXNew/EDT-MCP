@@ -91,7 +91,7 @@ def _is_placeholder(value):
 
     The first version excused any non-numeric string in a numeric slot, which also excused
     literal values the server rejects outright - `threadId: "thread-1"` makes
-    JsonUtils.extractLongArgument fall back to -1 and StepTool refuse the call. Those are
+    JsonNumbers.extractLongArgument fall back to -1 and StepTool refuse the call. Those are
     malformed calls and must score as such.
     """
     text = value.strip()

@@ -8,14 +8,15 @@ package com.ditrix.edt.mcp.server;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static com.ditrix.edt.mcp.server.transport.CancellationSlots.Registration.CANCELLED;
-import static com.ditrix.edt.mcp.server.transport.CancellationSlots.Registration.REGISTERED;
+import static com.ditrix.edt.mcp.server.execution.CancellationSlots.Registration.CANCELLED;
+import static com.ditrix.edt.mcp.server.execution.CancellationSlots.Registration.REGISTERED;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.ActiveToolCall.Outcome;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall.Outcome;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
-import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 
 /**
  * How the server joins a call's request id to the cancellation registry: the session it passes, the id it takes

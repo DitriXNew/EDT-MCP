@@ -7,19 +7,20 @@
 **Call (real):**
 ```
 set_breakpoint(projectName="TestConfiguration",
-               module="Configuration/ManagedApplicationModule.bsl",
+               modulePath="Configuration/ManagedApplicationModule.bsl",
                lineNumber=5)
 ```
 
 **Expected result:**
 ```json
 {"breakpointId":1863,"success":true,
+ "modulePath":"Configuration/ManagedApplicationModule.bsl",
  "module":"Configuration/ManagedApplicationModule.bsl","lineNumber":5,
  "resolvedFile":"/TestConfiguration/src/Configuration/ManagedApplicationModule.bsl"}
 ```
-The key check is that `resolvedFile` points into `src/<module>` (the source-folder resolver). Also verified on `module="CommonModules/Error/Module.bsl", lineNumber=1` → `resolvedFile:"/TestConfiguration/src/CommonModules/Error/Module.bsl"`.
+The key check is that `resolvedFile` points into `src/<module>` (the source-folder resolver). Also verified on `modulePath="CommonModules/Error/Module.bsl", lineNumber=1` → `resolvedFile:"/TestConfiguration/src/CommonModules/Error/Module.bsl"`.
 
 **Gotchas.**
-- `module` accepts both an EDT path from `src/` and an absolute path; `projectName` is required for the module-relative form.
-- The file is resolved through the shared `BslModuleUtils.resolveModuleFile` (first `src/`, then a fallback over other top-level folders).
+- `modulePath` accepts both an EDT path from `src/` and an absolute path; `projectName` is required for the module-relative form.
+- The file is resolved through the shared `BslModuleFiles.resolveModuleFile` (first `src/`, then a fallback over other top-level folders).
 - A breakpoint can be placed even if the line never executes; it "fires" only when execution actually reaches it (a trigger is needed — see SETUP).

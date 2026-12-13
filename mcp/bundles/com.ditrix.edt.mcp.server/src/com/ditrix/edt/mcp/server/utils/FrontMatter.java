@@ -416,6 +416,11 @@ public final class FrontMatter
             }
         }
 
+        return needsContentQuoting(value, needsQuoting);
+    }
+
+    private static boolean needsContentQuoting(String value, boolean needsQuoting)
+    {
         // Contains newlines
         if (!needsQuoting && (value.contains("\n") || value.contains("\r"))) //$NON-NLS-1$ //$NON-NLS-2$
         {

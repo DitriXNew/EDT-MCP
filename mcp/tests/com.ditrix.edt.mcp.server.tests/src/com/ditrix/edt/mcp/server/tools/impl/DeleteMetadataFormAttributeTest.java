@@ -57,6 +57,15 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.AttributeDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteFiles;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormAttributeRegistration;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormDeleteResult;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormFolderJob;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormFolderRemoval;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreview;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormPresenceCheck;
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmNamespace;
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -91,7 +100,7 @@ import com._1c.g5.v8.dt.form.service.extension.IFormExtensionService;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.EdtServices;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -99,6 +108,7 @@ import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.FormEditContextTestAccess;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
@@ -303,38 +313,38 @@ public class DeleteMetadataFormAttributeTest
         };
     }
 
-    private static DeleteMetadataTool.FormDeletePreview preview(Form form, EObject attribute,
+    private static FormMemberPreview.FormDeletePreview preview(Form form, EObject attribute,
         FormAttributeDeletion edt)
     {
         return preview(form, attribute, deleter(edt, (tx, a) -> { }));
     }
 
-    private static DeleteMetadataTool.FormDeletePreview preview(Form form, EObject attribute,
+    private static FormMemberPreview.FormDeletePreview preview(Form form, EObject attribute,
         DeleteMetadataTool.FormAttributeDeleter deleter)
     {
-        DeleteMetadataTool.FormDeletePreview data = new DeleteMetadataTool.FormDeletePreview();
+        FormMemberPreview.FormDeletePreview data = new FormMemberPreview.FormDeletePreview();
         data.found = true;
         data.type = attribute.eClass().getName();
-        DeleteMetadataTool.readAttributeDeletePreview(form, attribute, deleter, data);
+        AttributeDelete.readAttributeDeletePreview(form, attribute, deleter, data);
         return data;
     }
 
-    private static DeleteMetadataTool.FormDeletePreview preview(Form form, EObject attribute)
+    private static FormMemberPreview.FormDeletePreview preview(Form form, EObject attribute)
     {
         return preview(form, attribute, edt());
     }
 
-    private static String previewToken(String fqn, DeleteMetadataTool.FormDeletePreview data)
+    private static String previewToken(String fqn, FormMemberPreview.FormDeletePreview data)
     {
-        JsonObject result = JsonParser.parseString(DeleteMetadataTool.formDeletePreviewResult(fqn,
-            FormElementWriter.parse(fqn), false, data)).getAsJsonObject();
+        JsonObject result = JsonParser.parseString(FormDeleteResult.formDeletePreviewResult(fqn,
+            FormMemberAddress.parse(fqn), false, data)).getAsJsonObject();
         return result.get("contentHash").getAsString(); //$NON-NLS-1$
     }
 
     private static String confirmWithHash(Form form, String fqn, String expectedHash,
         AtomicInteger consents, AtomicInteger writes)
     {
-        FormAttribute target = named(form, FormElementWriter.parse(fqn).name);
+        FormAttribute target = named(form, FormMemberAddress.parse(fqn).name);
         FormAttributeDeletion prediction = edt();
         DeleteMetadataTool.FormAttributeDeleter platform = deleter(prediction, (tx, a) ->
         {
@@ -345,15 +355,15 @@ public class DeleteMetadataFormAttributeTest
             }
             EcoreUtil.remove(a);
         });
-        DeleteMetadataTool.FormDeletePreview current = preview(form, target, platform);
+        FormMemberPreview.FormDeletePreview current = preview(form, target, platform);
         DeleteMetadataTool tool = new DeleteMetadataTool((name, consent) ->
         {
             consents.incrementAndGet();
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
-        return tool.gateFormMemberDelete(fqn, FormElementWriter.parse(fqn), false, current, expectedHash, () ->
+        return new FormMemberDelete(tool).gateFormMemberDelete(fqn, FormMemberAddress.parse(fqn), false, current, expectedHash, () ->
         {
-            DeleteMetadataTool.deleteAttributeInTx(form, target, null, platform, fqn, current.scope);
+            AttributeDelete.deleteAttributeInTx(form, target, null, platform, fqn, current.scope);
             return "deleted"; //$NON-NLS-1$
         });
     }
@@ -458,7 +468,7 @@ public class DeleteMetadataFormAttributeTest
     public void testPreviewListsTheItemsEdtRemovesWithTheMainAttribute()
     {
         Form form = itemForm("Object"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Object")); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Object")); //$NON-NLS-1$
 
         assertTrue(data.attribute);
         assertTrue("the fixture attribute is the form's main one", data.main); //$NON-NLS-1$
@@ -484,7 +494,7 @@ public class DeleteMetadataFormAttributeTest
         // The data path's head is the attribute's programmatic Name, which is never translated: a
         // Russian-named main attribute binds its fields as '<Name>.<Field>' exactly as an English one.
         Form form = itemForm("Объект"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Объект")); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Объект")); //$NON-NLS-1$
         assertEquals(List.of("Code", "Description", "Attribute"), names(data.boundItems)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -492,7 +502,7 @@ public class DeleteMetadataFormAttributeTest
     public void testPreviewOfANonMainAttributeCarriesNoMainNote()
     {
         Form form = itemForm("Object"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Other")); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Other")); //$NON-NLS-1$
         assertFalse(data.main);
         assertEquals(List.of("OtherField"), names(data.boundItems)); //$NON-NLS-1$
         assertEquals("", data.mainAttributeNote(false)); //$NON-NLS-1$
@@ -503,7 +513,7 @@ public class DeleteMetadataFormAttributeTest
     {
         Form form = tableForm();
         FormAttributeColumn price = named(form, "Rows").getColumns().get(0); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, price);
+        FormMemberPreview.FormDeletePreview data = preview(form, price);
         assertEquals("a column takes the field bound to IT, not the table or its siblings", //$NON-NLS-1$
             List.of("RowsPrice"), names(data.boundItems)); //$NON-NLS-1$
     }
@@ -514,7 +524,7 @@ public class DeleteMetadataFormAttributeTest
         // EDT removes a bound table WITH its whole containment subtree: an unbound decoration and a
         // field bound to another attribute go too, and the consent must say so (review P1).
         Form form = tableForm();
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Rows")); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Rows")); //$NON-NLS-1$
         assertEquals(List.of("RowsTable", "RowsPrice", "RowsHint", "OtherInTable"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             names(data.boundItems));
         assertEquals("the table and its bound column field are EDT's own picks", 2, data.boundItemCount); //$NON-NLS-1$
@@ -526,12 +536,12 @@ public class DeleteMetadataFormAttributeTest
         assertFalse("a field outside the table stays", names(data.boundItems).contains("OtherField")); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<ConsentPreview> asked = new ArrayList<>();
-        new DeleteMetadataTool((name, preview) ->
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) ->
         {
             asked.add(preview);
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete("Catalog.Catalog.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
-            FormElementWriter.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows"), false, data, null, () -> "{}"); //$NON-NLS-1$ //$NON-NLS-2$
+        })).gateFormMemberDelete("Catalog.Catalog.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows"), false, data, null, () -> "{}"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the attribute + its own members + 2 picked + 2 contained", //$NON-NLS-1$
             1 + data.descendants.size() + 4, asked.get(0).getTotalCount());
         assertTrue(asked.get(0).getSubtitle(), asked.get(0).getSubtitle().contains("2 member(s) inside them")); //$NON-NLS-1$
@@ -545,7 +555,7 @@ public class DeleteMetadataFormAttributeTest
         // not guess it, it says the confirmed response reports it (review P2).
         Form form = itemForm("Object"); //$NON-NLS-1$
         form.getItems().add(field("Stale", "Object", "Missing")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Object"), //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Object"), //$NON-NLS-1$
             edt(Set.of("Object.Missing"), mock(IFormExtensionService.class))); //$NON-NLS-1$
         assertEquals(List.of("Code", "Description", "Attribute"), names(data.boundItems)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(3, data.removedAlongCount());
@@ -558,16 +568,16 @@ public class DeleteMetadataFormAttributeTest
     public void testPreviewCountIsExactWhenTheListIsCut()
     {
         Form form = itemForm("Object"); //$NON-NLS-1$
-        int extra = DeleteMetadataTool.MAX_LISTED_BOUND_ITEMS + 5;
+        int extra = FormDeleteResult.MAX_LISTED_BOUND_ITEMS + 5;
         for (int i = 0; i < extra; i++)
         {
             form.getItems().add(field("F" + i, "Object", "A" + i)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Object")); //$NON-NLS-1$
-        assertEquals(DeleteMetadataTool.MAX_LISTED_BOUND_ITEMS, data.boundItems.size());
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Object")); //$NON-NLS-1$
+        assertEquals(FormDeleteResult.MAX_LISTED_BOUND_ITEMS, data.boundItems.size());
         assertEquals(3 + extra, data.boundItemCount);
         assertTrue(data.boundItemsSentence(), data.boundItemsSentence()
-            .contains("the first " + DeleteMetadataTool.MAX_LISTED_BOUND_ITEMS + " listed")); //$NON-NLS-1$ //$NON-NLS-2$
+            .contains("the first " + FormDeleteResult.MAX_LISTED_BOUND_ITEMS + " listed")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -578,7 +588,7 @@ public class DeleteMetadataFormAttributeTest
         when(extensions.isExtensionAdopted(any())).thenReturn(true);
         when(extensions.isPureExtensionObject(any(), any())).thenReturn(false);
         Form form = itemForm("Object"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "Object"), //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "Object"), //$NON-NLS-1$
             edt(Set.of(), extensions));
         assertTrue(data.itemsKept);
         assertTrue("no bound item is promised for removal", data.boundItems.isEmpty()); //$NON-NLS-1$
@@ -588,7 +598,7 @@ public class DeleteMetadataFormAttributeTest
         assertTrue("an adopted delete is authorized as such", data.scope.contains("(bound items kept)")); //$NON-NLS-1$ //$NON-NLS-2$
 
         when(extensions.isPureExtensionObject(any(), any())).thenReturn(true);
-        DeleteMetadataTool.FormDeletePreview own = preview(form, named(form, "Other"), edt(Set.of(), extensions)); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview own = preview(form, named(form, "Other"), edt(Set.of(), extensions)); //$NON-NLS-1$
         assertFalse("the extension's own attribute takes its items", own.itemsKept); //$NON-NLS-1$
         assertEquals(List.of("OtherField"), names(own.boundItems)); //$NON-NLS-1$
     }
@@ -613,8 +623,8 @@ public class DeleteMetadataFormAttributeTest
             EcoreUtil.remove(attribute);
         });
 
-        DeleteMetadataTool.AttributeDeleteOutcome outcome =
-            DeleteMetadataTool.deleteAttributeInTx(form, rows, null, platform, FQN, preview(form, rows).scope);
+        AttributeDelete.AttributeDeleteOutcome outcome =
+            AttributeDelete.deleteAttributeInTx(form, rows, null, platform, FQN, preview(form, rows).scope);
 
         assertEquals("the service is called exactly once, with the attribute", List.of(rows), calls); //$NON-NLS-1$
         assertEquals(List.of("Price"), names(outcome.columns)); //$NON-NLS-1$
@@ -635,7 +645,7 @@ public class DeleteMetadataFormAttributeTest
     {
         Form form = itemForm("Object"); //$NON-NLS-1$
         List<String> scope = preview(form, named(form, "Object")).scope; //$NON-NLS-1$
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form,
             named(form, "Object"), null, deleter(edt(), (tx, a) -> //$NON-NLS-1$
             {
                 EcoreUtil.remove(item(form, "Code")); //$NON-NLS-1$
@@ -691,8 +701,8 @@ public class DeleteMetadataFormAttributeTest
             transactional(committed, working, 7L), MdClassFactory.eINSTANCE.createCatalogForm(), 7L);
         try
         {
-            new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW)
-                .performFormDelete(fctx, FQN, FormElementWriter.parse(FQN), false, null, deleter(edt(), delete),
+            new FormMemberDelete(new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW))
+                .performFormDelete(fctx, FQN, FormMemberAddress.parse(FQN), false, null, deleter(edt(), delete),
                     authorizedScope);
             fail("a failed attribute delete must not report success"); //$NON-NLS-1$
         }
@@ -803,7 +813,7 @@ public class DeleteMetadataFormAttributeTest
         // own walk nor the item collector shows them.
         Form form = nestedColumnForm();
         FormAttributeColumn sub = column(form, "Sub"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, sub);
+        FormMemberPreview.FormDeletePreview data = preview(form, sub);
         assertEquals(List.of("SubExtra1", "SubExtra2", "DeepExtra"), names(data.additionalColumns)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("Rows.Sub", data.additionalColumns.get(0).get("tablePath")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Rows.Sub.Deep", data.additionalColumns.get(2).get("tablePath")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -814,19 +824,19 @@ public class DeleteMetadataFormAttributeTest
             "It also drops the 3 additional column(s) under its path (SubExtra1, SubExtra2, DeepExtra).")); //$NON-NLS-1$
 
         List<ConsentPreview> asked = new ArrayList<>();
-        new DeleteMetadataTool((name, preview) ->
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) ->
         {
             asked.add(preview);
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete("Catalog.Catalog.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
-            FormElementWriter.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows"), false, data, null, () -> "{}"); //$NON-NLS-1$ //$NON-NLS-2$
+        })).gateFormMemberDelete("Catalog.Catalog.Form.ItemForm.Attribute.Rows", //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows"), false, data, null, () -> "{}"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the column + the 3 additional columns", 1 + data.descendants.size() + 3, //$NON-NLS-1$
             asked.get(0).getTotalCount());
         assertTrue(asked.get(0).getSubtitle(), asked.get(0).getSubtitle().contains("3 additional column(s)")); //$NON-NLS-1$
 
         // EDT's delete, emulated: the entries under Rows.Sub go, then the column.
         FormAttribute rows = named(form, "Rows"); //$NON-NLS-1$
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, sub, null,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, sub, null,
             deleter(edt(), (tx, column) ->
             {
                 rows.getAdditionalColumns().removeIf(entry -> "Sub".equals(entry.getTablePath().getSegments().get(1))); //$NON-NLS-1$
@@ -859,7 +869,7 @@ public class DeleteMetadataFormAttributeTest
         // separate BM top object, outside the form's containment walk.
         Form form = listForm(DcsFactory.eINSTANCE.createDataCompositionSettings());
         FormAttribute list = named(form, "List"); //$NON-NLS-1$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, list);
+        FormMemberPreview.FormDeletePreview data = preview(form, list);
         assertEquals(List.of("ListField"), names(data.boundItems)); //$NON-NLS-1$
         assertEquals(1, data.detachedObjects.size());
         Map<String, Object> entry = data.detachedObjects.get(0);
@@ -873,7 +883,7 @@ public class DeleteMetadataFormAttributeTest
         assertTrue(data.scope.toString(), data.scope.stream()
             .anyMatch(identity -> identity.endsWith("DynamicListExtInfo.listSettings[]:DataCompositionSettings"))); //$NON-NLS-1$
 
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, list, null,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, list, null,
             deleter(edt(), (tx, attribute) ->
             {
                 EcoreUtil.remove(item(form, "ListField")); //$NON-NLS-1$
@@ -895,7 +905,7 @@ public class DeleteMetadataFormAttributeTest
         when(((IBmObject)settings).bmGetNamespace()).thenReturn(mock(IBmNamespace.class));
         Form form = listForm(settings);
         FormAttribute list = named(form, "List"); //$NON-NLS-1$
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, list, null,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, list, null,
             deleter(edt(), (tx, attribute) -> EcoreUtil.remove(attribute)), FQN, preview(form, list).scope);
         assertTrue(outcome.detached.isEmpty());
         assertEquals(List.of("listSettings"), names(outcome.leftAttached)); //$NON-NLS-1$
@@ -909,7 +919,7 @@ public class DeleteMetadataFormAttributeTest
         "src/Catalogs/Catalog/Forms/ItemForm/Attributes/List/ExtInfo/ListSettings.dcss"; //$NON-NLS-1$
 
     /** A confirmed dynamic-list delete whose settings EDT stores in {@code file} (null: unresolved). */
-    private static DeleteMetadataTool.AttributeDeleteOutcome listDelete(IFile file)
+    private static AttributeDelete.AttributeDeleteOutcome listDelete(IFile file)
     {
         Form form = listForm(DcsFactory.eINSTANCE.createDataCompositionSettings());
         FormAttribute list = named(form, "List"); //$NON-NLS-1$
@@ -934,7 +944,7 @@ public class DeleteMetadataFormAttributeTest
                 return file;
             }
         };
-        return DeleteMetadataTool.deleteAttributeInTx(form, list, null, platform, FQN, preview(form, list, platform).scope);
+        return AttributeDelete.deleteAttributeInTx(form, list, null, platform, FQN, preview(form, list, platform).scope);
     }
 
     private static IFile settingsFile()
@@ -947,7 +957,7 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testTheDetachedFileIsNamedForTheObservation()
     {
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = listDelete(settingsFile());
+        AttributeDelete.AttributeDeleteOutcome outcome = listDelete(settingsFile());
         outcome.recordDetachedFiles();
         Map<String, Object> entry = outcome.detached.get(0);
         assertEquals(SETTINGS_FILE, entry.get("file")); //$NON-NLS-1$
@@ -958,7 +968,7 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testAnUnresolvedFileIsUnverifiedAndPartial()
     {
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = listDelete(null);
+        AttributeDelete.AttributeDeleteOutcome outcome = listDelete(null);
         outcome.recordDetachedFiles();
         assertEquals("UNVERIFIED", outcome.detached.get(0).get("fileRemoval")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(outcome.describe(), outcome.describe().contains(
@@ -1016,9 +1026,9 @@ public class DeleteMetadataFormAttributeTest
         DeleteMetadataTool.FormAttributeDeleter platform = filedDeleter(object -> object == settings ? settingsFile
             : object == form ? formFile : object == base ? baseFile : null, new ArrayList<>(),
             edt(Set.of(), extensions));
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, list,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, list,
             null, platform, LIST_FQN, preview(form, list, platform).scope);
-        return DeleteMetadataTool.formDeleteResult(LIST_FQN, FormElementWriter.parse(LIST_FQN), false,
+        return FormDeleteResult.formDeleteResult(LIST_FQN, FormMemberAddress.parse(LIST_FQN), false,
             "FormAttribute", outcome, persisted); //$NON-NLS-1$
     }
 
@@ -1057,14 +1067,24 @@ public class DeleteMetadataFormAttributeTest
             this.answer = answer;
             this.disk = disk;
             this.forms = forms;
-        }
+            deleteFiles = new DeleteFiles()
+            {
+                @Override
+                public byte[] formBytes(String projectName, String path)
+                {
+                    assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
+                    DiskTool.this.order.add("read " + path); //$NON-NLS-1$
+                    return DiskTool.this.forms.get(path);
+                }
 
-        @Override
-        byte[] formBytes(String projectName, String path)
-        {
-            assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
-            order.add("read " + path); //$NON-NLS-1$
-            return forms.get(path);
+                @Override
+                public Boolean fileOnDisk(String projectName, String path)
+                {
+                    assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
+                    DiskTool.this.order.add("observed " + path); //$NON-NLS-1$
+                    return DiskTool.this.disk.get(path);
+                }
+            };
         }
 
         String drive(String result)
@@ -1072,14 +1092,6 @@ public class DeleteMetadataFormAttributeTest
             WriteScope scope = new WriteScope();
             scope.wrote("TestConfiguration"); //$NON-NLS-1$
             return awaitDiskExport(Map.of("projectName", "TestConfiguration"), result, scope); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-
-        @Override
-        Boolean fileOnDisk(String projectName, String path)
-        {
-            assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
-            order.add("observed " + path); //$NON-NLS-1$
-            return disk.get(path);
         }
 
         @Override
@@ -1193,22 +1205,22 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testTheFormCheckNamesTheColumnAndReadsIt() throws Exception
     {
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = new DeleteMetadataTool.AttributeDeleteOutcome();
+        AttributeDelete.AttributeDeleteOutcome outcome = new AttributeDelete.AttributeDeleteOutcome();
         outcome.formFiles.add(fileAt(FORM_FILE));
         Map<String, Object> check = outcome.formCheck(
-            FormElementWriter.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows.Column.Sub")); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Catalog.Form.ItemForm.Attribute.Rows.Column.Sub")); //$NON-NLS-1$
         assertEquals(Map.of("files", List.of(FORM_FILE), "attribute", "Rows", "column", "Sub"), check); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
         byte[] form = bytes("<form:Form xmlns:form='http://g5.1c.ru/v8/dt/form'><items><name>List</name></items>" //$NON-NLS-1$
             + "<attributes><name>Rows</name><columns><name>Sub</name></columns></attributes></form:Form>"); //$NON-NLS-1$
         assertEquals(DeleteMetadataTool.RegistrationState.PRESENT,
-            DeleteMetadataTool.formAttributeState(form, "Rows", "Sub")); //$NON-NLS-1$ //$NON-NLS-2$
+            FormAttributeRegistration.formAttributeState(form, "Rows", "Sub")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(DeleteMetadataTool.RegistrationState.ABSENT,
-            DeleteMetadataTool.formAttributeState(form, "Rows", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
+            FormAttributeRegistration.formAttributeState(form, "Rows", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("an item of the same name is not an attribute", DeleteMetadataTool.RegistrationState.ABSENT, //$NON-NLS-1$
-            DeleteMetadataTool.formAttributeState(form, "List", null)); //$NON-NLS-1$
+            FormAttributeRegistration.formAttributeState(form, "List", null)); //$NON-NLS-1$
         assertEquals(DeleteMetadataTool.RegistrationState.UNVERIFIABLE,
-            DeleteMetadataTool.formAttributeState(null, "Rows", null)); //$NON-NLS-1$
+            FormAttributeRegistration.formAttributeState(null, "Rows", null)); //$NON-NLS-1$
     }
 
     @Test
@@ -1254,12 +1266,12 @@ public class DeleteMetadataFormAttributeTest
         assertFalse(attribute.get("message").getAsString().contains("persisted to disk")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String fieldFqn = "Catalog.Catalog.Form.ItemForm.Field.Code"; //$NON-NLS-1$
-        JsonObject field = JsonParser.parseString(DeleteMetadataTool.formDeleteResult(fieldFqn,
-            FormElementWriter.parse(fieldFqn), false, "FormField", null, false)).getAsJsonObject(); //$NON-NLS-1$
+        JsonObject field = JsonParser.parseString(FormDeleteResult.formDeleteResult(fieldFqn,
+            FormMemberAddress.parse(fieldFqn), false, "FormField", null, false)).getAsJsonObject(); //$NON-NLS-1$
         assertFalse(field.toString(), field.get("persisted").getAsBoolean()); //$NON-NLS-1$
 
-        JsonObject persisted = JsonParser.parseString(DeleteMetadataTool.formDeleteResult(fieldFqn,
-            FormElementWriter.parse(fieldFqn), false, "FormField", null, true)).getAsJsonObject(); //$NON-NLS-1$
+        JsonObject persisted = JsonParser.parseString(FormDeleteResult.formDeleteResult(fieldFqn,
+            FormMemberAddress.parse(fieldFqn), false, "FormField", null, true)).getAsJsonObject(); //$NON-NLS-1$
         assertFalse("a persisted delete keeps the existing shape", persisted.has("persisted")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1279,8 +1291,8 @@ public class DeleteMetadataFormAttributeTest
             MdClassFactory.eINSTANCE.createCatalogForm(), 7L);
         try
         {
-            new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW)
-                .performFormDelete(fctx, fqn, FormElementWriter.parse(fqn), false, null, deleter, scope);
+            new FormMemberDelete(new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW))
+                .performFormDelete(fctx, fqn, FormMemberAddress.parse(fqn), false, null, deleter, scope);
         }
         catch (RuntimeException expected)
         {
@@ -1315,18 +1327,18 @@ public class DeleteMetadataFormAttributeTest
     {
         IResource missing = mock(IResource.class);
         when(missing.exists()).thenReturn(false);
-        assertEquals(DeleteMetadataTool.ResourceCleanup.NOT_FOUND, DeleteMetadataTool.removeResource(missing));
+        assertEquals(FormFolderRemoval.ResourceCleanup.NOT_FOUND, FormFolderRemoval.removeResource(missing));
         verify(missing, never()).delete(anyBoolean(), any());
 
         IResource present = mock(IResource.class);
         when(present.exists()).thenReturn(true);
-        assertEquals(DeleteMetadataTool.ResourceCleanup.REMOVED, DeleteMetadataTool.removeResource(present));
+        assertEquals(FormFolderRemoval.ResourceCleanup.REMOVED, FormFolderRemoval.removeResource(present));
         verify(present).delete(eq(true), any());
 
         IResource locked = mock(IResource.class);
         when(locked.exists()).thenReturn(true);
         doThrow(new CoreException(new Status(IStatus.ERROR, "test", "locked"))).when(locked).delete(anyBoolean(), any()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(DeleteMetadataTool.ResourceCleanup.FAILED, DeleteMetadataTool.removeResource(locked));
+        assertEquals(FormFolderRemoval.ResourceCleanup.FAILED, FormFolderRemoval.removeResource(locked));
     }
 
     // ---- a deleted form's resource folder: removed by a workspace job, reported before the barrier ---
@@ -1340,49 +1352,49 @@ public class DeleteMetadataFormAttributeTest
 
     private static final String GONE_FOLDER = "src/Catalogs/Catalog/Forms/Gone"; //$NON-NLS-1$
 
-    private static final DeleteMetadataTool.FolderRemoval GONE_REMOVAL =
-        new DeleteMetadataTool.FolderRemoval("delete_metadata form folder test", "Catalog.Catalog", "Gone"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final FormFolderRemoval.FolderRemoval GONE_REMOVAL =
+        new FormFolderRemoval.FolderRemoval("delete_metadata form folder test", "Catalog.Catalog", "Gone"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static final String GONE_MESSAGE = "Deleted form 'Gone' from Catalog.Catalog and persisted to disk."; //$NON-NLS-1$
 
     /** What performFormObjectDelete answers for a form whose folder removal it scheduled. */
-    private static String formDeleteResult(DeleteMetadataTool.FolderRemoval removal)
+    private static String formDeleteResult(FormFolderRemoval.FolderRemoval removal)
     {
         JsonObject result = new JsonObject();
         result.addProperty("success", true); //$NON-NLS-1$
         result.addProperty("action", "executed"); //$NON-NLS-1$ //$NON-NLS-2$
         result.addProperty("fqn", "Catalog.Catalog.Form.Gone"); //$NON-NLS-1$ //$NON-NLS-2$
         result.addProperty("message", GONE_MESSAGE); //$NON-NLS-1$
-        result.addProperty(DeleteMetadataTool.KEY_FORM_FOLDER, GONE_FOLDER);
+        result.addProperty(FormFolderRemoval.KEY_FORM_FOLDER, GONE_FOLDER);
         if (removal != null)
         {
-            result.add(DeleteMetadataTool.KEY_FORM_FOLDER_REMOVAL, removal.toJson());
+            result.add(FormFolderRemoval.KEY_FORM_FOLDER_REMOVAL, removal.toJson());
         }
         return result.toString();
     }
 
     /** A cleanup whose await records itself and answers {@code outcome}; start is the UI half, unused here. */
     private static DeleteMetadataTool.FormFolderCleanup awaiting(List<String> order,
-        DeleteMetadataTool.ResourceCleanup outcome)
+        FormFolderRemoval.ResourceCleanup outcome)
     {
         return awaiting(order, outcome, true, () -> { });
     }
 
     private static DeleteMetadataTool.FormFolderCleanup awaiting(List<String> order,
-        DeleteMetadataTool.ResourceCleanup outcome, boolean expectedMayJoin, Runnable beforeAnswer)
+        FormFolderRemoval.ResourceCleanup outcome, boolean expectedMayJoin, Runnable beforeAnswer)
     {
         return new DeleteMetadataTool.FormFolderCleanup()
         {
             @Override
-            public DeleteMetadataTool.FolderRemoval start(IProject project, String folderRel, String ownerFqn,
+            public FormFolderRemoval.FolderRemoval start(IProject project, String folderRel, String ownerFqn,
                 String formName)
             {
                 throw new AssertionError("the barrier never schedules the removal"); //$NON-NLS-1$
             }
 
             @Override
-            public DeleteMetadataTool.ResourceCleanup await(String projectName, String folderRel,
-                DeleteMetadataTool.FolderRemoval removal, boolean mayJoin)
+            public FormFolderRemoval.ResourceCleanup await(String projectName, String folderRel,
+                FormFolderRemoval.FolderRemoval removal, boolean mayJoin)
             {
                 assertEquals("TestConfiguration", projectName); //$NON-NLS-1$
                 assertNull("cleanup is awaited outside workspace scheduling rules", //$NON-NLS-1$
@@ -1434,7 +1446,7 @@ public class DeleteMetadataFormAttributeTest
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         DiskTool tool = new DiskTool(order, export, Map.of());
-        tool.withFormFolderCleanup(awaiting(order, DeleteMetadataTool.ResourceCleanup.REMOVED, !callerHasRule, () ->
+        tool.withFormFolderCleanup(awaiting(order, FormFolderRemoval.ResourceCleanup.REMOVED, !callerHasRule, () ->
         {
             entered.countDown();
             try
@@ -1476,8 +1488,8 @@ public class DeleteMetadataFormAttributeTest
         JsonObject answered = JsonParser.parseString(call.get()).getAsJsonObject();
         assertEquals(List.of(GONE_AWAITED, "drained", "returned"), order); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("the internal members never reach the caller: " + answered, //$NON-NLS-1$
-            answered.has(DeleteMetadataTool.KEY_FORM_FOLDER)
-                || answered.has(DeleteMetadataTool.KEY_FORM_FOLDER_REMOVAL));
+            answered.has(FormFolderRemoval.KEY_FORM_FOLDER)
+                || answered.has(FormFolderRemoval.KEY_FORM_FOLDER_REMOVAL));
         return answered;
     }
 
@@ -1485,8 +1497,8 @@ public class DeleteMetadataFormAttributeTest
     public void testAFolderThatWasNotThereIsAwaitedWithNoJob()
     {
         List<String> order = new ArrayList<>();
-        String answered = DeleteMetadataTool.reportFormFolderRemoval("TestConfiguration", formDeleteResult(null), //$NON-NLS-1$
-            awaiting(order, DeleteMetadataTool.ResourceCleanup.NOT_FOUND));
+        String answered = FormFolderRemoval.reportFormFolderRemoval("TestConfiguration", formDeleteResult(null), //$NON-NLS-1$
+            awaiting(order, FormFolderRemoval.ResourceCleanup.NOT_FOUND));
 
         assertEquals(List.of("await " + GONE_FOLDER + " nothing"), order); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answered, answered.contains("The form resource folder was not found on disk")); //$NON-NLS-1$
@@ -1495,13 +1507,13 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testEveryOutcomeIsStatedAsSuch()
     {
-        Map<DeleteMetadataTool.ResourceCleanup, String> said = Map.of(
-            DeleteMetadataTool.ResourceCleanup.FAILED, "could not be removed", //$NON-NLS-1$
-            DeleteMetadataTool.ResourceCleanup.KEPT, "was kept: a form of the same name was created again", //$NON-NLS-1$
-            DeleteMetadataTool.ResourceCleanup.SCHEDULED, "is still being removed in the background"); //$NON-NLS-1$
-        for (Map.Entry<DeleteMetadataTool.ResourceCleanup, String> entry : said.entrySet())
+        Map<FormFolderRemoval.ResourceCleanup, String> said = Map.of(
+            FormFolderRemoval.ResourceCleanup.FAILED, "could not be removed", //$NON-NLS-1$
+            FormFolderRemoval.ResourceCleanup.KEPT, "was kept: a form of the same name was created again", //$NON-NLS-1$
+            FormFolderRemoval.ResourceCleanup.SCHEDULED, "is still being removed in the background"); //$NON-NLS-1$
+        for (Map.Entry<FormFolderRemoval.ResourceCleanup, String> entry : said.entrySet())
         {
-            String answered = DeleteMetadataTool.reportFormFolderRemoval("TestConfiguration", //$NON-NLS-1$
+            String answered = FormFolderRemoval.reportFormFolderRemoval("TestConfiguration", //$NON-NLS-1$
                 formDeleteResult(GONE_REMOVAL), awaiting(new ArrayList<>(), entry.getKey()));
             assertTrue(entry.getKey() + ": " + answered, answered.contains(entry.getValue())); //$NON-NLS-1$
         }
@@ -1512,63 +1524,63 @@ public class DeleteMetadataFormAttributeTest
     {
         String other = "{\"success\":true,\"action\":\"executed\",\"message\":\"Deleted.\"}"; //$NON-NLS-1$
         DeleteMetadataTool.FormFolderCleanup none = awaiting(new ArrayList<>(), null);
-        assertSame(other, DeleteMetadataTool.reportFormFolderRemoval("P", other, none)); //$NON-NLS-1$
-        assertNull(DeleteMetadataTool.reportFormFolderRemoval("P", null, none)); //$NON-NLS-1$
+        assertSame(other, FormFolderRemoval.reportFormFolderRemoval("P", other, none)); //$NON-NLS-1$
+        assertNull(FormFolderRemoval.reportFormFolderRemoval("P", null, none)); //$NON-NLS-1$
     }
 
     @Test
     public void testAMalformedFolderMemberIsAFailureNotAGuess()
     {
         JsonObject result = JsonParser.parseString(formDeleteResult(GONE_REMOVAL)).getAsJsonObject();
-        result.add(DeleteMetadataTool.KEY_FORM_FOLDER, new JsonObject());
+        result.add(FormFolderRemoval.KEY_FORM_FOLDER, new JsonObject());
         List<String> order = new ArrayList<>();
-        String answered = DeleteMetadataTool.reportFormFolderRemoval("P", result.toString(), //$NON-NLS-1$
+        String answered = FormFolderRemoval.reportFormFolderRemoval("P", result.toString(), //$NON-NLS-1$
             awaiting(order, null));
         assertTrue("no path, nothing awaited: " + order, order.isEmpty()); //$NON-NLS-1$
-        assertFalse(answered, answered.contains(DeleteMetadataTool.KEY_FORM_FOLDER));
+        assertFalse(answered, answered.contains(FormFolderRemoval.KEY_FORM_FOLDER));
         assertTrue(answered, answered.contains("could not be removed")); //$NON-NLS-1$
     }
 
     @Test
     public void testAMalformedRemovalMemberIsReadAsNoRemoval()
     {
-        assertNull(DeleteMetadataTool.FolderRemoval.fromJson(null));
-        assertNull(DeleteMetadataTool.FolderRemoval.fromJson(new JsonObject()));
+        assertNull(FormFolderRemoval.FolderRemoval.fromJson(null));
+        assertNull(FormFolderRemoval.FolderRemoval.fromJson(new JsonObject()));
         JsonObject nameless = GONE_REMOVAL.toJson();
         nameless.add("formName", new JsonObject()); //$NON-NLS-1$
-        assertNull(DeleteMetadataTool.FolderRemoval.fromJson(nameless));
-        DeleteMetadataTool.FolderRemoval back = DeleteMetadataTool.FolderRemoval.fromJson(GONE_REMOVAL.toJson());
+        assertNull(FormFolderRemoval.FolderRemoval.fromJson(nameless));
+        FormFolderRemoval.FolderRemoval back = FormFolderRemoval.FolderRemoval.fromJson(GONE_REMOVAL.toJson());
         assertEquals(GONE_REMOVAL.family, back.family);
         assertEquals(GONE_REMOVAL.ownerFqn, back.ownerFqn);
         assertEquals(GONE_REMOVAL.formName, back.formName);
-        DeleteMetadataTool.FolderRemoval ownerless = DeleteMetadataTool.FolderRemoval.fromJson(
-            new DeleteMetadataTool.FolderRemoval("f", null, "Gone").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+        FormFolderRemoval.FolderRemoval ownerless = FormFolderRemoval.FolderRemoval.fromJson(
+            new FormFolderRemoval.FolderRemoval("f", null, "Gone").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("an owner that could not be named travels as such", ownerless.ownerFqn); //$NON-NLS-1$
     }
 
     @Test
     public void testTheOutcomeIsReadFromTheDiskAndTheModel()
     {
-        DeleteMetadataTool.FormPresence present = DeleteMetadataTool.FormPresence.PRESENT;
-        DeleteMetadataTool.FormPresence absent = DeleteMetadataTool.FormPresence.ABSENT;
-        DeleteMetadataTool.FormPresence unknown = DeleteMetadataTool.FormPresence.UNKNOWN;
+        FormPresenceCheck.FormPresence present = FormPresenceCheck.FormPresence.PRESENT;
+        FormPresenceCheck.FormPresence absent = FormPresenceCheck.FormPresence.ABSENT;
+        FormPresenceCheck.FormPresence unknown = FormPresenceCheck.FormPresence.UNKNOWN;
         // outcome(removal, folderExists, running, presence now)
-        assertEquals(DeleteMetadataTool.ResourceCleanup.REMOVED,
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, false, false, absent));
-        assertEquals("gone even while the job is reported running", DeleteMetadataTool.ResourceCleanup.REMOVED, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, false, true, unknown));
-        assertEquals(DeleteMetadataTool.ResourceCleanup.NOT_FOUND,
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(null, false, false, unknown));
-        assertEquals(DeleteMetadataTool.ResourceCleanup.SCHEDULED,
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, true, true, unknown));
-        assertEquals("a form of that name is in the model again", DeleteMetadataTool.ResourceCleanup.KEPT, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, true, false, present));
-        assertEquals("still there with no form behind it", DeleteMetadataTool.ResourceCleanup.FAILED, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, true, false, absent));
-        assertEquals("still there and the model could not say whose", DeleteMetadataTool.ResourceCleanup.FAILED, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(GONE_REMOVAL, true, false, unknown));
-        assertEquals("there now, though nothing was there to remove", DeleteMetadataTool.ResourceCleanup.FAILED, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.outcome(null, true, false, present));
+        assertEquals(FormFolderRemoval.ResourceCleanup.REMOVED,
+            FormFolderJob.outcome(GONE_REMOVAL, false, false, absent));
+        assertEquals("gone even while the job is reported running", FormFolderRemoval.ResourceCleanup.REMOVED, //$NON-NLS-1$
+            FormFolderJob.outcome(GONE_REMOVAL, false, true, unknown));
+        assertEquals(FormFolderRemoval.ResourceCleanup.NOT_FOUND,
+            FormFolderJob.outcome(null, false, false, unknown));
+        assertEquals(FormFolderRemoval.ResourceCleanup.SCHEDULED,
+            FormFolderJob.outcome(GONE_REMOVAL, true, true, unknown));
+        assertEquals("a form of that name is in the model again", FormFolderRemoval.ResourceCleanup.KEPT, //$NON-NLS-1$
+            FormFolderJob.outcome(GONE_REMOVAL, true, false, present));
+        assertEquals("still there with no form behind it", FormFolderRemoval.ResourceCleanup.FAILED, //$NON-NLS-1$
+            FormFolderJob.outcome(GONE_REMOVAL, true, false, absent));
+        assertEquals("still there and the model could not say whose", FormFolderRemoval.ResourceCleanup.FAILED, //$NON-NLS-1$
+            FormFolderJob.outcome(GONE_REMOVAL, true, false, unknown));
+        assertEquals("there now, though nothing was there to remove", FormFolderRemoval.ResourceCleanup.FAILED, //$NON-NLS-1$
+            FormFolderJob.outcome(null, true, false, present));
     }
 
     @Test
@@ -1580,12 +1592,12 @@ public class DeleteMetadataFormAttributeTest
         form.setName("Gone"); //$NON-NLS-1$
         owner.getForms().add(form);
 
-        assertEquals(DeleteMetadataTool.FormPresence.PRESENT, DeleteMetadataTool.presenceOf(owner, "Gone")); //$NON-NLS-1$
+        assertEquals(FormPresenceCheck.FormPresence.PRESENT, FormPresenceCheck.presenceOf(owner, "Gone")); //$NON-NLS-1$
         assertEquals("a name that differs only in case keeps the folder: the same directory on Windows", //$NON-NLS-1$
-            DeleteMetadataTool.FormPresence.PRESENT, DeleteMetadataTool.presenceOf(owner, "GONE")); //$NON-NLS-1$
-        assertEquals(DeleteMetadataTool.FormPresence.ABSENT, DeleteMetadataTool.presenceOf(owner, "Other")); //$NON-NLS-1$
-        assertEquals("no owner under that FQN any more", DeleteMetadataTool.FormPresence.ABSENT, //$NON-NLS-1$
-            DeleteMetadataTool.presenceOf(null, "Gone")); //$NON-NLS-1$
+            FormPresenceCheck.FormPresence.PRESENT, FormPresenceCheck.presenceOf(owner, "GONE")); //$NON-NLS-1$
+        assertEquals(FormPresenceCheck.FormPresence.ABSENT, FormPresenceCheck.presenceOf(owner, "Other")); //$NON-NLS-1$
+        assertEquals("no owner under that FQN any more", FormPresenceCheck.FormPresence.ABSENT, //$NON-NLS-1$
+            FormPresenceCheck.presenceOf(null, "Gone")); //$NON-NLS-1$
     }
 
     @Test
@@ -1596,8 +1608,8 @@ public class DeleteMetadataFormAttributeTest
         IProject project = mock(IProject.class);
         when(project.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(folder);
 
-        assertNull(new DeleteMetadataTool.WorkspaceFormFolderCleanup((p, owner, name) -> DeleteMetadataTool.FormPresence.ABSENT,
-            (attempt, elapsedMs) -> DeleteMetadataTool.RetryPolicy.STOP)
+        assertNull(new FormFolderJob((p, owner, name) -> FormPresenceCheck.FormPresence.ABSENT,
+            (attempt, elapsedMs) -> FormFolderJob.RetryPolicy.STOP)
             .start(project, GONE_FOLDER, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
         verify(folder, never()).getWorkspace();
     }
@@ -1669,7 +1681,7 @@ public class DeleteMetadataFormAttributeTest
             worker = CompletableFuture.supplyAsync(() ->
             {
                 assertNull(Job.getJobManager().currentRule());
-                return DeleteMetadataTool.WorkspaceFormFolderCleanup.awaitRemoval(GONE_REMOVAL, false);
+                return FormFolderJob.awaitRemoval(GONE_REMOVAL, false);
             });
             assertTrue("a removal blocked by the caller remains scheduled", worker.get(5, TimeUnit.SECONDS)); //$NON-NLS-1$
             assertFalse("the caller's rule blocks the removal", removed.get()); //$NON-NLS-1$
@@ -1687,21 +1699,21 @@ public class DeleteMetadataFormAttributeTest
     /** The test's retry policy: {@link #TEST_ATTEMPTS} reads in all, 1 ms apart. */
     private static final int TEST_ATTEMPTS = 5;
 
-    private static final DeleteMetadataTool.RetryPolicy FAST_RETRY =
-        (attempt, elapsedMs) -> attempt < TEST_ATTEMPTS ? 1L : DeleteMetadataTool.RetryPolicy.STOP;
+    private static final FormFolderJob.RetryPolicy FAST_RETRY =
+        (attempt, elapsedMs) -> attempt < TEST_ATTEMPTS ? 1L : FormFolderJob.RetryPolicy.STOP;
 
-    private static DeleteMetadataTool.FolderRemoval startAndFinish(IFolder folder,
-        DeleteMetadataTool.FormPresenceReader presence) throws InterruptedException
+    private static FormFolderRemoval.FolderRemoval startAndFinish(IFolder folder,
+        FormPresenceCheck.FormPresenceReader presence) throws InterruptedException
     {
         return startAndFinish(folder, presence, "Catalog.Catalog"); //$NON-NLS-1$
     }
 
-    private static DeleteMetadataTool.FolderRemoval startAndFinish(IFolder folder,
-        DeleteMetadataTool.FormPresenceReader presence, String ownerFqn) throws InterruptedException
+    private static FormFolderRemoval.FolderRemoval startAndFinish(IFolder folder,
+        FormPresenceCheck.FormPresenceReader presence, String ownerFqn) throws InterruptedException
     {
         IProject project = mock(IProject.class);
         when(project.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(folder);
-        DeleteMetadataTool.FolderRemoval removal = new DeleteMetadataTool.WorkspaceFormFolderCleanup(presence, FAST_RETRY)
+        FormFolderRemoval.FolderRemoval removal = new FormFolderJob(presence, FAST_RETRY)
             .start(project, GONE_FOLDER, ownerFqn, "Gone"); //$NON-NLS-1$
         assertNotNull("an existing folder gets a removal job", removal); //$NON-NLS-1$
         long deadline = System.currentTimeMillis() + 30_000L;
@@ -1721,10 +1733,10 @@ public class DeleteMetadataFormAttributeTest
         IFolder folder = removableFolder(deleter);
         List<String> asked = new ArrayList<>();
 
-        DeleteMetadataTool.FolderRemoval removal = startAndFinish(folder, (project, owner, name) ->
+        FormFolderRemoval.FolderRemoval removal = startAndFinish(folder, (project, owner, name) ->
         {
             asked.add(owner + "/" + name); //$NON-NLS-1$
-            return DeleteMetadataTool.FormPresence.ABSENT;
+            return FormPresenceCheck.FormPresence.ABSENT;
         });
 
         assertEquals("the model is asked about the path's owner and form", List.of("Catalog.Catalog/Gone"), asked); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1741,7 +1753,7 @@ public class DeleteMetadataFormAttributeTest
         AtomicReference<Thread> deleter = new AtomicReference<>();
         IFolder folder = removableFolder(deleter);
 
-        startAndFinish(folder, (project, owner, name) -> DeleteMetadataTool.FormPresence.PRESENT);
+        startAndFinish(folder, (project, owner, name) -> FormPresenceCheck.FormPresence.PRESENT);
 
         verify(folder, never()).delete(anyBoolean(), any());
     }
@@ -1756,7 +1768,7 @@ public class DeleteMetadataFormAttributeTest
         startAndFinish(folder, (project, owner, name) ->
         {
             reads.incrementAndGet();
-            return DeleteMetadataTool.FormPresence.UNKNOWN;
+            return FormPresenceCheck.FormPresence.UNKNOWN;
         });
 
         assertEquals(TEST_ATTEMPTS, reads.get());
@@ -1774,7 +1786,7 @@ public class DeleteMetadataFormAttributeTest
         startAndFinish(folder, (project, owner, name) ->
         {
             reads.incrementAndGet();
-            return DeleteMetadataTool.FormPresence.UNKNOWN;
+            return FormPresenceCheck.FormPresence.UNKNOWN;
         }, null);
 
         assertEquals(1, reads.get());
@@ -1785,13 +1797,13 @@ public class DeleteMetadataFormAttributeTest
     public void testTheProductionRetryKeepsGoingAndOnlyStopsAtTheGiveUpTime()
     {
         // No fixed number of tries: EDT does not bound its own re-registration window.
-        assertEquals(2_000L, DeleteMetadataTool.WorkspaceFormFolderCleanup.productionRetry(1, 0L));
-        assertEquals(4_000L, DeleteMetadataTool.WorkspaceFormFolderCleanup.productionRetry(2, 3_000L));
-        assertEquals(8_000L, DeleteMetadataTool.WorkspaceFormFolderCleanup.productionRetry(3, 9_000L));
+        assertEquals(2_000L, FormFolderJob.productionRetry(1, 0L));
+        assertEquals(4_000L, FormFolderJob.productionRetry(2, 3_000L));
+        assertEquals(8_000L, FormFolderJob.productionRetry(3, 9_000L));
         assertEquals("the pause is capped at a minute", 60_000L, //$NON-NLS-1$
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.productionRetry(40, 20L * 60_000L));
-        assertEquals(DeleteMetadataTool.RetryPolicy.STOP,
-            DeleteMetadataTool.WorkspaceFormFolderCleanup.productionRetry(41, 30L * 60_000L));
+            FormFolderJob.productionRetry(40, 20L * 60_000L));
+        assertEquals(FormFolderJob.RetryPolicy.STOP,
+            FormFolderJob.productionRetry(41, 30L * 60_000L));
     }
 
     @Test
@@ -1802,7 +1814,7 @@ public class DeleteMetadataFormAttributeTest
         java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
 
         startAndFinish(folder, (project, owner, name) -> reads.incrementAndGet() == 1
-            ? DeleteMetadataTool.FormPresence.UNKNOWN : DeleteMetadataTool.FormPresence.ABSENT);
+            ? FormPresenceCheck.FormPresence.UNKNOWN : FormPresenceCheck.FormPresence.ABSENT);
 
         assertEquals(2, reads.get());
         verify(folder).delete(eq(true), any());
@@ -1813,7 +1825,7 @@ public class DeleteMetadataFormAttributeTest
     {
         // BmTransactions.read waits as long as another BM operation holds the model; the removal job
         // reads under the folder's delete rule, and the caller on the MCP call's thread.
-        DeleteMetadataTool.FormPresenceReader slow = DeleteMetadataTool.bounded((project, owner, name) ->
+        FormPresenceCheck.FormPresenceReader slow = FormPresenceCheck.bounded((project, owner, name) ->
         {
             try
             {
@@ -1823,11 +1835,11 @@ public class DeleteMetadataFormAttributeTest
             {
                 Thread.currentThread().interrupt();
             }
-            return DeleteMetadataTool.FormPresence.ABSENT;
+            return FormPresenceCheck.FormPresence.ABSENT;
         }, 100L);
         long started = System.currentTimeMillis();
 
-        assertEquals(DeleteMetadataTool.FormPresence.UNKNOWN, slow.read(namedProject("SlowRead"), "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(FormPresenceCheck.FormPresence.UNKNOWN, slow.read(namedProject("SlowRead"), "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("the caller is freed at the bound", System.currentTimeMillis() - started < 4_000L); //$NON-NLS-1$
     }
 
@@ -1845,7 +1857,7 @@ public class DeleteMetadataFormAttributeTest
         // The read takes no monitor, so a hung one keeps its worker; asking again must not add another.
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger started = new java.util.concurrent.atomic.AtomicInteger();
-        DeleteMetadataTool.FormPresenceReader hung = DeleteMetadataTool.bounded((project, owner, name) ->
+        FormPresenceCheck.FormPresenceReader hung = FormPresenceCheck.bounded((project, owner, name) ->
         {
             started.incrementAndGet();
             try
@@ -1856,22 +1868,22 @@ public class DeleteMetadataFormAttributeTest
             {
                 Thread.currentThread().interrupt();
             }
-            return DeleteMetadataTool.FormPresence.ABSENT;
+            return FormPresenceCheck.FormPresence.ABSENT;
         }, 100L);
         IProject project = namedProject("HungRead"); //$NON-NLS-1$
 
-        assertEquals(DeleteMetadataTool.FormPresence.UNKNOWN, hung.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(DeleteMetadataTool.FormPresence.UNKNOWN, hung.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(FormPresenceCheck.FormPresence.UNKNOWN, hung.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(FormPresenceCheck.FormPresence.UNKNOWN, hung.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the second ask waited on the first read and started none of its own", 1, started.get()); //$NON-NLS-1$
 
         release.countDown();
         long deadline = System.currentTimeMillis() + 10_000L;
-        DeleteMetadataTool.FormPresence after = DeleteMetadataTool.FormPresence.UNKNOWN;
-        while (after != DeleteMetadataTool.FormPresence.ABSENT && System.currentTimeMillis() < deadline)
+        FormPresenceCheck.FormPresence after = FormPresenceCheck.FormPresence.UNKNOWN;
+        while (after != FormPresenceCheck.FormPresence.ABSENT && System.currentTimeMillis() < deadline)
         {
             after = hung.read(project, "Catalog.Catalog", "Gone"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        assertEquals("once the read is back, its answer is the model's", DeleteMetadataTool.FormPresence.ABSENT, after); //$NON-NLS-1$
+        assertEquals("once the read is back, its answer is the model's", FormPresenceCheck.FormPresence.ABSENT, after); //$NON-NLS-1$
     }
 
     @Test
@@ -1882,7 +1894,7 @@ public class DeleteMetadataFormAttributeTest
         java.util.concurrent.CountDownLatch firstStarted = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
-        DeleteMetadataTool.FormPresenceReader model = DeleteMetadataTool.bounded((project, owner, name) ->
+        FormPresenceCheck.FormPresenceReader model = FormPresenceCheck.bounded((project, owner, name) ->
         {
             if (reads.incrementAndGet() == 1)
             {
@@ -1895,23 +1907,23 @@ public class DeleteMetadataFormAttributeTest
                 {
                     Thread.currentThread().interrupt();
                 }
-                return DeleteMetadataTool.FormPresence.ABSENT; // the model before the form came back
+                return FormPresenceCheck.FormPresence.ABSENT; // the model before the form came back
             }
-            return DeleteMetadataTool.FormPresence.PRESENT; // the model now
+            return FormPresenceCheck.FormPresence.PRESENT; // the model now
         }, 10_000L);
         IProject project = namedProject("StaleRead"); //$NON-NLS-1$
-        java.util.concurrent.CompletableFuture<DeleteMetadataTool.FormPresence> first =
+        java.util.concurrent.CompletableFuture<FormPresenceCheck.FormPresence> first =
             java.util.concurrent.CompletableFuture.supplyAsync(() -> model.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(firstStarted.await(10L, java.util.concurrent.TimeUnit.SECONDS));
 
-        java.util.concurrent.CompletableFuture<DeleteMetadataTool.FormPresence> second =
+        java.util.concurrent.CompletableFuture<FormPresenceCheck.FormPresence> second =
             java.util.concurrent.CompletableFuture.supplyAsync(() -> model.read(project, "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$
         Thread.sleep(200L);
         assertEquals("nothing new is started while the earlier read is out", 1, reads.get()); //$NON-NLS-1$
         release.countDown();
 
-        assertEquals(DeleteMetadataTool.FormPresence.ABSENT, first.get(10L, java.util.concurrent.TimeUnit.SECONDS));
-        assertEquals("the later ask answers from its own read", DeleteMetadataTool.FormPresence.PRESENT, //$NON-NLS-1$
+        assertEquals(FormPresenceCheck.FormPresence.ABSENT, first.get(10L, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("the later ask answers from its own read", FormPresenceCheck.FormPresence.PRESENT, //$NON-NLS-1$
             second.get(10L, java.util.concurrent.TimeUnit.SECONDS));
         assertEquals(2, reads.get());
     }
@@ -1919,10 +1931,10 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testABoundedReadPassesOnWhatTheModelSaysAndAFailureIsUnknown()
     {
-        assertEquals(DeleteMetadataTool.FormPresence.ABSENT, DeleteMetadataTool.bounded(
-            (project, owner, name) -> DeleteMetadataTool.FormPresence.ABSENT, 5_000L)
+        assertEquals(FormPresenceCheck.FormPresence.ABSENT, FormPresenceCheck.bounded(
+            (project, owner, name) -> FormPresenceCheck.FormPresence.ABSENT, 5_000L)
             .read(namedProject("PlainRead"), "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals(DeleteMetadataTool.FormPresence.UNKNOWN, DeleteMetadataTool.bounded(
+        assertEquals(FormPresenceCheck.FormPresence.UNKNOWN, FormPresenceCheck.bounded(
             (project, owner, name) -> { throw new IllegalStateException("model gone"); }, 5_000L) //$NON-NLS-1$
             .read(namedProject("FailedRead"), "Catalog.Catalog", "Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -1930,8 +1942,8 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testAnOwnerThatCouldNotBeNamedIsUnknownNotAbsent()
     {
-        assertEquals(DeleteMetadataTool.FormPresence.UNKNOWN,
-            DeleteMetadataTool.formPresenceInModel(mock(IProject.class), null, "Gone")); //$NON-NLS-1$
+        assertEquals(FormPresenceCheck.FormPresence.UNKNOWN,
+            FormPresenceCheck.formPresenceInModel(mock(IProject.class), null, "Gone")); //$NON-NLS-1$
     }
 
     // ---- consent vs write scope: the form changed between preview and confirm (review P1) --------
@@ -1940,7 +1952,7 @@ public class DeleteMetadataFormAttributeTest
     {
         try
         {
-            DeleteMetadataTool.deleteAttributeInTx(form, attribute, null, deleter(edt(), (tx, a) -> calls.add(a)),
+            AttributeDelete.deleteAttributeInTx(form, attribute, null, deleter(edt(), (tx, a) -> calls.add(a)),
                 FQN, authorized);
             fail("a delete wider or narrower than the consent must be refused"); //$NON-NLS-1$
             return null;
@@ -2023,7 +2035,7 @@ public class DeleteMetadataFormAttributeTest
             authorized.stream().anyMatch(identity -> identity.contains("additionalColumns[Rows.Sub]/"))); //$NON-NLS-1$
         named(form, "Rows").getAdditionalColumns().move(0, 2); // 'Rows.Subway' (kept) moves to the front //$NON-NLS-1$
         List<EObject> calls = new ArrayList<>();
-        DeleteMetadataTool.deleteAttributeInTx(form, sub, null, deleter(edt(), (tx, column) ->
+        AttributeDelete.deleteAttributeInTx(form, sub, null, deleter(edt(), (tx, column) ->
         {
             calls.add(column);
             EcoreUtil.remove(column);
@@ -2068,7 +2080,7 @@ public class DeleteMetadataFormAttributeTest
         Form previewed = itemForm("Object"); //$NON-NLS-1$
         List<String> authorized = preview(previewed, named(previewed, "Object")).scope; //$NON-NLS-1$
         List<EObject> calls = new ArrayList<>();
-        DeleteMetadataTool.deleteAttributeInTx(form, named(form, "Object"), null, deleter(edt(), (tx, a) -> //$NON-NLS-1$
+        AttributeDelete.deleteAttributeInTx(form, named(form, "Object"), null, deleter(edt(), (tx, a) -> //$NON-NLS-1$
         {
             calls.add(a);
             EcoreUtil.remove(a);
@@ -2142,7 +2154,7 @@ public class DeleteMetadataFormAttributeTest
         Form form = listForm(settings);
         FormAttribute list = named(form, "List"); //$NON-NLS-1$
         IFile file = settingsFile();
-        DeleteMetadataTool.FormDeletePreview data = preview(form, list,
+        FormMemberPreview.FormDeletePreview data = preview(form, list,
             filedDeleter(object -> object == settings ? file : null, new ArrayList<>()));
 
         Map<String, Object> entry = data.detachedObjects.get(0);
@@ -2156,11 +2168,11 @@ public class DeleteMetadataFormAttributeTest
             "DynamicListExtInfo.listSettings[" + SETTINGS_FILE + "]:DataCompositionSettings"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<ConsentPreview> asked = new ArrayList<>();
-        new DeleteMetadataTool((name, preview) ->
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) ->
         {
             asked.add(preview);
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete(FQN, FormElementWriter.parse(FQN), false, data, null, () -> "{}"); //$NON-NLS-1$
+        })).gateFormMemberDelete(FQN, FormMemberAddress.parse(FQN), false, data, null, () -> "{}"); //$NON-NLS-1$
         assertTrue(asked.get(0).getSubtitle(), asked.get(0).getSubtitle().contains(SETTINGS_FILE));
         assertTrue(asked.get(0).getSubtitle(), asked.get(0).getSubtitle().contains("An open editor of this form")); //$NON-NLS-1$
     }
@@ -2169,7 +2181,7 @@ public class DeleteMetadataFormAttributeTest
     public void testAnUnresolvedDetachedFileIsDisclosedAsSuch()
     {
         Form form = listForm(DcsFactory.eINSTANCE.createDataCompositionSettings());
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "List"), //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "List"), //$NON-NLS-1$
             filedDeleter(object -> null, new ArrayList<>()));
         Map<String, Object> entry = data.detachedObjects.get(0);
         assertFalse(entry.containsKey("file")); //$NON-NLS-1$
@@ -2195,7 +2207,7 @@ public class DeleteMetadataFormAttributeTest
         ((DynamicListExtInfo)list.getExtInfo()).setListSettings(DcsFactory.eINSTANCE.createDataCompositionSettings());
         try
         {
-            DeleteMetadataTool.deleteAttributeInTx(form, list, null, platform, FQN, authorized);
+            AttributeDelete.deleteAttributeInTx(form, list, null, platform, FQN, authorized);
             fail("a swapped detached object must be refused"); //$NON-NLS-1$
         }
         catch (FormValidationException e)
@@ -2208,8 +2220,8 @@ public class DeleteMetadataFormAttributeTest
 
         // Back to the disclosed object: the delete runs and names exactly the disclosed file.
         ((DynamicListExtInfo)list.getExtInfo()).setListSettings(settings);
-        DeleteMetadataTool.AttributeDeleteOutcome outcome =
-            DeleteMetadataTool.deleteAttributeInTx(form, list, null, platform, FQN, authorized);
+        AttributeDelete.AttributeDeleteOutcome outcome =
+            AttributeDelete.deleteAttributeInTx(form, list, null, platform, FQN, authorized);
         outcome.recordDetachedFiles();
         assertEquals(List.of(file), outcome.detachedFiles);
         assertEquals(SETTINGS_FILE, outcome.detached.get(0).get("file")); //$NON-NLS-1$
@@ -2241,7 +2253,7 @@ public class DeleteMetadataFormAttributeTest
         Form swapped = listForm(attachedSettings(42L));
         try
         {
-            DeleteMetadataTool.deleteAttributeInTx(swapped, named(swapped, "List"), null, platform, FQN, authorized); //$NON-NLS-1$
+            AttributeDelete.deleteAttributeInTx(swapped, named(swapped, "List"), null, platform, FQN, authorized); //$NON-NLS-1$
             fail("another BM object at the same feature must be refused"); //$NON-NLS-1$
         }
         catch (FormValidationException e)
@@ -2261,7 +2273,7 @@ public class DeleteMetadataFormAttributeTest
         List<EObject> calls = new ArrayList<>();
         DeleteMetadataTool.FormAttributeDeleter platform = filedDeleter(object -> file, calls);
         Form form = listForm(attachedSettings(41L));
-        DeleteMetadataTool.FormDeletePreview data = preview(form, named(form, "List"), platform); //$NON-NLS-1$
+        FormMemberPreview.FormDeletePreview data = preview(form, named(form, "List"), platform); //$NON-NLS-1$
         assertEquals(SETTINGS_FILE, data.detachedObjects.get(0).get("file")); //$NON-NLS-1$
         assertTrue(data.scope.toString(), data.scope.stream().anyMatch(identity -> identity.endsWith(
             "DynamicListExtInfo.listSettings[" + SETTINGS_FILE + " id=41]:DataCompositionSettings"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2269,7 +2281,7 @@ public class DeleteMetadataFormAttributeTest
         Form swapped = listForm(attachedSettings(42L));
         try
         {
-            DeleteMetadataTool.deleteAttributeInTx(swapped, named(swapped, "List"), null, platform, FQN, data.scope); //$NON-NLS-1$
+            AttributeDelete.deleteAttributeInTx(swapped, named(swapped, "List"), null, platform, FQN, data.scope); //$NON-NLS-1$
             fail("another object at the same file must be refused"); //$NON-NLS-1$
         }
         catch (FormValidationException e)
@@ -2318,7 +2330,7 @@ public class DeleteMetadataFormAttributeTest
 
         // A kept field (bound to Object) whose link points into the deleted attribute, and one elsewhere.
         withLinks(item(form, "Code"), link("Filter.Owner", "Other"), link("Filter.Kind", "Object", "Kind")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        DeleteMetadataTool.FormDeletePreview data = preview(form, other);
+        FormMemberPreview.FormDeletePreview data = preview(form, other);
         String sentence = data.boundItemsSentence();
         assertTrue(sentence, sentence.contains("and drop the choice-parameter links of kept fields whose path " //$NON-NLS-1$
             + "points into the attribute or stops resolving - the confirmed response lists them.")); //$NON-NLS-1$
@@ -2332,11 +2344,11 @@ public class DeleteMetadataFormAttributeTest
             data.scope.stream().anyMatch(identity -> identity.contains("items[Code]"))); //$NON-NLS-1$
 
         List<ConsentPreview> asked = new ArrayList<>();
-        new DeleteMetadataTool((name, preview) ->
+        new FormMemberDelete(new DeleteMetadataTool((name, preview) ->
         {
             asked.add(preview);
             return DestructiveConsentGate.ConsentDecision.REJECT;
-        }).gateFormMemberDelete(FQN, FormElementWriter.parse(FQN), false, data, null, () -> "{}"); //$NON-NLS-1$
+        })).gateFormMemberDelete(FQN, FormMemberAddress.parse(FQN), false, data, null, () -> "{}"); //$NON-NLS-1$
         assertTrue(asked.get(0).getSubtitle(), asked.get(0).getSubtitle().contains("choice-parameter links of kept fields")); //$NON-NLS-1$
     }
 
@@ -2353,7 +2365,7 @@ public class DeleteMetadataFormAttributeTest
         // Added after the preview: not part of the scope, so the delete runs and the drop is observed.
         InputFieldExtInfo description = withLinks(item(form, "Description"), link("Filter.Late", "Other", "Ref")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         // Emulates EDT: the bound field goes, the cleaner drops the links into 'Other' from the kept fields.
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, other, null,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, other, null,
             deleter(edt(), (tx, attribute) ->
             {
                 EcoreUtil.remove(item(form, "OtherField")); //$NON-NLS-1$
@@ -2399,7 +2411,7 @@ public class DeleteMetadataFormAttributeTest
         keptField.setName(null);
         List<String> authorized = preview(form, other).scope;
 
-        DeleteMetadataTool.AttributeDeleteOutcome outcome = DeleteMetadataTool.deleteAttributeInTx(form, other, null,
+        AttributeDelete.AttributeDeleteOutcome outcome = AttributeDelete.deleteAttributeInTx(form, other, null,
             deleter(edt(), (tx, attribute) ->
             {
                 EcoreUtil.remove(removedField);
@@ -2419,15 +2431,15 @@ public class DeleteMetadataFormAttributeTest
     @Test
     public void testAnUnavailableServiceRefusesInsteadOfFallingBack()
     {
-        DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW)
-            .withFormAttributeDeleters(() -> null);
+        DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW);
+        tool.withFormAttributeDeleters(() -> null);
         List<IStatus> logged = new ArrayList<>();
         RefusalsTestAccess.setSink(logged::add);
         try
         {
             try
             {
-                tool.requireAttributeDeleter(FQN);
+                new FormMemberDelete(tool).requireAttributeDeleter(FQN);
                 fail("an unavailable service must refuse, never fall back to an own predictor or EcoreUtil.remove"); //$NON-NLS-1$
             }
             catch (FormValidationException e)
@@ -2436,11 +2448,11 @@ public class DeleteMetadataFormAttributeTest
                 assertTrue(e.json(), e.json().contains("is unavailable, so nothing was changed")); //$NON-NLS-1$
                 assertTrue(e.json(), e.json().contains(FQN));
             }
-            DeleteMetadataTool.FormDeletePreview attribute = new DeleteMetadataTool.FormDeletePreview();
+            FormMemberPreview.FormDeletePreview attribute = new FormMemberPreview.FormDeletePreview();
             attribute.attribute = true;
             try
             {
-                tool.attributeDeleterFor(attribute, FQN);
+                new FormMemberDelete(tool).attributeDeleterFor(attribute, FQN);
                 fail("the confirm path refuses the same way"); //$NON-NLS-1$
             }
             catch (FormValidationException e)
@@ -2466,16 +2478,16 @@ public class DeleteMetadataFormAttributeTest
     public void testANonAttributeMemberNeverConsultsTheService()
     {
         AtomicInteger asked = new AtomicInteger();
-        DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW)
-            .withFormAttributeDeleters(() ->
-            {
-                asked.incrementAndGet();
-                return null;
-            });
-        DeleteMetadataTool.FormDeletePreview field = new DeleteMetadataTool.FormDeletePreview();
+        DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW);
+        tool.withFormAttributeDeleters(() ->
+        {
+            asked.incrementAndGet();
+            return null;
+        });
+        FormMemberPreview.FormDeletePreview field = new FormMemberPreview.FormDeletePreview();
         field.found = true;
         field.type = "FormField"; //$NON-NLS-1$
-        assertNull(tool.attributeDeleterFor(field, "Catalog.Catalog.Form.ItemForm.Field.Code")); //$NON-NLS-1$
+        assertNull(new FormMemberDelete(tool).attributeDeleterFor(field, "Catalog.Catalog.Form.ItemForm.Field.Code")); //$NON-NLS-1$
         assertEquals("an item / command / handler delete keeps its own path", 0, asked.get()); //$NON-NLS-1$
         assertEquals("", field.boundItemsSentence()); //$NON-NLS-1$
     }

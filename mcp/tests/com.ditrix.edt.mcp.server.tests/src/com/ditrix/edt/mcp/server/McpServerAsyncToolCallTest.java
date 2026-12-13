@@ -40,7 +40,10 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.UserSignal.SignalType;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.execution.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallRecord;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -48,10 +51,10 @@ import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.tools.impl.CancelJobTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.ListProjectsTool;
-import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.InterruptibleToolExecutor;
-import com.ditrix.edt.mcp.server.transport.ToolCallResponder;
-import com.ditrix.edt.mcp.server.transport.ToolLane;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.ToolLane;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -101,9 +104,11 @@ public class McpServerAsyncToolCallTest
                 String request = "GET " + path + " HTTP/1.1\r\nHost: example.org:" + server.boundPort()
                     + "\r\nConnection: close\r\n\r\n";
                 socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
-                String status = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),
-                    StandardCharsets.US_ASCII)).readLine();
-                assertEquals(path, "403", status.split(" ")[1]);
+                try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    socket.getInputStream(), StandardCharsets.US_ASCII)))
+                {
+                    assertEquals(path, "403", reader.readLine().split(" ")[1]);
+                }
             }
         }
     }
@@ -1374,7 +1379,7 @@ public class McpServerAsyncToolCallTest
 
     /**
      * A complete empty {@code 202}. The JDK's server completes a response only as it ends the exchange - with no
-     * body ({@link com.ditrix.edt.mcp.server.transport.HttpTransport#sendEmpty202}) at once, with a chunked one at
+     * body ({@link ToolCallResponder.Http#sendEmpty202}) at once, with a chunked one at
      * its close - so an exchange answered so is no longer counted as open, and {@code HttpServer.stop} does not
      * wait for it. An exchange closed without a response, which the JDK keeps counting, fails here instead: its
      * client gets no response at all.

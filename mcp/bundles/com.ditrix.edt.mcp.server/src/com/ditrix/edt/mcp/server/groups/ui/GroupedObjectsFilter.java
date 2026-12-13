@@ -12,14 +12,14 @@ import org.eclipse.jface.viewers.TreePath;
 import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.jface.viewers.ViewerFilter;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Filter that hides objects from their original location when they are in a group.
- * 
+ *
  * <p>Objects placed in virtual folder groups should only appear inside the group,
  * not in the main collection list. This filter ensures that when viewing the
  * original collection (e.g., Common Modules), objects that have been added to
@@ -30,7 +30,6 @@ import com.ditrix.edt.mcp.server.tags.TagUtils;
  * object has to stay visible in its original location to remain findable.</p>
  */
 public class GroupedObjectsFilter extends ViewerFilter {
-    
     @Override
     public boolean select(Viewer viewer, Object parentElement, Object element) {
         if (GroupVisibilityManager.getInstance().areGroupsHidden()) {
@@ -42,12 +41,45 @@ public class GroupedObjectsFilter extends ViewerFilter {
         if (NavigatorSearchState.isSearchActive(viewer, this)) {
             return true;
         }
-        
+
         // Skip filtering inside groups - don't hide objects displayed in GroupNavigatorAdapter
+        if (insideGroup(parentElement)) {
+            return true;
+        }
+
+        // Only filter EObjects (metadata objects)
+        if (!(element instanceof EObject eObject)) {
+            return true;
+        }
+
+        // Get project from the EObject
+        IProject project = NavigatorObjects.extractProject(eObject);
+        if (project == null) {
+            return true;
+        }
+
+        // Get FQN of the object
+        String fqn = NavigatorObjects.extractFqn(eObject);
+        if (fqn == null) {
+            return true;
+        }
+
+        // Check if this object is in any group
+        IGroupService service = GroupServices.current();
+        if (service == null) {
+            return true; // Service not available, show object
+        }
+        Group containingGroup = service.findGroupForObject(project, fqn);
+
+        // If object is in a group, hide it from the original location
+        return containingGroup == null;
+    }
+
+    private static boolean insideGroup(Object parentElement) {
         if (parentElement instanceof GroupNavigatorAdapter) {
             return true;
         }
-        
+
         // Handle TreePath - check if any ancestor is GroupNavigatorAdapter
         if (parentElement instanceof TreePath treePath) {
             for (int i = 0; i < treePath.getSegmentCount(); i++) {
@@ -57,32 +89,6 @@ public class GroupedObjectsFilter extends ViewerFilter {
                 }
             }
         }
-        
-        // Only filter EObjects (metadata objects)
-        if (!(element instanceof EObject eObject)) {
-            return true;
-        }
-        
-        // Get project from the EObject
-        IProject project = TagUtils.extractProject(eObject);
-        if (project == null) {
-            return true;
-        }
-        
-        // Get FQN of the object
-        String fqn = TagUtils.extractFqn(eObject);
-        if (fqn == null) {
-            return true;
-        }
-        
-        // Check if this object is in any group
-        IGroupService service = Activator.getGroupServiceStatic();
-        if (service == null) {
-            return true; // Service not available, show object
-        }
-        Group containingGroup = service.findGroupForObject(project, fqn);
-
-        // If object is in a group, hide it from the original location
-        return containingGroup == null;
+        return false;
     }
 }

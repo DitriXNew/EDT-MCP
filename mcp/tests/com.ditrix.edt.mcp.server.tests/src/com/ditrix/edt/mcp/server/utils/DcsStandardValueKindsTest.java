@@ -182,14 +182,14 @@ public class DcsStandardValueKindsTest
 
     private static Value built(String body)
     {
-        DcsSettingsWriter.ValueResult result = DcsSettingsWriter.buildValue(JsonParser.parseString(body), "value");
+        DcsSettingsWriter.ValueResult result = DcsSettingsValues.buildValue(JsonParser.parseString(body), "value");
         assertNull(body, result.error);
         return result.value;
     }
 
     private static void assertError(String body, String... fragments)
     {
-        DcsSettingsWriter.ValueResult result = DcsSettingsWriter.buildValue(JsonParser.parseString(body), "value");
+        DcsSettingsWriter.ValueResult result = DcsSettingsValues.buildValue(JsonParser.parseString(body), "value");
         assertNotNull(body, result.error);
         for (String fragment : fragments) assertTrue(result.error, result.error.contains(fragment));
     }

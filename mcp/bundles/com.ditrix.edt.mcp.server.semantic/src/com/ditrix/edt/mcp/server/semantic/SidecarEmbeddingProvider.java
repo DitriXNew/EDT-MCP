@@ -48,12 +48,18 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private volatile boolean verified, preparing;
     private volatile boolean closed;
     private static final class CpuCanaryFailure extends IOException {
+        private static final long serialVersionUID = 1L;
+
         CpuCanaryFailure(IOException cause) { super("Cannot validate DirectML against CPU: " + cause.getMessage(), cause); }
     }
     private static final class BulkRefused extends IOException {
+        private static final long serialVersionUID = 1L;
+
         BulkRefused(String reason) { super(reason); }
     }
     private static final class BreakerOpen extends IOException {
+        private static final long serialVersionUID = 1L;
+
         BreakerOpen(String reason) { super("Sidecar breaker open: " + reason); }
     }
 

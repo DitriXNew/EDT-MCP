@@ -284,6 +284,11 @@ public final class CleanFamilyPreflight
             return null;
         }
         ExtensionOriginUtils.DeclaredBase declared = platform.declaredBase(project);
+        return declaredConfiguration(name, declared);
+    }
+
+    private static String declaredConfiguration(String name, ExtensionOriginUtils.DeclaredBase declared)
+    {
         if (declared == null || declared.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE)
         {
             throw new IllegalStateException("DT-INF/PROJECT.PMF is unreadable"); //$NON-NLS-1$

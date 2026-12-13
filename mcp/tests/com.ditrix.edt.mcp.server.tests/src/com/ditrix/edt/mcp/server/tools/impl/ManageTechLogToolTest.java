@@ -3,17 +3,20 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.Rule;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.junit.rules.TemporaryFolder;
+
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
@@ -39,7 +42,7 @@ public class ManageTechLogToolTest
     {
         var t = tool(ConsentDecision.REJECT, false, new AtomicInteger());
         assertEquals("manage_tech_log", t.getName()); assertEquals(ResponseType.MARKDOWN, t.getResponseType());
-        assertFalse(com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier.classify(t.getName()).getReadOnlyHint());
+        assertFalse(com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier.classify(t.getName()).getReadOnlyHint());
         assertTrue(t.getDescription().contains("get_tool_guide('manage_tech_log')"));
     }
     @Test public void guideExplainsCurrentUserScopeAndManualServerPreview()

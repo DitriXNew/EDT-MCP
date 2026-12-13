@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -24,8 +25,10 @@ import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.ITextHover;
 import org.eclipse.jface.text.ITextHoverExtension2;
+import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.text.Region;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.contentassist.ICompletionProposal;
@@ -55,7 +58,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
  * <li>{@link SymbolInfoService#meaningfulOrNull(String)} — the pure string guard that keeps
  * get_symbol_info from leaking a bare {@code Object.toString()} reference when a hover (e.g. an
  * annotation/quick-fix hover at a validation-marked position) has no extractable text.</li>
- * <li>{@link SymbolInfoService#buildEObjectInfo(org.eclipse.emf.ecore.EObject)} — the per-kind
+ * <li>{@link SymbolMarkdown#buildEObjectInfo(org.eclipse.emf.ecore.EObject)} — the per-kind
  * Markdown-table formatter. It is driven here with in-memory {@code BslFactory}-built BSL model
  * objects (no live workbench, editor, Xtext resource or injector). Every branch exercised below
  * reads only EMF getters on the constructed object; {@code getStartLine}/{@code getEndLine}
@@ -67,7 +70,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
  */
 public class SymbolInfoServiceTest
 {
-    private final SymbolInfoService service = new SymbolInfoService();
+    private final SymbolHover symbolHover = new SymbolHover();
 
     private static final String OBJECT_REFERENCE =
         "com._1c.g5.v8.dt.bsl.ui.hover.BslAnnotationWithQuickFixesHover$BslAnnotationInfo@13b1c2f5";
@@ -79,8 +82,33 @@ public class SymbolInfoServiceTest
         ITextHover getTextHover(int offset, int stateMask);
     }
 
-    public interface RichHover extends ITextHover, ITextHoverExtension2
+    /** The editor can provide separate rich content and a plain-text fallback for the same region. */
+    private record RichHover(ITextViewer viewer, IRegion region, Object richInfo, String basicInfo)
+        implements ITextHover, ITextHoverExtension2
     {
+        @Override
+        public IRegion getHoverRegion(ITextViewer source, int offset)
+        {
+            assertSame(viewer, source);
+            assertEquals(region.getOffset(), offset);
+            return region;
+        }
+
+        @Override
+        public Object getHoverInfo2(ITextViewer source, IRegion target)
+        {
+            assertSame(viewer, source);
+            assertSame(region, target);
+            return richInfo;
+        }
+
+        @Override
+        public String getHoverInfo(ITextViewer source, IRegion target)
+        {
+            assertSame(viewer, source);
+            assertSame(region, target);
+            return basicInfo;
+        }
     }
 
     public static class HtmlHover
@@ -177,17 +205,10 @@ public class SymbolInfoServiceTest
     private String hover(Object richInfo, String basicInfo, IXtextDocument document) throws Exception
     {
         HoverViewer viewer = mock(HoverViewer.class);
-        RichHover hover = mock(RichHover.class);
-        Region region = new Region(8, 6);
+        RichHover hover = new RichHover(viewer, new Region(8, 6), richInfo, basicInfo);
         when(viewer.getTextHover(8, 0)).thenReturn(hover);
         when(viewer.getDocument()).thenReturn(document);
-        when(hover.getHoverRegion(viewer, 8)).thenReturn(region);
-        when(hover.getHoverInfo2(viewer, region)).thenReturn(richInfo);
-        when(hover.getHoverInfo(viewer, region)).thenReturn(basicInfo);
-        java.lang.reflect.Method method =
-            SymbolInfoService.class.getDeclaredMethod("tryGetHoverInfo", ISourceViewer.class, int.class);
-        method.setAccessible(true);
-        return (String) method.invoke(service, viewer, 8);
+        return symbolHover.tryGetHoverInfo(viewer, 8);
     }
 
     private String hoverWithWarnings(Object richInfo, String basicInfo, String... causes) throws Exception
@@ -465,7 +486,7 @@ public class SymbolInfoServiceTest
         Procedure proc = BslFactory.eINSTANCE.createProcedure();
         proc.setName("DoWork");
 
-        String info = service.buildEObjectInfo(proc);
+        String info = SymbolMarkdown.buildEObjectInfo(proc);
 
         assertTrue("has table header", info.startsWith("| Property | Value |"));
         assertTrue("symbol row", info.contains("| **Symbol** | `DoWork` |"));
@@ -488,7 +509,7 @@ public class SymbolInfoServiceTest
         p.setByValue(true);
         fn.getFormalParams().add(p);
 
-        String info = service.buildEObjectInfo(fn);
+        String info = SymbolMarkdown.buildEObjectInfo(fn);
 
         assertTrue("kind is Function", info.contains("| **Kind** | Function |"));
         assertTrue("exported", info.contains("| **Export** | Yes |"));
@@ -510,7 +531,7 @@ public class SymbolInfoServiceTest
         p.setByValue(false);
         owner.getFormalParams().add(p);
 
-        String info = service.buildEObjectInfo(p);
+        String info = SymbolMarkdown.buildEObjectInfo(p);
 
         assertTrue("symbol row", info.contains("| **Symbol** | `Value` |"));
         assertTrue("kind is Parameter", info.contains("| **Kind** | Parameter |"));
@@ -524,7 +545,7 @@ public class SymbolInfoServiceTest
         StaticFeatureAccess sfa = BslFactory.eINSTANCE.createStaticFeatureAccess();
         sfa.setName("MyVar");
 
-        String info = service.buildEObjectInfo(sfa);
+        String info = SymbolMarkdown.buildEObjectInfo(sfa);
 
         assertTrue("symbol row", info.contains("| **Symbol** | `MyVar` |"));
         assertTrue("kind", info.contains("| **Kind** | StaticFeatureAccess |"));
@@ -537,7 +558,7 @@ public class SymbolInfoServiceTest
         DynamicFeatureAccess dfa = BslFactory.eINSTANCE.createDynamicFeatureAccess();
         dfa.setName("Property");
 
-        String info = service.buildEObjectInfo(dfa);
+        String info = SymbolMarkdown.buildEObjectInfo(dfa);
 
         assertTrue("symbol row", info.contains("| **Symbol** | `Property` |"));
         assertTrue("kind", info.contains("| **Kind** | DynamicFeatureAccess |"));
@@ -553,7 +574,7 @@ public class SymbolInfoServiceTest
         Invocation inv = BslFactory.eINSTANCE.createInvocation();
         inv.setMethodAccess(called);
 
-        String info = service.buildEObjectInfo(inv);
+        String info = SymbolMarkdown.buildEObjectInfo(inv);
 
         assertTrue("kind is Invocation", info.contains("| **Kind** | Invocation |"));
         assertTrue("emf type row", info.contains("| **EMF type** | Invocation |"));
@@ -565,7 +586,7 @@ public class SymbolInfoServiceTest
     {
         Module module = BslFactory.eINSTANCE.createModule();
 
-        String info = service.buildEObjectInfo(module);
+        String info = SymbolMarkdown.buildEObjectInfo(module);
 
         assertTrue("kind is Module", info.contains("| **Kind** | Module |"));
         assertTrue("emf type row", info.contains("| **EMF type** | Module |"));

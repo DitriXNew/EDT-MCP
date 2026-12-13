@@ -20,6 +20,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionMapping;
 import java.util.UUID;
 
 import org.eclipse.emf.common.util.URI;
@@ -62,7 +65,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
 
     private static final UUID BASE_CALC = UUID.fromString("7c0ffee1-ca1c-4a0d-8e57-1234567890ab"); //$NON-NLS-1$
 
-    private AdoptMetadataObjectTool.AdoptionSource source;
+    private AdoptionSource source;
 
     /** The adopted copy as the adopter hands it over: only its BM id is ever read off it. */
     private EObject copy;
@@ -75,7 +78,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
         Catalog goods = MdClassFactory.eINSTANCE.createCatalog();
         goods.setName("Goods"); //$NON-NLS-1$
         config.getCatalogs().add(goods);
-        source = AdoptMetadataObjectTool.AdoptionSource.resolve(MetadataScope.ofConfiguration(config),
+        source = AdoptionSource.resolve(MetadataScope.ofConfiguration(config),
             "Catalog.Goods"); //$NON-NLS-1$
         assertNotNull(source);
 
@@ -125,8 +128,8 @@ public class AdoptMetadataObjectToolMappingNoteTest
     /** The note the tool composes for {@link #copy} in {@code model}, with the flag read from that same model. */
     private String note(IBmModel model, Version version, boolean adoptedEarlier)
     {
-        return AdoptMetadataObjectTool.mappingNote(EXT, model, copy, version,
-            AdoptMetadataObjectTool.keepsMappingByIds(model), adoptedEarlier);
+        return AdoptionMapping.mappingNote(EXT, model, copy, version,
+            AdoptionMapping.keepsMappingByIds(model), adoptedEarlier);
     }
 
     // ==================== the COPY decides, not the root's flag ====================
@@ -216,10 +219,10 @@ public class AdoptMetadataObjectToolMappingNoteTest
     public void testTheAlreadyAdoptedPathJudgesTheCopyAsAnEarlierAdoption()
     {
         IBmModel model = model(extensionRoot(true), copyInModel(false));
-        AdoptMetadataObjectTool.MappingEvidence mapping = new AdoptMetadataObjectTool.MappingEvidence(EXT, model,
-            CURRENT, AdoptMetadataObjectTool.keepsMappingByIds(model));
+        AdoptionMapping.MappingEvidence mapping = new AdoptionMapping.MappingEvidence(EXT, model,
+            CURRENT, AdoptionMapping.keepsMappingByIds(model));
 
-        String message = json(AdoptMetadataObjectTool.alreadyAdoptedResult(source, EXT, mapping.forEarlierCopy(copy)))
+        String message = json(AdoptionResults.alreadyAdoptedResult(source, EXT, mapping.forEarlierCopy(copy)))
             .get("message").getAsString(); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("'Catalog.Goods' is already adopted in extension '" + EXT + "'. ")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -231,8 +234,8 @@ public class AdoptMetadataObjectToolMappingNoteTest
     public void testTheAdoptionPathJudgesTheCopyAsAdoptedByThisCall()
     {
         IBmModel model = model(extensionRoot(false), copyInModel(false));
-        AdoptMetadataObjectTool.MappingEvidence mapping = new AdoptMetadataObjectTool.MappingEvidence(EXT, model,
-            CURRENT, AdoptMetadataObjectTool.keepsMappingByIds(model));
+        AdoptionMapping.MappingEvidence mapping = new AdoptionMapping.MappingEvidence(EXT, model,
+            CURRENT, AdoptionMapping.keepsMappingByIds(model));
 
         String note = mapping.forNewCopy(COPY_ID);
 
@@ -241,7 +244,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
         assertFalse("the flag read before this adoption IS its reason, not a likely one", note.contains("likely")); //$NON-NLS-1$ //$NON-NLS-2$
         IBmModel linked = model(extensionRoot(false), copyInModel(true));
         assertNull("a new copy that carries the link needs no note", //$NON-NLS-1$
-            new AdoptMetadataObjectTool.MappingEvidence(EXT, linked, CURRENT, Boolean.FALSE).forNewCopy(COPY_ID));
+            new AdoptionMapping.MappingEvidence(EXT, linked, CURRENT, Boolean.FALSE).forNewCopy(COPY_ID));
     }
 
     // ==================== the version as the reason ====================
@@ -249,7 +252,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAtPlatform8314OrLowerTheVersionIsTheReasonNotTheFlag()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, new Version("8.3.14"), //$NON-NLS-1$
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, new Version("8.3.14"), //$NON-NLS-1$
             Boolean.TRUE, false);
 
         assertNotNull(note);
@@ -263,7 +266,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testBothReasonsAreNamedWhenBothHold()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, new Version("8.3.12"), //$NON-NLS-1$
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, new Version("8.3.12"), //$NON-NLS-1$
             Boolean.FALSE, false);
 
         assertNotNull(note);
@@ -281,7 +284,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnUnknownFlagIsNotBlamedButTheCopyStillSpeaks()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, null, false);
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, null, false);
 
         assertNotNull("the copy has no link: that is known, so it is said", note); //$NON-NLS-1$
         assertTrue(note, note.contains("by NAME, not by ID")); //$NON-NLS-1$
@@ -292,7 +295,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnUnknownVersionStillLetsAFalseFlagSpeak()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, null, Boolean.FALSE, false);
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, null, Boolean.FALSE, false);
 
         assertNotNull(note);
         assertTrue(note, note.contains("keepMappingToExtendedConfigurationObjectsByIDs is false")); //$NON-NLS-1$
@@ -307,10 +310,10 @@ public class AdoptMetadataObjectToolMappingNoteTest
         // Even the strongest reasons - a false flag and a version at which EDT never links - name no copy that
         // could not be read: an unknown fact is never blamed.
         Version old = new Version("8.3.10"); //$NON-NLS-1$
-        assertNull(AdoptMetadataObjectTool.byNameMappingNote(EXT, null, old, Boolean.FALSE, false));
-        assertNull(AdoptMetadataObjectTool.byNameMappingNote(EXT, null, old, Boolean.FALSE, true));
-        assertNull("no model", AdoptMetadataObjectTool.mappingNote(EXT, null, copy, old, Boolean.FALSE, true)); //$NON-NLS-1$
-        assertNull("no copy", AdoptMetadataObjectTool.mappingNote(EXT, //$NON-NLS-1$
+        assertNull(AdoptionMapping.byNameMappingNote(EXT, null, old, Boolean.FALSE, false));
+        assertNull(AdoptionMapping.byNameMappingNote(EXT, null, old, Boolean.FALSE, true));
+        assertNull("no model", AdoptionMapping.mappingNote(EXT, null, copy, old, Boolean.FALSE, true)); //$NON-NLS-1$
+        assertNull("no copy", AdoptionMapping.mappingNote(EXT, //$NON-NLS-1$
             model(extensionRoot(false), copyInModel(false)), null, old, Boolean.FALSE, true));
     }
 
@@ -321,7 +324,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     {
         IBmModel model = model(extensionRoot(true), copyInModel(true));
 
-        assertEquals(Boolean.TRUE, AdoptMetadataObjectTool.carriesBaseLink(model, copy));
+        assertEquals(Boolean.TRUE, AdoptionMapping.carriesBaseLink(model, copy));
         verify(model, times(1)).executeReadonlyTask(any());
         verify(model, never()).execute(any());
     }
@@ -330,7 +333,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     public void testACopyWithoutTheLinkIsReadAsUnlinked()
     {
         assertEquals(Boolean.FALSE,
-            AdoptMetadataObjectTool.carriesBaseLink(model(extensionRoot(true), copyInModel(false)), copy));
+            AdoptionMapping.carriesBaseLink(model(extensionRoot(true), copyInModel(false)), copy));
     }
 
     @Test
@@ -345,7 +348,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
         });
 
         // The handed-over copy itself says nothing (a mock): the answer is what the transaction holds under its id.
-        assertEquals(Boolean.TRUE, AdoptMetadataObjectTool.carriesBaseLink(model, copy));
+        assertEquals(Boolean.TRUE, AdoptionMapping.carriesBaseLink(model, copy));
         verify(tx).getObjectById(COPY_ID);
     }
 
@@ -364,7 +367,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
             return task.execute(tx, null);
         });
 
-        assertEquals(Boolean.TRUE, AdoptMetadataObjectTool.carriesBaseLink(model, proxy));
+        assertEquals(Boolean.TRUE, AdoptionMapping.carriesBaseLink(model, proxy));
         verify(tx).getObjectByUri(uri);
         verify(tx, never()).getObjectById(anyLong());
     }
@@ -372,17 +375,17 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testNothingIsToldWhenTheCopyCannotBeRead()
     {
-        assertNull("no model", AdoptMetadataObjectTool.carriesBaseLink(null, copy)); //$NON-NLS-1$
-        assertNull("no copy", AdoptMetadataObjectTool.carriesBaseLink(model(null, copyInModel(true)), null)); //$NON-NLS-1$
+        assertNull("no model", AdoptionMapping.carriesBaseLink(null, copy)); //$NON-NLS-1$
+        assertNull("no copy", AdoptionMapping.carriesBaseLink(model(null, copyInModel(true)), null)); //$NON-NLS-1$
         assertNull("not a BM object", //$NON-NLS-1$
-            AdoptMetadataObjectTool.carriesBaseLink(model(null, copyInModel(true)), mock(EObject.class)));
-        assertNull("nothing under its id", AdoptMetadataObjectTool.carriesBaseLink(model(null, null), copy)); //$NON-NLS-1$
+            AdoptionMapping.carriesBaseLink(model(null, copyInModel(true)), mock(EObject.class)));
+        assertNull("nothing under its id", AdoptionMapping.carriesBaseLink(model(null, null), copy)); //$NON-NLS-1$
         assertNull("not a metadata object under its id", //$NON-NLS-1$
-            AdoptMetadataObjectTool.carriesBaseLink(model(null, mock(IBmObject.class)), copy));
+            AdoptionMapping.carriesBaseLink(model(null, mock(IBmObject.class)), copy));
 
         IBmModel failing = mock(IBmModel.class);
         when(failing.executeReadonlyTask(any())).thenThrow(new IllegalStateException("model is closing")); //$NON-NLS-1$
-        assertNull("a failed read", AdoptMetadataObjectTool.carriesBaseLink(failing, copy)); //$NON-NLS-1$
+        assertNull("a failed read", AdoptionMapping.carriesBaseLink(failing, copy)); //$NON-NLS-1$
     }
 
     // ==================== the root's flag, read from the extension's model ====================
@@ -392,7 +395,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     {
         IBmModel model = model(extensionRoot(false), null);
 
-        assertEquals(Boolean.FALSE, AdoptMetadataObjectTool.keepsMappingByIds(model));
+        assertEquals(Boolean.FALSE, AdoptionMapping.keepsMappingByIds(model));
         verify(model, times(1)).executeReadonlyTask(any());
         verify(model, never()).execute(any());
     }
@@ -400,14 +403,14 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testATrueFlagIsReadAsTrue()
     {
-        assertEquals(Boolean.TRUE, AdoptMetadataObjectTool.keepsMappingByIds(model(extensionRoot(true), null)));
+        assertEquals(Boolean.TRUE, AdoptionMapping.keepsMappingByIds(model(extensionRoot(true), null)));
     }
 
     @Test
     public void testAModelWithoutAConfigurationRootTellsNothing()
     {
-        assertNull(AdoptMetadataObjectTool.keepsMappingByIds(model(MdClassFactory.eINSTANCE.createCatalog(), null)));
-        assertNull(AdoptMetadataObjectTool.keepsMappingByIds(model(null, null)));
+        assertNull(AdoptionMapping.keepsMappingByIds(model(MdClassFactory.eINSTANCE.createCatalog(), null)));
+        assertNull(AdoptionMapping.keepsMappingByIds(model(null, null)));
     }
 
     @Test
@@ -416,7 +419,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
         IBmModel model = mock(IBmModel.class);
         when(model.executeReadonlyTask(any())).thenThrow(new IllegalStateException("model is closing")); //$NON-NLS-1$
 
-        assertNull(AdoptMetadataObjectTool.keepsMappingByIds(model));
+        assertNull(AdoptionMapping.keepsMappingByIds(model));
     }
 
     // ==================== the results ====================
@@ -424,9 +427,9 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnAdoptionMappedByNameSaysSoInItsMessage()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, Boolean.FALSE, false);
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, Boolean.FALSE, false);
 
-        JsonObject adopted = json(AdoptMetadataObjectTool.adoptedResult(source, EXT, true, note));
+        JsonObject adopted = json(AdoptionResults.adoptedResult(source, EXT, true, note));
 
         assertTrue(adopted.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("adopted", adopted.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -436,7 +439,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnAdoptionMappedByIdCarriesNoMessage()
     {
-        JsonObject adopted = json(AdoptMetadataObjectTool.adoptedResult(source, EXT, true, null));
+        JsonObject adopted = json(AdoptionResults.adoptedResult(source, EXT, true, null));
 
         assertFalse(adopted.has("message")); //$NON-NLS-1$
     }
@@ -444,9 +447,9 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnAlreadyAdoptedObjectKeepsItsMessageAndGainsTheNote()
     {
-        String note = AdoptMetadataObjectTool.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, Boolean.FALSE, true);
+        String note = AdoptionMapping.byNameMappingNote(EXT, Boolean.FALSE, CURRENT, Boolean.FALSE, true);
 
-        JsonObject already = json(AdoptMetadataObjectTool.alreadyAdoptedResult(source, EXT, note));
+        JsonObject already = json(AdoptionResults.alreadyAdoptedResult(source, EXT, note));
 
         String message = already.get("message").getAsString(); //$NON-NLS-1$
         assertTrue("the existing sentence comes first, unchanged", //$NON-NLS-1$
@@ -457,7 +460,7 @@ public class AdoptMetadataObjectToolMappingNoteTest
     @Test
     public void testAnAlreadyAdoptedObjectWithoutANoteKeepsTheOldMessageExactly()
     {
-        JsonObject already = json(AdoptMetadataObjectTool.alreadyAdoptedResult(source, EXT, null));
+        JsonObject already = json(AdoptionResults.alreadyAdoptedResult(source, EXT, null));
 
         assertEquals("'Catalog.Goods' is already adopted in extension '" + EXT + "'.", //$NON-NLS-1$ //$NON-NLS-2$
             already.get("message").getAsString()); //$NON-NLS-1$

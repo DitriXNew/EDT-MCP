@@ -48,7 +48,7 @@ public class ProfilingSupportTest
     {
         IProfilingService service = mock(IProfilingService.class);
         IProfilingResult result = GetProfilingResultsToolTest.measurement("Arrival", 2, List.of());
-        when(service.getResults()).thenReturn(List.of(), List.of(result));
+        when(service.getResults()).thenReturn(List.of()).thenReturn(List.of(result));
         assertSame(result, ProfilingSupport.awaitNewResult(service, Set.of(), null, 500));
     }
     @Test public void concurrentArrivalsAreNotGuessed() throws Exception
@@ -64,7 +64,7 @@ public class ProfilingSupportTest
         IProfilingService service = mock(IProfilingService.class);
         IProfilingResult foreign = GetProfilingResultsToolTest.measurement("Foreign", 1, List.of());
         IProfilingResult own = GetProfilingResultsToolTest.measurement("Own", 2, List.of());
-        when(service.getResults()).thenReturn(List.of(foreign), List.of(foreign, own));
+        when(service.getResults()).thenReturn(List.of(foreign)).thenReturn(List.of(foreign, own));
         assertSame(own, ProfilingSupport.awaitNewResult(service, Set.of(), own.getUuid(), 500));
     }
     @Test public void foreignArrivalIsNeverNamedWithoutASessionId() throws Exception

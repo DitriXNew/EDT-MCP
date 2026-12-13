@@ -50,7 +50,6 @@ public class BmActivityReflectionTest
         private final HashSet<Object> uninterruptableOperations = new HashSet<>(List.of("a", "b", "c"));
         private volatile Thread exclusiveOperationRunner;
         private State state = State.RUNNING;
-        private long logWaitingPeriod = 60_000L;
 
         Object lockForTest()
         {
@@ -101,14 +100,21 @@ public class BmActivityReflectionTest
         orchestrator.exclusiveOperationRunner = Thread.currentThread();
         GateCounters gate = BmActivity.readGate(new FakePlatform(orchestrator, new TransactionService()));
         assertTrue(gate.known());
-        assertEquals(Integer.valueOf(2), gate.activeTransactions());
-        assertEquals(Boolean.FALSE, gate.serviceOperationRunning());
-        assertEquals(Integer.valueOf(1), gate.waitingServiceOperations());
+        assertEquals(Integer.valueOf(orchestrator.activeTransactionCount), gate.activeTransactions());
+        assertEquals(Boolean.valueOf(orchestrator.serviceOperationRunning), gate.serviceOperationRunning());
+        assertEquals(Integer.valueOf(orchestrator.waitingServiceOperationCount), gate.waitingServiceOperations());
         assertEquals(Integer.valueOf(3), gate.uninterruptableOperations());
-        assertEquals("RUNNING", gate.state());
-        assertEquals(Long.valueOf(Thread.currentThread().getId()), gate.runnerThreadId());
+        assertEquals(orchestrator.state.name(), gate.state());
+        assertEquals(Long.valueOf(orchestrator.exclusiveOperationRunner.getId()), gate.runnerThreadId());
         assertEquals(Integer.valueOf(System.identityHashCode(orchestrator.lockForTest())), gate.lockIdentity());
         assertTrue(gate.serviceOperationWaiting());
+    }
+
+    @Test
+    public void readsTheGateUsedByHintTests()
+    {
+        Object platform = FakeBmGate.platform(3, true, 2);
+        assertEquals(FakeBmGate.expectedCounters(platform), BmActivity.readGate(platform));
     }
 
     @Test
@@ -166,14 +172,18 @@ public class BmActivityReflectionTest
         Thread other = new Thread(() ->
         {
         }, "other");
-        service.allLocalTransactions.put(Thread.currentThread(), new TransactionHandle(false, "B", "A"));
+        TransactionHandle handle = new TransactionHandle(false, "B", "A");
+        handle.legacyTransactions.put("C", "legacy");
+        service.allLocalTransactions.put(Thread.currentThread(), handle);
         service.allLocalTransactions.put(other, new TransactionHandle(true));
         List<RawTransaction> transactions = BmActivity.readTransactions(
             new FakePlatform(new SynchronizedPlatformOrchestrator(), service));
         assertEquals(2, transactions.size());
         RawTransaction own = transactions.stream().filter(t -> t.thread() == Thread.currentThread()).findFirst().get();
         assertFalse(own.readOnly());
-        assertEquals(List.of("A", "B"), own.namespaces());
+        assertSame(handle, own.handle());
+        assertEquals(handle.readOnly, own.readOnly());
+        assertEquals(List.of("A", "B", "C"), own.namespaces());
         RawTransaction readOnly = transactions.stream().filter(t -> t.thread() == other).findFirst().get();
         assertTrue(readOnly.readOnly());
         assertEquals(List.of(), readOnly.namespaces());
@@ -208,9 +218,13 @@ public class BmActivityReflectionTest
     {
         TransactionService service = new TransactionService();
         service.allLocalTransactions.put(Thread.currentThread(), new TransactionHandle(false));
-        FakePlatform platform = new FakePlatform(new SegmentedAtomicOrchestrator(), service);
+        SegmentedAtomicOrchestrator foreign = new SegmentedAtomicOrchestrator();
+        FakePlatform platform = new FakePlatform(foreign, service);
+        assertTrue(foreign.activeTransactionCount > 0);
         assertFalse(BmActivity.readGate(platform).known());
-        assertEquals(1, BmActivity.readTransactions(platform).size());
+        assertEquals(service.allLocalTransactions.size(), BmActivity.readTransactions(platform).size());
+        assertSame(foreign, platform.orchestrator);
+        assertSame(service, platform.transactionService);
     }
 
     /** A gate of the expected name that lost the counters in a future EDT. */
@@ -226,10 +240,11 @@ public class BmActivityReflectionTest
     @Test
     public void aGateMissingACounterIsUnknownAndKeepsTheCountersItHas()
     {
-        GateCounters gate = BmActivity.readGate(new FakePlatform(new Renamed.SynchronizedPlatformOrchestrator(),
-            new TransactionService()));
+        Renamed.SynchronizedPlatformOrchestrator partial = new Renamed.SynchronizedPlatformOrchestrator();
+        GateCounters gate = BmActivity.readGate(new FakePlatform(partial, new TransactionService()));
+        assertEquals(Integer.valueOf(System.identityHashCode(partial.lock)), gate.lockIdentity());
         assertFalse(gate.known());
-        assertEquals(Integer.valueOf(4), gate.activeTransactions());
+        assertEquals(Integer.valueOf(partial.activeTransactionCount), gate.activeTransactions());
         assertNull(gate.waitingServiceOperations());
         assertNull(gate.state());
     }

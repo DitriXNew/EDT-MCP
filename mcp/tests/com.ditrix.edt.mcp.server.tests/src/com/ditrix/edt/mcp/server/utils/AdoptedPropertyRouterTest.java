@@ -223,21 +223,21 @@ public class AdoptedPropertyRouterTest
     public void testTheLevelOfAnOwnerMirrorsEdtsTypeExtensionEditor()
     {
         MdClassPackage md = MdClassPackage.eINSTANCE;
-        assertEquals(Level.CHECKED_ONLY, AdoptedPropertyRouter.levelOf(md.getDefinedType(), Version.V8_3_19));
-        assertEquals(Level.CAN_EXTEND, AdoptedPropertyRouter.levelOf(md.getDefinedType(), Version.V8_3_20));
-        assertEquals(Level.CHECKED_ONLY, AdoptedPropertyRouter.levelOf(md.getChartOfCharacteristicTypes(),
+        assertEquals(Level.CHECKED_ONLY, AdoptedStatePolicy.levelOf(md.getDefinedType(), Version.V8_3_19));
+        assertEquals(Level.CAN_EXTEND, AdoptedStatePolicy.levelOf(md.getDefinedType(), Version.V8_3_20));
+        assertEquals(Level.CHECKED_ONLY, AdoptedStatePolicy.levelOf(md.getChartOfCharacteristicTypes(),
             Version.V8_3_19));
-        assertEquals(Level.CHECKED_ONLY, AdoptedPropertyRouter.levelOf(md.getCommonAttribute(), Version.V8_3_19));
-        assertEquals(Level.CAN_EXTEND, AdoptedPropertyRouter.levelOf(md.getCommonAttribute(), Version.V8_5_1));
-        assertEquals(Level.ONE_STATUS_ONLY, AdoptedPropertyRouter.levelOf(md.getAccountingFlag(), V8_5_1));
-        assertEquals(Level.ONE_STATUS_ONLY, AdoptedPropertyRouter.levelOf(md.getExtDimensionAccountingFlag(), V8_5_1));
-        assertEquals(Level.ONE_STATUS_ONLY, AdoptedPropertyRouter.levelOf(md.getField(), Version.V8_3_23));
-        assertEquals(Level.CAN_EXTEND, AdoptedPropertyRouter.levelOf(md.getField(), Version.V8_3_24));
-        assertEquals(Level.ONE_STATUS_ONLY, AdoptedPropertyRouter.levelOf(md.getFunction(), Version.V8_3_23));
-        assertEquals(Level.CAN_EXTEND, AdoptedPropertyRouter.levelOf(md.getCatalogAttribute(), Version.V8_3_19));
+        assertEquals(Level.CHECKED_ONLY, AdoptedStatePolicy.levelOf(md.getCommonAttribute(), Version.V8_3_19));
+        assertEquals(Level.CAN_EXTEND, AdoptedStatePolicy.levelOf(md.getCommonAttribute(), Version.V8_5_1));
+        assertEquals(Level.ONE_STATUS_ONLY, AdoptedStatePolicy.levelOf(md.getAccountingFlag(), V8_5_1));
+        assertEquals(Level.ONE_STATUS_ONLY, AdoptedStatePolicy.levelOf(md.getExtDimensionAccountingFlag(), V8_5_1));
+        assertEquals(Level.ONE_STATUS_ONLY, AdoptedStatePolicy.levelOf(md.getField(), Version.V8_3_23));
+        assertEquals(Level.CAN_EXTEND, AdoptedStatePolicy.levelOf(md.getField(), Version.V8_3_24));
+        assertEquals(Level.ONE_STATUS_ONLY, AdoptedStatePolicy.levelOf(md.getFunction(), Version.V8_3_23));
+        assertEquals(Level.CAN_EXTEND, AdoptedStatePolicy.levelOf(md.getCatalogAttribute(), Version.V8_3_19));
         assertEquals("EDT compares the class by identity", Level.CAN_EXTEND, //$NON-NLS-1$
-            AdoptedPropertyRouter.levelOf(md.getAccumulationRegisterDimension(), Version.V8_3_19));
-        assertEquals(Level.CAN_EXTEND, AdoptedPropertyRouter.levelOf(null, Version.V8_3_19));
+            AdoptedStatePolicy.levelOf(md.getAccumulationRegisterDimension(), Version.V8_3_19));
+        assertEquals(Level.CAN_EXTEND, AdoptedStatePolicy.levelOf(null, Version.V8_3_19));
     }
 
     // ==================== #709: an adopted defined type's type (U2) ====================
@@ -360,9 +360,9 @@ public class AdoptedPropertyRouterTest
         Routing routing = route(definedType, V8_5_1, new FakePlatform().offerSingle("CatalogRef.Own"), //$NON-NLS-1$
             typeChange(own));
         assertFalse(routing.refusal(), routing.isRefused());
-        assertTrue(AdoptedPropertyRouter.isExtensionOwnType(own));
-        assertFalse(AdoptedPropertyRouter.isExtensionOwnType(catalogRefType("Base", ObjectBelonging.ADOPTED))); //$NON-NLS-1$
-        assertFalse(AdoptedPropertyRouter.isExtensionOwnType(type("String"))); //$NON-NLS-1$
+        assertTrue(AdoptedTypeRestrictions.isExtensionOwnType(own));
+        assertFalse(AdoptedTypeRestrictions.isExtensionOwnType(catalogRefType("Base", ObjectBelonging.ADOPTED))); //$NON-NLS-1$
+        assertFalse(AdoptedTypeRestrictions.isExtensionOwnType(type("String"))); //$NON-NLS-1$
     }
 
     @Test
@@ -409,7 +409,7 @@ public class AdoptedPropertyRouterTest
         CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
         attribute.setObjectBelonging(ObjectBelonging.ADOPTED);
         attribute.setExtension(MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension());
-        Routing routing = AdoptedPropertyRouter.route(request(attribute, "Catalog.Goods.Attribute.Weight", V8_5_1, //$NON-NLS-1$
+        Routing routing = AdoptedBatchRouting.route(request(attribute, "Catalog.Goods.Attribute.Weight", V8_5_1, //$NON-NLS-1$
             new AdoptedPropertyRouter.Change(MdClassPackage.Literals.BASIC_FEATURE__TYPE, description(type("String")), //$NON-NLS-1$
                 null)), new FakePlatform());
         assertRefused(routing, "'type' of Catalog.Goods.Attribute.Weight",
@@ -432,7 +432,7 @@ public class AdoptedPropertyRouterTest
         AdoptedPropertyRouter.Change retype = new AdoptedPropertyRouter.Change(basicType, description(type("String")), //$NON-NLS-1$
             null);
 
-        Routing routing = AdoptedPropertyRouter.route(request(attribute, fqn, Version.V8_3_17, retype),
+        Routing routing = AdoptedBatchRouting.route(request(attribute, fqn, Version.V8_3_17, retype),
             new FakePlatform().propertyTypes(basicType, MdPropertyType.CHECKABLE, MdPropertyType.CHECKABLE_OR_NOTIFY,
                 MdPropertyType.NORMAL));
         assertRefused(routing, "'type' of " + fqn + " was not written: " + fqn //$NON-NLS-1$ //$NON-NLS-2$
@@ -442,7 +442,7 @@ public class AdoptedPropertyRouterTest
         assertNoTypeExtensionAdvice(routing);
 
         // From 8.3.18 the multi-state control can be refreshed from the base.
-        routing = AdoptedPropertyRouter.route(request(attribute, fqn, V8_5_1, retype),
+        routing = AdoptedBatchRouting.route(request(attribute, fqn, V8_5_1, retype),
             new FakePlatform().propertyTypes(basicType, MdPropertyType.MULTI_STATE));
         assertRefused(routing, "'type' of " + fqn + " was not written: " + fqn
             + " is adopted from the base configuration 'TestConfiguration', and modify_metadata accepts 'fromBase'"
@@ -454,13 +454,13 @@ public class AdoptedPropertyRouterTest
         AccountingFlag flag = MdClassFactory.eINSTANCE.createAccountingFlag();
         flag.setObjectBelonging(ObjectBelonging.ADOPTED);
         flag.setExtension(MdClassExtensionFactory.eINSTANCE.createBasicFeatureExtension());
-        routing = AdoptedPropertyRouter.route(request(flag, "ChartOfAccounts.Main.AccountingFlag.Currency", V8_5_1, //$NON-NLS-1$
+        routing = AdoptedBatchRouting.route(request(flag, "ChartOfAccounts.Main.AccountingFlag.Currency", V8_5_1, //$NON-NLS-1$
             retype), new FakePlatform().propertyTypes(basicType, MdPropertyType.MULTI_STATE));
         assertRefused(routing, "modify_metadata accepts 'fromBase' as the type value to refresh the controlled type.");
         assertNoTypeExtensionAdvice(routing);
 
         // A platform at which EDT offers no state for it.
-        routing = AdoptedPropertyRouter.route(request(attribute, fqn, Version.V8_3_21, retype),
+        routing = AdoptedBatchRouting.route(request(attribute, fqn, Version.V8_3_21, retype),
             new FakePlatform().propertyTypes(basicType));
         assertRefused(routing, "an extension for platform 8.3.21 cannot change 'type'; change it in the base " //$NON-NLS-1$
             + "configuration 'TestConfiguration'. Nothing was changed."); //$NON-NLS-1$
@@ -472,21 +472,21 @@ public class AdoptedPropertyRouterTest
         EStructuralFeature parameterType = MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
         AdoptedPropertyRouter.Change reparameter = new AdoptedPropertyRouter.Change(parameterType,
             description(type("CatalogRef.Goods")), null); //$NON-NLS-1$
-        routing = AdoptedPropertyRouter.route(request(command, "CommonCommand.Print", Version.V8_3_24, reparameter), //$NON-NLS-1$
+        routing = AdoptedBatchRouting.route(request(command, "CommonCommand.Print", Version.V8_3_24, reparameter), //$NON-NLS-1$
             new FakePlatform().propertyTypes(parameterType, MdPropertyType.CHECKABLE,
                 MdPropertyType.CHECKABLE_OR_NOTIFY, MdPropertyType.NORMAL));
         assertRefused(routing, "'commandParameterType' of CommonCommand.Print was not written", //$NON-NLS-1$
             "an extension for platform 8.3.24 can only check 'commandParameterType'"); //$NON-NLS-1$
         assertNoTypeExtensionAdvice(routing);
-        routing = AdoptedPropertyRouter.route(request(command, "CommonCommand.Print", Version.V8_3_25, reparameter), //$NON-NLS-1$
+        routing = AdoptedBatchRouting.route(request(command, "CommonCommand.Print", Version.V8_3_25, reparameter), //$NON-NLS-1$
             new FakePlatform().propertyTypes(parameterType, MdPropertyType.MULTI_STATE));
         assertRefused(routing, "'commandParameterType' of CommonCommand.Print", "no extension block"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // What EDT allows cannot be told - the version is not known yet, or the service is missing: the refusal
         // claims nothing about the platform.
         for (Routing unknown : List.of(
-            AdoptedPropertyRouter.route(request(attribute, fqn, null, retype), new FakePlatform()),
-            AdoptedPropertyRouter.route(request(attribute, fqn, V8_5_1, retype), new FakePlatform().withoutPropertyTypes())))
+            AdoptedBatchRouting.route(request(attribute, fqn, null, retype), new FakePlatform()),
+            AdoptedBatchRouting.route(request(attribute, fqn, V8_5_1, retype), new FakePlatform().withoutPropertyTypes())))
         {
             assertRefused(unknown, "'type' of " + fqn + " was not written: " + fqn //$NON-NLS-1$ //$NON-NLS-2$
                 + " is adopted from the base configuration 'TestConfiguration', and modify_metadata writes the type " //$NON-NLS-1$
@@ -590,18 +590,18 @@ public class AdoptedPropertyRouterTest
     {
         // C4: the way out depends on what EDT offers for the property at this platform.
         Catalog catalog = catalogWithBlock(ObjectBelonging.ADOPTED);
-        Routing routing = AdoptedPropertyRouter.route(request(catalog, "Catalog.Goods", V8_5_1, //$NON-NLS-1$
+        Routing routing = AdoptedBatchRouting.route(request(catalog, "Catalog.Goods", V8_5_1, //$NON-NLS-1$
             new AdoptedPropertyRouter.Change(MdClassPackage.Literals.MD_OBJECT__SYNONYM, null, null)),
             new FakePlatform());
         assertRefused(routing, "'synonym' of Catalog.Goods", "adopted from the base configuration 'TestConfiguration'", //$NON-NLS-1$ //$NON-NLS-2$
             "is None", "mark 'synonym' Extended", "Nothing was changed."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        routing = AdoptedPropertyRouter.route(request(catalog, "Catalog.Goods", V8_5_1, //$NON-NLS-1$
+        routing = AdoptedBatchRouting.route(request(catalog, "Catalog.Goods", V8_5_1, //$NON-NLS-1$
             new AdoptedPropertyRouter.Change(MdClassPackage.Literals.CATALOG__CODE_LENGTH, null, null)),
             new FakePlatform());
         assertRefused(routing, "'codeLength'", "can only check 'codeLength'"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        routing = AdoptedPropertyRouter.route(request(catalog, "Catalog.Goods", Version.V8_3_21, //$NON-NLS-1$
+        routing = AdoptedBatchRouting.route(request(catalog, "Catalog.Goods", Version.V8_3_21, //$NON-NLS-1$
             new AdoptedPropertyRouter.Change(MdClassPackage.Literals.MD_OBJECT__SYNONYM, null, null)),
             new FakePlatform().propertyTypes(MdClassPackage.Literals.MD_OBJECT__SYNONYM));
         assertRefused(routing, "platform 8.3.21 cannot change 'synonym'"); //$NON-NLS-1$
@@ -616,7 +616,7 @@ public class AdoptedPropertyRouterTest
         extension.setValue(MdPropertyState.EXTENDED);
         extension.setType(MdPropertyState.NONE);
         item.setExtension(extension);
-        Routing routing = AdoptedPropertyRouter.route(request(item, "StyleItem.Accent", V8_5_1, //$NON-NLS-1$
+        Routing routing = AdoptedBatchRouting.route(request(item, "StyleItem.Accent", V8_5_1, //$NON-NLS-1$
             new AdoptedPropertyRouter.Change(MdClassPackage.Literals.STYLE_ITEM__VALUE, null,
                 MdClassPackage.Literals.STYLE_ITEM__TYPE)), new FakePlatform());
         assertRefused(routing, "'type' of StyleItem.Accent"); //$NON-NLS-1$
@@ -750,7 +750,7 @@ public class AdoptedPropertyRouterTest
             MdPropertyState.NOTIFY);
         Type own = type("CatalogRef.Own"); //$NON-NLS-1$
 
-        AdoptedPropertyRouter.Composition composition = AdoptedPropertyRouter.composeTypeExtension(current,
+        AdoptedPropertyRouter.Composition composition = AdoptedTypeComposition.composeTypeExtension(current,
             Set.of("String"), List.of(own), description(own)); //$NON-NLS-1$
 
         List<TypeExtension> next = composition.next.getTypes();
@@ -774,7 +774,7 @@ public class AdoptedPropertyRouterTest
         TypeDescriptionExtension current = withString(typeExtension(string, MdPropertyState.EXTENDED), 20);
         Type own = type("CatalogRef.Own"); //$NON-NLS-1$
 
-        AdoptedPropertyRouter.Composition composition = AdoptedPropertyRouter.composeTypeExtension(current,
+        AdoptedPropertyRouter.Composition composition = AdoptedTypeComposition.composeTypeExtension(current,
             Set.of("String"), List.of(own), description(own)); //$NON-NLS-1$
 
         assertEquals(2, composition.next.getTypes().size());
@@ -794,7 +794,7 @@ public class AdoptedPropertyRouterTest
             MdPropertyState.EXTENDED);
         Type later = type("CatalogRef.Later"); //$NON-NLS-1$
 
-        AdoptedPropertyRouter.Composition composition = AdoptedPropertyRouter.composeTypeExtension(current,
+        AdoptedPropertyRouter.Composition composition = AdoptedTypeComposition.composeTypeExtension(current,
             Set.of("String"), List.of(later), description(later)); //$NON-NLS-1$
 
         assertEquals(List.of("String", "CatalogRef.Later"), names(composition.next)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -802,7 +802,7 @@ public class AdoptedPropertyRouterTest
         assertEquals(List.of("CatalogRef.Later"), composition.added); //$NON-NLS-1$
 
         // No additions leaves the kept types only.
-        composition = AdoptedPropertyRouter.composeTypeExtension(current, Set.of("String"), List.of(), //$NON-NLS-1$
+        composition = AdoptedTypeComposition.composeTypeExtension(current, Set.of("String"), List.of(), //$NON-NLS-1$
             description());
         assertEquals(List.of("String"), names(composition.next)); //$NON-NLS-1$
         assertEquals(List.of("CatalogRef.Earlier"), composition.removed); //$NON-NLS-1$
@@ -816,7 +816,7 @@ public class AdoptedPropertyRouterTest
             MdPropertyState.EXTENDED);
         Type again = type("CatalogRef.Own"); //$NON-NLS-1$
 
-        AdoptedPropertyRouter.Composition composition = AdoptedPropertyRouter.composeTypeExtension(current,
+        AdoptedPropertyRouter.Composition composition = AdoptedTypeComposition.composeTypeExtension(current,
             Set.of("String"), List.of(again), description(again)); //$NON-NLS-1$
 
         assertFalse("the same types in the same states are no change", composition.changed); //$NON-NLS-1$
@@ -841,7 +841,7 @@ public class AdoptedPropertyRouterTest
         numberQualifiers.setScale(2);
         request.setNumberQualifiers(numberQualifiers);
 
-        AdoptedPropertyRouter.Composition composition = AdoptedPropertyRouter.composeTypeExtension(current,
+        AdoptedPropertyRouter.Composition composition = AdoptedTypeComposition.composeTypeExtension(current,
             Set.of("String"), List.of(number), request); //$NON-NLS-1$
 
         assertEquals(15, composition.next.getNumberQualifiers().getPrecision());
@@ -1110,6 +1110,26 @@ public class AdoptedPropertyRouterTest
     }
 
     @Test
+    public void extendedSourceKeepsFirstItemPerNameAndRequestOrderInPreviewAndWrite()
+    {
+        Type base = type("CatalogObject.Goods");
+        Type first = type("CatalogObject.Zebra");
+        Type second = type("CatalogObject.Alpha");
+        EventSubscription subscription = adoptedSubscription("OnWrite", description(base), null);
+        FakePlatform platform = new FakePlatform().base("CatalogObject.Goods").access(new FakeAccess());
+        Routing routing = route(subscription, FQN_SUB, V8_5_1, platform,
+            sourceChange(first, base, second, type("CatalogObject.Zebra")));
+
+        assertFalse(routing.refusal(), routing.isRefused());
+        AdoptedPropertyRouter.SourcePlan plan = routing.decision(0).sourcePlan();
+        assertEquals("Sets the source of the adopted event subscription to the base sources plus "
+            + "CatalogObject.Zebra, CatalogObject.Alpha (no stored data changes).", plan.consentWarning());
+        AdoptedPropertyRouter.applySource(subscription, plan);
+        assertEquals(List.of(base, first, second), subscription.getSource().getTypes());
+        assertSame(first, subscription.getSource().getTypes().get(1));
+    }
+
+    @Test
     public void testAMissingBaseSourceIsTheItemBuiltInTheExtension()
     {
         EventSubscription subscription = adoptedSubscription("OnWrite", null, null); //$NON-NLS-1$
@@ -1193,7 +1213,7 @@ public class AdoptedPropertyRouterTest
     {
         try
         {
-            AdoptedPropertyRouter.composeSource(null, List.of("DocumentObject.Invoice"), Map.of(), List.of(), FQN_SUB); //$NON-NLS-1$
+            AdoptedSourceWrite.composeSource(null, List.of("DocumentObject.Invoice"), Map.of(), List.of(), FQN_SUB); //$NON-NLS-1$
             fail("a base source carried neither way must roll the write back"); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -1204,7 +1224,7 @@ public class AdoptedPropertyRouterTest
         Type addition = type("CatalogObject.Own"); //$NON-NLS-1$
         Map<String, TypeItem> built = new LinkedHashMap<>();
         built.put("CatalogObject.Goods", type("CatalogObject.Goods")); //$NON-NLS-1$ //$NON-NLS-2$
-        List<TypeItem> next = AdoptedPropertyRouter.composeSource(description(copied), List.of("CatalogObject.Goods"), //$NON-NLS-1$
+        List<TypeItem> next = AdoptedSourceWrite.composeSource(description(copied), List.of("CatalogObject.Goods"), //$NON-NLS-1$
             built, List.of(addition, type("CatalogObject.Own")), FQN_SUB); //$NON-NLS-1$
         assertEquals(2, next.size());
         assertSame("the item the own source holds wins over the built one", copied, next.get(0)); //$NON-NLS-1$
@@ -1379,7 +1399,7 @@ public class AdoptedPropertyRouterTest
             return found;
         }).when(adopter).getSource(adopted);
 
-        AdoptedPropertyRouter.BaseRead read = AdoptedPropertyRouter.readBase(baseModel, adopter, adopted,
+        AdoptedPropertyRouter.BaseRead read = AdoptedBaseReads.readBase(baseModel, adopter, adopted,
             MdClassPackage.Literals.DEFINED_TYPE__TYPE);
 
         assertEquals("the adopter is asked inside the base model's read task", List.of("true"), calledInReadTask); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1397,12 +1417,12 @@ public class AdoptedPropertyRouterTest
             .when(baseModel).executeReadonlyTask(any());
         DefinedType adopted = adoptedDefinedType("Amount", typeExtension()); //$NON-NLS-1$
         IModelObjectAdopter adopter = mock(IModelObjectAdopter.class);
-        assertEquals(AdoptedPropertyRouter.BaseRead.Status.NOT_FOUND, AdoptedPropertyRouter.readBase(baseModel,
+        assertEquals(AdoptedPropertyRouter.BaseRead.Status.NOT_FOUND, AdoptedBaseReads.readBase(baseModel,
             adopter, adopted, MdClassPackage.Literals.DEFINED_TYPE__TYPE).status);
         doAnswer(invocation -> {
             throw new IllegalArgumentException("Illegal adopted object project"); //$NON-NLS-1$
         }).when(adopter).getSource(adopted);
-        AdoptedPropertyRouter.BaseRead failed = AdoptedPropertyRouter.readBase(baseModel, adopter, adopted,
+        AdoptedPropertyRouter.BaseRead failed = AdoptedBaseReads.readBase(baseModel, adopter, adopted,
             MdClassPackage.Literals.DEFINED_TYPE__TYPE);
         assertEquals(AdoptedPropertyRouter.BaseRead.Status.UNAVAILABLE, failed.status);
         assertEquals("the refusal says what failed", "Illegal adopted object project", failed.detail); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1412,12 +1432,12 @@ public class AdoptedPropertyRouterTest
         doAnswer(invocation -> {
             throw new IllegalStateException((String)null, new RuntimeException("lock timed out")); //$NON-NLS-1$
         }).when(adopter).getSource(adopted);
-        assertEquals("lock timed out", AdoptedPropertyRouter.readBase(baseModel, adopter, adopted, //$NON-NLS-1$
+        assertEquals("lock timed out", AdoptedBaseReads.readBase(baseModel, adopter, adopted, //$NON-NLS-1$
             MdClassPackage.Literals.DEFINED_TYPE__TYPE).detail);
         doAnswer(invocation -> {
             throw new IllegalStateException();
         }).when(adopter).getSource(adopted);
-        assertEquals("IllegalStateException", AdoptedPropertyRouter.readBase(baseModel, adopter, adopted, //$NON-NLS-1$
+        assertEquals("IllegalStateException", AdoptedBaseReads.readBase(baseModel, adopter, adopted, //$NON-NLS-1$
             MdClassPackage.Literals.DEFINED_TYPE__TYPE).detail);
     }
 
@@ -1429,8 +1449,8 @@ public class AdoptedPropertyRouterTest
         RuntimeException second = new RuntimeException();
         first.initCause(second);
         second.initCause(first);
-        assertEquals("IllegalStateException", AdoptedPropertyRouter.describe(first)); //$NON-NLS-1$
-        assertEquals("a message down the chain is found", "deep", AdoptedPropertyRouter.describe( //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("IllegalStateException", AdoptedBaseReads.describe(first)); //$NON-NLS-1$
+        assertEquals("a message down the chain is found", "deep", AdoptedBaseReads.describe( //$NON-NLS-1$ //$NON-NLS-2$
             new IllegalStateException((String)null, new RuntimeException(" ", new RuntimeException("deep"))))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1444,12 +1464,12 @@ public class AdoptedPropertyRouterTest
         // state for it below 8.3.24 and EXTENSIBLE from 8.3.24 (both EDT lines).
         EStructuralFeature content = MdClassPackage.Literals.SUBSYSTEM__CONTENT;
         Subsystem subsystem = adoptedSubsystem("Sales", MdPropertyState.NONE); //$NON-NLS-1$
-        String below = AdoptedPropertyRouter.refusalIfDropped(subsystem, content, "Subsystem.Sales", null, //$NON-NLS-1$
+        String below = AdoptedPropertyRules.refusalIfDropped(subsystem, content, "Subsystem.Sales", null, //$NON-NLS-1$
             Version.V8_3_23, new FakePlatform().propertyTypes(content));
         assertNotNull("a None content is refused below 8.3.24 too", below); //$NON-NLS-1$
         assertTrue(below, below.contains("'content' of Subsystem.Sales was not written")); //$NON-NLS-1$
         assertTrue(below, below.contains("An extension for platform 8.3.23 cannot change 'content'")); //$NON-NLS-1$
-        String from = AdoptedPropertyRouter.refusalIfDropped(subsystem, content, "Subsystem.Sales", null, //$NON-NLS-1$
+        String from = AdoptedPropertyRules.refusalIfDropped(subsystem, content, "Subsystem.Sales", null, //$NON-NLS-1$
             Version.V8_3_24, new FakePlatform().propertyTypes(content, MdPropertyType.EXTENSIBLE));
         assertNotNull("a None content is refused from 8.3.24", from); //$NON-NLS-1$
         assertTrue(from, from.contains("mark 'content' Extended in EDT's property editor")); //$NON-NLS-1$
@@ -1457,7 +1477,7 @@ public class AdoptedPropertyRouterTest
         ((SubsystemExtension)subsystem.getExtension()).setContent(MdPropertyState.EXTENDED);
         for (Version version : List.of(Version.V8_3_23, Version.V8_3_24, V8_5_1))
         {
-            assertNull("an Extended content is written at " + version, AdoptedPropertyRouter.refusalIfDropped( //$NON-NLS-1$
+            assertNull("an Extended content is written at " + version, AdoptedPropertyRules.refusalIfDropped( //$NON-NLS-1$
                 subsystem, content, "Subsystem.Sales", null, version, new FakePlatform())); //$NON-NLS-1$
         }
     }
@@ -1466,15 +1486,15 @@ public class AdoptedPropertyRouterTest
     public void testTheGuardOfTheWritersOutsideTheBatch()
     {
         Catalog catalog = catalogWithBlock(ObjectBelonging.ADOPTED);
-        String refusal = AdoptedPropertyRouter.refusalIfDropped(catalog, MdClassPackage.Literals.CATALOG__OWNERS,
+        String refusal = AdoptedPropertyRules.refusalIfDropped(catalog, MdClassPackage.Literals.CATALOG__OWNERS,
             "Catalog.Goods", null, V8_5_1, new FakePlatform()); //$NON-NLS-1$
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("'owners' of Catalog.Goods")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("can only check 'owners'")); //$NON-NLS-1$
         ((CatalogExtension)catalog.getExtension()).setOwners(MdPropertyState.CHECKED);
-        assertNull("a Checked list is written", AdoptedPropertyRouter.refusalIfDropped(catalog, //$NON-NLS-1$
+        assertNull("a Checked list is written", AdoptedPropertyRules.refusalIfDropped(catalog, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__OWNERS, "Catalog.Goods", null, V8_5_1, new FakePlatform())); //$NON-NLS-1$
-        assertNull("no feature, no guard", AdoptedPropertyRouter.refusalIfDropped(catalog, null, "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("no feature, no guard", AdoptedPropertyRules.refusalIfDropped(catalog, null, "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             null, V8_5_1, new FakePlatform()));
     }
 
@@ -1555,11 +1575,11 @@ public class AdoptedPropertyRouterTest
             List.of(Boolean.FALSE), AdoptedPropertyRouter.Qualifiers.NONE);
         AdoptedPropertyRouter.BaseRead now = AdoptedPropertyRouter.BaseRead.found(List.of("Characteristic.Kinds"), //$NON-NLS-1$
             List.of(Boolean.TRUE), AdoptedPropertyRouter.Qualifiers.NONE);
-        String text = AdoptedPropertyRouter.baseChanged(planned, now, "type", "DefinedType.Amount", "Base"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String text = AdoptedBaseReads.baseChanged(planned, now, "type", "DefinedType.Amount", "Base"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull("a type that became a type set is a change", text); //$NON-NLS-1$
         assertTrue(text, text.contains("(the same type names, one of them now a type set or no longer one)")); //$NON-NLS-1$
         assertFalse(text, text.contains("other qualifiers")); //$NON-NLS-1$
-        assertNull("the same value is no change", AdoptedPropertyRouter.baseChanged(planned, planned, "type", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("the same value is no change", AdoptedBaseReads.baseChanged(planned, planned, "type", //$NON-NLS-1$ //$NON-NLS-2$
             "DefinedType.Amount", "Base")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1771,7 +1791,7 @@ public class AdoptedPropertyRouterTest
     private static Routing route(MdObject target, String fqn, Version version, FakePlatform platform,
         AdoptedPropertyRouter.Change... changes)
     {
-        return AdoptedPropertyRouter.route(request(target, fqn, version, changes), platform);
+        return AdoptedBatchRouting.route(request(target, fqn, version, changes), platform);
     }
 
     private static AdoptedPropertyRouter.TypePlan plan(DefinedType definedType, FakePlatform platform,

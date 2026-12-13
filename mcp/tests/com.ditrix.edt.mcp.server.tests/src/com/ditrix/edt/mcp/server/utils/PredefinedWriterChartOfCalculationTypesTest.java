@@ -40,7 +40,7 @@ import com.google.gson.JsonPrimitive;
  * Catalog {@code mcore.Value} path VERBATIM: {@code Number} codes get the BigDecimal precision / scale
  * hardening (negative / fractional / huge-exponent / over-{@code codeLength} rejected, never
  * materialized), {@code String} codes take the strict-string / length path.</li>
- * <li>the read-side {@link PredefinedWriter#listAll} rendering flat rows with {@code isFolder=false}.</li>
+ * <li>the read-side {@link PredefinedTree#listAll} rendering flat rows with {@code isFolder=false}.</li>
  * </ul>
  * The platform-resolved SUCCESSFUL {@code base} / {@code displaced} / {@code leading} reference
  * resolution to SIBLING predefined calc types (and {@code delete_metadata}'s back-reference safety)
@@ -190,7 +190,7 @@ public class PredefinedWriterChartOfCalculationTypesTest
         props.codeSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.create(types, "Bonus", props, false); //$NON-NLS-1$
         assertFalse("a valid numeric code must be accepted: " + result.error, result.isError()); //$NON-NLS-1$
-        assertEquals("42", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("42", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -266,7 +266,7 @@ public class PredefinedWriterChartOfCalculationTypesTest
         props.codeSet = true;
         PredefinedWriter.WriteResult result = PredefinedWriter.create(types, "Bonus", props, false); //$NON-NLS-1$
         assertFalse("a valid string code must be accepted: " + result.error, result.isError()); //$NON-NLS-1$
-        assertEquals("C001", PredefinedWriter.displayCode(result.item)); //$NON-NLS-1$
+        assertEquals("C001", PredefinedDisplay.displayCode(result.item)); //$NON-NLS-1$
     }
 
     @Test
@@ -302,9 +302,9 @@ public class PredefinedWriterChartOfCalculationTypesTest
         PredefinedWriter.create(types, "Salary", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
         PredefinedWriter.create(types, "Bonus", new PredefinedWriter.ItemProps(), false); //$NON-NLS-1$
 
-        List<PredefinedWriter.ItemRow> rows = PredefinedWriter.listAll(types);
+        List<PredefinedTree.ItemRow> rows = PredefinedTree.listAll(types);
         assertEquals(2, rows.size());
-        for (PredefinedWriter.ItemRow row : rows)
+        for (PredefinedTree.ItemRow row : rows)
         {
             assertEquals("a Chart of Calculation Types is flat - every item is top-level", 0, row.depth); //$NON-NLS-1$
             assertNull(row.parentName);

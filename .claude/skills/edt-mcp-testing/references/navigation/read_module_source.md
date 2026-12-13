@@ -2,7 +2,7 @@
 
 **Purpose.** Reads a BSL module by `modulePath` (relative to the project's `src/` folder), optionally a line range. Returns YAML frontmatter (`projectName`, `module`, `startLine`, `endLine`, `totalLines`; plus `truncated`/`nextStartLine`/`hint` when clamped) followed by clean source in a fenced ` ```bsl ` block (no line-number prefixes). Read-only — never mutates.
 
-**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). No open editor, cursor position, or built index is required — the tool reads the file from the workspace/filesystem directly (`BslModuleUtils.readFileLines`, UTF-8 BOM aware), independent of any AST/BM model. Does not mutate; no revert needed.
+**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). No open editor, cursor position, or built index is required — the tool reads the file from the workspace/filesystem directly (`BslModuleText.readFileLines`, UTF-8 BOM aware), independent of any AST/BM model. Does not mutate; no revert needed.
 
 **Call (real) — whole 1-line module:**
 ```

@@ -22,7 +22,7 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceVisitor;
 import org.eclipse.core.runtime.CoreException;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * The one line-by-line text scanner over a project's {@code src/} tree, shared by the
@@ -64,7 +64,7 @@ public final class ResourceTextSearch implements IResourceVisitor
          * @return its lines, without terminators
          * @throws Exception when the file cannot be read
          */
-        List<String> read(IFile file) throws Exception; // NOSONAR mirrors BslModuleUtils.readFileLines
+        List<String> read(IFile file) throws Exception; // NOSONAR mirrors BslModuleText.readFileLines
     }
 
     /** One matched line with context, or a bounded template snippet with a match column. */
@@ -156,7 +156,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /**
-     * Creates a scanner that reads files with {@link BslModuleUtils#readFileLines(IFile)}.
+     * Creates a scanner that reads files with {@link BslModuleText#readFileLines(IFile)}.
      *
      * @param pattern the compiled pattern each line is matched against ({@code find()})
      * @param extension the file-name suffix to scan, e.g. {@code ".bsl"}; other files are skipped
@@ -173,7 +173,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         int maxResults, int contextLines, boolean collectDetails)
     {
         this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails,
-            BslModuleUtils::readFileLines);
+            BslModuleText::readFileLines);
     }
 
     /**
@@ -286,7 +286,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
         {
-            Activator.logWarning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.warning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
             skippedFiles++;
         }
 

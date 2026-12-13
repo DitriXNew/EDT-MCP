@@ -148,9 +148,9 @@ public final class MetadataDeleteBatch
         try
         {
             String normalized = MetadataTypeUtils.normalizeFqn(fqn);
-            FormElementWriter.FormMemberRef ref = FormElementWriter.parse(normalized);
+            FormElementWriter.FormMemberRef ref = FormMemberAddress.parse(normalized);
             if (ref == null || ref.ownerAttributeName != null
-                || FormElementWriter.kindForToken(ref.kindToken) == FormElementWriter.Kind.ATTRIBUTE)
+                || FormKindTokens.kindForToken(ref.kindToken) == FormElementWriter.Kind.ATTRIBUTE)
             {
                 error(index, "unsupportedBatch", "Unsupported batch target '" + fqn
                     + "'. Use items, commands, parameters or handlers of ONE form; delete attributes/columns separately.");

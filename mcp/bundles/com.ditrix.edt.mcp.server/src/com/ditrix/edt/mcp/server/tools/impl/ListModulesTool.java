@@ -18,6 +18,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.Path;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.AccumulationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.BusinessProcess;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
@@ -34,13 +35,12 @@ import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.Report;
 import com._1c.g5.v8.dt.metadata.mdclass.Task;
 import com._1c.g5.v8.dt.metadata.mdclass.WebService;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -371,7 +371,7 @@ public class ListModulesTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error scanning all BSL modules", e); //$NON-NLS-1$
+            Log.error("Error scanning all BSL modules", e); //$NON-NLS-1$
         }
     }
 
@@ -492,7 +492,7 @@ public class ListModulesTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error scanning for BSL modules in " + basePath, e); //$NON-NLS-1$
+            Log.error("Error scanning for BSL modules in " + basePath, e); //$NON-NLS-1$
         }
     }
 
@@ -633,7 +633,7 @@ public class ListModulesTool implements IMcpTool
         IFile file;
         try
         {
-            file = BslModuleUtils.resolveModuleFile(project, modulePath);
+            file = BslModuleFiles.resolveModuleFile(project, modulePath);
         }
         catch (RuntimeException e)
         {

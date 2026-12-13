@@ -10,11 +10,39 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult;
+import com.google.gson.JsonParser;
+
 /**
  * Tests for {@link GsonProvider}.
  */
 public class GsonProviderTest
 {
+    @Test
+    public void guidedWorkflowCapabilitiesFollowTheNegotiatedRevision()
+    {
+        for (String version : java.util.List.of("2024-11-05", "2025-06-18"))
+        {
+            var caps = new InitializeResult(version, "server", "1", "author").getCapabilities();
+            assertNull(caps.getPrompts());
+            assertNull(caps.getCompletions());
+            caps.enableGuidedWorkflows(version);
+            var wire = JsonParser.parseString(GsonProvider.toJson(caps)).getAsJsonObject();
+            assertEquals(java.util.Map.of("listChanged", false), caps.getPrompts());
+            assertFalse(wire.getAsJsonObject("prompts").get("listChanged").getAsBoolean());
+            if ("2024-11-05".equals(version))
+            {
+                assertNull(caps.getCompletions());
+                assertFalse(wire.has("completions"));
+            }
+            else
+            {
+                assertTrue(caps.getCompletions().isEmpty());
+                assertEquals(0, wire.getAsJsonObject("completions").size());
+            }
+        }
+    }
+
     @Test
     public void testToJsonPrimitive()
     {

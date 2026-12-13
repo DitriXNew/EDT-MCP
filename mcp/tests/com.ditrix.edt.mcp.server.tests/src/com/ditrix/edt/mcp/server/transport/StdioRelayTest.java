@@ -1,6 +1,9 @@
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.ipc.*;
 import static org.junit.Assert.*;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
@@ -9,14 +12,14 @@ import java.nio.file.StandardOpenOption;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.*;
+
 import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.GatedDispatcher;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.ipc.*;
-import com.ditrix.edt.mcp.server.tools.*;
 import com.google.gson.*;
 
 public class StdioRelayTest extends StdioTestSupport
@@ -51,7 +54,7 @@ public class StdioRelayTest extends StdioTestSupport
                 : new com.ditrix.edt.mcp.server.McpServer();
             BlockingQueue<String> replies = new LinkedBlockingQueue<>();
             try (var connection = new IpcConnection(server,
-                new com.ditrix.edt.mcp.server.protocol.McpProtocolHandler(), replies::add))
+                new com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler(), replies::add))
             {
                 connection.accept(TestFrames.initialize("1")); connection.accept(TestFrames.initialized());
                 connection.accept(TestFrames.call("2", "read"));
@@ -59,7 +62,7 @@ public class StdioRelayTest extends StdioTestSupport
                     () -> replies.stream().anyMatch(reply -> reply.contains("warm-up done")));
             }
             var registry = registry(); var output = new ByteArrayOutputStream();
-            try (var listener = new IpcListener(registry, "test");
+            try (var listener = TestIpcListeners.open(registry);
                  var bootstrap = new StdioBootstrap(() -> registry,
                      () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
             {
@@ -87,7 +90,7 @@ public class StdioRelayTest extends StdioTestSupport
         IMcpTool tool = tool("read", NO_PROPERTIES, IMcpTool.ResponseType.JSON, arguments -> payload);
         var registry = registry();
         tools.replaceAll(List.of(tool));
-        try (var listener = new IpcListener(registry, "test"))
+        try (var listener = TestIpcListeners.open(registry))
         {
             for (boolean mode : new boolean[] {true, false})
             {
@@ -124,7 +127,7 @@ public class StdioRelayTest extends StdioTestSupport
         // EDT records a row for every call that reaches it, also for one cancelled before its tool ran.
         history.clear(); history.setRecordingEnabled(true);
         tools.replaceAll(List.of(tool));
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(held(registry, attaching, attach),
                  () -> { fail("A warm host must not start EDT"); return null; }, output, catalog);
              var client = new PipedOutputStream(); var stdin = new PipedInputStream(client, 1 << 16))
@@ -170,7 +173,7 @@ public class StdioRelayTest extends StdioTestSupport
         /** @param server the server EDT's listener hands its calls to; {@code null} for its own */
         ParkedForTheAttach(JsonObject catalog, com.ditrix.edt.mcp.server.McpServer server) throws Exception
         {
-            listener = server == null ? new IpcListener(registry, "test") : new IpcListener(registry, "test", null, server);
+            listener = server == null ? TestIpcListeners.open(registry) : new IpcListener(registry, "test", null, server);
             bootstrap = new StdioBootstrap(held(registry, attaching, attach),
                 () -> { fail("A warm host must not start EDT"); return null; }, output, catalog);
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
@@ -201,7 +204,7 @@ public class StdioRelayTest extends StdioTestSupport
             List<IMcpTool> registered = new ArrayList<>(List.of(others));
             registered.add(slowFirstRead(started, release));
             tools.replaceAll(registered);
-            listener = new IpcListener(registry, "test");
+            listener = TestIpcListeners.open(registry);
             bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog());
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
         }
@@ -346,7 +349,7 @@ public class StdioRelayTest extends StdioTestSupport
         // The client's stdout holds the attach at its tools/list_changed: past the publication, before the attach ends.
         var output = heldAt(McpConstants.METHOD_TOOLS_LIST_CHANGED, announcing, announce);
         CountDownLatch timerHeld = new CountDownLatch(1), timerFree = new CountDownLatch(1);
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(held(registry, attaching, attach),
                  () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
         {
@@ -409,7 +412,7 @@ public class StdioRelayTest extends StdioTestSupport
         IMcpTool tool = tool("read", NO_PROPERTIES, IMcpTool.ResponseType.MARKDOWN, arguments -> "done");
         var registry = registry(); var output = new ByteArrayOutputStream();
         tools.replaceAll(List.of(tool));
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(() -> registry,
                  () -> { fail("A warm host must not start EDT"); return null; }, output, catalog()))
         {
@@ -440,7 +443,7 @@ public class StdioRelayTest extends StdioTestSupport
         var output = new ByteArrayOutputStream(); JsonObject catalog = catalog(WRITE);
         CountDownLatch attaching = new CountDownLatch(1), attach = new CountDownLatch(1);
         tools.replaceAll(List.of(tool));
-        try (var listener = new IpcListener(registry, "test"))
+        try (var listener = TestIpcListeners.open(registry))
         {
             var bootstrap = new StdioBootstrap(() -> {
                 attaching.countDown();
@@ -478,7 +481,7 @@ public class StdioRelayTest extends StdioTestSupport
         try
         {
             tools.replaceAll(List.of(tool));
-            try (var listener = new IpcListener(registry, "test");
+            try (var listener = TestIpcListeners.open(registry);
                  var bootstrap = new StdioBootstrap(() -> {
                      if (attempts.incrementAndGet() == 2)
                      {
@@ -682,7 +685,7 @@ public class StdioRelayTest extends StdioTestSupport
             public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
             public boolean supportsStartup() { return false; }
         };
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(registry, refuses, output, catalog()))
         {
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
@@ -727,7 +730,7 @@ public class StdioRelayTest extends StdioTestSupport
             return "{\"text\":\"read-done\"}";
         })));
         var registry = registry();
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog()))
         {
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
@@ -752,7 +755,7 @@ public class StdioRelayTest extends StdioTestSupport
             public StartupCoordinator.Started start() { fail("Unsupported startup must not run"); return null; }
             public boolean supportsStartup() { return false; }
         };
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(registry, refuses, output, catalog()))
         {
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized());
@@ -891,10 +894,18 @@ public class StdioRelayTest extends StdioTestSupport
             var decide = StdioBootstrap.class.getDeclaredMethod("decide", JsonElement.class);
             var answerLater = StdioBootstrap.class.getDeclaredMethod("answerLater", replyType);
             decide.setAccessible(true); answerLater.setAccessible(true);
+            // The null answer deliberately fails in the encoder. Observe that failure on this bridge's
+            // single answer worker, before it handles the reply, without changing JVM-wide handlers.
+            var failure = new CompletableFuture<Throwable>();
+            var answering = (ExecutorService)field(bootstrap, "answering");
+            answering.execute(() -> Thread.currentThread().setUncaughtExceptionHandler(
+                (thread, thrown) -> failure.complete(thrown)));
             decide.invoke(bootstrap, id);
             answerLater.invoke(bootstrap, reply);
-            var owed = (AtomicInteger)field(bootstrap, "owed");
-            com.ditrix.edt.mcp.server.Poller.waitUntil("the answer is given up", () -> owed.get() == 0);
+            Throwable thrown = failure.get(com.ditrix.edt.mcp.server.Poller.PATIENCE_MS, TimeUnit.MILLISECONDS);
+            assertEquals("the injected null failed before writing", NullPointerException.class, thrown.getClass());
+            assertEquals("no answer frame was started", 0, output.size());
+            assertEquals("the failed answer is no longer owed", 0, ((AtomicInteger)field(bootstrap, "owed")).get());
 
             bootstrap.accept(TestFrames.ping("7"));
             awaitOutput(output, "\"id\":7");
@@ -1378,7 +1389,7 @@ public class StdioRelayTest extends StdioTestSupport
         try
         {
             tools.replaceAll(List.of(tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> "{\"text\":\"read-done\"}")));
-            try (var listener = new IpcListener(registry, "test");
+            try (var listener = TestIpcListeners.open(registry);
                  var bootstrap = new StdioBootstrap(() -> {
                      if (opens.incrementAndGet() == 1)
                      {
@@ -1461,7 +1472,7 @@ public class StdioRelayTest extends StdioTestSupport
         var output = new ByteArrayOutputStream();
         IMcpTool tool = tool("read", OBJECT, IMcpTool.ResponseType.JSON, arguments -> "{\"text\":\"Справочник.Ёж\"}");
         tools.replaceAll(List.of(tool));
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var bootstrap = new StdioBootstrap(registry, () -> { fail("Should attach"); return null; }, output, catalog()))
         {
             bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "read"));

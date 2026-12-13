@@ -75,11 +75,7 @@ public final class CommandInterfaceAddress
         String tail = trimmed.substring(lastDot + 1).trim();
         if (head.indexOf('.') < 0 && isConfigurationToken(head))
         {
-            if (isMainSectionToken(tail))
-            {
-                return new CommandInterfaceAddress(Kind.MAIN_SECTION, null);
-            }
-            return isCommandInterfaceToken(tail) ? new CommandInterfaceAddress(Kind.SECTIONS_PANEL, null) : null;
+            return parseSection(tail);
         }
         if (!isCommandInterfaceToken(tail))
         {
@@ -87,6 +83,15 @@ public final class CommandInterfaceAddress
         }
         String[] chain = SubsystemUtils.parseSubsystemPath(head);
         return chain == null ? null : new CommandInterfaceAddress(Kind.SUBSYSTEM, chain);
+    }
+
+    private static CommandInterfaceAddress parseSection(String tail)
+    {
+        if (isMainSectionToken(tail))
+        {
+            return new CommandInterfaceAddress(Kind.MAIN_SECTION, null);
+        }
+        return isCommandInterfaceToken(tail) ? new CommandInterfaceAddress(Kind.SECTIONS_PANEL, null) : null;
     }
 
     /**

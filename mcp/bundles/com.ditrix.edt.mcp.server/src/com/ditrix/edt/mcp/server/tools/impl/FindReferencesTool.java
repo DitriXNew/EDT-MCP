@@ -12,17 +12,18 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+
 import org.eclipse.swt.widgets.Display;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService;
-import com.ditrix.edt.mcp.server.tools.reference.ReferenceSearchBound;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
+import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
@@ -31,7 +32,6 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
  * Tool to find all references to a metadata object.
  * Returns all places where the object is used: in other metadata objects and BSL code.
  */
-@SuppressWarnings("restriction")
 public class FindReferencesTool implements IMcpTool
 {
     public static final String NAME = "find_references"; //$NON-NLS-1$
@@ -193,7 +193,7 @@ public class FindReferencesTool implements IMcpTool
         uiRunner.accept(() -> {
             try
             {
-                String result = com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.HEADLESS
+                String result = com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                     ? ReadToolExecution.read(projectName, NAME,
                         () -> referenceSearch.find(projectName, objectFqn, bound))
                     : referenceSearch.find(projectName, objectFqn, bound);
@@ -201,7 +201,7 @@ public class FindReferencesTool implements IMcpTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error finding references", e); //$NON-NLS-1$
+                Log.error("Error finding references", e); //$NON-NLS-1$
                 resultRef.set(ToolResult.error(e.getMessage()).toJson());
             }
         });

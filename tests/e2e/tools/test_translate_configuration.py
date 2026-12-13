@@ -19,7 +19,7 @@ The success body is a FrontMatter document:
 
 REQUIRED PARAMETERS (TranslateConfigurationTool.getInputSchema / .execute):
   - projectName     (string)        -> JsonUtils.requireArgument
-  - targetLanguages (string array)  -> JsonUtils.extractArrayArgument; rejected
+  - targetLanguages (string array)  -> JsonArrayArguments.extractArrayArgument; rejected
                                        when null/empty with its own guard
 
 execute() guard order (this dictates which error wins, and is why each negative

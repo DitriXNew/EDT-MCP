@@ -154,7 +154,8 @@ class _JavaExpression:
         if kind != "word" or value.count(".") > 1:
             self.unsupported()
         owner, _, constant = value.rpartition(".")
-        return _java_constant(self.type_file(owner) if owner else self.file, constant, self.seen)
+        file = java_type_file(self.file, self.source, owner) if owner else self.file
+        return _java_constant(file, constant, self.seen)
 
     def format(self):
         self.take("(")
@@ -174,13 +175,14 @@ class _JavaExpression:
         except (TypeError, ValueError):
             self.unsupported()
 
-    def type_file(self, owner):
-        """The source of the type `owner` names: one the file imports from the plugin, else one of its package."""
-        imported = re.search(r"^import\s+com\.ditrix\.edt\.mcp\.server\.((?:\w+\.)*)" + re.escape(owner) + r"\s*;",
-                             self.source, re.M)
-        if imported:
-            return os.path.join(SERVER_SOURCES, *imported.group(1).split(".")[:-1], owner + ".java")
-        return os.path.join(os.path.dirname(self.file), owner + ".java")
+
+def java_type_file(file, source, owner):
+    """Resolve a type imported from the plugin or declared in the file's package."""
+    imported = re.search(r"^import\s+com\.ditrix\.edt\.mcp\.server\.((?:\w+\.)*)" + re.escape(owner) + r"\s*;",
+                         source, re.M)
+    if imported:
+        return os.path.join(SERVER_SOURCES, *imported.group(1).split(".")[:-1], owner + ".java")
+    return os.path.join(os.path.dirname(file), owner + ".java")
 
 
 def cleanup_cluster_registration_probe(name, server, reference, registration_id=None):

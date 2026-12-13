@@ -145,7 +145,7 @@ public final class FormAddress
         }
         String[] p = normFqn.split("\\."); //$NON-NLS-1$
         int owner = ownerLength(p);
-        if (p.length >= owner + 2 + minTail && FormElementWriter.isFormToken(p[owner]))
+        if (p.length >= owner + 2 + minTail && FormMemberAddress.isFormToken(p[owner]))
         {
             List<String> parts = new ArrayList<>(Arrays.asList(p).subList(0, owner));
             return new FormAddress(owner == 2 ? Shape.OWNED : Shape.EDS_NESTED, parts, null, p[owner + 1],

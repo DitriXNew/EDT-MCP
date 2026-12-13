@@ -7,9 +7,11 @@
 package com.ditrix.edt.mcp.server;
 
 import static org.junit.Assert.assertEquals;
+
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 
 public class McpServerStartupTest
 {

@@ -8,6 +8,8 @@ import java.time.Duration;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+
 /** The idle-timeout property is bounded by what {@link HeadlessLifetime} can schedule, with a named refusal. */
 public class StdioHostIdleBoundTest
 {

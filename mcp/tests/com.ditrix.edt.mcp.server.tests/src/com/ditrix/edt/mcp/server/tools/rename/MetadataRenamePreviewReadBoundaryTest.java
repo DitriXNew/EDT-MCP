@@ -29,7 +29,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * Issue #975, review round 1. A preview's Xtext passes may hand work to EDT's UI thread, and a BM
@@ -70,7 +70,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         };
         IMdRefactoringService mdService = mdService(refactorings());
 
-        String preview = service.createMdClassRename(null, "CommonModule.Old", "New", target(), false,
+        String preview = new MdClassRename(service).createMdClassRename(null, "CommonModule.Old", "New", target(), false,
             DisableRequest.parse(null), null, 0, new RenameProgress(), mdService);
 
         assertTrue(preview, preview.contains("action: preview"));
@@ -103,16 +103,16 @@ public class MetadataRenamePreviewReadBoundaryTest
         List<IRefactoring> refactorings = refactorings();
         DataProcessor target = mock(DataProcessor.class);
         when(target.getName()).thenReturn("Old");
-        String preview = service.createMdClassRename(null, "DataProcessor.Old", "New", target, false,
+        String preview = new MdClassRename(service).createMdClassRename(null, "DataProcessor.Old", "New", target, false,
             DisableRequest.parse(null), null, 0, new RenameProgress(), mdService(refactorings));
 
-        Method render = MetadataRenameService.class.getDeclaredMethod("renderPreview", String.class, String.class,
-            String.class, Collection.class, int.class, Map.class, List.class);
+        Method render = RenamePreview.class.getDeclaredMethod("renderPreview", String.class, String.class,
+            Collection.class, int.class, Map.class, List.class);
         render.setAccessible(true);
         // ... followed by the fixed mdclass note on the reference updates the rows cannot list (#994).
         assertEquals("The preview must be exactly the render of what the passes produced",
-            render.invoke(new MetadataRenameService(), "DataProcessor.Old", "New", "Old", refactorings, 0,
-                Map.of(), List.of()) + MetadataRenameService.crossReferenceNote(), preview);
+            render.invoke(new MetadataRenameService().preview, "DataProcessor.Old", "New", refactorings, 0,
+                Map.of(), List.of()) + RenamePreview.crossReferenceNote(), preview);
         verify(target, never()).getTemplates();
         verify(refactorings.get(0), never()).perform();
     }
@@ -120,7 +120,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testSpreadsheetGuardRefusalNeverStartsTheNativeRename() throws Exception
     {
-        Method apply = MetadataRenameService.class.getDeclaredMethod("performRename", IProject.class, String.class,
+        Method apply = RenameExecution.class.getDeclaredMethod("performRename", IProject.class, String.class,
             String.class, Collection.class, DisableRequest.class, String.class, RenameProgress.class, String.class,
             Collection.class, Supplier.class);
         apply.setAccessible(true);
@@ -137,7 +137,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         String original = System.setProperty(property, HostKind.APPLICATION_ID);
         try
         {
-            String result = (String)apply.invoke(new MetadataRenameService(), null, "DataProcessor.Old", "New",
+            String result = (String)apply.invoke(new RenameExecution(new MetadataRenameService()), null, "DataProcessor.Old", "New",
                 groups, DisableRequest.parse(null), null, progress, "metadata object", List.of(), refusal);
             assertTrue(result, result.contains(reason));
             assertEquals(RenameProgress.Phase.CHECKING_SAFETY, progress.getPhase());
@@ -154,7 +154,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     public void editorThatBecomesDirtyBeforeApplyStopsTheRefactoring()
         throws Exception
     {
-        Method apply = MetadataRenameService.class.getDeclaredMethod("performRename", IProject.class, String.class,
+        Method apply = RenameExecution.class.getDeclaredMethod("performRename", IProject.class, String.class,
             String.class, Collection.class, DisableRequest.class, String.class, RenameProgress.class, String.class,
             Collection.class, Supplier.class);
         apply.setAccessible(true);
@@ -169,7 +169,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         String original = System.setProperty(property, HostKind.APPLICATION_ID);
         try
         {
-            String result = (String)apply.invoke(service, null, "Catalog.Old", "New", groups,
+            String result = (String)apply.invoke(new RenameExecution(service), null, "Catalog.Old", "New", groups,
                 DisableRequest.parse(null), null, progress, "metadata object", List.of(), (Supplier<String>)() -> {
                     throw new AssertionError("Must not prepare the spreadsheet repair when an editor is dirty");
                 });
@@ -193,7 +193,7 @@ public class MetadataRenamePreviewReadBoundaryTest
             + "' has unsaved changes; nothing was renamed or saved.");
         for (boolean confirm : List.of(false, true))
         {
-            String result = service.createMdClassRename(project, "Catalog.Old", "New", mock(Catalog.class), confirm,
+            String result = new MdClassRename(service).createMdClassRename(project, "Catalog.Old", "New", mock(Catalog.class), confirm,
                 DisableRequest.parse(null), null, 0, new RenameProgress(), nativePlanner);
             assertTrue(result, result.contains("DirtyCatalogProject") && result.contains("unsaved changes"));
         }
@@ -210,7 +210,7 @@ public class MetadataRenamePreviewReadBoundaryTest
             : "Project 'NewDependency' has unsaved changes; nothing was renamed or saved.");
         var owner = mock(DataProcessor.class);
         when(owner.eClass()).thenReturn(org.eclipse.emf.ecore.EcoreFactory.eINSTANCE.createEClass());
-        String result = service.createMdClassRename(project, "DataProcessor.Old", "New",
+        String result = new MdClassRename(service).createMdClassRename(project, "DataProcessor.Old", "New",
             owner, true, DisableRequest.parse(null), null, 0, new RenameProgress(), planner);
         assertEquals(2, checks.get());
         assertTrue(result, result.contains("NewDependency"));
@@ -241,7 +241,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         String original = System.setProperty(property, HostKind.APPLICATION_ID);
         try
         {
-            String result = service.createMdClassRename(project, "CommonModule.Old", "New", owner, true,
+            String result = new MdClassRename(service).createMdClassRename(project, "CommonModule.Old", "New", owner, true,
                 DisableRequest.parse(null), null, 0, progress, planner);
             assertTrue(result, result.contains("ReloadedExtension"));
             verify(planner).createMdObjectRenameRefactoring(owner, "New");
@@ -258,10 +258,10 @@ public class MetadataRenamePreviewReadBoundaryTest
     public void testAStoppedPreviewNeverStartsEdtsNativePass()
     {
         MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
-        service.useMonitor(cancelled());
+        service.control.useMonitor(cancelled());
         IMdRefactoringService mdService = mdService(refactorings());
 
-        assertThrows(OperationCanceledException.class, () -> service.createMdClassRename(null,
+        assertThrows(OperationCanceledException.class, () -> new MdClassRename(service).createMdClassRename(null,
             "CommonModule.Old", "New", target(), false, DisableRequest.parse(null), null, 0,
             new RenameProgress(), mdService));
         verify(mdService, never()).createMdObjectRenameRefactoring(any(), any());
@@ -272,7 +272,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     {
         MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
         IProgressMonitor monitor = new NullProgressMonitor();
-        service.useMonitor(monitor);
+        service.control.useMonitor(monitor);
         IMdRefactoringService mdService = mock(IMdRefactoringService.class);
         // EDT's LTK createChange NPEs on fParticipants when its pass was cut short by the stop.
         when(mdService.createMdObjectRenameRefactoring(any(), any())).thenAnswer(invocation -> {
@@ -280,7 +280,7 @@ public class MetadataRenamePreviewReadBoundaryTest
             throw new NullPointerException("fParticipants");
         });
 
-        assertThrows(OperationCanceledException.class, () -> service.createMdClassRename(null,
+        assertThrows(OperationCanceledException.class, () -> new MdClassRename(service).createMdClassRename(null,
             "CommonModule.Old", "New", target(), false, DisableRequest.parse(null), null, 0,
             new RenameProgress(), mdService));
     }
@@ -295,7 +295,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn("Demo");
 
-        String result = service.createMdClassRename(project, "CommonModule.Old", "New", target(), false,
+        String result = new MdClassRename(service).createMdClassRename(project, "CommonModule.Old", "New", target(), false,
             DisableRequest.parse(null), null, 0, new RenameProgress(), mdService);
         assertTrue(result, result.contains("Could not prepare rename of 'CommonModule.Old'"));
     }

@@ -89,7 +89,7 @@ public final class ComposerDataTreeFake implements AutoCloseable
     {
         try
         {
-            seam = FormElementWriter.class.getDeclaredField("dataSourcesSource");
+            seam = FormDataServices.class.getDeclaredField("dataSourcesSource");
         }
         catch (NoSuchFieldException e)
         {

@@ -6,6 +6,8 @@ import java.util.zip.ZipFile;
 import com.google.gson.*;
 import com.ditrix.edt.mcp.server.protocol.*;
 import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.dispatch.McpCatalog;
 
 /** Build-only generator. Executes the real registrar and protocol schema builders, never a source parser. */
 public final class BootstrapBuild
@@ -22,7 +24,7 @@ public final class BootstrapBuild
         initialize.getAsJsonObject("capabilities").remove("resources");
         catalog.add("initialize", initialize);
         catalog.add("versions", new Gson().toJsonTree(McpConstants.SUPPORTED_VERSIONS));
-        catalog.add("tools", GsonProvider.get().toJsonTree(McpProtocolHandler.toolCatalog(
+        catalog.add("tools", GsonProvider.get().toJsonTree(McpCatalog.toolCatalog(
             McpToolRegistry.getInstance().getAllTools(), ClientCapabilities.ABSENT)));
         if (catalog.getAsJsonObject("tools").getAsJsonArray("tools").size() != McpToolRegistry.getInstance().getToolCount())
         { throw new IllegalStateException("Bootstrap catalog must include every registered schema"); }
@@ -50,9 +52,10 @@ public final class BootstrapBuild
             // The bridge's classes outside ipc/, each with everything it needs: none may reach OSGi or Eclipse.
             for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds", "protocol/AgentTexts",
                 "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
-                "protocol/jsonrpc/ToolCallResult$ResourceInfo", "utils/OutputSizeGuard",
+                "protocol/jsonrpc/ToolCallResult$ResourceInfo", "protocol/jsonrpc/ToolContentText",
+                "protocol/jsonrpc/JsonRpcErrors", "protocol/OutputSizeGuard",
                 "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",
-                "protocol/ClientCapabilities", "utils/DaemonThreads"))
+                "protocol/ClientCapabilities", "host/DaemonThreads"))
             {
                 String resource = "com/ditrix/edt/mcp/server/" + name + ".class";
                 add(jar, resource, Files.readAllBytes(classes.resolve(resource)));

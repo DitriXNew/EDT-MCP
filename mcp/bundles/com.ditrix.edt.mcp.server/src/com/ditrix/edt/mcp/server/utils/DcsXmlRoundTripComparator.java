@@ -6,9 +6,18 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChildPaths.childElements;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChildPaths.childPath;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChildPaths.contentFree;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.canonicalAttributes;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.directText;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.expandedName;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.localName;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.newlyNil;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlElements.sameName;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlFingerprint.hash;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlFingerprint.mix;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,20 +29,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
-import javax.xml.parsers.ParserConfigurationException;
-
-import org.w3c.dom.Attr;
-import org.w3c.dom.Document;
 import org.w3c.dom.Element;
-import org.w3c.dom.NamedNodeMap;
-import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
-import org.xml.sax.SAXException;
 
 /**
  * Asymmetric semantic comparison for DCS XML imports. The submitted document must embed into the
@@ -43,8 +40,6 @@ import org.xml.sax.SAXException;
  */
 public final class DcsXmlRoundTripComparator
 {
-    private static final Pattern LEADING_QNAME = Pattern.compile(
-        "^([A-Za-z_][A-Za-z0-9_.-]*):(\\S.*)$"); //$NON-NLS-1$
 
     /** Caps adversarial repeated-sibling matching inside the model write transaction. */
     private static final long MAX_WORK_UNITS = 20_000_000L;
@@ -69,8 +64,8 @@ public final class DcsXmlRoundTripComparator
      */
     public static String firstMissingPath(String submitted, String serialized)
     {
-        Element expected = parse(submitted, "submitted").getDocumentElement(); //$NON-NLS-1$
-        Element actual = parse(serialized, "re-serialized").getDocumentElement(); //$NON-NLS-1$
+        Element expected = DcsXmlDocument.parse(submitted, "submitted").getDocumentElement(); //$NON-NLS-1$
+        Element actual = DcsXmlDocument.parse(serialized, "re-serialized").getDocumentElement(); //$NON-NLS-1$
         Comparison comparison = new Comparison();
         if (comparison.matches(expected, actual))
         {
@@ -99,7 +94,7 @@ public final class DcsXmlRoundTripComparator
             consume(1);
             NodeInfo expectedInfo = info(expected);
             NodeInfo actualInfo = info(actual);
-            if (!sameName(expected, actual) || firstAttributeMismatch(expected, actual) != null
+            if (!sameName(expected, actual) || DcsXmlDocument.firstAttributeMismatch(expected, actual) != null
                 || newlyNil(expected, actual) || !expectedInfo.text.equals(actualInfo.text))
             {
                 actualResults.put(actual, MatchResult.NO_MATCH);
@@ -120,151 +115,178 @@ public final class DcsXmlRoundTripComparator
                 return true;
             }
 
-            ChildMatching children = matchChildren(expectedInfo.children, actualInfo.children);
+            ChildMatching children = new ChildMatcher().matchChildren(expectedInfo.children, actualInfo.children);
             MatchResult result = new MatchResult(children.allExpectedMatched(), children);
             actualResults.put(actual, result);
             return result.matches;
         }
 
-        private ChildMatching matchChildren(List<Element> expected, List<Element> actual)
+        private final class ChildMatcher
         {
-            int[] actualMatches = new int[actual.size()];
-            Arrays.fill(actualMatches, -1);
-            boolean[] fixedActual = new boolean[actual.size()];
-            boolean[] expectedMatched = new boolean[expected.size()];
-
-            // A sole same-name sibling has exactly one possible counterpart. Pair it directly,
-            // before descendant features are considered; in particular this makes a bare submitted
-            // polymorphic item meet the enriched item EDT materializes without depending on a
-            // non-empty descendant shortlist.
-            Map<String, Integer> expectedNameCounts = nameCounts(expected);
-            Map<String, Integer> actualNameCounts = nameCounts(actual);
-            Map<String, Integer> soleActualByName = new HashMap<>();
-            for (int actualIndex = 0; actualIndex < actual.size(); actualIndex++)
+            private ChildMatching matchChildren(List<Element> expected, List<Element> actual)
             {
-                String name = expandedName(actual.get(actualIndex));
-                if (actualNameCounts.get(name) == 1) soleActualByName.put(name, actualIndex);
-            }
-            for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
-            {
-                String name = expandedName(expected.get(expectedIndex));
-                Integer actualIndex = soleActualByName.get(name);
-                if (expectedNameCounts.get(name) == 1 && actualIndex != null
-                    && matches(expected.get(expectedIndex), actual.get(actualIndex)))
+                int[] actualMatches = new int[actual.size()];
+                Arrays.fill(actualMatches, -1);
+                boolean[] fixedActual = new boolean[actual.size()];
+                boolean[] expectedMatched = new boolean[expected.size()];
+                Map<String, Integer> actualNameCounts = nameCounts(actual);
+                matchUnique(expected, actual, actualMatches, fixedActual, expectedMatched, actualNameCounts);
+                matchExact(expected, actual, actualMatches, fixedActual, expectedMatched);
+                matchRemaining(expected, actual, actualMatches, fixedActual, expectedMatched);
+                Arrays.fill(expectedMatched, false);
+                for (int expectedIndex : actualMatches)
                 {
-                    actualMatches[actualIndex] = expectedIndex;
-                    fixedActual[actualIndex] = true;
-                    expectedMatched[expectedIndex] = true;
+                    if (expectedIndex >= 0) expectedMatched[expectedIndex] = true;
                 }
+                for (int i = 0; i < expected.size(); i++)
+                {
+                    Element element = expected.get(i);
+                    // EDT's DCS serializer skips empty containers (groupItems, selection, ...).
+                    // A surviving counterpart must still pass the normal checks (especially xsi:nil).
+                    if (!expectedMatched[i] && !actualNameCounts.containsKey(expandedName(element))
+                        && contentFree(element))
+                    {
+                        expectedMatched[i] = true;
+                    }
+                }
+                return new ChildMatching(actualMatches, expectedMatched);
             }
 
-            // Reserve canonical-equivalent subtrees first. Besides being linear for the normal
-            // round trip, this prevents a submitted subset from stealing its richer sibling's exact
-            // counterpart.
-            Map<Fingerprint, ArrayDeque<Integer>> exactActual = new HashMap<>();
-            for (int actualIndex = 0; actualIndex < actual.size(); actualIndex++)
+            private void matchUnique(List<Element> expected, List<Element> actual, int[] actualMatches,
+                boolean[] fixedActual, boolean[] expectedMatched, Map<String, Integer> actualNameCounts)
             {
-                if (fixedActual[actualIndex]) continue;
-                exactActual.computeIfAbsent(info(actual.get(actualIndex)).fingerprint,
-                    ignored -> new ArrayDeque<>()).add(actualIndex);
-            }
-            for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
-            {
-                if (expectedMatched[expectedIndex]) continue;
-                ArrayDeque<Integer> candidates = exactActual.get(
-                    info(expected.get(expectedIndex)).fingerprint);
-                while (candidates != null && !candidates.isEmpty())
+                // A sole same-name sibling has exactly one possible counterpart. Pair it directly,
+                // before descendant features are considered; in particular this makes a bare submitted
+                // polymorphic item meet the enriched item EDT materializes without depending on a
+                // non-empty descendant shortlist.
+                Map<String, Integer> expectedNameCounts = nameCounts(expected);
+                Map<String, Integer> soleActualByName = new HashMap<>();
+                for (int actualIndex = 0; actualIndex < actual.size(); actualIndex++)
                 {
-                    int actualIndex = candidates.removeFirst();
-                    if (matches(expected.get(expectedIndex), actual.get(actualIndex))
-                        && matches(actual.get(actualIndex), expected.get(expectedIndex)))
+                    String name = expandedName(actual.get(actualIndex));
+                    if (actualNameCounts.get(name) == 1) soleActualByName.put(name, actualIndex);
+                }
+                for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
+                {
+                    String name = expandedName(expected.get(expectedIndex));
+                    Integer actualIndex = soleActualByName.get(name);
+                    if (expectedNameCounts.get(name) == 1 && actualIndex != null
+                        && matches(expected.get(expectedIndex), actual.get(actualIndex)))
                     {
                         actualMatches[actualIndex] = expectedIndex;
                         fixedActual[actualIndex] = true;
                         expectedMatched[expectedIndex] = true;
-                        break;
                     }
                 }
             }
 
-            CandidateIndex candidateIndex = new CandidateIndex(expected, actual, fixedActual);
-            List<Integer> remaining = new ArrayList<>();
-            for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
+            private void matchExact(List<Element> expected, List<Element> actual, int[] actualMatches,
+                boolean[] fixedActual, boolean[] expectedMatched)
             {
-                if (!expectedMatched[expectedIndex]) remaining.add(expectedIndex);
-            }
-            remaining.sort(Comparator
-                .<Integer>comparingInt(index -> info(expected.get(index)).weight).reversed()
-                .thenComparingInt(Integer::intValue));
-
-            for (int expectedIndex : remaining)
-            {
-                boolean[] seen = new boolean[actual.size()];
-                augment(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                    candidateIndex);
-            }
-
-            Arrays.fill(expectedMatched, false);
-            for (int expectedIndex : actualMatches)
-            {
-                if (expectedIndex >= 0) expectedMatched[expectedIndex] = true;
-            }
-            for (int i = 0; i < expected.size(); i++)
-            {
-                Element element = expected.get(i);
-                // EDT's DCS serializer skips empty containers (groupItems, selection, ...).
-                // A surviving counterpart must still pass the normal checks (especially xsi:nil).
-                if (!expectedMatched[i] && !actualNameCounts.containsKey(expandedName(element))
-                    && contentFree(element))
+                // Reserve canonical-equivalent subtrees first. Besides being linear for the normal
+                // round trip, this prevents a submitted subset from stealing its richer sibling's exact
+                // counterpart.
+                Map<Fingerprint, ArrayDeque<Integer>> exactActual = new HashMap<>();
+                for (int actualIndex = 0; actualIndex < actual.size(); actualIndex++)
                 {
-                    expectedMatched[i] = true;
+                    if (fixedActual[actualIndex]) continue;
+                    exactActual.computeIfAbsent(info(actual.get(actualIndex)).fingerprint,
+                        ignored -> new ArrayDeque<>()).add(actualIndex);
                 }
-            }
-            return new ChildMatching(actualMatches, expectedMatched);
-        }
+                for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
+                {
+                    if (expectedMatched[expectedIndex]) continue;
+                    ArrayDeque<Integer> candidates = exactActual.get(
+                        info(expected.get(expectedIndex)).fingerprint);
+                    while (candidates != null && !candidates.isEmpty())
+                    {
+                        int actualIndex = candidates.removeFirst();
+                        if (matches(expected.get(expectedIndex), actual.get(actualIndex))
+                            && matches(actual.get(actualIndex), expected.get(expectedIndex)))
+                        {
+                            actualMatches[actualIndex] = expectedIndex;
+                            fixedActual[actualIndex] = true;
+                            expectedMatched[expectedIndex] = true;
+                            break;
+                        }
+                    }
+                }
 
-        private Map<String, Integer> nameCounts(List<Element> elements)
-        {
-            Map<String, Integer> result = new HashMap<>();
-            for (Element element : elements)
+            }
+
+            private void matchRemaining(List<Element> expected, List<Element> actual, int[] actualMatches,
+                boolean[] fixedActual, boolean[] expectedMatched)
             {
-                result.merge(expandedName(element), 1, Integer::sum);
-            }
-            return result;
-        }
+                CandidateIndex candidateIndex = new CandidateIndex(expected, actual, fixedActual);
+                List<Integer> remaining = new ArrayList<>();
+                for (int expectedIndex = 0; expectedIndex < expected.size(); expectedIndex++)
+                {
+                    if (!expectedMatched[expectedIndex]) remaining.add(expectedIndex);
+                }
+                remaining.sort(Comparator
+                    .<Integer>comparingInt(index -> info(expected.get(index)).weight).reversed()
+                    .thenComparingInt(Integer::intValue));
 
-        private boolean augment(int expectedIndex, List<Element> expected, List<Element> actual,
-            int[] actualMatches, boolean[] fixedActual, boolean[] seen,
-            CandidateIndex candidateIndex)
-        {
-            List<Integer> preferred = candidateIndex.candidates(expectedIndex);
-            if (augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                candidateIndex, preferred))
+                for (int expectedIndex : remaining)
+                {
+                    boolean[] seen = new boolean[actual.size()];
+                    augment(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
+                        candidateIndex);
+                }
+
+            }
+
+            private Map<String, Integer> nameCounts(List<Element> elements)
             {
-                return true;
+                Map<String, Integer> result = new HashMap<>();
+                for (Element element : elements)
+                {
+                    result.merge(expandedName(element), 1, Integer::sum);
+                }
+                return result;
             }
 
-            // Descendant features are an acceleration hint, not part of the asymmetric contract.
-            // Always retain a same-name fallback so an EDT-added child or attribute can never prune
-            // the richer counterpart before matches() gets to evaluate it.
-            return augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual,
-                seen, candidateIndex, candidateIndex.fallbackCandidates(expectedIndex, preferred));
-        }
+            private boolean augment(int expectedIndex, List<Element> expected, List<Element> actual,
+                int[] actualMatches, boolean[] fixedActual, boolean[] seen,
+                CandidateIndex candidateIndex)
+            {
+                List<Integer> preferred = candidateIndex.candidates(expectedIndex);
+                if (augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
+                    candidateIndex, preferred))
+                {
+                    return true;
+                }
 
-        private boolean augmentCandidates(int expectedIndex, List<Element> expected,
-            List<Element> actual, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
-            CandidateIndex candidateIndex, List<Integer> candidates)
-        {
-            Element expectedElement = expected.get(expectedIndex);
-            // Claim an available close counterpart before attempting a reassignment chain. This
-            // keeps large reordered collections linear when their discriminating values are sparse.
-            for (int pass = 0; pass < 2; pass++)
+                // Descendant features are an acceleration hint, not part of the asymmetric contract.
+                // Always retain a same-name fallback so an EDT-added child or attribute can never prune
+                // the richer counterpart before matches() gets to evaluate it.
+                return augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual,
+                    seen, candidateIndex, candidateIndex.fallbackCandidates(expectedIndex, preferred));
+            }
+
+            private boolean augmentCandidates(int expectedIndex, List<Element> expected,
+                List<Element> actual, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
+                CandidateIndex candidateIndex, List<Integer> candidates)
+            {
+                Element expectedElement = expected.get(expectedIndex);
+                // Claim an available close counterpart before attempting a reassignment chain. This
+                // keeps large reordered collections linear when their discriminating values are sparse.
+                return matchPass(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
+                    candidateIndex, candidates, expectedElement, false)
+                    || matchPass(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
+                        candidateIndex, candidates, expectedElement, true);
+            }
+
+            private boolean matchPass(int expectedIndex, List<Element> expected,
+                List<Element> actual, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
+                CandidateIndex candidateIndex, List<Integer> candidates, Element expectedElement,
+                boolean occupiedPass)
             {
                 for (int actualIndex : candidates)
                 {
                     boolean occupied = actualMatches[actualIndex] >= 0;
                     if (fixedActual[actualIndex] || seen[actualIndex]
-                        || pass == 0 && occupied || pass == 1 && !occupied)
+                        || occupiedPass != occupied)
                     {
                         continue;
                     }
@@ -279,15 +301,15 @@ public final class DcsXmlRoundTripComparator
                         return true;
                     }
                 }
+                return false;
             }
-            return false;
         }
 
         String firstMissing(Element expected, Element actual, String path)
         {
             if (!sameName(expected, actual)) return path;
 
-            String attribute = firstAttributeMismatch(expected, actual);
+            String attribute = DcsXmlDocument.firstAttributeMismatch(expected, actual);
             if (attribute != null) return path + "/@" + attribute; //$NON-NLS-1$
             if (newlyNil(expected, actual)) return path + "/@nil"; //$NON-NLS-1$
             if (!info(expected).text.equals(info(actual).text)) return path;
@@ -338,27 +360,6 @@ public final class DcsXmlRoundTripComparator
                 }
             }
             return bestIndex;
-        }
-
-        private String firstAttributeMismatch(Element expected, Element actual)
-        {
-            NamedNodeMap attributes = expected.getAttributes();
-            for (int i = 0; i < attributes.getLength(); i++)
-            {
-                Attr attribute = (Attr)attributes.item(i);
-                if (XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI()))
-                {
-                    continue;
-                }
-                Attr counterpart = counterpart(actual, attribute);
-                if (counterpart == null
-                    || !semanticText(attribute.getValue(), expected)
-                        .equals(semanticText(counterpart.getValue(), actual)))
-                {
-                    return localName(attribute);
-                }
-            }
-            return null;
         }
 
         private NodeInfo info(Element element)
@@ -599,180 +600,6 @@ public final class DcsXmlRoundTripComparator
             Fingerprint other = (Fingerprint)object;
             return first == other.first && second == other.second && weight == other.weight
                 && children == other.children && attributes == other.attributes;
-        }
-    }
-
-    private static String childPath(List<Element> siblings, int childIndex, String parentPath)
-    {
-        Element child = siblings.get(childIndex);
-        int ordinal = 0;
-        int count = 0;
-        for (int i = 0; i < siblings.size(); i++)
-        {
-            if (sameName(child, siblings.get(i)))
-            {
-                count++;
-                if (i == childIndex) ordinal = count;
-            }
-        }
-        return parentPath + "/" + localName(child) //$NON-NLS-1$
-            + (count > 1 ? "[" + ordinal + "]" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    private static List<Element> childElements(Element parent)
-    {
-        List<Element> children = new ArrayList<>();
-        NodeList nodes = parent.getChildNodes();
-        for (int i = 0; i < nodes.getLength(); i++)
-        {
-            if (nodes.item(i).getNodeType() == Node.ELEMENT_NODE)
-            {
-                children.add((Element)nodes.item(i));
-            }
-        }
-        return children;
-    }
-
-    /** No attributes (xsi:nil/xsi:type included), child elements or text: nothing EDT could have lost. */
-    private static boolean contentFree(Element element)
-    {
-        return canonicalAttributes(element).isEmpty() && childElements(element).isEmpty()
-            && directText(element).isEmpty();
-    }
-
-    private static List<String> canonicalAttributes(Element element)
-    {
-        List<String> result = new ArrayList<>();
-        NamedNodeMap attributes = element.getAttributes();
-        for (int i = 0; i < attributes.getLength(); i++)
-        {
-            Attr attribute = (Attr)attributes.item(i);
-            if (!XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI()))
-            {
-                result.add(expandedName(attribute) + "=" //$NON-NLS-1$
-                    + semanticText(attribute.getValue(), element));
-            }
-        }
-        Collections.sort(result);
-        return result;
-    }
-
-    private static Attr counterpart(Element element, Attr attribute)
-    {
-        return attribute.getNamespaceURI() == null ? element.getAttributeNode(attribute.getName())
-            : element.getAttributeNodeNS(attribute.getNamespaceURI(), localName(attribute));
-    }
-
-    private static boolean newlyNil(Element expected, Element actual)
-    {
-        Attr expectedNil = expected.getAttributeNodeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI,
-            "nil"); //$NON-NLS-1$
-        Attr actualNil = actual.getAttributeNodeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI,
-            "nil"); //$NON-NLS-1$
-        return expectedNil == null && actualNil != null
-            && ("true".equals(actualNil.getValue()) || "1".equals(actualNil.getValue())); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static String directText(Element element)
-    {
-        StringBuilder value = new StringBuilder();
-        NodeList children = element.getChildNodes();
-        boolean hasElementChild = false;
-        for (int i = 0; i < children.getLength(); i++)
-        {
-            if (children.item(i).getNodeType() == Node.ELEMENT_NODE)
-            {
-                hasElementChild = true;
-                break;
-            }
-        }
-        for (int i = 0; i < children.getLength(); i++)
-        {
-            Node child = children.item(i);
-            if (child.getNodeType() == Node.TEXT_NODE || child.getNodeType() == Node.CDATA_SECTION_NODE)
-            {
-                String text = child.getNodeValue();
-                if (hasElementChild && text.trim().isEmpty()) continue;
-                value.append(text);
-            }
-        }
-        String raw = value.toString();
-        // EDT pretty-prints attribute-free empty containers as <x>\n\t\t</x>.
-        // Attributes (in particular xsi:type on scalar values) make whitespace significant.
-        if (canonicalAttributes(element).isEmpty() && raw.trim().isEmpty()
-            && (raw.indexOf('\n') >= 0 || raw.indexOf('\r') >= 0)) raw = ""; //$NON-NLS-1$
-        return semanticText(raw, element);
-    }
-
-    /** Canonicalizes a leading QName against this document's own in-scope namespace bindings. */
-    private static String semanticText(String raw, Element context)
-    {
-        String value = raw == null ? "" : raw; //$NON-NLS-1$
-        Matcher qname = LEADING_QNAME.matcher(value);
-        if (!qname.matches()) return value;
-        String uri = context.lookupNamespaceURI(qname.group(1));
-        return uri == null ? value : "{" + uri + "}:" + qname.group(2); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static boolean sameName(Node left, Node right)
-    {
-        return expandedName(left).equals(expandedName(right));
-    }
-
-    private static String expandedName(Node node)
-    {
-        String uri = node.getNamespaceURI() == null ? "" : node.getNamespaceURI(); //$NON-NLS-1$
-        return "{" + uri + "}" + localName(node); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static String localName(Node node)
-    {
-        return node.getLocalName() == null ? node.getNodeName() : node.getLocalName();
-    }
-
-    private static long hash(long seed, String value)
-    {
-        long result = seed;
-        for (int i = 0; i < value.length(); i++)
-        {
-            result ^= value.charAt(i);
-            result *= 0x100000001b3L;
-        }
-        return result;
-    }
-
-    private static long mix(long seed, long value)
-    {
-        long result = seed ^ value;
-        result ^= result >>> 33;
-        result *= 0xff51afd7ed558ccdL;
-        result ^= result >>> 33;
-        result *= 0xc4ceb9fe1a85ec53L;
-        return result ^ result >>> 33;
-    }
-
-    private static Document parse(String xml, String label)
-    {
-        if (xml == null)
-        {
-            throw new IllegalArgumentException("The " + label + " XML is required"); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        try
-        {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); //$NON-NLS-1$
-            factory.setFeature("http://xml.org/sax/features/external-general-entities", false); //$NON-NLS-1$
-            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false); //$NON-NLS-1$
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, ""); //$NON-NLS-1$
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, ""); //$NON-NLS-1$
-            return factory.newDocumentBuilder().parse(new ByteArrayInputStream(
-                xml.getBytes(StandardCharsets.UTF_8)));
-        }
-        catch (ParserConfigurationException | SAXException | IOException e)
-        {
-            throw new IllegalArgumentException("Could not parse the " + label + " XML: " //$NON-NLS-1$ //$NON-NLS-2$
-                + e.getMessage(), e);
         }
     }
 }

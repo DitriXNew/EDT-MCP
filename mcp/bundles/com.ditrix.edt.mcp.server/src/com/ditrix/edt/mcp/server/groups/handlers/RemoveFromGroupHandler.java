@@ -20,10 +20,11 @@ import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Handler for the "Remove from Group" command.
@@ -44,13 +45,13 @@ public class RemoveFromGroupHandler extends AbstractHandler {
             return;
         }
         
-        IGroupService service = Activator.getGroupServiceStatic();
+        IGroupService service = GroupServices.current();
         
         // Enable if any selected element is an EObject in a group
         for (Object element : structuredSelection.toList()) {
             if (element instanceof EObject eObject) {
-                IProject project = TagUtils.extractProject(eObject);
-                String fqn = TagUtils.extractFqn(eObject);
+                IProject project = NavigatorObjects.extractProject(eObject);
+                String fqn = NavigatorObjects.extractFqn(eObject);
                 if (project != null && fqn != null) {
                     Group group = service.findGroupForObject(project, fqn);
                     if (group != null) {
@@ -73,7 +74,7 @@ public class RemoveFromGroupHandler extends AbstractHandler {
             return null;
         }
         
-        IGroupService service = Activator.getGroupServiceStatic();
+        IGroupService service = GroupServices.current();
 
         // Collect selected objects that are in groups
         List<ObjectInGroup> objectsToRemove = new ArrayList<>();
@@ -105,7 +106,7 @@ public class RemoveFromGroupHandler extends AbstractHandler {
                     failCount++;
                 }
             } catch (Exception e) {
-                Activator.logError("Failed to remove " + obj.fqn + " from group", e);
+                Log.error("Failed to remove " + obj.fqn + " from group", e);
                 failCount++;
             }
         }
@@ -146,8 +147,8 @@ public class RemoveFromGroupHandler extends AbstractHandler {
         if (!(element instanceof EObject eObject)) {
             return null;
         }
-        IProject objProject = TagUtils.extractProject(eObject);
-        String fqn = TagUtils.extractFqn(eObject);
+        IProject objProject = NavigatorObjects.extractProject(eObject);
+        String fqn = NavigatorObjects.extractFqn(eObject);
         if (objProject == null || fqn == null) {
             return null;
         }

@@ -512,7 +512,7 @@ public class FieldListSupportTest
         Catalog goods = goods();
         Field gone = McoreFactory.eINSTANCE.createField();
         ((InternalEObject)gone).eSetProxyURI(
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "Attribute:Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "Attribute:Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         goods.getInputByString().add(gone);
 
         String refusal = refused(goods, INPUT, array("Catalog.Goods.Attribute.Gone")); //$NON-NLS-1$
@@ -708,12 +708,12 @@ public class FieldListSupportTest
     public void testTheProxyUriIsThePlatformsEncodedForm()
     {
         assertEquals("bm://engine-1/Catalog.Goods#/fields:StandardAttribute%3ADescription", //$NON-NLS-1$
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Description").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Description").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Catalog.Товары, Attribute:Вес
         assertEquals("bm://engine-1/Catalog.\u0422\u043E\u0432\u0430\u0440\u044B#/fields:Attribute%3A\u0412\u0435\u0441", //$NON-NLS-1$
-            FieldListSupport.proxyUri("engine-1", "Catalog.\u0422\u043E\u0432\u0430\u0440\u044B", "Attribute:\u0412\u0435\u0441").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.\u0422\u043E\u0432\u0430\u0440\u044B", "Attribute:\u0412\u0435\u0441").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("bm://engine-1/Catalog.Goods#/fields:CommonAttribute%3AOrg", //$NON-NLS-1$
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "CommonAttribute:Org").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "CommonAttribute:Org").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -725,19 +725,19 @@ public class FieldListSupportTest
     @Test
     public void testAProxyBuiltByTheRecipeReadsBackAsItsAddress()
     {
-        URI description = FieldListSupport.proxyUri("engine-1", "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        URI description = FieldReferences.proxyUri("engine-1", "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             "StandardAttribute:Description"); //$NON-NLS-1$
         assertTrue(BmUriUtil.isBmUri(description));
         assertEquals("Catalog.Goods", BmUriUtil.extractTopObjectFqn(description)); //$NON-NLS-1$
         assertTrue(BmUriUtil.extractContainmentPath(description).startsWith("/fields:")); //$NON-NLS-1$
         assertEquals("Catalog.Goods.StandardAttribute.Description", //$NON-NLS-1$
-            FieldListSupport.addressOfUri(description));
+            FieldReferences.addressOfUri(description));
 
         // Catalog.Товары.Attribute.Вес
-        assertEquals("Catalog.\u0422\u043E\u0432\u0430\u0440\u044B.Attribute.\u0412\u0435\u0441", FieldListSupport.addressOfUri( //$NON-NLS-1$
-            FieldListSupport.proxyUri("engine-1", "Catalog.\u0422\u043E\u0432\u0430\u0440\u044B", "Attribute:\u0412\u0435\u0441"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("CommonAttribute.Org", FieldListSupport.addressOfUri( //$NON-NLS-1$
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "CommonAttribute:Org"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Catalog.\u0422\u043E\u0432\u0430\u0440\u044B.Attribute.\u0412\u0435\u0441", FieldReferences.addressOfUri( //$NON-NLS-1$
+            FieldReferences.proxyUri("engine-1", "Catalog.\u0422\u043E\u0432\u0430\u0440\u044B", "Attribute:\u0412\u0435\u0441"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("CommonAttribute.Org", FieldReferences.addressOfUri( //$NON-NLS-1$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "CommonAttribute:Org"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -752,7 +752,7 @@ public class FieldListSupportTest
 
         Field proxy = McoreFactory.eINSTANCE.createField();
         ((InternalEObject)proxy).eSetProxyURI(
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Code")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Code")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals("Catalog.Goods.StandardAttribute.Code", FieldListSupport.addressOf(code)); //$NON-NLS-1$
         assertEquals(FieldListSupport.addressOf(code), FieldListSupport.addressOf(proxy));
@@ -769,7 +769,7 @@ public class FieldListSupportTest
         assertNull(FieldListSupport.addressOf(null));
         assertNull(FieldListSupport.addressOf("Catalog.Goods.StandardAttribute.Code")); //$NON-NLS-1$
         // A BM URI into something other than the top object's fields is no field address either.
-        assertNull(FieldListSupport.addressOfUri(BmUriUtil.createContainedBmObjectUri("engine-1", //$NON-NLS-1$
+        assertNull(FieldReferences.addressOfUri(BmUriUtil.createContainedBmObjectUri("engine-1", //$NON-NLS-1$
             "Catalog.Goods", "/attributes:Weight"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -796,11 +796,11 @@ public class FieldListSupportTest
                 }
             }
         });
-        URI code = FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Code"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        URI description = FieldListSupport.proxyUri("engine-1", "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        URI code = FieldReferences.proxyUri("engine-1", "Catalog.Goods", "StandardAttribute:Code"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        URI description = FieldReferences.proxyUri("engine-1", "Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             "StandardAttribute:Description"); //$NON-NLS-1$
 
-        FieldListSupport.replace(goods, INPUT, Arrays.asList(code, description));
+        FieldReferences.replace(goods, INPUT, Arrays.asList(code, description));
 
         assertFalse("the replacement must reach the object's listeners", seen.isEmpty()); //$NON-NLS-1$
         EList<Field> stored = goods.getInputByString();
@@ -894,7 +894,7 @@ public class FieldListSupportTest
         Catalog goods = goods();
         Field gone = McoreFactory.eINSTANCE.createField();
         ((InternalEObject)gone).eSetProxyURI(
-            FieldListSupport.proxyUri("engine-1", "Catalog.Goods", "Attribute:Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FieldReferences.proxyUri("engine-1", "Catalog.Goods", "Attribute:Gone")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         goods.getInputByString().add(gone);
         assertQuotedVerbatim(guide, refused(goods, INPUT, array("Catalog.Goods.Attribute.Gone")), //$NON-NLS-1$
             "no longer has that field"); //$NON-NLS-1$

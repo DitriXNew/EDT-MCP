@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.problems.ProjectProblems;
+
 import java.util.List;
 import java.util.Map;
 
@@ -29,7 +31,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
  * configuration-problem markers {@code get_project_errors} exposes) scoped to a single
  * {@code XDTOPackage.<Name>} top object, and reframes the result with a one-line verdict.
  * <p>
- * This is a THIN wrapper over {@link GetProjectErrorsTool#getProjectErrors}: it does not
+ * This is a THIN wrapper over {@link ProjectProblems#getProjectErrors}: it does not
  * hand-roll any XDTO validation rule of its own. The {@code objects} filter of
  * {@code get_project_errors}, when passed an {@code XDTOPackage.<Name>} FQN, already scopes to
  * that package's problems (a dangling XDTO type reference surfaces as a marker located at
@@ -135,7 +137,7 @@ public class ValidateXdtoPackageTool implements IMcpTool
         // severity-filtered "no matches" is NOT a validity guarantee), with EXACT per-package scope
         // (exactScope=true) so a prefix-sharing sibling package's problems are not attributed here.
         String pkgFqn = "XDTOPackage." + ((XDTOPackage)node.object).getName(); //$NON-NLS-1$
-        String problems = GetProjectErrorsTool.getProjectErrors(projectName, null, null,
+        String problems = ProjectProblems.getProjectErrors(projectName, null, null,
             List.of(pkgFqn), limit, false, true);
         return withVerdict(pkgFqn, problems);
     }

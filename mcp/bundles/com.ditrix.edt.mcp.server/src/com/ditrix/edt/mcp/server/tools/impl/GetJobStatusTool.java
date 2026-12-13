@@ -131,6 +131,11 @@ public class GetJobStatusTool implements IMcpTool
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
         }
+        return renderSearchStatus(jobId, waitSeconds, snapshot);
+    }
+
+    private String renderSearchStatus(String jobId, Integer waitSeconds, JobSnapshot snapshot)
+    {
         BackgroundJobs searches = searchJobs.get();
         if (snapshot == null && searches != null)
         {

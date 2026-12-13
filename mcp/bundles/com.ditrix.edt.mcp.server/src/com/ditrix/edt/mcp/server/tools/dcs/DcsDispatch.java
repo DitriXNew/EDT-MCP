@@ -1,0 +1,136 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.dcs;
+
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsActionShape.validateActionShape;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsCallBudget.dispatchResult;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsCallBudget.monotonicMs;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsCallBudget.validationBudgetMs;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsGetRequest.executeGet;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsOptionsRequest.executeOptions;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_GET;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_OPTIONS;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_REMOVE;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_REPLACE;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_SET;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_UPDATE;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsTool.ACTION_UPSERT;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteRequest.executeWrite;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteValidation.appendValidation;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsXmlArguments.requestedLimit;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsXmlArguments.validateFormat;
+
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.ditrix.edt.mcp.server.tools.dcs.DcsWriteValidation.ValidationScope;
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
+import com.ditrix.edt.mcp.server.utils.DcsAddress;
+import com.ditrix.edt.mcp.server.utils.DcsXmlChunkUpload;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+/** Resolves the addressed call before handing off to EDT and reporting validation. */
+final class DcsDispatch
+{
+    private DcsDispatch() { }
+
+    private static boolean isMutation(String action)
+    {
+        return ACTION_UPSERT.equals(action) || ACTION_UPDATE.equals(action)
+            || ACTION_REPLACE.equals(action) || ACTION_REMOVE.equals(action);
+    }
+
+    record Call(String projectName, String rawFqn, String action, String type, String body,
+        String expectedHash, String language, String format)
+    {
+        String executeAddressedCall(DcsTool tool, Map<String, String> params,
+            boolean hasLimit, int rawLimit, int offset, long startedAtMs)
+        {
+            DcsAddress.ParseResult parsed = DcsAddress.parse(rawFqn);
+            if (!parsed.isSuccess())
+            {
+                return ToolResult.error(parsed.failure().message()).toJson();
+            }
+            String formatError = validateFormat(format, action, type, parsed.address());
+            if (formatError != null)
+            {
+                return formatError;
+            }
+            if (DcsXmlChunkUpload.isChunkBody(body))
+            {
+                return tool.executeChunk(params, projectName, parsed.address(), action, type, body,
+                    expectedHash, language);
+            }
+            String shapeError = validateActionShape(params, action, type, body, expectedHash, parsed.address());
+            if (shapeError != null)
+            {
+                return shapeError;
+            }
+            Integer limit = requestedLimit(format, hasLimit, rawLimit);
+            return dispatchCall(parsed.address(), limit, offset, startedAtMs);
+        }
+
+        private String dispatchCall(DcsAddress address, Integer limit, int offset, long startedAtMs)
+        {
+            var display = ReadToolExecution.defaultDisplayExecutor();
+            if (display == null)
+            {
+                return ToolResult.error("EDT workbench display is not available for dcs target '" + rawFqn
+                    + "'. Open the project in EDT and retry action='" + action + "'.").toJson();
+            }
+            AtomicReference<String> result = new AtomicReference<>();
+            AtomicReference<ValidationScope> validation = new AtomicReference<>();
+            WriteScope scope = null;
+            Runnable handoff;
+            if (ACTION_GET.equals(action))
+            {
+                handoff = () -> display.accept(() -> result.set(executeGet(projectName,
+                    address, type, language, format, limit, offset)));
+            }
+            else if (ACTION_OPTIONS.equals(action))
+            {
+                handoff = () -> display.accept(() -> result.set(executeOptions(projectName,
+                    address, type, language, limit, offset)));
+            }
+            else if (isMutation(action))
+            {
+                // A project this server just switched to another branch still holds the previous branch's model until
+                // EDT reloads it; a DCS write now would be exported over the checked-out files (#922).
+                String reload = ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
+                if (reload != null)
+                {
+                    return ToolResult.error(reload).toJson();
+                }
+                JsonObject parsedBody = ACTION_REMOVE.equals(action) ? null
+                    : JsonParser.parseString(body).getAsJsonObject();
+                WriteScope writeScope = new WriteScope();
+                scope = writeScope;
+                handoff = () -> display.accept(() -> WriteScope.runWithScope(writeScope,
+                    () -> result.set(executeWrite(projectName, address, action, type,
+                        parsedBody, expectedHash, language, validation))));
+            }
+            else
+            {
+                // Unreachable: ACTION_SET is validated above, and every member of it is dispatched
+                // by one of the branches. Kept so a future action added to ACTIONS without a branch
+                // fails loudly instead of silently returning nothing.
+                return ToolResult.error("Action '" + action //$NON-NLS-1$
+                    + "' has no handler. Use one of: " + String.join(", ", ACTION_SET) //$NON-NLS-1$ //$NON-NLS-2$
+                    + "; no model changes were made.").toJson(); //$NON-NLS-1$
+            }
+            String dispatched = dispatchResult(action, address, scope, result, handoff, startedAtMs);
+            // After the export barrier, on the calling thread: outside SWT and every BM transaction.
+            return appendValidation(dispatched, validation.get(), WrittenObjectMarkers.PLATFORM,
+                validationBudgetMs(startedAtMs, monotonicMs()));
+        }
+    }
+}

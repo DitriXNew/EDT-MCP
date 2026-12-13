@@ -12,7 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
 
@@ -179,7 +179,7 @@ public final class ProjectMarkerDiff
                 }
                 catch (RuntimeException e)
                 {
-                    Activator.logWarning("Could not close the workspace build watch: " + e); //$NON-NLS-1$
+                    Log.warning("Could not close the workspace build watch: " + e); //$NON-NLS-1$
                 }
             }
         }
@@ -193,7 +193,7 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
+                Log.warning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
                 return null;
             }
         }
@@ -227,7 +227,7 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not watch the workspace build around the rename: " + e); //$NON-NLS-1$
+                Log.warning("Could not watch the workspace build around the rename: " + e); //$NON-NLS-1$
             }
             try
             {
@@ -238,13 +238,13 @@ public final class ProjectMarkerDiff
             catch (WrittenObjectMarkers.ReadTimedOut e)
             {
                 baselineFailure = Reason.VALIDATION_PENDING;
-                Activator.logInfo("Markers of " + projectName + " before the change not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Markers of " + projectName + " before the change not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage());
             }
             catch (RuntimeException e)
             {
                 baselineFailure = Reason.READ_FAILED;
-                Activator.logWarning("Could not read the markers of " + projectName + " before the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not read the markers of " + projectName + " before the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
 
@@ -313,7 +313,7 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not build the marker report of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not build the marker report of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return new Report(projectName, Reason.READ_FAILED, null, budgetMs, false, false);
             }
             finally
@@ -327,7 +327,7 @@ public final class ProjectMarkerDiff
             if (remainingMs < MIN_USEFUL_WAIT_MS)
             {
                 // The earlier steps of the caller's deadline spent the budget: no wait and no read is started.
-                Activator.logInfo("Project validation of " + projectName + ": not awaited, " + remainingMs //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Project validation of " + projectName + ": not awaited, " + remainingMs //$NON-NLS-1$ //$NON-NLS-2$
                     + "ms left of the budget " + budgetMs + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
                 return new Report(projectName, Reason.VALIDATION_PENDING, null, budgetMs, false, false, true);
             }
@@ -344,7 +344,7 @@ public final class ProjectMarkerDiff
             {
                 // Fail closed: an unreadable setting is neither "on" nor "off".
                 unobservable = true;
-                Activator.logWarning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
+                Log.warning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
             }
             List<Entry> after = null;
             int passes = 0;
@@ -364,14 +364,14 @@ public final class ProjectMarkerDiff
                 {
                     pending = true;
                     after = null;
-                    Activator.logInfo("Markers of " + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.info("Markers of " + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
                     break;
                 }
                 catch (RuntimeException e)
                 {
                     readFailed = true;
                     after = null;
-                    Activator.logWarning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.warning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
                     break;
                 }
                 if (autoBuildOff || unobservable)
@@ -422,7 +422,7 @@ public final class ProjectMarkerDiff
             catch (RuntimeException e)
             {
                 unobservable = true;
-                Activator.logWarning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
+                Log.warning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
             }
             Reason reason = ModuleMarkers.reasonOf(readFailed, autoBuildOff, unobservable, pending, checksDisabled);
             List<Entry> added = null;
@@ -432,7 +432,7 @@ public final class ProjectMarkerDiff
                 // module's old path is the baseline's marker, not a new one. The rows show the path after the change.
                 added = describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))), deadlineAtMs);
             }
-            Activator.logInfo("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + (reason == null ? "complete" : reason.wire()) //$NON-NLS-1$
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -476,7 +476,7 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not wait for the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not wait for the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return Boolean.FALSE;
             }
         }
@@ -490,7 +490,7 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not probe the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not probe the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return BuildUtils.Validation.UNKNOWN;
             }
         }
@@ -517,7 +517,7 @@ public final class ProjectMarkerDiff
                 }
                 catch (RuntimeException e)
                 {
-                    Activator.logInfo("Markers of " + projectName + " not described: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.info("Markers of " + projectName + " not described: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             List<Entry> all = new ArrayList<>(sortedEntries);

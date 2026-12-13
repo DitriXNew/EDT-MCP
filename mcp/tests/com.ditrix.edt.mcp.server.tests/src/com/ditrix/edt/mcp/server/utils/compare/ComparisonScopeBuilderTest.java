@@ -429,7 +429,7 @@ public class ComparisonScopeBuilderTest
     public void testThePositionIsNotFramedAsTheStringTheCallerSent()
     {
         // The frame that was measured and dropped. 'scope' reaches this class two ways, and on
-        // the comma-separated one JsonUtils.extractArrayArgument trims every entry on the way in
+        // the comma-separated one JsonArrayArguments.extractArrayArgument trims every entry on the way in
         // - so the leading spaces this class could add back are not the ones the caller typed,
         // and 19 would be a number nothing here can stand behind. Pinned as the ABSENCE of 19,
         // because the frame sentence alone would still read correctly beside a restored offset.

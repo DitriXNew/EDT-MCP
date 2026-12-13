@@ -15,8 +15,6 @@ import org.eclipse.emf.common.util.EMap;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
-import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 
 /**
  * Helpers shared between subsystem tools (list_subsystems, get_subsystem_content).
@@ -116,6 +114,11 @@ public final class SubsystemUtils
         {
             return ""; //$NON-NLS-1$
         }
+        return describeNestedMatches(scope, names, yoName);
+    }
+
+    private static String describeNestedMatches(MetadataScope scope, String[] names, String yoName)
+    {
         List<String> chains = new ArrayList<>();
         Set<Subsystem> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int[] found = { 0 };

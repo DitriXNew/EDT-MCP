@@ -15,7 +15,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.eclipse.swt.SWT;
@@ -27,12 +26,14 @@ import org.junit.Test;
 import org.junit.Rule;
 import org.junit.rules.TemporaryFolder;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
-import com.ditrix.edt.mcp.server.transport.IpcListener;
-import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
+import com.ditrix.edt.mcp.server.transport.TestIpcListeners;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -151,7 +152,7 @@ public class GeneralTabTest
         tab.performDefaults();
         assertEquals(45, wait.getSelection());
         assertEquals("Restore Defaults alone does not save", 90, store.getInt( //$NON-NLS-1$
-            PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
+            ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
     }
 
     @Test
@@ -335,13 +336,8 @@ public class GeneralTabTest
         PrivatePaths.directory(temporary.getRoot().toPath());
         EndpointRegistry registry = new EndpointRegistry(PrivatePaths.directory(temporary.newFolder().toPath()),
             temporary.newFolder().toPath());
-        Field listenerField = StdioPluginSupport.class.getDeclaredField("LISTENER");
-        listenerField.setAccessible(true);
-        AtomicReference<IpcListener> slot = (AtomicReference<IpcListener>) listenerField.get(null);
-        IpcListener previous = slot.get();
-        try (IpcListener listener = new IpcListener(registry, "test"))
+        TestIpcListeners.withListener(registry, listener ->
         {
-            slot.set(listener);
             when(server.isRunning()).thenReturn(true);
             selectHttp(false);
             tab.performOk();
@@ -351,8 +347,7 @@ public class GeneralTabTest
             listener.close();
             tab.refreshServerState();
             assertEquals(Messages.GeneralTab_StdioUnavailable, field("stdioStatusLabel", Label.class).getText());
-        }
-        finally { slot.set(previous); }
+        });
     }
 
     private void prepareEnable() throws Exception
@@ -464,9 +459,9 @@ public class GeneralTabTest
         assertEquals("", roots.getText());
         roots.setText("/first;/second");
         tab.performOk();
-        assertEquals("/first;/second", store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
+        assertEquals("/first;/second", store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
         tab.performDefaults();
         assertEquals("", roots.getText());
-        assertEquals("/first;/second", store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
+        assertEquals("/first;/second", store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
     }
 }

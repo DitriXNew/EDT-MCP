@@ -95,7 +95,7 @@ public class LaunchLifecycleUtilsTest
     {
         // Outside the Eclipse OSGi runtime the preference store is unavailable,
         // so this must fall back to the parameter's static default (10s).
-        int value = LaunchLifecycleUtils.getDefaultTerminateTimeoutSeconds();
+        int value = LaunchTermination.getDefaultTerminateTimeoutSeconds();
         assertTrue("timeout should be a sane positive value",
             value >= 1 && value <= 120);
     }
@@ -105,15 +105,15 @@ public class LaunchLifecycleUtilsTest
     {
         // No Eclipse mock needed for this branch — null short-circuits immediately.
         assertTrue("null launch must be treated as already terminated",
-            LaunchLifecycleUtils.terminateAndWait(null, 1));
+            LaunchTermination.terminateAndWait(null, 1));
     }
 
     @Test
     public void testRegisterOwnedLaunchNullIsNoOp()
     {
         // Should not throw.
-        LaunchLifecycleUtils.registerOwnedLaunch(null);
-        LaunchLifecycleUtils.unregisterOwnedLaunch(null);
+        OwnedLaunches.registerOwnedLaunch(null);
+        OwnedLaunches.unregisterOwnedLaunch(null);
     }
 
     @Test
@@ -468,7 +468,7 @@ public class LaunchLifecycleUtilsTest
         {
             assertTrue("the holder must be provably holding the lock", held.await(5,
                 TimeUnit.SECONDS));
-            result = LaunchLifecycleUtils.prepareForFreshLaunch(launchManager, project, "app-prep",
+            result = LaunchPreparation.prepareForFreshLaunch(launchManager, project, "app-prep",
                 null, 1, null, null, phases::add, 200L);
         }
         finally
@@ -560,14 +560,14 @@ public class LaunchLifecycleUtilsTest
     public void testCanonicalUpdateScopeCollapsesEveryWayOfSayingAll()
     {
         assertEquals("an omitted scope IS 'all'", "all",
-            LaunchLifecycleUtils.canonicalUpdateScope(null));
+            LaunchUpdateScope.canonicalUpdateScope(null));
         assertEquals("an empty scope is an omitted scope", "all",
-            LaunchLifecycleUtils.canonicalUpdateScope(""));
-        assertEquals("blank is empty", "all", LaunchLifecycleUtils.canonicalUpdateScope("   "));
+            LaunchUpdateScope.canonicalUpdateScope(""));
+        assertEquals("blank is empty", "all", LaunchUpdateScope.canonicalUpdateScope("   "));
         assertEquals("the keyword is case-insensitive and trimmed", "all",
-            LaunchLifecycleUtils.canonicalUpdateScope("  ALL "));
+            LaunchUpdateScope.canonicalUpdateScope("  ALL "));
         assertEquals("the other keyword too", "configuration",
-            LaunchLifecycleUtils.canonicalUpdateScope(" Configuration "));
+            LaunchUpdateScope.canonicalUpdateScope(" Configuration "));
     }
 
     @Test
@@ -576,30 +576,30 @@ public class LaunchLifecycleUtilsTest
         // resolveUpdateScope tests MEMBERSHIP in the parsed set and takes its ordering from the
         // project list, so order and repetition cannot make two different preparations.
         assertEquals("order is not part of the request",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:A,extension:B"),
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:B, extension:A"));
+            LaunchUpdateScope.canonicalUpdateScope("extension:A,extension:B"),
+            LaunchUpdateScope.canonicalUpdateScope("extension:B, extension:A"));
         assertEquals("a bare token is the same intent as extension:<name>",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:A"),
-            LaunchLifecycleUtils.canonicalUpdateScope(" A "));
+            LaunchUpdateScope.canonicalUpdateScope("extension:A"),
+            LaunchUpdateScope.canonicalUpdateScope(" A "));
         assertEquals("a repeated name is one project",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:A"),
-            LaunchLifecycleUtils.canonicalUpdateScope("A,extension:A"));
+            LaunchUpdateScope.canonicalUpdateScope("extension:A"),
+            LaunchUpdateScope.canonicalUpdateScope("A,extension:A"));
     }
 
     @Test
     public void testCanonicalUpdateScopeKeepsDifferentRequestsApart()
     {
         assertFalse("two different extensions are two different preparations",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:A")
-                .equals(LaunchLifecycleUtils.canonicalUpdateScope("extension:B")));
+            LaunchUpdateScope.canonicalUpdateScope("extension:A")
+                .equals(LaunchUpdateScope.canonicalUpdateScope("extension:B")));
         assertFalse("'configuration' skips the extensions, 'all' does not",
-            LaunchLifecycleUtils.canonicalUpdateScope("configuration")
-                .equals(LaunchLifecycleUtils.canonicalUpdateScope("all")));
+            LaunchUpdateScope.canonicalUpdateScope("configuration")
+                .equals(LaunchUpdateScope.canonicalUpdateScope("all")));
         // Project names are case-SENSITIVE where resolveUpdateScope compares them, so they must
         // not be folded here either.
         assertFalse("an extension name differing only in case is a different name",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:Ext")
-                .equals(LaunchLifecycleUtils.canonicalUpdateScope("extension:ext")));
+            LaunchUpdateScope.canonicalUpdateScope("extension:Ext")
+                .equals(LaunchUpdateScope.canonicalUpdateScope("extension:ext")));
     }
 
     /**
@@ -611,13 +611,13 @@ public class LaunchLifecycleUtilsTest
     public void testCanonicalUpdateScopeKeepsUnusableScopesApart()
     {
         assertFalse("two unusable scopes are not interchangeable",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:")
-                .equals(LaunchLifecycleUtils.canonicalUpdateScope(",")));
+            LaunchUpdateScope.canonicalUpdateScope("extension:")
+                .equals(LaunchUpdateScope.canonicalUpdateScope(",")));
         // And an unusable scope can never be mistaken for a usable one: the four output spaces
         // ('all', 'configuration', 'extension:<names>', 'raw:<value>') are disjoint.
         assertTrue("an unusable scope lands in its own namespace",
-            LaunchLifecycleUtils.canonicalUpdateScope("extension:").startsWith("raw:"));
+            LaunchUpdateScope.canonicalUpdateScope("extension:").startsWith("raw:"));
         assertFalse("a name that merely looks like the namespace is still a name",
-            LaunchLifecycleUtils.canonicalUpdateScope("raw:").startsWith("raw:"));
+            LaunchUpdateScope.canonicalUpdateScope("raw:").startsWith("raw:"));
     }
 }

@@ -33,7 +33,7 @@ import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.error.YAMLException;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /** Project-scoped YAML persistence with detached reads and serialized mutations. */
 public abstract class AbstractProjectYamlStore<S> {
@@ -190,13 +190,13 @@ public abstract class AbstractProjectYamlStore<S> {
         try (var input = file.getContents()) {
             text = new String(input.readAllBytes(), StandardCharsets.UTF_8);
         } catch (CoreException | IOException e) {
-            Activator.logError("Failed to read associations from " + file.getFullPath(), e);
+            Log.error("Failed to read associations from " + file.getFullPath(), e);
             return null;
         }
         try {
             return readYaml(new java.io.StringReader(text));
         } catch (YAMLException e) {
-            Activator.logError("Failed to parse associations from " + file.getFullPath(), e);
+            Log.error("Failed to parse associations from " + file.getFullPath(), e);
             return emptyStorage();
         }
     }
@@ -213,7 +213,7 @@ public abstract class AbstractProjectYamlStore<S> {
             }
             return saveWithLock(file, dump(storage).getBytes(StandardCharsets.UTF_8));
         } catch (CoreException e) {
-            Activator.logError("Failed to save associations for project " + project.getName(), e);
+            Log.error("Failed to save associations for project " + project.getName(), e);
             return false;
         }
     }
@@ -229,7 +229,7 @@ public abstract class AbstractProjectYamlStore<S> {
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  FileLock lock = channel.tryLock()) {
                 if (lock == null) {
-                    Activator.logWarning("Could not acquire association file lock: " + filePath);
+                    Log.warning("Could not acquire association file lock: " + filePath);
                     return false;
                 }
                 channel.truncate(0);
@@ -241,10 +241,10 @@ public abstract class AbstractProjectYamlStore<S> {
             file.refreshLocal(1, null);
             return true;
         } catch (OverlappingFileLockException e) {
-            Activator.logError("Association file is already locked: " + filePath, e);
+            Log.error("Association file is already locked: " + filePath, e);
             return false;
         } catch (IOException | CoreException e) {
-            Activator.logError("Failed to save with file lock, trying direct save", e);
+            Log.error("Failed to save with file lock, trying direct save", e);
             return saveDirectly(file, content);
         }
     }
@@ -258,7 +258,7 @@ public abstract class AbstractProjectYamlStore<S> {
             }
             return true;
         } catch (CoreException e) {
-            Activator.logError("Failed to save association file", e);
+            Log.error("Failed to save association file", e);
             return false;
         }
     }
@@ -270,7 +270,7 @@ public abstract class AbstractProjectYamlStore<S> {
             }
             return true;
         } catch (CoreException e) {
-            Activator.logError("Failed to delete empty association file", e);
+            Log.error("Failed to delete empty association file", e);
             return false;
         }
     }

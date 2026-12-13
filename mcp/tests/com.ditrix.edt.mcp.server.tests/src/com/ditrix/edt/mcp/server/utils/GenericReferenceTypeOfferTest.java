@@ -188,14 +188,14 @@ public class GenericReferenceTypeOfferTest
         for (MetadataTypeBuilder.TypeTarget target : new MetadataTypeBuilder.TypeTarget[] {
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, MetadataTypeBuilder.TypeTarget.DEFINED_TYPE })
         {
-            assertNull(target.toString(), MetadataPropertyApplier.genericReferenceOfferError(target, dimension(),
+            assertNull(target.toString(), MetadataPropertyTypePreparation.genericReferenceOfferError(target, dimension(),
                 typeFeature(), "type", types(typeSet("DocumentRef")))); //$NON-NLS-1$ //$NON-NLS-2$
         }
         GenericReferenceTypeOffer.typeInfoSource = (owner, feature) -> null;
         for (MetadataTypeBuilder.TypeTarget target : new MetadataTypeBuilder.TypeTarget[] {
             MetadataTypeBuilder.TypeTarget.METADATA, MetadataTypeBuilder.TypeTarget.SESSION_PARAMETER })
         {
-            assertNotNull(target.toString(), MetadataPropertyApplier.genericReferenceOfferError(target, dimension(),
+            assertNotNull(target.toString(), MetadataPropertyTypePreparation.genericReferenceOfferError(target, dimension(),
                 typeFeature(), "type", types(typeSet("DocumentRef")))); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }

@@ -24,13 +24,14 @@ import org.eclipse.jgit.api.errors.RefNotFoundException;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociation;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationException;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationSettings;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -38,8 +39,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
-import com.ditrix.edt.mcp.server.utils.git.BranchBindingLock;
-import com.ditrix.edt.mcp.server.utils.git.BranchContexts;
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.BranchContexts;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 import com.e1c.g5.dt.applications.IApplication;
@@ -193,7 +195,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
-            Activator.logError("create_git_branch: failed for project '" + projectName //$NON-NLS-1$
+            Log.error("create_git_branch: failed for project '" + projectName //$NON-NLS-1$
                 + "', branch '" + branch + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error("Failed to create branch: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
@@ -242,7 +244,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         catch (GitAPIException e)
         {
-            Activator.logError("create_git_branch: branchCreate failed for '" + branch + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("create_git_branch: branchCreate failed for '" + branch + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error("Failed to create branch '" + branch + "': " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
@@ -304,7 +306,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         if (outcome.jobError() != null)
         {
-            Activator.logError("create_git_branch: checkout failed for branch '" + branch + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("create_git_branch: checkout failed for branch '" + branch + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 outcome.jobError());
             warnings.add(CHECKOUT_OF_NEW_BRANCH + branch + "' failed: " //$NON-NLS-1$
                 + outcome.jobError().getMessage() + "; the branch was created but is not checked out."); //$NON-NLS-1$
@@ -322,8 +324,8 @@ public class CreateGitBranchTool implements IMcpTool
                     + "not be deleted (likely locked or dirty): " + SwitchGitBranchTool.joinBounded( //$NON-NLS-1$
                         result.getUndeletedList()) + "."); //$NON-NLS-1$
             }
-            String note = GitCheckoutSupport.joinNotes(outcome.refreshWarning(),
-                GitCheckoutSupport.awaitModelReload(outcome));
+            String note = GitCheckoutNotes.joinNotes(outcome.refreshWarning(),
+                GitCheckoutNotes.awaitModelReload(outcome));
             if (note != null)
             {
                 warnings.add(note);
@@ -399,7 +401,7 @@ public class CreateGitBranchTool implements IMcpTool
     private static void bindApplication(IProject project, String branch, String createdRef, String applicationId,
         boolean setDefault, ToolResult ok, List<String> warnings)
     {
-        IInfobaseAssociationManager assocManager = Activator.getDefault().getInfobaseAssociationManager();
+        IInfobaseAssociationManager assocManager = EdtAccess.applications().getInfobaseAssociationManager();
         if (assocManager == null)
         {
             warnings.add("Could not attach application '" + applicationId + "' to branch '" + branch //$NON-NLS-1$ //$NON-NLS-2$
@@ -478,7 +480,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         catch (InfobaseAssociationException e)
         {
-            Activator.logError("create_git_branch: attach failed for branch '" + branch + "', application '" //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("create_git_branch: attach failed for branch '" + branch + "', application '" //$NON-NLS-1$ //$NON-NLS-2$
                 + applicationId + "'", e); //$NON-NLS-1$
             warnings.add("Branch '" + branch + "' was created, but attaching application '" + applicationId //$NON-NLS-1$ //$NON-NLS-2$
                 + "' failed: " + e.getMessage()); //$NON-NLS-1$
@@ -500,7 +502,7 @@ public class CreateGitBranchTool implements IMcpTool
             }
             catch (InfobaseAssociationException e)
             {
-                Activator.logError("create_git_branch: setDefault failed for branch '" + branch //$NON-NLS-1$
+                Log.error("create_git_branch: setDefault failed for branch '" + branch //$NON-NLS-1$
                     + "', application '" + applicationId + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
                 warnings.add(BranchContexts.defaultNotSetNote(applicationId, target, e));
             }
@@ -538,7 +540,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError("create_git_branch: bindings read-back failed for project '" //$NON-NLS-1$
+            Log.error("create_git_branch: bindings read-back failed for project '" //$NON-NLS-1$
                 + project.getName() + "'", e); //$NON-NLS-1$
             return Collections.emptyMap();
         }
@@ -555,7 +557,7 @@ public class CreateGitBranchTool implements IMcpTool
      */
     private static ApplicationReferenceResolution resolveApplicationReference(IProject project, String applicationId)
     {
-        IApplicationManager appManager = Activator.getDefault().getApplicationManager();
+        IApplicationManager appManager = EdtAccess.applications().getApplicationManager();
         if (appManager == null)
         {
             return ApplicationReferenceResolution.warning(
@@ -569,7 +571,7 @@ public class CreateGitBranchTool implements IMcpTool
                 ApplicationSupport.LOOKUP_TIMEOUT_MS);
         if (!read.concluded())
         {
-            Activator.logWarning("create_git_branch: " + read.deadlineFailure()); //$NON-NLS-1$
+            Log.warning("create_git_branch: " + read.deadlineFailure()); //$NON-NLS-1$
             return ApplicationReferenceResolution.warning(
                 "Could not resolve application '" + applicationId + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + read.deadlineFailure() + ". The branch was created; the application was not " //$NON-NLS-1$
@@ -583,7 +585,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR EDT application lookup — surface as an actionable warning
         {
-            Activator.logError("create_git_branch: error resolving application '" + applicationId + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("create_git_branch: error resolving application '" + applicationId + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ApplicationReferenceResolution.warning(
                 "Could not resolve application '" + applicationId + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
         }

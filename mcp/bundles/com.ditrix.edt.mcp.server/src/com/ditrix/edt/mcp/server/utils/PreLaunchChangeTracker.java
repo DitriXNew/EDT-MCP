@@ -29,7 +29,8 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.QualifiedName;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Decides whether an EDT project still matches the content state of its last
@@ -37,7 +38,7 @@ import com.ditrix.edt.mcp.server.Activator;
  * derived-data recompute has to run again before the next launch.
  *
  * <p>Drives the selective recompute in
- * {@link LaunchLifecycleUtils#recomputeAndSettleIfDirty}: only projects whose
+ * {@link LaunchBuildPreparation#recomputeAndSettleIfDirty}: only projects whose
  * workspace content actually changed need fresh preparation. Only dirty extensions
  * need a forced {@code recomputeAll()}; configurations drain EDT's incremental queue
  * via {@link BuildUtils#awaitDerivedData} to guard
@@ -144,7 +145,7 @@ public final class PreLaunchChangeTracker
      * running when it changed".
      */
     static final QualifiedName FINGERPRINT_PROPERTY =
-        new QualifiedName(Activator.PLUGIN_ID, "prelaunch.contentFingerprint"); //$NON-NLS-1$
+        new QualifiedName(PluginContext.PLUGIN_ID, "prelaunch.contentFingerprint"); //$NON-NLS-1$
 
     /**
      * Name of the Git store, excluded from BOTH change signals. When a project's
@@ -531,7 +532,7 @@ public final class PreLaunchChangeTracker
             if (diskSync.get().sync(project))
             {
                 DISK_SYNCED.add(name);
-                Activator.logInfo("Pre-launch: synced " + name //$NON-NLS-1$
+                Log.info("Pre-launch: synced " + name //$NON-NLS-1$
                     + " with disk before trusting its prepared-content marker (" //$NON-NLS-1$
                     + (System.currentTimeMillis() - startedAt) + " ms)"); //$NON-NLS-1$
             }
@@ -539,7 +540,7 @@ public final class PreLaunchChangeTracker
             {
                 // Cannot prove the tree describes the disk -> cannot trust a match.
                 markDirty(name);
-                Activator.logInfo("Pre-launch: could not sync " + name //$NON-NLS-1$
+                Log.info("Pre-launch: could not sync " + name //$NON-NLS-1$
                     + " with disk - treating it as changed"); //$NON-NLS-1$
             }
         }
@@ -561,14 +562,14 @@ public final class PreLaunchChangeTracker
             monitor -> project.refreshLocal(IResource.DEPTH_INFINITE, monitor));
         if (result.getOutcome() != BoundedJob.Outcome.COMPLETED)
         {
-            Activator.logError("Pre-launch: refresh of " + project.getName() //$NON-NLS-1$
+            Log.error("Pre-launch: refresh of " + project.getName() //$NON-NLS-1$
                 + " did not complete (" + result.getOutcome() + ")", null); //$NON-NLS-1$ //$NON-NLS-2$
             return false;
         }
         Throwable failure = result.getFailure();
         if (failure != null)
         {
-            Activator.logError("Pre-launch: refresh of " + project.getName() + " failed", //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("Pre-launch: refresh of " + project.getName() + " failed", //$NON-NLS-1$ //$NON-NLS-2$
                 failure instanceof Exception ? (Exception)failure : new Exception(failure));
             return false;
         }
@@ -620,12 +621,12 @@ public final class PreLaunchChangeTracker
         }
         catch (CoreException | RuntimeException e)
         {
-            Activator.logError("Pre-launch: could not fingerprint project " //$NON-NLS-1$
+            Log.error("Pre-launch: could not fingerprint project " //$NON-NLS-1$
                 + project.getName() + " - it will be recomputed", e); //$NON-NLS-1$
             return null;
         }
         String token = combine(accumulator[0], accumulator[1], accumulator[2]);
-        Activator.logInfo("Pre-launch: content fingerprint of " + project.getName() //$NON-NLS-1$
+        Log.info("Pre-launch: content fingerprint of " + project.getName() //$NON-NLS-1$
             + " = " + token + " (" + accumulator[0] + " files, " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + (System.currentTimeMillis() - startedAt) + " ms)"); //$NON-NLS-1$
         return token;
@@ -715,7 +716,7 @@ public final class PreLaunchChangeTracker
             }
             catch (CoreException e)
             {
-                Activator.logError("Pre-launch: could not read the prepared-content marker of " //$NON-NLS-1$
+                Log.error("Pre-launch: could not read the prepared-content marker of " //$NON-NLS-1$
                     + project.getName(), e);
                 return null;
             }
@@ -745,7 +746,7 @@ public final class PreLaunchChangeTracker
             catch (CoreException e)
             {
                 // Not fatal: the next launch just recomputes this project again.
-                Activator.logError("Pre-launch: could not record the prepared-content marker of " //$NON-NLS-1$
+                Log.error("Pre-launch: could not record the prepared-content marker of " //$NON-NLS-1$
                     + project.getName(), e);
             }
         }
@@ -805,6 +806,11 @@ public final class PreLaunchChangeTracker
         {
             return false;
         }
+        return isDirtyResourceChange(delta);
+    }
+
+    private static boolean isDirtyResourceChange(IResourceDelta delta)
+    {
         int kind = delta.getKind();
         if (kind == IResourceDelta.ADDED || kind == IResourceDelta.REMOVED)
         {
@@ -1031,7 +1037,7 @@ public final class PreLaunchChangeTracker
             {
                 // Defensive: a delta-walk failure must never propagate into EDT's
                 // resource notification chain.
-                Activator.logError("PreLaunchChangeTracker: error walking resource delta", e); //$NON-NLS-1$
+                Log.error("PreLaunchChangeTracker: error walking resource delta", e); //$NON-NLS-1$
             }
         }
     }

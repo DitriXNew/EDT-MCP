@@ -14,6 +14,11 @@ import java.util.Map;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EClass;
 import org.junit.Test;
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceVisitor;
+import org.eclipse.core.runtime.Path;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -28,11 +33,6 @@ import com._1c.g5.v8.dt.rights.model.RightValue;
 import com._1c.g5.v8.dt.rights.model.RightsFactory;
 import com._1c.g5.v8.dt.rights.model.RoleDescription;
 import com.google.gson.JsonArray;
-import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IFolder;
-import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IResourceVisitor;
-import org.eclipse.core.runtime.Path;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 
@@ -109,7 +109,7 @@ public class MetadataClonePlanTest
         source.setName("Source");
         EObject derived = mock(EObject.class);
         when(derived.eContainer()).thenReturn(source);
-        var ref = new com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo(
+        var ref = new com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo(
             "Catalogs", "unformatted", "type", null);
         var bmDerived = mock(com._1c.g5.v8.bm.core.IBmObject.class);
         when(bmDerived.eContainer()).thenReturn(derived);
@@ -131,7 +131,7 @@ public class MetadataClonePlanTest
             "Catalog.Source.Form.ItemForm.Form - Items.Code.Data path", "Catalog.Source / Form.ItemForm",
             "Catalog.Source / Attribute.X", "Catalog.Source.TabularSection.Rows.Attribute.Item"))
         {
-            var ref = new com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo(
+            var ref = new com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo(
                 "Metadata", owner, "type", null);
             assertTrue(owner, MetadataClonePlan.isOwnedReference(ref, "Catalog.Source", Map.of(), "/P/src/Catalogs/Source"));
         }
@@ -139,7 +139,7 @@ public class MetadataClonePlanTest
             "Catalog.SourceExtra.Form.F", "Role.Reader - Object.Catalog.Source", "Subsystem.Sales - Content",
             "Configuration - Catalogs", "Document.Consumer - Fields.Source.Type"))
         {
-            var ref = new com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo(
+            var ref = new com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo(
                 "Metadata", owner, "type", null);
             assertFalse(owner, MetadataClonePlan.isOwnedReference(ref, "Catalog.Source", Map.of(), "/P/src/Catalogs/Source"));
         }
@@ -148,9 +148,9 @@ public class MetadataClonePlanTest
     @Test
     public void incomingFilterDistinguishesAnExternalProjectsSameRelativeBslPath()
     {
-        var own = new com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo(
+        var own = new com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo(
             "BSL", "Catalogs/Source/ObjectModule.bsl", 2, "/P/src/Catalogs/Source/ObjectModule.bsl");
-        var external = new com.ditrix.edt.mcp.server.tools.reference.MetadataReferenceService.ReferenceInfo(
+        var external = new com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceInfo(
             "BSL", "Extension/Catalogs/Source/ObjectModule.bsl", 2, "/Extension/src/Catalogs/Source/ObjectModule.bsl");
         assertTrue(MetadataClonePlan.isOwnedReference(own, "Catalog.Source", Map.of(), "/P/src/Catalogs/Source"));
         assertFalse(MetadataClonePlan.isOwnedReference(external, "Catalog.Source", Map.of(), "/P/src/Catalogs/Source"));

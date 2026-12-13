@@ -29,7 +29,6 @@ import com._1c.g5.v8.dt.bp.scheme.services.DiagramNameProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.AddressingAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.BusinessProcess;
 import com._1c.g5.v8.dt.platform.version.Version;
-
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
 /** Builds the editor's model. Call only in a BM write transaction. */
@@ -103,37 +102,7 @@ public final class RouteMapWriter
         scheme.getItems().clear();
         for (var point : request.points())
         {
-            GraphicalSchemeFigure figure = switch (point.type())
-            {
-                case ACTIVITY -> FACTORY.createGraphicalSchemeActivity();
-                case CONDITION -> FACTORY.createGraphicalSchemeCondition();
-                default -> FACTORY.createGraphicalSchemeFigure();
-            };
-            initialize(figure, ids.generateId(), point.name(), point.title(), language);
-            figure.setItemType(point.type());
-            UUID previous = identities.get(point.name());
-            figure.setPointUUID(previous != null ? previous : UUID.randomUUID());
-            var rectangle = geometry.get(point.name());
-            var bounds = FACTORY.createBounds();
-            bounds.setX(rectangle.x());
-            bounds.setY(rectangle.y());
-            bounds.setWidth(rectangle.width());
-            bounds.setHeight(rectangle.height());
-            figure.setBounds(bounds);
-            if (figure instanceof GraphicalSchemeCondition condition)
-            {
-                condition.setTruePortIndex(3);
-                condition.setFalsePortIndex(1);
-            }
-            if (figure instanceof GraphicalSchemeActivity activity)
-            {
-                activity.setTaskDescription(point.taskDescription() == null ? point.name() : point.taskDescription());
-                activity.setGroup(point.group());
-                for (AddressingAttribute attribute : attributes)
-                {
-                    activity.getAddressingAttributes().add(BpSchemeUtil.createItemAddressingAttribute(attribute));
-                }
-            }
+            GraphicalSchemeFigure figure = createFigure(point, ids, language, identities, geometry, attributes);
             scheme.getItems().add(figure);
             figures.put(point.name(), figure);
         }
@@ -155,6 +124,44 @@ public final class RouteMapWriter
             relation.setTextLocation(GraphicalSchemeConnectionTextLocation.FIRST_SEGMENT);
             scheme.getItems().add(relation);
         }
+    }
+
+    private static GraphicalSchemeFigure createFigure(RouteMapRequest.PointPlan point, IdGenerator ids,
+        String language, Map<String, UUID> identities, Map<String, RouteMapGeometry.Rectangle> geometry,
+        Collection<AddressingAttribute> attributes)
+    {
+        GraphicalSchemeFigure figure = switch (point.type())
+        {
+            case ACTIVITY -> FACTORY.createGraphicalSchemeActivity();
+            case CONDITION -> FACTORY.createGraphicalSchemeCondition();
+            default -> FACTORY.createGraphicalSchemeFigure();
+        };
+        initialize(figure, ids.generateId(), point.name(), point.title(), language);
+        figure.setItemType(point.type());
+        UUID previous = identities.get(point.name());
+        figure.setPointUUID(previous != null ? previous : UUID.randomUUID());
+        var rectangle = geometry.get(point.name());
+        var bounds = FACTORY.createBounds();
+        bounds.setX(rectangle.x());
+        bounds.setY(rectangle.y());
+        bounds.setWidth(rectangle.width());
+        bounds.setHeight(rectangle.height());
+        figure.setBounds(bounds);
+        if (figure instanceof GraphicalSchemeCondition condition)
+        {
+            condition.setTruePortIndex(3);
+            condition.setFalsePortIndex(1);
+        }
+        if (figure instanceof GraphicalSchemeActivity activity)
+        {
+            activity.setTaskDescription(point.taskDescription() == null ? point.name() : point.taskDescription());
+            activity.setGroup(point.group());
+            for (AddressingAttribute attribute : attributes)
+            {
+                activity.getAddressingAttributes().add(BpSchemeUtil.createItemAddressingAttribute(attribute));
+            }
+        }
+        return figure;
     }
 
     private static void initialize(GraphicalSchemeItem item, int id, String name, String title, String language)

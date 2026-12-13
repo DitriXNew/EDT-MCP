@@ -31,36 +31,7 @@ public final class ClientWindowRegistry
         var plugin = DebugPlugin.getDefault();
         if (plugin == null) { return; }
         var manager = plugin.getLaunchManager();
-        ILaunchesListener2 listener = new ILaunchesListener2()
-        {
-            @Override public void launchesRemoved(ILaunch[] launches)
-            {
-                for (ILaunch launch : launches)
-                {
-                    Entry entry = ENTRIES.remove(launch);
-                    if (entry != null && entry.process() != null) { entry.process().destroy(); }
-                }
-            }
-            @Override public void launchesAdded(ILaunch[] launches)
-            {
-                for (ILaunch launch : launches)
-                {
-                    ILaunchConfiguration config = launch.getLaunchConfiguration();
-                    if (config == null) { continue; }
-                    Tracking tracking = PENDING.remove(key(config));
-                    if (tracking != null)
-                    {
-                        synchronized (tracking)
-                        {
-                            tracking.launch = launch;
-                            adjusted(launch, tracking.request, tracking.outcome, null);
-                        }
-                    }
-                }
-            }
-            @Override public void launchesChanged(ILaunch[] launches) { /* Only a newly added launch is adopted. */ }
-            @Override public void launchesTerminated(ILaunch[] launches) { /* The entry stays until removal, so describe() reports "terminated". */ }
-        };
+        ILaunchesListener2 listener = new LaunchListener();
         manager.addLaunchListener(listener);
         listening = true;
         ListenerDisposables.register(() -> {
@@ -68,6 +39,37 @@ public final class ClientWindowRegistry
             try { closeOwned(); }
             finally { synchronized (ClientWindowRegistry.class) { listening = false; } }
         });
+    }
+
+    private static final class LaunchListener implements ILaunchesListener2
+    {
+        @Override public void launchesRemoved(ILaunch[] launches)
+        {
+            for (ILaunch launch : launches)
+            {
+                Entry entry = ENTRIES.remove(launch);
+                if (entry != null && entry.process() != null) { entry.process().destroy(); }
+            }
+        }
+        @Override public void launchesAdded(ILaunch[] launches)
+        {
+            for (ILaunch launch : launches)
+            {
+                ILaunchConfiguration config = launch.getLaunchConfiguration();
+                if (config == null) { continue; }
+                Tracking tracking = PENDING.remove(key(config));
+                if (tracking != null)
+                {
+                    synchronized (tracking)
+                    {
+                        tracking.launch = launch;
+                        adjusted(launch, tracking.request, tracking.outcome, null);
+                    }
+                }
+            }
+        }
+        @Override public void launchesChanged(ILaunch[] launches) { /* Only a newly added launch is adopted. */ }
+        @Override public void launchesTerminated(ILaunch[] launches) { /* The entry stays until removal, so describe() reports "terminated". */ }
     }
 
     private static String key(ILaunchConfiguration config)

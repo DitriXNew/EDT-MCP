@@ -12,6 +12,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.FailureKind;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 

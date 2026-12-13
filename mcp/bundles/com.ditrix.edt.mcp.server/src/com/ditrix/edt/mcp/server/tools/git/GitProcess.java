@@ -1,0 +1,190 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.git;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+
+/** Launches non-interactive git and bounds the lifetimes of the process and its children. */
+final class GitProcess
+{
+    private GitProcess()
+    {
+    }
+
+    /** Wall-clock bound for the git process; a stalled network op is killed at this point. */
+    static final long TIMEOUT_SECONDS = 120;
+
+    /** Milliseconds to wait for the output drain thread after the process itself has ended. */
+    static final long DRAIN_JOIN_MILLIS = 1000;
+
+    /** {@link GitRepositoryCommand#runGit}'s process, under {@link BranchBindingLock} when the subcommand needs it. */
+    static String runGitProcess(List<String> argv, File workTree)
+    {
+        return runGitProcess(argv, workTree, null);
+    }
+
+    /**
+     * {@link #runGitProcess(List, File)}, with {@code onSuccess} given the result of a process that exited 0
+     * before it is serialised - how a subcommand adds a field of its own ({@link GitInit#runInit}).
+     */
+    static String runGitProcess(List<String> argv, File workTree, Consumer<ToolResult> onSuccess)
+    {
+        return runGitProcess(argv, workTree, TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS), onSuccess, null);
+    }
+
+    /**
+     * {@link #runGitProcess(List, File, Consumer)} with its own limit - {@code clone} runs far longer than
+     * the {@link #TIMEOUT_SECONDS} of a call ({@link GitClone#CLONE_TIMEOUT_SECONDS}, inside a background job) - and,
+     * for a clone, a {@link GitProcessTree.ProcessWatch} that records the process and the children seen (or {@code null}).
+     */
+    static String runGitProcess(List<String> argv, File workTree, long timeoutMillis, Consumer<ToolResult> onSuccess,
+        GitProcessTree.ProcessWatch watch)
+    {
+        // Started BEFORE hardenEnv (inside processFor): that call may run the core.sshCommand probe,
+        // whose own timeout would otherwise be added to the command's - a stalled config would push a
+        // fetch past the 120 s the guide promises.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        long timeoutSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMillis);
+        ProcessBuilder builder = GitEnvironment.processFor(argv, workTree);
+
+        String shellForm = String.join(" ", argv); //$NON-NLS-1$
+        // Echoed back in every result and error: redacted like the output, so a credential that
+        // reached argv through a spelling the parser allows cannot ride the 'command' field out.
+        String safeCommand = GitRedaction.redactCredentialUrls(shellForm);
+        Process process = null;
+        Thread drain = null;
+        // Snapshotted WHILE git runs: once the parent exits its children are re-parented and
+        // process.descendants() no longer reports them, so a late capture would find nothing.
+        List<ProcessHandle> descendants = new ArrayList<>();
+        boolean drainFinished = false;
+        GitOutput.OutputBuffer out = new GitOutput.OutputBuffer();
+        try
+        {
+            process = builder.start();
+            if (watch != null)
+            {
+                watch.started(process);
+            }
+            process.getOutputStream().close(); // no stdin
+            final Process started = process;
+            drain = new Thread(() -> GitOutput.drainBounded(started, out), "git-output-drain"); //$NON-NLS-1$
+            drain.setDaemon(true);
+            drain.start();
+
+            if (!GitProcessTree.awaitExit(process, descendants, deadline))
+            {
+                GitProcessTree.killTree(process, deadline); // shares the call's budget, not a fresh one
+                closeQuietly(process.getInputStream()); // unblock a drain a survivor still feeds
+                drain.join(DRAIN_JOIN_MILLIS);
+                drainFinished = !drain.isAlive();
+                GitOutput.Capture captured = GitOutput.capture(out, drainFinished);
+                ToolResult timeout = ToolResult.error("'" + safeCommand + "' timed out after " + timeoutSeconds //$NON-NLS-1$ //$NON-NLS-2$
+                    + " seconds and was killed. Check network connectivity / the remote, or run a smaller " //$NON-NLS-1$
+                    + "command."); //$NON-NLS-1$
+                attachOutput(timeout, safeCommand, captured);
+                return timeout.toJson();
+            }
+            drain.join(DRAIN_JOIN_MILLIS);
+            drainFinished = !drain.isAlive();
+            int exitCode = process.exitValue();
+            GitOutput.Capture captured = GitOutput.capture(out, drainFinished);
+            ToolResult result = exitCode == 0
+                ? ToolResult.success()
+                : ToolResult.error("git exited with code " + exitCode + " for '" + safeCommand //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'. See 'output' for git's own message."); //$NON-NLS-1$
+            result.put(GitCommand.KEY_EXIT_CODE, exitCode);
+            attachOutput(result, safeCommand, captured);
+            if (exitCode == 0 && onSuccess != null)
+            {
+                onSuccess.accept(result);
+            }
+            return result.toJson();
+        }
+        catch (IOException e)
+        {
+            Log.error(GitFailureLog.typesOnly("git: process failed", e), null); //$NON-NLS-1$
+            return ToolResult.error("Failed to run git. Check the git installation and repository access.") //$NON-NLS-1$
+                .put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT, GitOutput.snapshot(out)).toJson();
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt(); // restore the interrupt flag
+            // Carries the output like every other exit path: an interrupt can land AFTER git already
+            // produced everything, and dropping it would hide what actually happened.
+            GitOutput.Capture captured = GitOutput.capture(out, false);
+            ToolResult interrupted = ToolResult.error("'" + safeCommand + "' was interrupted."); //$NON-NLS-1$ //$NON-NLS-2$
+            attachOutput(interrupted, safeCommand, captured);
+            return interrupted.toJson();
+        }
+        finally
+        {
+            if (process != null)
+            {
+                cleanUp(process, descendants, deadline, watch, drain);
+            }
+        }
+    }
+
+    private static void attachOutput(ToolResult result, String safeCommand, GitOutput.Capture captured)
+    {
+        result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT, captured.text);
+        if (captured.truncated)
+        {
+            result.put(GitCommand.KEY_TRUNCATED, true);
+        }
+    }
+
+    private static void cleanUp(Process process, List<ProcessHandle> descendants, long deadline,
+        GitProcessTree.ProcessWatch watch, Thread drain)
+    {
+        GitProcessTree.captureDescendants(process, descendants);
+        // Kill the parent when it is still running (an early return / exception), and in any
+        // case the descendants captured while it ran: a hook, filter, credential helper or ssh
+        // wrapper can BACKGROUND a child that inherits the output pipe and outlives git.
+        if (process.isAlive())
+        {
+            GitProcessTree.killTree(process, deadline);
+        }
+        // Always the captured handles too: a child that DETACHED before this point is no
+        // longer a descendant of the parent, so killTree alone would leave it running.
+        GitProcessTree.killAll(descendants, deadline);
+        if (watch != null)
+        {
+            watch.saw(descendants);
+        }
+        if (drain != null && drain.isAlive())
+        {
+            // Something still holds the write end, so the drain would block forever. Closing
+            // our read end ends that thread; a re-parented grandchild we can no longer
+            // identify is out of reach, but it costs us no thread and no pipe from here on.
+            closeQuietly(process.getInputStream());
+        }
+    }
+
+    /** Closes a stream, ignoring any failure - used only to unblock a reader. */
+    static void closeQuietly(java.io.Closeable stream)
+    {
+        try
+        {
+            stream.close();
+        }
+        catch (IOException e) // NOSONAR closing is best-effort: the reader is what matters
+        {
+            Log.error("git: closing the output pipe failed", e); //$NON-NLS-1$
+        }
+    }
+
+}

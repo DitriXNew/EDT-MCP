@@ -19,6 +19,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -32,8 +33,6 @@ import com._1c.g5.v8.dt.rights.model.ObjectRight;
 import com._1c.g5.v8.dt.rights.model.ObjectRights;
 import com._1c.g5.v8.dt.rights.model.Rls;
 import com._1c.g5.v8.dt.rights.model.RoleDescription;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
 /**
  * Finds, and removes on request, role-rights entries whose target object no longer exists.
@@ -255,7 +254,7 @@ public final class RoleRightsOrphans
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not sweep orphaned role rights", e); //$NON-NLS-1$
+            Log.error("Could not sweep orphaned role rights", e); //$NON-NLS-1$
             sweep.warning = "The orphaned role-rights sweep did not complete: " //$NON-NLS-1$
                 + PlatformFailures.describe(e) + ". Nothing was removed; retry when the project is ready."; //$NON-NLS-1$
             return sweep;
@@ -572,6 +571,11 @@ public final class RoleRightsOrphans
             String path = uri.path();
             return path != null && path.length() > 1 ? path.substring(1) : null;
         }
+        return addressFromFragment(uri);
+    }
+
+    private static String addressFromFragment(URI uri)
+    {
         String fragment = uri.fragment();
         if (fragment != null && fragment.contains(LAZY_LINK_MARKER) && fragment.contains("::")) //$NON-NLS-1$
         {

@@ -31,7 +31,7 @@ import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.GetOutgoingStructuresTool.KeyCollector;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -155,7 +155,7 @@ public class GetOutgoingStructuresToolTest
         existing.setName("Запуск"); //$NON-NLS-1$
         module.getMethods().add(existing);
 
-        String body = BslModuleUtils.buildMethodNotFoundResponse(
+        String body = BslMethodDescription.buildMethodNotFoundResponse(
             module, "CommonModules/MyModule/Module.bsl", "Отсутствует"); //$NON-NLS-1$ //$NON-NLS-2$
         String json = ToolResult.error(body).toJson();
 

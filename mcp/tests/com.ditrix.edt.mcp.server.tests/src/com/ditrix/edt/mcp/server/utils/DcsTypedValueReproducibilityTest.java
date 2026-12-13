@@ -55,11 +55,11 @@ public class DcsTypedValueReproducibilityTest
                         // Verify refusal for every untyped emitter instead of inventing a new wire kind.
                         for (JsonElement body : untypedBodies())
                         {
-                            var result = DcsSettingsWriter.buildTypedParameterValue(body, declared, null,
+                            var result = DcsSettingsValues.buildTypedParameterValue(body, declared, null,
                                 platform + "." + catalogue + "." + parameter.key(0));
                             assertNotNull(kind + " must remain unwritable: " + body, result.error);
                         }
-                        assertNotNull(kind, DcsSettingsWriter.typedValueRefusal(declared, EcoreUtil.copy(declared)));
+                        assertNotNull(kind, DcsSettingsValues.typedValueRefusal(declared, EcoreUtil.copy(declared)));
                         checked++;
                         continue;
                     }
@@ -69,17 +69,17 @@ public class DcsTypedValueReproducibilityTest
                         unhandledKinds.add(kind);
                         continue;
                     }
-                    var result = DcsSettingsWriter.buildTypedParameterValue(body, declared, null,
+                    var result = DcsSettingsValues.buildTypedParameterValue(body, declared, null,
                         platform + "." + catalogue + "." + parameter.key(0));
                     assertNull(platform + "." + catalogue + "." + parameter.key(0) + " (" + kind + "): " + result.error,
                         result.error);
-                    assertNull(kind, DcsSettingsWriter.typedValueRefusal(declared, result.value));
+                    assertNull(kind, DcsSettingsValues.typedValueRefusal(declared, result.value));
                     if (declared != null)
                     {
                         Value foreign = declared instanceof StringValue ? McoreFactory.eINSTANCE.createNumberValue()
                             : McoreFactory.eINSTANCE.createStringValue();
                         assertNotNull(kind + " must refuse a foreign class",
-                            DcsSettingsWriter.typedValueRefusal(declared, foreign));
+                            DcsSettingsValues.typedValueRefusal(declared, foreign));
                     }
                     checked++;
                 }
@@ -97,12 +97,12 @@ public class DcsTypedValueReproducibilityTest
     @Test
     public void testNullDeclaredTypeUsesOnlyUntypedValueSpecs()
     {
-        var written = DcsSettingsWriter.buildTypedParameterValue(json("{\"kind\":\"number\",\"value\":42}"),
+        var written = DcsSettingsValues.buildTypedParameterValue(json("{\"kind\":\"number\",\"value\":42}"),
             null, null, "untyped");
         assertNull(written.error);
-        assertNull(DcsSettingsWriter.typedValueRefusal(null, written.value));
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(null, McoreFactory.eINSTANCE.createReferenceValue()));
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(null, McoreFactory.eINSTANCE.createTypeValue()));
+        assertNull(DcsSettingsValues.typedValueRefusal(null, written.value));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(null, McoreFactory.eINSTANCE.createReferenceValue()));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(null, McoreFactory.eINSTANCE.createTypeValue()));
     }
 
     @Test
@@ -112,23 +112,23 @@ public class DcsTypedValueReproducibilityTest
         ColorValue declared = f.createColorValue();
         ColorValue stored = f.createColorValue();
         // A color value with no color is EDT's automatic color ("auto" in Template.dcs).
-        assertNull(DcsSettingsWriter.typedValueRefusal(declared, stored));
+        assertNull(DcsSettingsValues.typedValueRefusal(declared, stored));
         ColorRef reference = f.createColorRef();
         stored.setValue(reference);
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(declared, stored));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(declared, stored));
         // #682 round 5: a referent is no longer enough - the reference must name a target the
         // writer rebuilds; an unnamed detached color names none.
         reference.setColor(f.createColorDef());
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(declared, stored));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(declared, stored));
         stored.setValue(f.createAutoColor());
         // An AutoColor is a ColorDef that EDT saves as black; 'auto' rebuilds the colorless value.
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(declared, stored));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(declared, stored));
         stored.setValue(f.createColorDef());
-        assertNull(DcsSettingsWriter.typedValueRefusal(declared, stored));
+        assertNull(DcsSettingsValues.typedValueRefusal(declared, stored));
         EnumValue enumeration = f.createEnumValue();
         enumeration.setValue(DataCompositionTotalPlacement.AUTO);
-        assertNotNull(DcsSettingsWriter.typedValueRefusal(enumeration, f.createEnumValue()));
-        assertNull(DcsSettingsWriter.typedValueRefusal(enumeration, EcoreUtil.copy(enumeration)));
+        assertNotNull(DcsSettingsValues.typedValueRefusal(enumeration, f.createEnumValue()));
+        assertNull(DcsSettingsValues.typedValueRefusal(enumeration, EcoreUtil.copy(enumeration)));
     }
 
     @Test
@@ -157,7 +157,7 @@ public class DcsTypedValueReproducibilityTest
 
     private static JsonElement raw(Value declared)
     {
-        if (declared instanceof com._1c.g5.v8.dt.mcore.LineValue) return DcsSettingsWriter.valueSpec(declared);
+        if (declared instanceof com._1c.g5.v8.dt.mcore.LineValue) return DcsSettingsValues.valueSpec(declared);
         if (declared instanceof LocalString) return json("{\"en\":\"Catalogue text\"}");
         if (declared instanceof EnumValue)
         {

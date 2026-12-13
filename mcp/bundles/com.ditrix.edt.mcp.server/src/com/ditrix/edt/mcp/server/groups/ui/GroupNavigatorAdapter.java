@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.groups.ui;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,12 +19,17 @@ import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.ui.model.WorkbenchAdapter;
 import org.osgi.framework.Bundle;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
+import com.ditrix.edt.mcp.server.navigator.NavigatorFolder;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.EObjectFqnNavigator;
 
@@ -33,7 +37,7 @@ import com.ditrix.edt.mcp.server.utils.EObjectFqnNavigator;
  * Navigator adapter for virtual folder groups.
  * Represents a group folder in the Navigator tree.
  */
-public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptable {
+public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptable, NavigatorFolder {
     
     private static final Object[] NO_CHILDREN = new Object[0];
     private static ImageDescriptor folderIcon;
@@ -69,10 +73,16 @@ public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptabl
      * 
      * @return the project
      */
+    @Override
     public IProject getProject() {
         return project;
     }
     
+    @Override
+    public List<String> getChildFqns() {
+        return group.getChildren();
+    }
+
     @Override
     public String getLabel(Object object) {
         return group.getName();
@@ -82,13 +92,13 @@ public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptabl
     public ImageDescriptor getImageDescriptor(Object object) {
         if (folderIcon == null) {
             try {
-                Bundle bundle = Activator.getDefault().getBundle();
+                Bundle bundle = PluginState.current().getBundle();
                 URL url = bundle.getEntry("icons/group.png");
                 if (url != null) {
-                    folderIcon = ImageDescriptor.createFromURL(url); // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
+                    folderIcon = ImageDescriptor.createFromURL(url); // NOSONAR Eclipse singleton/PluginContext init pattern; method cannot be static
                 }
             } catch (Exception e) {
-                Activator.logError("Failed to load folder icon", e);
+                Log.error("Failed to load folder icon", e);
             }
         }
         return folderIcon;
@@ -96,7 +106,7 @@ public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptabl
     
     @Override
     public Object[] getChildren(Object object) {
-        IGroupService service = Activator.getGroupServiceStatic();
+        IGroupService service = GroupServices.current();
         
         List<Object> children = new ArrayList<>();
         
@@ -131,7 +141,7 @@ public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptabl
      */
     private EObject resolveFqnToEObject(String fqn) {
         try {
-            IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+            IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
             if (bmModelManager == null) {
                 return null;
             }
@@ -164,7 +174,7 @@ public class GroupNavigatorAdapter extends WorkbenchAdapter implements IAdaptabl
                 return EObjectFqnNavigator.resolveNestedObject((EObject) topObject, parts, 2);
             });
         } catch (Exception e) {
-            Activator.logError("Failed to resolve FQN: " + fqn, e);
+            Log.error("Failed to resolve FQN: " + fqn, e);
             return null;
         }
     }

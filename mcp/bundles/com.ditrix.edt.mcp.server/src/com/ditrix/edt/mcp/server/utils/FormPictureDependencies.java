@@ -27,7 +27,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.Activator;
 
 /** Read-only CommonPicture dependencies of a metadata form. */
 public final class FormPictureDependencies
@@ -70,7 +69,7 @@ public final class FormPictureDependencies
                 mdForm = root instanceof Configuration ? MetadataNodeResolver.resolveAddress(
                     MetadataScope.ofConfiguration((Configuration)root), fqn, false) : null;
             }
-            ITopObjectFqnGenerator generator = Activator.getDefault().getTopObjectFqnGenerator();
+            ITopObjectFqnGenerator generator = EdtAccess.projects().getTopObjectFqnGenerator();
             if (!(mdForm instanceof BasicForm) || generator == null)
             {
                 throw new IllegalStateException("The persisted form '" + fqn //$NON-NLS-1$

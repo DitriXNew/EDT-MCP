@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * Preflight, pausable operation and separate consent, measured by a monotonic clock:

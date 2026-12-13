@@ -10,9 +10,10 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -28,7 +29,7 @@ import com.sun.net.httpserver.HttpHandler;
  * keeps working during the startup race.
  * <p>
  * IMPORTANT: this only null-checks the service-manager references obtained from
- * {@link Activator}; it never reads/queries the EDT model and opens no
+ * {@link PluginContext}; it never reads/queries the EDT model and opens no
  * transaction — the probe stays cheap.
  */
 public class HealthHandler implements HttpHandler
@@ -48,12 +49,12 @@ public class HealthHandler implements HttpHandler
         }
 
         com.ditrix.edt.mcp.server.protocol.EndpointProof.answer(exchange,
-            HttpTransport.normalizeToken(HttpTransport.configuredAuthToken()), false);
-        Activator activator = Activator.getDefault();
+            HttpAuthorization.normalizeToken(HttpAuthorization.configuredAuthToken()), false);
+        EdtAccess.Projects activator = EdtAccess.projects();
 
         // Liveness: whether the MCP server reports itself running. Null-safe for a
-        // headless/early-startup context where the Activator or server is absent.
-        McpServer server = activator != null ? activator.getMcpServer() : null;
+        // headless/early-startup context where the PluginContext or server is absent.
+        ServerRuntime server = ServerAccess.current();
         boolean running = server != null && server.isRunning();
 
         // Readiness: presence (non-null) of the core EDT model service-manager
@@ -68,7 +69,7 @@ public class HealthHandler implements HttpHandler
             activator != null ? activator.getServicesOrchestrator() : null);
 
         String response =
-            JsonUtils.buildHealthResponse(EdtVersion.getEdtVersion(), running, coreServices);
+            ServerResponses.buildHealthResponse(EdtVersion.getEdtVersion(), running, coreServices);
         exchange.getResponseHeaders().add("Content-Type", "application/json"); //$NON-NLS-1$ //$NON-NLS-2$
         HttpTransport.sendResponse(exchange, 200, response);
     }

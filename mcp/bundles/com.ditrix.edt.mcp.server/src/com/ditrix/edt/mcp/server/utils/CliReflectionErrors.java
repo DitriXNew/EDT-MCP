@@ -9,7 +9,8 @@ package com.ditrix.edt.mcp.server.utils;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Set;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
@@ -87,16 +88,16 @@ public final class CliReflectionErrors
             }
             else
             {
-                Activator.logError(actionLabel + " failed", cause); //$NON-NLS-1$
+                Log.error(actionLabel + " failed", cause); //$NON-NLS-1$
             }
             return actionLabel + " failed: " + description; //$NON-NLS-1$
         }
         if (e instanceof NoSuchMethodException || e instanceof IllegalAccessException)
         {
-            Activator.logError(apiLabel + " API mismatch", e); //$NON-NLS-1$
+            Log.error(apiLabel + " API mismatch", e); //$NON-NLS-1$
             return apiLabel + " API mismatch: " + e.getMessage(); //$NON-NLS-1$
         }
-        Activator.logError("Unexpected error: " + actionLabel, e); //$NON-NLS-1$
+        Log.error("Unexpected error: " + actionLabel, e); //$NON-NLS-1$
         return PlatformFailures.describe(e);
     }
 
@@ -116,13 +117,13 @@ public final class CliReflectionErrors
     {
         if (returned)
         {
-            return ToolResult.markErrorAfterMutation(error);
+            return MutationMarkers.markErrorAfterMutation(error);
         }
         if (!entered || (e instanceof InvocationTargetException && isLanguageToolRefusal(e.getCause())))
         {
             return error;
         }
-        return ToolResult.markErrorWithUnknownMutationOutcome(error);
+        return MutationMarkers.markErrorWithUnknownMutationOutcome(error);
     }
 
     /**

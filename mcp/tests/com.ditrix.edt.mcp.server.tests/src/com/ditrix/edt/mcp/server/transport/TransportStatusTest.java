@@ -7,8 +7,6 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import static org.junit.Assert.*;
-import java.lang.reflect.Field;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
@@ -39,18 +37,30 @@ public class TransportStatusTest extends StdioTestSupport
     @Test
     public void defaultReaderMatchesDiagnosticAcrossRealIpcLifecycle() throws Exception
     {
-        Field field = StdioPluginSupport.class.getDeclaredField("LISTENER");
-        field.setAccessible(true);
-        AtomicReference<IpcListener> slot = (AtomicReference<IpcListener>) field.get(null);
-        IpcListener previous = slot.get();
-        try (IpcListener listener = new IpcListener(registry(), "test"))
+        TestIpcListeners.withListener(registry(), listener ->
         {
-            slot.set(listener);
             assertIpc(true);
             listener.close();
             assertIpc(false);
-        }
-        finally { slot.set(previous); }
+        });
+    }
+
+    @Test
+    public void failedCheckRestoresThePreviousListener() throws Exception
+    {
+        TestIpcListeners.withListener(registry(), previous ->
+        {
+            AssertionError failure = new AssertionError("test failure"); //$NON-NLS-1$
+            assertSame(failure, assertThrows(AssertionError.class, () ->
+                TestIpcListeners.withListener(registry(), temporaryListener ->
+                {
+                    temporaryListener.close();
+                    assertFalse(StdioPluginSupport.isIpcRunning());
+                    throw failure;
+                })));
+            assertTrue(previous.isRunning());
+            assertTrue(StdioPluginSupport.isIpcRunning());
+        });
     }
 
     private void assertIpc(boolean expected)

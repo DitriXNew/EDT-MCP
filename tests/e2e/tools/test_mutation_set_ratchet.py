@@ -36,12 +36,11 @@ moment the offending tool is written.
 
 import os
 import re
+from pathlib import Path
 
-from harness import MODEL_MUTATION_TOOLS, REPO_ROOT, declared, e2e_test, _fail
+from harness import MODEL_MUTATION_TOOLS, SERVER_SOURCES, declared, e2e_test, java_type_file, _fail
 
-_TOOLS_IMPL_DIR = os.path.join(
-    REPO_ROOT, "mcp", "bundles", "com.ditrix.edt.mcp.server", "src", "com", "ditrix", "edt",
-    "mcp", "server", "tools", "impl")
+_TOOLS_DIR = os.path.join(SERVER_SOURCES, "tools")
 
 # How a tool declares, in Java, that it writes. THREE signals, because one was not enough: the
 # base class is a statement of INTENT, and a tool can write without making it -
@@ -73,6 +72,20 @@ _WIRE_NAME_RE = re.compile(r"[a-z_0-9]+")
 # is what let apply_quick_fix and build_external_objects slip through in the first place.
 _REFLECTIVE_WRITERS = ("generate_translation_strings", "translate_configuration")
 
+# Tools whose mutation calls live in a delegate the scan does not follow: tool file -> the delegate files
+# that carry the marker. Checked by test_the_ratchet_actually_reads_the_write_tools, so a stale pin fails.
+_DELEGATED_WRITES = {
+    "dcs/DcsTool.java": ("dcs/DcsSchemaMutation.java",),
+    "impl/RenameMetadataObjectTool.java": ("rename/HeadlessRename.java",),
+}
+
+
+def _tool_files():
+    root = Path(_TOOLS_DIR)
+    paths = (path.relative_to(root) for path in root.rglob("*Tool.java"))
+    return sorted(path.as_posix() for path in paths
+                  if path.parts[0] != "base" and path.name != "IMcpTool.java")
+
 
 def _tool_name(path):
     """The wire name the tool in `path` publishes as NAME, or None when it cannot be evaluated."""
@@ -83,12 +96,29 @@ def _tool_name(path):
     return name if isinstance(name, str) and _WIRE_NAME_RE.fullmatch(name) else None
 
 
+def _has_write_marker(path):
+    source = path.read_text(encoding="utf-8")
+    if any(marker in source for marker in _WRITE_MARKERS):
+        return True
+    superclass = re.search(r"\bclass\s+" + re.escape(path.stem) + r"\s+extends\s+(\w+)", source)
+    if not superclass:
+        return False
+    parent = Path(java_type_file(path, source, superclass.group(1)))
+    return parent.is_file() and _has_write_marker(parent)
+
+
+def _delegates_write(entry):
+    """Whether a pinned delegate of the tool in `entry` carries a write marker."""
+    return any(Path(_TOOLS_DIR, delegate).is_file() and _has_write_marker(Path(_TOOLS_DIR, delegate))
+               for delegate in _DELEGATED_WRITES.get(entry, ()))
+
+
 def _unread(java_files):
     """Each tool file whose wire name `_tool_name` cannot read, with why: what declared() refused, or the value."""
     described = []
     for java in java_files:
         try:
-            why = "NAME is %r, not a wire name" % (declared(os.path.join(_TOOLS_IMPL_DIR, java), "NAME"),)
+            why = "NAME is %r, not a wire name" % (declared(os.path.join(_TOOLS_DIR, java), "NAME"),)
         except AssertionError as refusal:
             why = str(refusal)
         described.append("%s (%s)" % (java, why))
@@ -98,27 +128,21 @@ def _unread(java_files):
 def _write_tools():
     """(tool name, java file) for every tool declaring itself a metadata writer."""
     found = []
-    for entry in sorted(os.listdir(_TOOLS_IMPL_DIR)):
-        if not entry.endswith("Tool.java"):
-            continue
-        path = os.path.join(_TOOLS_IMPL_DIR, entry)
-        with open(path, encoding="utf-8") as f:
-            source = f.read()
-        if not any(marker in source for marker in _WRITE_MARKERS):
+    for entry in _tool_files():
+        path = Path(_TOOLS_DIR, entry)
+        if not _has_write_marker(path) and not _delegates_write(entry):
             continue
         # A writer whose wire name cannot be read (None) is not a pass - it is a tool this
         # ratchet cannot vouch for, which is the state it exists to prevent.
-        found.append((_tool_name(path), entry))
+        found.append((_tool_name(str(path)), entry))
     return found
 
 
 def _published_tools():
     """Every Java tool wire name currently published by a NAME constant."""
     published, unread = set(), []
-    for entry in sorted(os.listdir(_TOOLS_IMPL_DIR)):
-        if not entry.endswith("Tool.java"):
-            continue
-        name = _tool_name(os.path.join(_TOOLS_IMPL_DIR, entry))
+    for entry in _tool_files():
+        name = _tool_name(os.path.join(_TOOLS_DIR, entry))
         if name is None:
             unread.append(entry)
         else:
@@ -138,7 +162,7 @@ def test_every_metadata_write_tool_is_a_known_mutation():
     writers = _write_tools()
     if not writers:
         _fail("found no model-writing tools under %s - the ratchet is looking in the wrong place "
-              "and would pass no matter what happened" % _TOOLS_IMPL_DIR)
+              "and would pass no matter what happened" % _TOOLS_DIR)
 
     unnamed = [java for name, java in writers if name is None]
     if unnamed:
@@ -202,7 +226,13 @@ def test_the_ratchet_actually_reads_the_write_tools():
     is exactly what a base-class-only scan misses, and pinning it means the detection cannot
     silently narrow back to what it was."""
     names = {name for name, _ in _write_tools()}
-    for expected in ("create_metadata", "modify_metadata", "build_external_objects"):
+    stale = sorted(tool for tool, delegates in _DELEGATED_WRITES.items()
+                   if not Path(_TOOLS_DIR, tool).is_file() or not _delegates_write(tool))
+    if stale:
+        _fail("the delegated-writer pins no longer match the sources: %s. Point each pin at the tool file and "
+              "the delegate that now holds its mutation calls." % ", ".join(stale))
+    for expected in ("create_metadata", "modify_metadata", "build_external_objects", "dcs",
+                     "rename_metadata_object"):
         if expected not in names:
             _fail("the scan did not find %r among the model-writing tools - one of the markers %r "
                   "or the NAME convention changed, and this ratchet is no longer checking what it "

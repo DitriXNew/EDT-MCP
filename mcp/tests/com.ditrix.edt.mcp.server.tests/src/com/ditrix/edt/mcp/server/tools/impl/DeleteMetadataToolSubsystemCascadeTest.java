@@ -25,6 +25,8 @@ import org.eclipse.emf.common.util.BasicEList;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteTarget;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -103,7 +105,7 @@ public class DeleteMetadataToolSubsystemCascadeTest
     private JsonObject run(Subsystem parent, String fqn, boolean confirm, boolean force)
     {
         String container = parent == a ? "Configuration" : "Subsystem.A";
-        String result = tool.prepareMdClassDelete(project, fqn, parent, container,
+        String result = new MdClassDelete(tool).prepareMdClassDelete(project, fqn, parent, container,
             confirm, force, service, resolution);
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertTrue(result, json.get("success").getAsBoolean());
@@ -222,7 +224,7 @@ public class DeleteMetadataToolSubsystemCascadeTest
         Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
         base.getSubsystems().add(a);
         MetadataScope external = MetadataScopeTestFixtures.externalObjectsWithBase(base);
-        DeleteMetadataTool.ChainTarget result = DeleteMetadataTool.resolveNestedSubsystemTarget(external, fqn);
+        DeleteTarget.ChainTarget result = DeleteTarget.resolveNestedSubsystemTarget(external, fqn);
         assertNull("must never target the linked base's subsystem", result.object);
         assertTrue(result.error, result.error.contains(fqn));
         String hint = external.addressingHint(fqn);

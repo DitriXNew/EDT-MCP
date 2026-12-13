@@ -22,6 +22,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.model.EditingMode;
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
@@ -34,7 +35,6 @@ import com._1c.g5.v8.dt.refactoring.core.DeletionForbiddenProblem;
 import com._1c.g5.v8.dt.refactoring.core.EditingForbiddenProblem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringProblem;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.e1c.g5.v8.dt.distribution.model.DistributionSupport;
 
 /**
@@ -300,8 +300,8 @@ public final class VendorSupportGuard
         {
             return null;
         }
-        EObject module = file.exists() ? BslModuleUtils.loadModule(file) : null;
-        String path = sourceRelative ? BslModuleUtils.sourceRelativePath(file) : file.getProjectRelativePath().toString();
+        EObject module = file.exists() ? BslModuleModels.loadModule(file) : null;
+        String path = sourceRelative ? BslModuleFiles.sourceRelativePath(file) : file.getProjectRelativePath().toString();
         return refusalForModule(project, scope, path, module);
     }
 
@@ -606,6 +606,11 @@ public final class VendorSupportGuard
         {
             return null;
         }
+        return configurationOwner(rest);
+    }
+
+    private static String configurationOwner(String[] rest)
+    {
         if (rest.length >= 2 && CONFIGURATION.equals(rest[0]))
         {
             return CONFIGURATION;
@@ -723,6 +728,11 @@ public final class VendorSupportGuard
                 : new Target(root.node.object, configurationLabel(scope.configuration()), true, ROOT_REMEDY);
         }
         String[] parts = Objects.requireNonNull(normFqn).split("\\."); //$NON-NLS-1$
+        return findExistingAncestor(scope, intent, parts);
+    }
+
+    private static Target findExistingAncestor(MetadataScope scope, Intent intent, String[] parts)
+    {
         int longest = intent == Intent.CREATE ? parts.length - 1 : parts.length;
         for (int length = longest; length >= 2; length--)
         {
@@ -834,7 +844,7 @@ public final class VendorSupportGuard
 
     private static IBmModel modelOf(IProject project)
     {
-        Activator activator = project == null ? null : Activator.getDefault();
+        EdtAccess.Projects activator = project == null ? null : EdtAccess.projects();
         IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
         if (manager == null)
         {

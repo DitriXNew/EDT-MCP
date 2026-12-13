@@ -15,6 +15,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -22,7 +23,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -337,40 +337,46 @@ public class ProxyRoutingIT
     // ------------------------------------------------------------------------------------
 
     /**
-     * Reserves {@code count} currently-free TCP ports by binding port-0 server sockets
-     * simultaneously, then closing them all: ports that were free a moment ago, for a scan range where nothing is to
-     * listen. A backend started on one afterwards may find it taken in between and fail to bind; a backend that a test
-     * puts on a scan range is best bound by itself - port 0 for one, {@link FakeBackend#startAdjacent} for several.
-     *
-     * @param count how many ports to reserve
-     * @return the reserved ports, sorted ascending
-     * @throws IOException when a reservation socket cannot be bound
+     * Reserves consecutive ports for tests that need an empty scan range. Independent
+     * ephemeral ports can be thousands of ports apart, and discovery probes every port
+     * between the endpoints. Use {@link FakeBackend#startAdjacent} for live backends.
      */
     static int[] reserveFreePorts(int count) throws IOException
     {
-        ServerSocket[] sockets = new ServerSocket[count];
-        int[] ports = new int[count];
-        try
+        for (int attempt = 0; attempt < FakeBackend.ADJACENT_RUNS; attempt++)
         {
-            for (int i = 0; i < count; i++)
+            ServerSocket[] sockets = new ServerSocket[count];
+            int[] ports = new int[count];
+            try
             {
-                sockets[i] = new ServerSocket(0);
-                sockets[i].setReuseAddress(true);
-                ports[i] = sockets[i].getLocalPort();
-            }
-        }
-        finally
-        {
-            for (ServerSocket socket : sockets)
-            {
-                if (socket != null)
+                for (int i = 0; i < count; i++)
                 {
-                    socket.close();
+                    int port = i == 0 ? 0 : ports[i - 1] + 1;
+                    if (port > 65535)
+                    {
+                        throw new BindException("Port range exceeds 65535"); //$NON-NLS-1$
+                    }
+                    sockets[i] = new ServerSocket(port);
+                    ports[i] = sockets[i].getLocalPort();
+                }
+                return ports;
+            }
+            catch (BindException taken)
+            {
+                // Retry from another ephemeral port once this partial range is released.
+            }
+            finally
+            {
+                for (ServerSocket socket : sockets)
+                {
+                    if (socket != null)
+                    {
+                        socket.close();
+                    }
                 }
             }
         }
-        Arrays.sort(ports);
-        return ports;
+        throw new IOException("Could not reserve " + count + " adjacent test ports"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static void assertPort(int expected, JsonObject response)
@@ -563,10 +569,17 @@ public class ProxyRoutingIT
             return handler;
         }
 
-        /** Starts the HTTP server and performs ONE synchronous backend scan. */
+        /** Starts the HTTP server and performs one synchronous backend scan. */
         void start()
         {
+            start(() -> {});
+        }
+
+        /** Allows a fixture to release a reserved backend port after the proxy binds. */
+        void start(Runnable beforeScan)
+        {
             server.start();
+            beforeScan.run();
             registry.refresh();
         }
 

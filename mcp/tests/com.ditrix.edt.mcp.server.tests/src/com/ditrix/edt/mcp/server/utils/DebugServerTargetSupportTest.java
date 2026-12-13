@@ -31,7 +31,7 @@ import com._1c.g5.v8.dt.debug.model.base.data.DebugTargetType;
 /**
  * Headless tests for {@link DebugServerTargetSupport} — the bridge that surfaces
  * 1C debug-server targets (server-side breakpoint suspends from
- * {@code debug_yaxunit_tests}, and EDT-UI-started "Debug As" sessions) as standard
+ * {@code run_yaxunit_tests(debug=true)}, and EDT-UI-started "Debug As" sessions) as standard
  * Eclipse debug-model elements.
  *
  * <p>Only the null/empty-safe contract is exercised here: in the Tycho headless

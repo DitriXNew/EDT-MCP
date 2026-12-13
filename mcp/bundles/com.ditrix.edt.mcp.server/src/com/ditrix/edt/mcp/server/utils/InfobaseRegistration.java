@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IStatus;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationContextProvider;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager;
@@ -23,9 +24,7 @@ import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.Section;
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.utils.git.BranchContexts;
 
 /** Registration ownership, current-context binding and compensation for a fresh reference. */
 public final class InfobaseRegistration
@@ -38,7 +37,7 @@ public final class InfobaseRegistration
     public static InfobaseAssociationContext currentContext(IProject project)
     {
         IInfobaseAssociationContextProvider provider =
-            Activator.getDefault().getInfobaseAssociationContextProvider();
+            EdtAccess.applications().getInfobaseAssociationContextProvider();
         if (provider == null)
         {
             throw new IllegalStateException("IInfobaseAssociationContextProvider is unavailable."); //$NON-NLS-1$
@@ -104,7 +103,7 @@ public final class InfobaseRegistration
                 }
                 catch (Exception cleanupFailure)
                 {
-                    Activator.logWarning("create_infobase: failed-add rollback could not be verified: " //$NON-NLS-1$
+                    Log.warning("create_infobase: failed-add rollback could not be verified: " //$NON-NLS-1$
                         + cleanupFailure.getClass().getSimpleName());
                 }
                 return "Could not persist the new infobase registration (" + failure.getClass().getSimpleName() //$NON-NLS-1$
@@ -399,7 +398,7 @@ public final class InfobaseRegistration
         }
         catch (Exception e)
         {
-            Activator.logWarning("create_infobase: association rollback failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
+            Log.warning("create_infobase: association rollback failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
         }
         boolean[] cleared = {credentialsRemoved};
         try
@@ -413,7 +412,7 @@ public final class InfobaseRegistration
         }
         catch (Exception e)
         {
-            Activator.logWarning("create_infobase: registration/credential rollback failed: " //$NON-NLS-1$
+            Log.warning("create_infobase: registration/credential rollback failed: " //$NON-NLS-1$
                 + e.getClass().getSimpleName());
         }
         credentialsRemoved = cleared[0];
