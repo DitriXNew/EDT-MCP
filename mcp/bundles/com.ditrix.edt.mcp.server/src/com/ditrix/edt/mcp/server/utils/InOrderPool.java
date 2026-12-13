@@ -87,7 +87,8 @@ public final class InOrderPool
      * act is to let no further item start: an item whose pool thread checked an instant earlier may still start,
      * and is waited for (below). Items done ahead of the caller are not delivered once it has noticed the interrupt,
      * even those done before the interrupt arrived: what reaches {@code sink} is the prefix delivered before the
-     * caller noticed it, as with a serial walk cancelled at that point.</li>
+     * caller noticed it, as with a serial walk cancelled at that point. Nor is an item delivered that ended after the
+     * caller was interrupted, even one the caller takes before it has noticed the interrupt.</li>
      * <li>A failure of {@code work}, an {@link Error} included, is rethrown on the caller as it is once the items
      * before it in input order have been delivered. Of the failures that happened, the one of the earliest item
      * wins, not the first in time; an earlier item that would have failed but did not start because of a later
@@ -196,7 +197,7 @@ public final class InOrderPool
                 Object slot = slots.getAndSet(index, null);
                 if (slot != null)
                 {
-                    return slot;
+                    return taken(slot);
                 }
                 if (batch >= submitted)
                 {
@@ -210,10 +211,24 @@ public final class InOrderPool
                     {
                         throw new IllegalStateException("A pool thread left item " + index + " without a result"); //$NON-NLS-1$ //$NON-NLS-2$
                     }
-                    return slot;
+                    return taken(slot);
                 }
                 LockSupport.parkNanos(this, PARK_NANOS);
             }
+        }
+
+        /**
+         * Returns a slot the caller has just emptied, unless the caller is interrupted by now: an interrupt that came
+         * before the slot was filled is always seen here, so an item that ended after it is not delivered, whatever it
+         * holds.
+         */
+        private Object taken(Object slot)
+        {
+            if (caller.isInterrupted())
+            {
+                throw cancel();
+            }
+            return slot;
         }
 
         /** The caller gives up on its interrupt: before anything else, no further item may start. */
