@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -24,6 +26,7 @@ import org.eclipse.emf.common.util.URI;
 import com._1c.g5.v8.dt.validation.marker.IExtraInfoMap;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
+import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com._1c.g5.v8.dt.validation.marker.StandardExtraInfo;
 import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
@@ -351,7 +354,7 @@ public final class MarkerRows
 
         // modulePaths filter: a map read on the marker, decided before any repository or model read.
         if (modulePathKeys != null && !modulePathKeys.isEmpty()
-            && !modulePathMatches(moduleLocationOf(marker), modulePathKeys))
+            && !moduleLocationMatches(marker, modulePathKeys))
         {
             return null;
         }
@@ -598,14 +601,62 @@ public final class MarkerRows
     }
 
     /**
-     * The BSL module path of a marker, read from its extra info exactly as
-     * {@link #populateModuleLocation(Marker, Row)} does, or {@code null} for a metadata-only marker.
+     * Whether a marker's BSL module, read from its extra info exactly as
+     * {@link #populateModuleLocation(Marker, Row)} does, passes the {@code modulePaths} filter. The
+     * raw problem URI is compared with the keys first ({@link #rawUriMayHoldModule}), and only a URI
+     * that may hold one of them is parsed.
+     *
+     * @param marker the marker
+     * @param modulePathKeys the keys from {@link #modulePathKeys(Collection)}
+     * @return {@code modulePathMatches(resolveBslModulePath(uri), modulePathKeys)}
      */
-    private static String moduleLocationOf(Marker marker)
+    static boolean moduleLocationMatches(Marker marker, Set<String> modulePathKeys)
     {
         IExtraInfoMap extraInfo = marker.getExtraInfo();
-        return extraInfo != null ? resolveBslModulePath(extraInfo.get(StandardExtraInfo.TEXT_URI_TO_PROBLEM))
-            : null;
+        String uriToProblem = extraInfo != null ? extraInfo.get(StandardExtraInfo.TEXT_URI_TO_PROBLEM) : null;
+        return rawUriMayHoldModule(uriToProblem, modulePathKeys)
+            && modulePathMatches(resolveBslModulePath(uriToProblem), modulePathKeys);
+    }
+
+    /**
+     * A necessary condition of {@code modulePathMatches(resolveBslModulePath(uriToProblem), modulePathKeys)}
+     * read off the raw string. The resolved path is a decoded piece of the URI, and its key is that piece
+     * normalised and lower-cased, so the key is a substring of the decoded URI lower-cased with {@code \}
+     * read as {@code /}. A URI that holds none of the keys therefore cannot match.
+     *
+     * @param uriToProblem the raw {@link StandardExtraInfo#TEXT_URI_TO_PROBLEM}, may be {@code null}
+     * @param modulePathKeys the keys from {@link #modulePathKeys(Collection)}
+     * @return {@code false} only when the URI cannot match; {@code true} for no keys
+     */
+    static boolean rawUriMayHoldModule(String uriToProblem, Set<String> modulePathKeys)
+    {
+        if (modulePathKeys == null || modulePathKeys.isEmpty())
+        {
+            return true;
+        }
+        if (uriToProblem == null || uriToProblem.isEmpty())
+        {
+            return false;
+        }
+        String decoded;
+        try
+        {
+            decoded = uriToProblem.indexOf('%') < 0 ? uriToProblem : URI.decode(uriToProblem);
+        }
+        catch (RuntimeException e)
+        {
+            // Not decidable here: the caller's full parse decides, and refuses a malformed URI itself.
+            return true;
+        }
+        String haystack = decoded.toLowerCase(Locale.ROOT).replace('\\', '/');
+        for (String key : modulePathKeys)
+        {
+            if (haystack.contains(key))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -711,13 +762,45 @@ public final class MarkerRows
     }
 
     /**
-     * Groups all markers by their owning project in a single pass, honoring an optional
+     * The markers of the asked project and severity, narrowed by EDT's own marker index. Both
+     * filters are exact, as the per-marker checks of the callers are, so the stream holds every
+     * marker those checks keep (and the checks stay the final word). A project that is not open
+     * gives no markers, as the unfiltered walk reads open projects only.
+     *
+     * @param markerManager the marker manager supplying the markers
+     * @param project the project, or {@code null} for every open project
+     * @param severity the exact severity, or {@code null} for every severity
+     * @return the markers, in EDT's order
+     */
+    public static Stream<Marker> indexedMarkers(IMarkerManager markerManager, IProject project,
+        MarkerSeverity severity)
+    {
+        List<MarkerFilter> filters = new ArrayList<>(2);
+        if (project != null)
+        {
+            if (!project.isOpen())
+            {
+                return Stream.empty();
+            }
+            filters.add(MarkerFilter.createProjectFilter(project));
+        }
+        if (severity != null)
+        {
+            filters.add(MarkerFilter.createSeverityFilter(severity));
+        }
+        // Several filters are ANDed by EDT; none reads every open project.
+        return filters.isEmpty() ? markerManager.markers()
+            : markerManager.markers(filters.toArray(new MarkerFilter[0]));
+    }
+
+    /**
+     * Groups the markers by their owning project in a single pass, honoring an optional
      * {@code projectName} filter. {@link Marker#getProject()} does not touch
      * {@code resolvedDataCache}, so this is safe outside a BM transaction. Grouping once avoids
      * re-streaming all markers per project (previously O(markers x projects)). Marker
      * presentation must still be resolved inside a BM read transaction bound to a single
      * project's model, so the subsequent processing stays project by project. A marker whose
-     * project is gone ({@code !exists()}) or unknown is skipped.
+     * project is gone ({@code !exists()}, asked once per project) or unknown is skipped.
      *
      * @param markerManager the marker manager supplying the markers
      * @param projectName the project name filter, may be {@code null}/empty for all projects
@@ -726,10 +809,42 @@ public final class MarkerRows
     public static Map<IProject, List<Marker>> groupMarkersByProject(IMarkerManager markerManager,
         String projectName)
     {
+        return groupMarkersByProject(markerManager, projectName, null);
+    }
+
+    /**
+     * {@link #groupMarkersByProject(IMarkerManager, String)} narrowed to one exact severity by
+     * EDT's index. A caller that reports the OTHER severities on an empty answer takes them from
+     * {@link #otherSeveritiesScope}, not from this grouping.
+     *
+     * @param markerManager the marker manager supplying the markers
+     * @param projectName the project name filter, may be {@code null}/empty for all projects
+     * @param severity the exact severity, or {@code null} for every severity
+     * @return markers grouped by project, in encounter order
+     */
+    public static Map<IProject, List<Marker>> groupMarkersByProject(IMarkerManager markerManager,
+        String projectName, MarkerSeverity severity)
+    {
+        return groupMarkersByProject(markerManager, projectName, indexProject(projectName), severity);
+    }
+
+    /**
+     * The grouping with the project handle already resolved.
+     *
+     * @param markerManager the marker manager supplying the markers
+     * @param projectName the project name filter, may be {@code null}/empty for all projects
+     * @param project the handle of {@code projectName} for EDT's index, or {@code null} to read every open project
+     * @param severity the exact severity, or {@code null} for every severity
+     * @return markers grouped by project, in encounter order
+     */
+    public static Map<IProject, List<Marker>> groupMarkersByProject(IMarkerManager markerManager,
+        String projectName, IProject project, MarkerSeverity severity)
+    {
         Map<IProject, List<Marker>> markersByProject = new LinkedHashMap<>();
-        markerManager.markers().forEach(marker -> {
+        Map<IProject, Boolean> existing = new HashMap<>();
+        indexedMarkers(markerManager, project, severity).forEach(marker -> {
             IProject markerProject = marker.getProject();
-            if (markerProject == null || !markerProject.exists())
+            if (markerProject == null || !existing.computeIfAbsent(markerProject, IProject::exists))
             {
                 return;
             }
@@ -741,6 +856,47 @@ public final class MarkerRows
             markersByProject.computeIfAbsent(markerProject, k -> new ArrayList<>()).add(marker);
         });
         return markersByProject;
+    }
+
+    /**
+     * The markers the "other severities" note of an empty answer counts. A grouping narrowed to
+     * one severity holds no marker of another, so with a severity it groups again without it;
+     * without one the grouping already holds every severity and is returned as is.
+     *
+     * @param markerManager the marker manager supplying the markers
+     * @param projectName the project name filter, may be {@code null}/empty for all projects
+     * @param severity the severity the grouping was narrowed to, or {@code null}
+     * @param grouped the grouping of {@link #groupMarkersByProject(IMarkerManager, String, MarkerSeverity)}
+     * @return markers of every severity grouped by project
+     */
+    public static Map<IProject, List<Marker>> otherSeveritiesScope(IMarkerManager markerManager,
+        String projectName, MarkerSeverity severity, Map<IProject, List<Marker>> grouped)
+    {
+        return severity == null ? grouped
+            : otherSeveritiesScope(markerManager, projectName, indexProject(projectName), severity, grouped);
+    }
+
+    /**
+     * {@link #otherSeveritiesScope(IMarkerManager, String, MarkerSeverity, Map)} with the project handle
+     * already resolved, as {@link #groupMarkersByProject(IMarkerManager, String, IProject, MarkerSeverity)}.
+     *
+     * @param markerManager the marker manager supplying the markers
+     * @param projectName the project name filter, may be {@code null}/empty for all projects
+     * @param project the handle of {@code projectName} for EDT's index, or {@code null} to read every open project
+     * @param severity the severity the grouping was narrowed to, or {@code null}
+     * @param grouped the grouping narrowed to {@code severity}
+     * @return markers of every severity grouped by project
+     */
+    public static Map<IProject, List<Marker>> otherSeveritiesScope(IMarkerManager markerManager,
+        String projectName, IProject project, MarkerSeverity severity, Map<IProject, List<Marker>> grouped)
+    {
+        return severity == null ? grouped : groupMarkersByProject(markerManager, projectName, project, null);
+    }
+
+    /** The workspace handle of a named project for EDT's index, or {@code null} for every project. */
+    private static IProject indexProject(String projectName)
+    {
+        return projectName == null || projectName.isEmpty() ? null : ProjectContext.of(projectName).project();
     }
 
     /**

@@ -116,12 +116,13 @@ public final class AddressProblemReport
                     filterVariantsByProject(resolution.scopeByProject), MarkerRows.modulePathKeys(modulePaths),
                     offset);
                 Map<IProject, List<Marker>> markersByProject =
-                    MarkerRows.groupMarkersByProject(markerManager, projectName);
+                    MarkerRows.groupMarkersByProject(markerManager, projectName, collectContext.severityFilter);
                 errors = ProblemMarkers.collectErrors(markersByProject, bmModelManager, collectContext);
                 total = collectContext.total();
                 if (total == 0)
                 {
-                    ProblemMarkers.appendOtherSeverities(otherSeverities, markersByProject, bmModelManager, collectContext);
+                    ProblemMarkers.appendOtherSeverities(otherSeverities, MarkerRows.otherSeveritiesScope(markerManager,
+                        projectName, collectContext.severityFilter, markersByProject), bmModelManager, collectContext);
                 }
             }
 

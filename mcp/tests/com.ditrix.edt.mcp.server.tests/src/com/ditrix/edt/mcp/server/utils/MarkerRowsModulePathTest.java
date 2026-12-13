@@ -12,12 +12,16 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +33,7 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.validation.marker.IExtraInfoMap;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
+import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 
 /**
@@ -155,15 +160,180 @@ public class MarkerRowsModulePathTest
         Marker o1 = markerIn(other);
         Marker d1 = markerIn(deleted);
         Marker orphan = markerIn(null);
-        IMarkerManager manager = mock(IMarkerManager.class);
-        when(manager.markers()).thenAnswer(inv -> Stream.of(a1, o1, d1, orphan, a2));
+        IMarkerManager manager = new MarkerIndexFixture(a1, o1, d1, orphan, a2).manager();
 
         Map<IProject, List<Marker>> all = MarkerRows.groupMarkersByProject(manager, null);
         assertEquals(Arrays.asList(alive, other), Arrays.asList(all.keySet().toArray()));
         assertEquals(Arrays.asList(a1, a2), all.get(alive));
 
-        Map<IProject, List<Marker>> one = MarkerRows.groupMarkersByProject(manager, "Other"); //$NON-NLS-1$
+        Map<IProject, List<Marker>> one = MarkerRows.groupMarkersByProject(manager, "Other", other, null); //$NON-NLS-1$
         assertEquals(Collections.singleton(other), one.keySet());
+    }
+
+    @Test
+    public void testExistsIsAskedOncePerProjectNotPerMarker()
+    {
+        IProject alive = project("Alive", true); //$NON-NLS-1$
+        IProject deleted = project("Deleted", false); //$NON-NLS-1$
+        Marker a1 = markerIn(alive);
+        Marker a2 = markerIn(alive);
+        Marker a3 = markerIn(alive);
+        Marker d1 = markerIn(deleted);
+        Marker d2 = markerIn(deleted);
+        IMarkerManager manager = mock(IMarkerManager.class);
+        when(manager.markers()).thenAnswer(inv -> Stream.of(a1, d1, a2, d2, a3));
+
+        Map<IProject, List<Marker>> all = MarkerRows.groupMarkersByProject(manager, null);
+
+        assertEquals(Collections.singletonMap(alive, Arrays.asList(a1, a2, a3)), all);
+        verify(alive, times(1)).exists();
+        verify(deleted, times(1)).exists();
+    }
+
+    @Test
+    public void testTheIndexNarrowsTheWalkToTheProjectAndTheSeverity()
+    {
+        IProject alive = project("Alive", true); //$NON-NLS-1$
+        IProject other = project("Other", true); //$NON-NLS-1$
+        Marker major = markerIn(alive, MarkerSeverity.MAJOR);
+        Marker minor = markerIn(alive, MarkerSeverity.MINOR);
+        Marker otherMajor = markerIn(other, MarkerSeverity.MAJOR);
+        Marker major2 = markerIn(alive, MarkerSeverity.MAJOR);
+        MarkerIndexFixture index = new MarkerIndexFixture(major, otherMajor, minor, major2);
+
+        Map<IProject, List<Marker>> grouped =
+            MarkerRows.groupMarkersByProject(index.manager(), "Alive", alive, MarkerSeverity.MAJOR); //$NON-NLS-1$
+
+        assertEquals(Collections.singletonMap(alive, Arrays.asList(major, major2)), grouped);
+        assertEquals("one index read", 1, index.calls().size()); //$NON-NLS-1$
+        assertEquals(Arrays.asList(Collections.singleton(MarkerIndex.PROJECT), Collections.singleton(MarkerIndex.SEVERITY)),
+            index.indexesOf(0));
+    }
+
+    @Test
+    public void testWithoutProjectOrSeverityTheWalkIsUnfiltered()
+    {
+        IProject alive = project("Alive", true); //$NON-NLS-1$
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(alive, MarkerSeverity.MAJOR));
+
+        MarkerRows.groupMarkersByProject(index.manager(), null, null, null);
+        MarkerRows.indexedMarkers(index.manager(), null, MarkerSeverity.MINOR).count();
+
+        assertEquals(2, index.calls().size());
+        assertTrue("no filter reads every open project", index.calls().get(0).isEmpty()); //$NON-NLS-1$
+        assertEquals(Arrays.asList(Collections.singleton(MarkerIndex.SEVERITY)), index.indexesOf(1));
+    }
+
+    @Test
+    public void testAProjectThatIsNotOpenGivesNoMarkersWithoutReadingTheIndex()
+    {
+        IProject closed = project("Closed", true); //$NON-NLS-1$
+        when(closed.isOpen()).thenReturn(false);
+        IMarkerManager manager = mock(IMarkerManager.class);
+
+        assertTrue(MarkerRows.groupMarkersByProject(manager, "Closed", closed, null).isEmpty()); //$NON-NLS-1$
+        assertEquals(0, MarkerRows.indexedMarkers(manager, closed, MarkerSeverity.MAJOR).count());
+        verifyZeroInteractions(manager);
+    }
+
+    @Test
+    public void testTheIndexedGroupingKeepsTheMarkersOfTheFullWalk()
+    {
+        IProject p = project("P", true); //$NON-NLS-1$
+        IProject q = project("Q", true); //$NON-NLS-1$
+        IProject gone = project("Gone", false); //$NON-NLS-1$
+        List<Marker> markers = Arrays.asList(markerIn(q, MarkerSeverity.MINOR), markerIn(p, MarkerSeverity.MAJOR),
+            markerIn(gone, MarkerSeverity.MAJOR), markerIn(p, MarkerSeverity.MINOR), markerIn(null, MarkerSeverity.MAJOR),
+            markerIn(q, MarkerSeverity.MAJOR), markerIn(p, MarkerSeverity.TRIVIAL), markerIn(p, MarkerSeverity.MAJOR));
+        IMarkerManager manager = new MarkerIndexFixture(markers.toArray(new Marker[0])).manager();
+        List<MarkerSeverity> severities = new ArrayList<>(Arrays.asList(MarkerSeverity.values()));
+        severities.add(null);
+
+        for (IProject project : Arrays.asList(p, q, null))
+        {
+            String name = project != null ? project.getName() : null;
+            for (MarkerSeverity severity : severities)
+            {
+                // The full walk as before: every marker, then the name check and the exact severity check.
+                Map<IProject, List<Marker>> expected = new LinkedHashMap<>();
+                MarkerRows.groupMarkersByProject(manager, name, null, null).forEach((owner, owned) -> {
+                    for (Marker marker : owned)
+                    {
+                        if (severity == null || marker.getSeverity() == severity)
+                        {
+                            expected.computeIfAbsent(owner, k -> new ArrayList<>()).add(marker);
+                        }
+                    }
+                });
+                assertEquals(name + "/" + severity, expected, //$NON-NLS-1$
+                    MarkerRows.groupMarkersByProject(manager, name, project, severity));
+                assertEquals("the other severities are the full walk: " + name + "/" + severity, //$NON-NLS-1$ //$NON-NLS-2$
+                    MarkerRows.groupMarkersByProject(manager, name, null, null),
+                    MarkerRows.otherSeveritiesScope(manager, name, project, severity,
+                        MarkerRows.groupMarkersByProject(manager, name, project, severity)));
+            }
+        }
+    }
+
+    @Test
+    public void testTheRawUriTestRefusesAModuleThatIsNotAsked()
+    {
+        Set<String> keysA = MarkerRows.modulePathKeys(Arrays.asList(MODULE_A));
+        assertFalse(MarkerRows.rawUriMayHoldModule("platform:/resource/P/src/" + MODULE_B + "#/0", keysA)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MarkerRows.rawUriMayHoldModule("platform:/resource/P/src/" + MODULE_A + "#/0", keysA)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("any case", MarkerRows.rawUriMayHoldModule( //$NON-NLS-1$
+            "platform:/resource/P/src/COMMONMODULES/a/module.BSL#/0", keysA)); //$NON-NLS-1$
+        Set<String> cyrillic = MarkerRows.modulePathKeys(Arrays.asList("CommonModules/\u0410/Module.bsl")); //$NON-NLS-1$
+        assertTrue("an escaped name is compared decoded", MarkerRows.rawUriMayHoldModule( //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/%D0%90/Module.bsl#/0", cyrillic)); //$NON-NLS-1$
+        assertFalse(MarkerRows.rawUriMayHoldModule("platform:/resource/P/src/CommonModules/%D0%91/Module.bsl#/0", //$NON-NLS-1$
+            cyrillic));
+        assertFalse("no URI holds no module", MarkerRows.rawUriMayHoldModule(null, keysA)); //$NON-NLS-1$
+        assertTrue("no keys refuse nothing", MarkerRows.rawUriMayHoldModule(null, Collections.<String> emptySet())); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRawUriTestNeverRefusesWhatTheParsedPathKeeps()
+    {
+        List<String> uris = Arrays.asList(null, "", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/B/Module.bsl", //$NON-NLS-1$
+            "platform:/resource/P/src/commonmodules/a/MODULE.BSL#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/%D0%90/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/%D0%B0/Module.bsl", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A%20B/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A%5CB/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src//CommonModules/A/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/src/CommonModules/A/Module.bsl#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A/Module.bsl?x=1#/0", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A%zz/Module.bsl", //$NON-NLS-1$
+            "platform:/resource/P/src/CommonModules/A/Module.mdo#/0", //$NON-NLS-1$
+            "platform:/resource/P/CommonModules/A/Module.bsl#/0", //$NON-NLS-1$
+            "file:/P/src/CommonModules/A/Module.bsl", //$NON-NLS-1$
+            "C:\\P\\src\\CommonModules\\A\\Module.bsl"); //$NON-NLS-1$
+        List<Set<String>> keySets = Arrays.asList(MarkerRows.modulePathKeys(Arrays.asList(MODULE_A)),
+            MarkerRows.modulePathKeys(Arrays.asList(MODULE_B, MODULE_A)),
+            MarkerRows.modulePathKeys(Arrays.asList("CommonModules/\u0410/Module.bsl")), //$NON-NLS-1$
+            MarkerRows.modulePathKeys(Arrays.asList("commonmodules/\u0430/module.bsl")), //$NON-NLS-1$
+            MarkerRows.modulePathKeys(Arrays.asList("CommonModules/A B/Module.bsl")), //$NON-NLS-1$
+            MarkerRows.modulePathKeys(Arrays.asList("CommonModules/A/B/Module.bsl")), //$NON-NLS-1$
+            MarkerRows.modulePathKeys(Arrays.asList("CommonModules/A%zz/Module.bsl"))); //$NON-NLS-1$
+
+        int kept = 0;
+        for (String uri : uris)
+        {
+            for (Set<String> keys : keySets)
+            {
+                boolean parsed = MarkerRows.modulePathMatches(MarkerRows.resolveBslModulePath(uri), keys);
+                assertEquals(uri + " " + keys, parsed, MarkerRows.moduleLocationMatches(markerWithUri(uri), keys)); //$NON-NLS-1$
+                if (parsed)
+                {
+                    kept++;
+                    assertTrue(uri + " " + keys, MarkerRows.rawUriMayHoldModule(uri, keys)); //$NON-NLS-1$
+                }
+            }
+        }
+        assertTrue("the corpus holds matches: " + kept, kept >= 6); //$NON-NLS-1$
     }
 
     @Test
@@ -199,10 +369,29 @@ public class MarkerRowsModulePathTest
         return marker;
     }
 
+    private static Marker markerWithUri(String uriToProblem)
+    {
+        Marker marker = mock(Marker.class);
+        ExtraInfo info = new ExtraInfo();
+        if (uriToProblem != null)
+        {
+            info.put("uriToProblem", uriToProblem); //$NON-NLS-1$
+        }
+        when(marker.getExtraInfo()).thenReturn(info);
+        return marker;
+    }
+
     private static Marker markerIn(IProject project)
     {
         Marker marker = mock(Marker.class);
         when(marker.getProject()).thenReturn(project);
+        return marker;
+    }
+
+    private static Marker markerIn(IProject project, MarkerSeverity severity)
+    {
+        Marker marker = markerIn(project);
+        when(marker.getSeverity()).thenReturn(severity);
         return marker;
     }
 
@@ -211,6 +400,7 @@ public class MarkerRowsModulePathTest
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn(name);
         when(project.exists()).thenReturn(exists);
+        when(project.isOpen()).thenReturn(exists);
         return project;
     }
 

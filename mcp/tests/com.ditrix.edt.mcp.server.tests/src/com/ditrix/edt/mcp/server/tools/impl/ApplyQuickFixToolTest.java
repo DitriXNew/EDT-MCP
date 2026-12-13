@@ -11,18 +11,27 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
+import com._1c.g5.v8.dt.validation.marker.Marker;
+import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.MarkerMatch;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.SelectorArgument;
+import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
 import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
 
 /**
@@ -514,4 +523,49 @@ public class ApplyQuickFixToolTest
             new ArrayList<>(ApplyQuickFixTool.undeterminableFallback(null, "TestConfiguration"))); //$NON-NLS-1$
     }
 
+    @Test
+    public void testFindMatchesReadsOnlyTheProjectsMarkersThroughTheIndex()
+    {
+        IProject target = openProject("P"); //$NON-NLS-1$
+        Marker mine = markerIn(target, "SU1"); //$NON-NLS-1$
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(openProject("Q"), "SU1"), mine, //$NON-NLS-1$ //$NON-NLS-2$
+            markerIn(target, "SU2")); //$NON-NLS-1$
+
+        List<MarkerMatch> matches = ApplyQuickFixTool.findMatches(index.manager(), null, target, "su1", null, 0); //$NON-NLS-1$
+
+        assertEquals(1, matches.size());
+        assertSame(mine, matches.get(0).marker);
+        assertEquals("one index read, narrowed to the project", //$NON-NLS-1$
+            Collections.singletonList(Collections.singleton(MarkerIndex.PROJECT)), index.indexesOf(0));
+        assertEquals(1, index.calls().size());
+    }
+
+    @Test
+    public void testFindMatchesInAProjectThatIsNotOpenReadsNoIndex()
+    {
+        IProject closed = mock(IProject.class);
+        when(closed.getName()).thenReturn("Closed"); //$NON-NLS-1$
+        IMarkerManager manager = mock(IMarkerManager.class);
+
+        assertTrue(ApplyQuickFixTool.findMatches(manager, null, closed, "SU1", null, 0).isEmpty()); //$NON-NLS-1$
+        verifyZeroInteractions(manager);
+    }
+
+    private static IProject openProject(String name)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        return project;
+    }
+
+    private static Marker markerIn(IProject project, String checkCode)
+    {
+        Marker marker = mock(Marker.class);
+        when(marker.getProject()).thenReturn(project);
+        when(marker.getCheckId()).thenReturn(checkCode);
+        when(marker.getMessage()).thenReturn("msg"); //$NON-NLS-1$
+        return marker;
+    }
 }

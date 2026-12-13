@@ -262,7 +262,8 @@ public class GetProblemSummaryTool implements IMcpTool
 
             MarkerSeverity severityFilter = severity != null
                 ? MarkerSeverity.valueOf(severity.toUpperCase(Locale.ROOT)) : null;
-            Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager, projectName);
+            Map<IProject, List<Marker>> markersByProject =
+                MarkerRows.groupMarkersByProject(markerManager, projectName, project, severityFilter);
             List<SummaryRow> rows = collectRows(markersByProject,
                 EdtAccess.projects().getBmModelManager(), severityFilter, checkId,
                 MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
@@ -275,8 +276,9 @@ public class GetProblemSummaryTool implements IMcpTool
             {
                 // A severity that leaves nothing must not read like a clean scope (#918): count what the
                 // other filters keep at the other levels. Run only on an empty answer, without the model read.
-                List<SummaryRow> unfiltered = collectRows(markersByProject, EdtAccess.projects().getBmModelManager(),
-                    null, checkId, MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
+                List<SummaryRow> unfiltered = collectRows(MarkerRows.otherSeveritiesScope(markerManager, projectName,
+                    project, severityFilter, markersByProject), EdtAccess.projects().getBmModelManager(), null, checkId,
+                    MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
                     null, false);
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
             }
@@ -624,6 +626,7 @@ public class GetProblemSummaryTool implements IMcpTool
             }
             
             // Validate project if specified
+            IProject indexProject = null;
             if (projectName != null && !projectName.isEmpty())
             {
                 ProjectContext ctx = ProjectContext.of(projectName);
@@ -631,6 +634,7 @@ public class GetProblemSummaryTool implements IMcpTool
                 {
                     return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
                 }
+                indexProject = ctx.project();
             }
             
             // Summary structure: projectName -> severity -> count
@@ -644,7 +648,7 @@ public class GetProblemSummaryTool implements IMcpTool
             }
             
             // Get all markers
-            Stream<Marker> markerStream = markerManager.markers();
+            Stream<Marker> markerStream = MarkerRows.indexedMarkers(markerManager, indexProject, null);
             final String filterProject = projectName;
 
             markerStream.forEach(marker -> accumulateMarker(marker, filterProject, projectSummaries, totals));
