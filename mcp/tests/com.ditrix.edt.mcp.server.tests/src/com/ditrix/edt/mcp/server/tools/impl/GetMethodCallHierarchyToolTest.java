@@ -802,6 +802,26 @@ public class GetMethodCallHierarchyToolTest
     }
 
     @Test
+    public void testPrefilterOnAPoolKeepsTheExaminedFilesAPrefixWhenTheBudgetRunsOut()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 1000).boxed().toList();
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+        byte[] verdicts = CandidateModules.prefilterInOrder(files, i -> "Call();", //$NON-NLS-1$
+            text -> true, () -> checks.incrementAndGet() > 100, 4);
+        int examined = 0;
+        while (examined < verdicts.length && verdicts[examined] == CandidateModules.PREFILTER_MENTIONS)
+        {
+            examined++;
+        }
+        // Batch 0 may start last and examine nothing; the rule is only that nothing after a gap is examined.
+        assertTrue("the budget cut the walk", examined < verdicts.length); //$NON-NLS-1$
+        for (int i = examined; i < verdicts.length; i++)
+        {
+            assertEquals("file " + i, CandidateModules.PREFILTER_NOT_EXAMINED, verdicts[i]); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testPrefilterPropagatesAReaderFailure()
     {
         java.util.List<Integer> files = java.util.stream.IntStream.range(0, 300).boxed().toList();

@@ -230,7 +230,8 @@ public final class CandidateModules
     /**
      * Reads and tests {@code files} on a bounded pool ({@link InOrderPool}) and returns one verdict
      * per file in INPUT order, so the candidates keep the order a serial pass would give them. A file
-     * the time budget reached first is {@link #PREFILTER_NOT_EXAMINED}. A failure of {@code reader}
+     * the time budget reached first is {@link #PREFILTER_NOT_EXAMINED}, and so is every file after it, so the
+     * examined files are a prefix as in a serial pass. A failure of {@code reader}
      * other than an unreadable file (which it reports as {@code null}) is rethrown as it is; of several,
      * the one of the earliest file that failed. {@code reader} runs on pool threads in the caller's read
      * scope ({@link ProjectRestartEvidence#propagateReadScope}), so it classifies a failure as the caller would.
@@ -247,6 +248,7 @@ public final class CandidateModules
         java.util.function.Predicate<String> mentions, BooleanSupplier expired, int threads)
     {
         byte[] verdicts = new byte[files.size()];
+        boolean[] cut = new boolean[1];
         java.util.function.Consumer<Runnable> inReadScope = ProjectRestartEvidence.propagateReadScope(Runnable::run);
         InOrderPool.forEachInOrder(files, file -> {
             String[] read = new String[1];
@@ -255,7 +257,11 @@ public final class CandidateModules
             return text == null ? PREFILTER_UNREADABLE
                 : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
         }, expired, threads, "MCP-callers-prefilter", //$NON-NLS-1$
-            (i, verdict) -> verdicts[i] = verdict == null ? PREFILTER_NOT_EXAMINED : verdict);
+            (i, verdict) -> {
+                // Threads stop mid-batch at different points; keep the examined files a prefix.
+                cut[0] |= verdict == null;
+                verdicts[i] = cut[0] ? PREFILTER_NOT_EXAMINED : verdict;
+            });
         return verdicts;
     }
 

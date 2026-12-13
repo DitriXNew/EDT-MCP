@@ -1055,6 +1055,54 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void unloadClearsTheScopesOfEveryWalkLoadedModuleBeforeItsUnloadAndNeverOfAnInitialOne() throws Exception
+    {
+        var scopes = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class);
+        var services = org.mockito.Mockito.mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+        org.mockito.Mockito.when(services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class))
+            .thenReturn(scopes);
+        List<Module> cleared = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(call -> {
+            Module module = call.getArgument(0);
+            assertNotNull("cleared before the unload detaches it", module.eResource()); //$NON-NLS-1$
+            cleared.add(module);
+            return null;
+        }).when(scopes).clearScopes(org.mockito.ArgumentMatchers.any(Module.class));
+        var providers = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE
+            .getExtensionToFactoryMap();
+        providers.put("scopeclear", services); //$NON-NLS-1$
+        try
+        {
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+            Module initial = moduleIn(resources, "probe:/Initial.scopeclear"); //$NON-NLS-1$
+            var resolver = new BslCallTargetResolver((access, expired) -> List.of());
+            var ctx = context(null, "TestConfiguration", resources, //$NON-NLS-1$
+                (Consumer<Runnable>)Runnable::run, resolver);
+            Module first = moduleIn(resources, "probe:/First.scopeclear"); //$NON-NLS-1$
+            Module second = moduleIn(resources, "probe:/Second.scopeclear"); //$NON-NLS-1$
+            var unload = CandidateModules.class.getDeclaredMethod("unloadWalkResources", ctx.getClass()); //$NON-NLS-1$
+            unload.setAccessible(true);
+            unload.invoke(null, ctx);
+            assertEquals(List.of(first, second), cleared);
+            assertEquals(List.of(initial.eResource()), resources.getResources());
+            assertFalse(cleared.contains(initial));
+        }
+        finally
+        {
+            providers.remove("scopeclear"); //$NON-NLS-1$
+        }
+    }
+
+    private static Module moduleIn(org.eclipse.emf.ecore.resource.ResourceSet resources, String uri)
+    {
+        var resource = new org.eclipse.emf.ecore.resource.impl.ResourceImpl(URI.createURI(uri));
+        Module module = BslFactory.eINSTANCE.createModule();
+        resource.getContents().add(module);
+        resources.getResources().add(resource);
+        return module;
+    }
+
+    @Test
     public void aScopeCacheFailureReachesTheWarningOnEveryCall()
     {
         IllegalStateException failure = new IllegalStateException("no scope provider"); //$NON-NLS-1$
