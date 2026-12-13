@@ -115,14 +115,17 @@ public final class AddressProblemReport
                     limit, unresolvedShown, unresolvedFilteredOut, true,
                     filterVariantsByProject(resolution.scopeByProject), MarkerRows.modulePathKeys(modulePaths),
                     offset);
-                Map<IProject, List<Marker>> markersByProject =
-                    MarkerRows.groupMarkersByProject(markerManager, projectName, collectContext.severityFilter);
+                IProject indexProject = MarkerRows.indexProject(projectName);
+                Set<String> moduleIds = MarkerRows.moduleObjectIds(indexProject, modulePaths);
+                Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager,
+                    projectName, indexProject, collectContext.severityFilter, moduleIds);
                 errors = ProblemMarkers.collectErrors(markersByProject, bmModelManager, collectContext);
                 total = collectContext.total();
                 if (total == 0)
                 {
                     ProblemMarkers.appendOtherSeverities(otherSeverities, MarkerRows.otherSeveritiesScope(markerManager,
-                        projectName, collectContext.severityFilter, markersByProject), bmModelManager, collectContext);
+                        projectName, indexProject, collectContext.severityFilter, markersByProject, moduleIds),
+                        bmModelManager, collectContext);
                 }
             }
 

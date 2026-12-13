@@ -20,9 +20,10 @@ import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 
 /**
  * A marker manager whose {@code markers(MarkerFilter...)} narrows like EDT's marker index: a filter keeps
- * the markers whose project and severity are among its {@link MarkerIndex#PROJECT} and
- * {@link MarkerIndex#SEVERITY} values, several filters are ANDed, and no filter gives every marker. The
- * markers keep the given order, and the filters of every call are recorded.
+ * the markers whose project, severity and object id are among its {@link MarkerIndex#PROJECT},
+ * {@link MarkerIndex#SEVERITY} and {@link MarkerIndex#OBJECT_ID} values (an object id compared as text, as
+ * EDT indexes it), several filters are ANDed, and no filter gives every marker. The markers keep the given
+ * order, and the filters of every call are recorded.
  */
 public final class MarkerIndexFixture
 {
@@ -78,8 +79,11 @@ public final class MarkerIndexFixture
         {
             Set<Object> projects = filter.getValues(MarkerIndex.PROJECT);
             Set<Object> severities = filter.getValues(MarkerIndex.SEVERITY);
+            Set<Object> objectIds = filter.getValues(MarkerIndex.OBJECT_ID);
             if ((projects != null && !projects.isEmpty() && !projects.contains(marker.getProject()))
-                || (severities != null && !severities.isEmpty() && !severities.contains(marker.getSeverity())))
+                || (severities != null && !severities.isEmpty() && !severities.contains(marker.getSeverity()))
+                || (objectIds != null && !objectIds.isEmpty() && objectIds.stream().map(String::valueOf)
+                    .noneMatch(String.valueOf(marker.getMarkerObjectId())::equals)))
             {
                 return false;
             }

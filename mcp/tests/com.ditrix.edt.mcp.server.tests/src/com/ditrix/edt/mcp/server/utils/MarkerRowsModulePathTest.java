@@ -10,6 +10,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -27,7 +28,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.Path;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.validation.marker.IExtraInfoMap;
@@ -276,6 +281,55 @@ public class MarkerRowsModulePathTest
     }
 
     @Test
+    public void testTheModuleIndexReadsOnlyTheRequestedModuleAndKeepsEveryRowOfTheFullWalk() throws Exception
+    {
+        IProject p = projectWithModules("P", MODULE_A, MODULE_B); //$NON-NLS-1$
+        Marker a1 = moduleMarker(p, MODULE_A, MarkerSeverity.MAJOR);
+        Marker b1 = moduleMarker(p, MODULE_B, MarkerSeverity.MAJOR);
+        Marker metadata = markerIn(p, MarkerSeverity.MAJOR);
+        when(metadata.getMarkerObjectId()).thenReturn(Long.valueOf(7));
+        Marker a2 = moduleMarker(p, MODULE_A, MarkerSeverity.MINOR);
+        MarkerIndexFixture index = new MarkerIndexFixture(a1, b1, metadata, a2);
+        List<String> paths = Arrays.asList(MODULE_A);
+
+        Set<String> ids = MarkerRows.moduleObjectIds(p, paths);
+        Map<IProject, List<Marker>> narrowed = MarkerRows.groupMarkersByProject(index.manager(), "P", p, null, ids); //$NON-NLS-1$
+
+        assertEquals(Collections.singleton("/P/src/" + MODULE_A), ids); //$NON-NLS-1$
+        assertEquals("EDT reads the asked module's markers only", //$NON-NLS-1$
+            Collections.singletonMap(p, Arrays.asList(a1, a2)), narrowed);
+        assertEquals(Arrays.asList(Collections.singleton(MarkerIndex.PROJECT),
+            Collections.singleton(MarkerIndex.OBJECT_ID)), index.indexesOf(0));
+        assertEquals(kept(MarkerRows.groupMarkersByProject(index.manager(), "P", p, null), null, paths), //$NON-NLS-1$
+            kept(narrowed, null, paths));
+        assertEquals("the other-severities scope keeps the module narrowing", //$NON-NLS-1$
+            Collections.singletonMap(p, Arrays.asList(a1, a2)),
+            MarkerRows.otherSeveritiesScope(index.manager(), "P", p, MarkerSeverity.BLOCKER, //$NON-NLS-1$
+                MarkerRows.groupMarkersByProject(index.manager(), "P", p, MarkerSeverity.BLOCKER, ids), ids)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAModulePathWithNoModuleFileLeavesTheWalkUnnarrowedAndLosesNoStaleMarker() throws Exception
+    {
+        String gone = "CommonModules/Gone/Module.bsl"; //$NON-NLS-1$
+        IProject p = projectWithModules("P", MODULE_A); //$NON-NLS-1$
+        Marker a1 = moduleMarker(p, MODULE_A, MarkerSeverity.MAJOR);
+        Marker stale = moduleMarker(p, gone, MarkerSeverity.MAJOR);
+        Marker b1 = moduleMarker(p, MODULE_B, MarkerSeverity.MAJOR);
+        MarkerIndexFixture index = new MarkerIndexFixture(a1, stale, b1);
+        List<String> paths = Arrays.asList(MODULE_A, gone);
+
+        Set<String> ids = MarkerRows.moduleObjectIds(p, paths);
+        Map<IProject, List<Marker>> grouped = MarkerRows.groupMarkersByProject(index.manager(), "P", p, null, ids); //$NON-NLS-1$
+
+        assertTrue("one path the index cannot express means no module narrowing", ids.isEmpty()); //$NON-NLS-1$
+        assertEquals(Arrays.asList(Collections.singleton(MarkerIndex.PROJECT)), index.indexesOf(0));
+        assertEquals(Arrays.asList(a1, stale), kept(grouped, null, paths));
+        assertEquals(kept(MarkerRows.groupMarkersByProject(index.manager(), "P", p, null), null, paths), //$NON-NLS-1$
+            kept(grouped, null, paths));
+    }
+
+    @Test
     public void testTheRawUriTestRefusesAModuleThatIsNotAsked()
     {
         Set<String> keysA = MarkerRows.modulePathKeys(Arrays.asList(MODULE_A));
@@ -393,6 +447,49 @@ public class MarkerRowsModulePathTest
         Marker marker = markerIn(project);
         when(marker.getSeverity()).thenReturn(severity);
         return marker;
+    }
+
+    /** The markers of a grouping the per-marker check keeps for {@code modulePaths}, in walk order. */
+    private static List<Marker> kept(Map<IProject, List<Marker>> grouped, MarkerSeverity severity,
+        List<String> modulePaths)
+    {
+        Set<String> keys = MarkerRows.modulePathKeys(modulePaths);
+        List<Marker> kept = new ArrayList<>();
+        grouped.values().forEach(markers -> markers.stream()
+            .filter(marker -> MarkerRows.matches(marker, severity, null, Collections.<String> emptySet(), keys, null,
+                new int[1], false))
+            .forEach(kept::add));
+        return kept;
+    }
+
+    /** A BSL module problem as EDT stores it: keyed by the module file, its problem URI inside that file. */
+    private static Marker moduleMarker(IProject project, String modulePath, MarkerSeverity severity)
+    {
+        Marker marker = markerIn(project, severity);
+        String file = "/" + project.getName() + "/src/" + modulePath; //$NON-NLS-1$ //$NON-NLS-2$
+        when(marker.getMarkerObjectId()).thenReturn(file);
+        ExtraInfo info = new ExtraInfo();
+        info.put("uriToProblem", "platform:/resource" + file + "#/0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        when(marker.getExtraInfo()).thenReturn(info);
+        return marker;
+    }
+
+    /** An open project whose source folder holds exactly the given module files. */
+    private static IProject projectWithModules(String name, String... modulePaths) throws Exception
+    {
+        IProject project = project(name, true);
+        IFile missing = mock(IFile.class);
+        when(project.getFile(any(IPath.class))).thenReturn(missing);
+        when(project.members()).thenReturn(new IResource[0]);
+        for (String modulePath : modulePaths)
+        {
+            IFile file = mock(IFile.class);
+            when(file.exists()).thenReturn(true);
+            when(file.getProjectRelativePath()).thenReturn(new Path("src/" + modulePath)); //$NON-NLS-1$
+            when(file.getFullPath()).thenReturn(new Path("/" + name + "/src/" + modulePath)); //$NON-NLS-1$ //$NON-NLS-2$
+            when(project.getFile(new Path("src/" + modulePath))).thenReturn(file); //$NON-NLS-1$
+        }
+        return project;
     }
 
     private static IProject project(String name, boolean exists)

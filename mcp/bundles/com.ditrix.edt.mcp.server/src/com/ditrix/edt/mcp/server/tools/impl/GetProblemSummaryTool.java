@@ -262,8 +262,9 @@ public class GetProblemSummaryTool implements IMcpTool
 
             MarkerSeverity severityFilter = severity != null
                 ? MarkerSeverity.valueOf(severity.toUpperCase(Locale.ROOT)) : null;
+            Set<String> moduleIds = MarkerRows.moduleObjectIds(project, modulePaths);
             Map<IProject, List<Marker>> markersByProject =
-                MarkerRows.groupMarkersByProject(markerManager, projectName, project, severityFilter);
+                MarkerRows.groupMarkersByProject(markerManager, projectName, project, severityFilter, moduleIds);
             List<SummaryRow> rows = collectRows(markersByProject,
                 EdtAccess.projects().getBmModelManager(), severityFilter, checkId,
                 MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
@@ -277,7 +278,8 @@ public class GetProblemSummaryTool implements IMcpTool
                 // A severity that leaves nothing must not read like a clean scope (#918): count what the
                 // other filters keep at the other levels. Run only on an empty answer, without the model read.
                 List<SummaryRow> unfiltered = collectRows(MarkerRows.otherSeveritiesScope(markerManager, projectName,
-                    project, severityFilter, markersByProject), EdtAccess.projects().getBmModelManager(), null, checkId,
+                    project, severityFilter, markersByProject, moduleIds), EdtAccess.projects().getBmModelManager(),
+                    null, checkId,
                     MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
                     null, false);
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
