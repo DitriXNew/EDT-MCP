@@ -124,9 +124,10 @@ public class InOrderPoolTest
             }
             if (i == 0)
             {
-                // The first batch lags until the other thread has run out of work: by then every batch
-                // handed to the pool has run, and an unbounded pool would have handed it every item.
-                spinUntil(() -> idle(other.get()));
+                // The first batch lags until the window has started and the other thread has run out of work.
+                // The other thread may finish its first batch before the caller hands out the rest, so idle alone
+                // is not the end of the window; an unbounded pool would have handed it every item by then.
+                spinUntil(() -> started.get() >= 1 + 3 * BATCH && idle(other.get()));
                 startedWhileTheFirstLagged[0] = started.get();
             }
             return i;
