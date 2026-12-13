@@ -131,7 +131,11 @@ public class ReadModuleSourceTool implements IMcpTool
         try
         {
             // Get file
-            IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
+            IFile file = BslModuleUtils.resolveReadableFile(project, modulePath);
+            if (file == null)
+            {
+                return ToolResult.error(BslModuleUtils.missingModule(modulePath)).toJson();
+            }
             if (!file.exists())
             {
                 return ToolResult.error("File not found: src/" + modulePath + //$NON-NLS-1$

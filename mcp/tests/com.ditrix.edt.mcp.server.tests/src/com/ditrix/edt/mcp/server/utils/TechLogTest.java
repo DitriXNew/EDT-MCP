@@ -1114,4 +1114,11 @@ public class TechLogTest
             assertFalse(Files.exists(Path.of(System.getProperty("java.io.tmpdir"))
                 .resolve("edt-mcp-tech-log-" + TechLogAnalysis.hash(target.toString()) + ".lock")));
     }
+
+    /** Copy into the disposable workspace's allowed test tree before passing the path to a tool. */
+    public static Path syntheticFixture(TemporaryFolder inputs) throws IOException
+    {
+        return Files.copy(root().resolve("tests/fixtures/tech-log/synthetic.log"),
+            inputs.getRoot().toPath().resolve("synthetic.log"));
+    }
 }

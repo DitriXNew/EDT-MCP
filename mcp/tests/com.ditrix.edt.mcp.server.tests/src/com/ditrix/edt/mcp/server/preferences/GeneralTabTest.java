@@ -141,8 +141,10 @@ public class GeneralTabTest
         Spinner wait = field("consentWaitSpinner", Spinner.class);
         assertEquals(45, wait.getSelection());
         assertEquals(15, wait.getMinimum());
-        assertEquals(600, wait.getMaximum());
-        assertEquals(Messages.GeneralTab_ConsentWait_Tooltip, wait.getToolTipText());
+        // The consent wait reserves time for application lookups, shell probing and delivery.
+        assertEquals(411, wait.getMaximum());
+        assertEquals(org.eclipse.osgi.util.NLS.bind(Messages.GeneralTab_ConsentWait_Tooltip, 15, 411),
+            wait.getToolTipText());
         wait.setSelection(90);
         tab.performOk();
         assertEquals(90, ConsentSettingsService.getInstance().getPromptWaitSeconds());
@@ -453,5 +455,18 @@ public class GeneralTabTest
         Field field = GeneralTab.class.getDeclaredField(name);
         field.setAccessible(true);
         return type.cast(field.get(tab));
+    }
+
+    @Test
+    public void allowedRootsAreSavedAndRestored() throws Exception
+    {
+        var roots = field("allowedRootsText", org.eclipse.swt.widgets.Text.class);
+        assertEquals("", roots.getText());
+        roots.setText("/first;/second");
+        tab.performOk();
+        assertEquals("/first;/second", store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
+        tab.performDefaults();
+        assertEquals("", roots.getText());
+        assertEquals("/first;/second", store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
     }
 }

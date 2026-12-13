@@ -10,6 +10,7 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
@@ -77,6 +78,14 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
             + "Handle this file as confidential."; //$NON-NLS-1$
 
     private final Path logFile;
+    private final FilePolicy policy;
+
+    /** Called on the writer thread before opening a file, after the previous writer has drained. */
+    @FunctionalInterface
+    public interface FilePolicy
+    {
+        void prepare(Path path) throws IOException;
+    }
 
     /** Bounded buffer of pre-formatted JSON lines awaiting the writer thread. */
     private final BlockingQueue<String> queue;
@@ -121,18 +130,20 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
 
     /**
      * Creates a sink writing to {@code logFile}. Package-private: production code
-     * goes through {@link #reconfigure()} / {@link #createIfEnabled(boolean, String)};
+     * goes through {@link #reconfigure(FilePolicy)} / {@link #createIfEnabled(FilePolicy, boolean, String)};
      * tests construct directly against a temporary path.
      *
+     * @param policy the host file checks to run before opening the log
      * @param logFile the target log file (its parent directory is created on demand)
      */
-    McpCallHistoryFileLog(Path logFile)
+    McpCallHistoryFileLog(FilePolicy policy, Path logFile)
     {
-        this(logFile, 5000);
+        this(policy, logFile, 5000);
     }
 
-    McpCallHistoryFileLog(Path logFile, long predecessorWaitMillis)
+    McpCallHistoryFileLog(FilePolicy policy, Path logFile, long predecessorWaitMillis)
     {
+        this.policy = Objects.requireNonNull(policy);
         this.logFile = logFile.toAbsolutePath().normalize();
         this.predecessorWaitMillis = predecessorWaitMillis;
         this.queue = new ArrayBlockingQueue<>(DEFAULT_CAPACITY);
@@ -141,7 +152,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
     }
 
     /**
-     * Guards {@link #active} so {@link #reconfigure()} and {@link #shutdown()} swap the
+     * Guards {@link #active} so {@link #reconfigure(FilePolicy)} and {@link #shutdown()} swap the
      * current sink atomically with respect to each other.
      */
     private static final Object ACTIVE_LOCK = new Object();
@@ -174,13 +185,15 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
      * immediately without an EDT restart. Idempotent and safe to call repeatedly.
      * Never throws: any failure is logged and swallowed so it cannot abort startup or
      * a preference save.
+     *
+     * @param policy the host file checks to run before opening the log
      */
-    public static void reconfigure()
+    public static void reconfigure(FilePolicy policy)
     {
         try
         {
             IPreferenceStore store = Activator.getDefault().getPreferenceStore();
-            swapActive(createIfEnabled(HistoryConfig.isFileLogEnabled(store), HistoryConfig.getFilePath(store)));
+            swapActive(createIfEnabled(policy, HistoryConfig.isFileLogEnabled(store), HistoryConfig.getFilePath(store)));
         }
         catch (RuntimeException e)
         {
@@ -279,11 +292,12 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
      * so opening an existing folder no longer fails as if it were the log file. The
      * folder itself is created on demand when the first record is written.
      *
+     * @param policy the host file checks to run before opening the log
      * @param enabled whether the file log is turned on
      * @param folder the target log folder (may be {@code null}/blank)
      * @return a new sink, or {@code null} when disabled or the folder is null/blank
      */
-    static McpCallHistoryFileLog createIfEnabled(boolean enabled, String folder)
+    static McpCallHistoryFileLog createIfEnabled(FilePolicy policy, boolean enabled, String folder)
     {
         if (!enabled)
         {
@@ -296,7 +310,7 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         try
         {
             Path dir = Paths.get(folder.trim());
-            return new McpCallHistoryFileLog(dir.resolve(LOG_FILE_NAME));
+            return new McpCallHistoryFileLog(policy, dir.resolve(LOG_FILE_NAME));
         }
         catch (RuntimeException e)
         {
@@ -479,9 +493,10 @@ public final class McpCallHistoryFileLog implements McpCallHistory.HistoryListen
         {
             Files.createDirectories(parent);
         }
-        boolean fresh = !Files.exists(logFile) || Files.size(logFile) == 0L;
+        policy.prepare(logFile);
+        boolean fresh = Files.size(logFile) == 0L;
         out = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8,
-            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            LinkOption.NOFOLLOW_LINKS, StandardOpenOption.APPEND);
         if (fresh)
         {
             out.write(warningHeaderLine());

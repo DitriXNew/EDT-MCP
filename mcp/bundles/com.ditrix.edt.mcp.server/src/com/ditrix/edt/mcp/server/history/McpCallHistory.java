@@ -136,6 +136,13 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
         append(method, toolName, requestJson, responseJson, durationMs, false, null);
     }
 
+    /** Omit both bodies, including rejected commands, echoes and nested arguments. */
+    public static boolean sensitive(String toolName)
+    {
+        return "set_infobase_credentials".equals(toolName) || "create_infobase".equals(toolName)
+            || "git".equals(toolName) || "ask_workmate".equals(toolName);
+    }
+
     private McpCallRecord append(String method, String toolName, String requestJson, String responseJson,
         long durationMs, boolean interrupted, BackgroundOutcome outcome)
     {
@@ -152,6 +159,11 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             int origRequestChars = requestJson == null ? 0 : requestJson.length();
             int origResponseChars = responseJson == null ? 0 : responseJson.length();
             boolean error = interrupted || StatsAggregator.isErrorResponse(responseJson);
+            if (sensitive(toolName))
+            {
+                requestJson = "{}";
+                responseJson = "{}";
+            }
             McpCallRecord entry = new McpCallRecord(System.currentTimeMillis(), method, toolName,
                 capPayload(requestJson), capPayload(responseJson), durationMs, origRequestChars,
                 origResponseChars, interrupted, error, outcome);

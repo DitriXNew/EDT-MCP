@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.history;
 
+import com.ditrix.edt.mcp.server.utils.PrivateLogFiles;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -106,21 +108,21 @@ public class McpCallHistoryFileLogTest
     public void createIfEnabledReturnsNullWhenDisabled()
     {
         assertNull("disabled must register/create nothing", //$NON-NLS-1$
-            McpCallHistoryFileLog.createIfEnabled(false, tmp.resolve("history.jsonl").toString())); //$NON-NLS-1$
+            McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, false, tmp.resolve("history.jsonl").toString())); //$NON-NLS-1$
     }
 
     @Test
     public void createIfEnabledReturnsNullForNullOrBlankPath()
     {
-        assertNull("null path is guarded", McpCallHistoryFileLog.createIfEnabled(true, null)); //$NON-NLS-1$
-        assertNull("blank path is guarded", McpCallHistoryFileLog.createIfEnabled(true, "   ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("null path is guarded", McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, true, null)); //$NON-NLS-1$
+        assertNull("blank path is guarded", McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, true, "   ")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void createIfEnabledReturnsSinkWhenEnabledWithPath()
     {
         try (McpCallHistoryFileLog sink =
-            McpCallHistoryFileLog.createIfEnabled(true, tmp.resolve("history.jsonl").toString())) //$NON-NLS-1$
+            McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, true, tmp.resolve("history.jsonl").toString())) //$NON-NLS-1$
         {
             assertNotNull("enabled + valid path must yield a sink", sink); //$NON-NLS-1$
         }
@@ -133,13 +135,14 @@ public class McpCallHistoryFileLogTest
         // KEY_FILE_PATH), so createIfEnabled must place a fixed log file INSIDE that
         // folder rather than opening the folder itself as the log file (which throws and
         // silently self-disables the sink). tmp is an existing directory - the normal case.
-        try (McpCallHistoryFileLog sink = McpCallHistoryFileLog.createIfEnabled(true, tmp.toString()))
+        try (McpCallHistoryFileLog sink = McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, true, tmp.toString()))
         {
             assertNotNull("enabled + an existing folder must yield a sink", sink); //$NON-NLS-1$
             sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 1))); //$NON-NLS-1$
         }
 
         Path expected = tmp.resolve(McpCallHistoryFileLog.LOG_FILE_NAME);
+        com.ditrix.edt.mcp.server.ipc.PrivatePaths.verifyFile(expected);
         assertTrue("a JSONL file must be created inside the configured folder", Files.exists(expected)); //$NON-NLS-1$
         List<String> lines = Files.readAllLines(expected, StandardCharsets.UTF_8);
         assertEquals("header + one record", 2, lines.size()); //$NON-NLS-1$
@@ -152,7 +155,7 @@ public class McpCallHistoryFileLogTest
     public void disabledSinkWritesNothingToDisk() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
-        McpCallHistoryFileLog sink = McpCallHistoryFileLog.createIfEnabled(false, log.toString());
+        McpCallHistoryFileLog sink = McpCallHistoryFileLog.createIfEnabled(PrivateLogFiles::prepare, false, log.toString());
         assertNull(sink);
         assertFalse("no file may be created while disabled", Files.exists(log)); //$NON-NLS-1$
     }
@@ -163,7 +166,7 @@ public class McpCallHistoryFileLogTest
     public void writesWarningHeaderThenOneJsonLinePerRecord() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
-        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log))
+        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log))
         {
             sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 1))); //$NON-NLS-1$
             sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 2))); //$NON-NLS-1$
@@ -179,12 +182,25 @@ public class McpCallHistoryFileLogTest
     }
 
     @Test
+    public void refusesToAppendToAFileReadableByOthers() throws IOException
+    {
+        Path log = tmp.resolve("shared.jsonl");
+        org.junit.Assume.assumeTrue(com.ditrix.edt.mcp.server.ipc.PrivatePaths.posix(tmp));
+        Files.writeString(log, "existing\n");
+        Files.setPosixFilePermissions(log, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        org.junit.Assert.assertThrows(IOException.class,
+            () -> PrivateLogFiles.prepare(log));
+        assertEquals("existing\n", Files.readString(log));
+    }
+
+    @Test
     public void doesNotDuplicateHeaderWhenAppendingToAnExistingNonEmptyFile() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
+        PrivateLogFiles.prepare(log);
         Files.write(log, List.of("{\"pre\":true}"), StandardCharsets.UTF_8); //$NON-NLS-1$
 
-        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log))
+        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log))
         {
             sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 1))); //$NON-NLS-1$
         }
@@ -201,7 +217,7 @@ public class McpCallHistoryFileLogTest
     public void nullAndClosedEnqueuesAreNoOps() throws IOException
     {
         Path log = tmp.resolve("history.jsonl"); //$NON-NLS-1$
-        McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log);
+        McpCallHistoryFileLog sink = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log);
         sink.enqueue(null); // no-op, must not create the file
         sink.close();
         sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 1))); // after close: dropped //$NON-NLS-1$
@@ -219,7 +235,7 @@ public class McpCallHistoryFileLogTest
         Files.write(blocker, new byte[] {1}); // a regular file, not a directory
         Path log = blocker.resolve("child").resolve("history.jsonl"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(log))
+        try (McpCallHistoryFileLog sink = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log))
         {
             sink.enqueue(McpCallHistoryFileLog.toJsonLine(Map.of("n", 1))); //$NON-NLS-1$
         }
@@ -244,8 +260,8 @@ public class McpCallHistoryFileLogTest
     public void stuckPredecessorDoesNotBlockLaterAppends() throws Exception
     {
         Path log = tmp.resolve("bounded-handoff.jsonl");
-        McpCallHistoryFileLog previous = new McpCallHistoryFileLog(log);
-        McpCallHistoryFileLog next = new McpCallHistoryFileLog(log, 25);
+        McpCallHistoryFileLog previous = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log);
+        McpCallHistoryFileLog next = new McpCallHistoryFileLog(PrivateLogFiles::prepare, log, 25);
         var writerField = McpCallHistoryFileLog.class.getDeclaredField("writer");
         writerField.setAccessible(true);
         var previousWriter = (java.util.concurrent.ExecutorService) writerField.get(previous);

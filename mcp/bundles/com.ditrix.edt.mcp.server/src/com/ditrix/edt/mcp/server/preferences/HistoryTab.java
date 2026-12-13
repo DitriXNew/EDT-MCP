@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.preferences;
 
+import com.ditrix.edt.mcp.server.utils.PrivateLogFiles;
+
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionAdapter;
@@ -172,7 +174,7 @@ public class HistoryTab
         // Re-evaluate the file-log sink from the just-saved preferences so enabling or
         // disabling the log, or changing its folder, takes effect immediately without
         // an EDT restart (unregisters + closes the old sink, installs a new one).
-        McpCallHistoryFileLog.reconfigure();
+        McpCallHistoryFileLog.reconfigure(PrivateLogFiles::prepare);
     }
 
     /**

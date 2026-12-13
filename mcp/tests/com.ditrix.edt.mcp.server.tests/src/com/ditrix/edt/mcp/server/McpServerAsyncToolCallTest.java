@@ -90,6 +90,24 @@ public class McpServerAsyncToolCallTest
         session = initialize(server);
     }
 
+    @Test
+    public void loopbackRejectsForeignHostBeforeRouting() throws Exception
+    {
+        for (String path : List.of("/mcp", "/mcp/plaintext", "/health"))
+        {
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.boundPort()))
+            {
+                socket.setSoTimeout(5000);
+                String request = "GET " + path + " HTTP/1.1\r\nHost: example.org:" + server.boundPort()
+                    + "\r\nConnection: close\r\n\r\n";
+                socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+                String status = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),
+                    StandardCharsets.US_ASCII)).readLine();
+                assertEquals(path, "403", status.split(" ")[1]);
+            }
+        }
+    }
+
     @After
     public void tearDown() throws Exception
     {
@@ -1184,7 +1202,7 @@ public class McpServerAsyncToolCallTest
             // An abortive close (RST), not a FIN: the server's write must really fail.
             socket.setSoLinger(true, 0);
             OutputStream out = socket.getOutputStream();
-            out.write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            out.write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.boundPort() + "\r\nContent-Type: application/json\r\n"
                 + "Accept: application/json, text/event-stream\r\n" + McpConstants.HEADER_SESSION_ID + ": " + session
                 + "\r\nContent-Length: "
                 + body.getBytes(StandardCharsets.UTF_8).length + "\r\n\r\n" + body).getBytes(StandardCharsets.UTF_8));

@@ -272,6 +272,10 @@ public class GetContentAssistTool implements IMcpTool
         try
         {
             file = BslModuleUtils.resolveModuleFile(project, filePath);
+            if (file == null)
+            {
+                return ToolResult.error(BslModuleUtils.missingModule(filePath)).toJson();
+            }
         }
         catch (RuntimeException e)
         {

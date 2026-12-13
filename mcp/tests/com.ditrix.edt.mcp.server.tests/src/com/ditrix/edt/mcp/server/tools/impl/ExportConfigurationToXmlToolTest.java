@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IStatus;
@@ -50,6 +52,9 @@ import com.google.gson.JsonParser;
  */
 public class ExportConfigurationToXmlToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void testPopulatedDestinationIsReplacedWithARewrittenRoot() throws Exception
     {
@@ -85,7 +90,8 @@ public class ExportConfigurationToXmlToolTest
         JsonObject error = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
-        assertTrue(result, result.contains(attempt.output.toString()));
+        assertTrue(result, error.get("error").getAsString()
+            .contains("'" + attempt.output.resolve("Configuration.xml") + "'"));
         assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertEquals(2, attempt.api.calls);
     }

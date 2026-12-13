@@ -38,6 +38,8 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.AutoConfirmerArmCounts;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
@@ -61,6 +63,9 @@ import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
  */
 public class BuildExternalObjectsToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     /** The exact set of input parameters {@code execute()} reads. Keep in lockstep with the schema. */
     private static final String[] EXECUTE_PARAMS =
         {"projectName", "objectName", "outputDir", "recordBuildTime", "waitSeconds"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$

@@ -29,5 +29,5 @@
 # EDT, so the compiler would certify a signature the runtime lacks. The arguments are bound by
 # TYPE instead, and an unsatisfiable signature now throws. It must never reappear.
 
-create_infobase: creation failed for C:\infobases\ci_probe_test
+create_infobase: creation failed for /tmp/edt_standalone_register_no_db_e<n>e
 Export failed

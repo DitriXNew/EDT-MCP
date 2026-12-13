@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import static com.ditrix.edt.mcp.server.protocol.McpOriginValidator.guard;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -162,9 +164,11 @@ public final class ProxyServer
             DaemonThreads.numbered("edt-mcp-proxy-worker")); //$NON-NLS-1$
         httpServer.setExecutor(executor);
         handler.setWorkerPool(executor);
-        httpServer.createContext("/health", this::handleHealth); //$NON-NLS-1$
-        httpServer.createContext("/mcp", handler); //$NON-NLS-1$
-        httpServer.createContext(CONTEXT_ADMIN_SHUTDOWN, this::handleAdminShutdown);
+        boolean remote = !httpServer.getAddress().getAddress().isLoopbackAddress();
+        int listenerPort = httpServer.getAddress().getPort();
+        httpServer.createContext("/health", guard(this::handleHealth, remote, listenerPort, true)); //$NON-NLS-1$
+        httpServer.createContext("/mcp", guard(handler, remote, listenerPort, true)); //$NON-NLS-1$
+        httpServer.createContext(CONTEXT_ADMIN_SHUTDOWN, guard(this::handleAdminShutdown, remote, listenerPort, true));
         httpServer.start();
         LOG.info("Proxy HTTP server binding to " //$NON-NLS-1$
             + (cfg.allowRemote ? "remote (" + cfg.bindHost + ")" : "loopback only") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -348,6 +352,7 @@ public final class ProxyServer
                 return;
             }
             JsonObject body = new JsonObject();
+            com.ditrix.edt.mcp.server.protocol.EndpointProof.answer(exchange, cfg.credentials.clientToken(), true);
             body.addProperty(Backend.HEALTH_KEY_STATUS, Backend.HEALTH_STATUS_OK);
             body.addProperty(Backend.HEALTH_KEY_ROLE, Backend.HEALTH_ROLE_PROXY);
             body.addProperty("backends", registry.live().size()); //$NON-NLS-1$

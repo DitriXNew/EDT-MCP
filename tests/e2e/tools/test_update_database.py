@@ -479,3 +479,11 @@ def test_extension_project_is_resolved_to_its_base_project_and_rejected_without_
             raise AssertionError("the refusal must name the base project it looked in: %r" % sc)
     assert_not_contains(e, "has no default application", "the extension's missing default is not the cause")
     assert_no_diff("a rejected update must not touch the project source on disk")
+
+
+@e2e_test(tool="update_database", kind="read")
+def test_update_guide_warns_that_confirm_authorizes_irreversible_changes():
+    result = call("get_tool_guide", {"toolName": "update_database"})
+    assert_ok(result, "database update authorization contract")
+    assert_contains(result.text, "without a human consent prompt", "the caller authorizes the update")
+    assert_no_diff("reading the guide must leave project sources unchanged")

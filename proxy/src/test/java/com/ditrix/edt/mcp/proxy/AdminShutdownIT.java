@@ -53,7 +53,7 @@ public class AdminShutdownIT
         HttpResponse<String> response = client.send(
             HttpRequest.newBuilder(adminShutdownUri(proxyPort))
                 .timeout(CLIENT_TIMEOUT)
-                .POST(HttpRequest.BodyPublishers.noBody())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.noBody())
                 .build(),
             HttpResponse.BodyHandlers.ofString());
 
@@ -96,6 +96,45 @@ public class AdminShutdownIT
         finally
         {
             proxy.stop();
+        }
+    }
+
+    @Test
+    public void browserPolicyCoversEveryContext() throws Exception
+    {
+        int deadPort = ProxyRoutingIT.reserveFreePorts(1)[0];
+        ProxyFixture proxy = new ProxyFixture(deadPort, deadPort);
+        proxy.start();
+        try
+        {
+            int port = proxy.port();
+            for (String path : new String[] { "/mcp", "/health", "/admin/shutdown" })
+            {
+                assertStatus(port, path, "localhost:" + port, "Origin: https://example.org", 403);
+                assertStatus(port, path, "example.org:" + port, "", 403);
+                assertStatus(port, path, "localhost:1", "", 403);
+                assertStatus(port, path, "localhost:" + port, "", 415);
+                assertStatus(port, path, "localhost:" + port, "Content-Type: text/plain", 415);
+            }
+        }
+        finally
+        {
+            proxy.stop();
+        }
+    }
+
+    private static void assertStatus(int port, String path, String host, String extra, int expected)
+        throws Exception
+    {
+        try (java.net.Socket client = new java.net.Socket("127.0.0.1", port))
+        {
+            client.setSoTimeout(5000);
+            String request = "POST " + path + " HTTP/1.1\r\nHost: " + host
+                + "\r\nContent-Length: 0\r\nConnection: close\r\n" + extra + "\r\n\r\n";
+            client.getOutputStream().write(request.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            String line = new java.io.BufferedReader(new java.io.InputStreamReader(client.getInputStream(),
+                java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+            assertEquals(path, String.valueOf(expected), line.split(" ")[1]);
         }
     }
 

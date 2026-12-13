@@ -221,3 +221,20 @@ def test_capped_error_remains_in_error_history_and_stats():
            for rec in (ok_page.structured or {}).get("records") or []):
         raise AssertionError("the capped error leaked into successful history")
     assert_no_diff("large error capture must not change the project")
+
+
+@e2e_test(tool="get_mcp_history", kind="read")
+def test_credential_body_is_private_even_on_refusal():
+    marker = uuid.uuid4().hex
+    result = call("set_infobase_credentials", {"projectName": "missing_" + marker,
+                                               "password": marker})
+    assert_error(result, "unknown credential target")
+    page = call("get_mcp_history", {"tool": "set_infobase_credentials",
+                                    "includeBodies": True, "limit": 1})
+    assert_ok(page, "history of rejected credential call")
+    entry = page.structured["records"][0]
+    if (entry["tool"] != "set_infobase_credentials" or entry["status"] != "error"
+            or entry["requestJson"] != "{}" or entry["responseJson"] != "{}"
+            or marker in json.dumps(page.structured)):
+        raise AssertionError("credential exchange must retain only metadata")
+    assert_no_diff("unknown project cannot change credentials")

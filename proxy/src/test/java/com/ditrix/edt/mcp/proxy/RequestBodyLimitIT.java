@@ -232,9 +232,9 @@ public class RequestBodyLimitIT
         }
     }
 
-    private static byte[] postHead(String bodyHeader)
+    private byte[] postHead(String bodyHeader)
     {
-        return ("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" //$NON-NLS-1$
+        return ("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + proxy.port() + "\r\nContent-Type: application/json\r\n" //$NON-NLS-1$
             + "Accept: application/json\r\n" + bodyHeader + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

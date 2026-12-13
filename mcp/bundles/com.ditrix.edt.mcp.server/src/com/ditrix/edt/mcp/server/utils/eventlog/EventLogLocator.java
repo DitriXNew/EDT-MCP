@@ -19,6 +19,7 @@ import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.IConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
@@ -263,6 +264,11 @@ public final class EventLogLocator
         {
             return Resolution.failed(ToolResult.error(
                 "logDir '" + logDir + "' is not a valid path: " + e.getMessage()).toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String problem = WorkspacePaths.allowedRootProblem(dir, "logDir"); //$NON-NLS-1$
+        if (problem != null)
+        {
+            return Resolution.failed(ToolResult.error(problem).toJson());
         }
         return validateExistingLogDir(dir, TYPE_OVERRIDE);
     }

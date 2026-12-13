@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server;
 
+import static com.ditrix.edt.mcp.server.protocol.McpOriginValidator.guard;
+
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -393,13 +395,15 @@ public class McpServer
         TrackedCalls listenerCalls = new TrackedCalls(this::abortToolCall);
         httpCalls = listenerCalls;
         server.createContext("/mcp", //$NON-NLS-1$
-            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, null, deadline, listenerCalls));
+            guard(new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, null, deadline, listenerCalls),
+                allowRemote, server.getAddress().getPort(), false));
         server.createContext("/mcp/plaintext", //$NON-NLS-1$
-            new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, true, deadline, listenerCalls));
+            guard(new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, true, deadline, listenerCalls),
+                allowRemote, server.getAddress().getPort(), false));
         // The same snapshot the handler got, kept so the preferences page can tell whether the
         // endpoint it advertises is one this listener would still serve.
         boundRemotely = allowRemote;
-        server.createContext("/health", new HealthHandler()); //$NON-NLS-1$
+        server.createContext("/health", guard(new HealthHandler(), allowRemote, server.getAddress().getPort(), false)); //$NON-NLS-1$
 
         // Main thread pool for POST/OPTIONS/DELETE requests (finite-duration only): a tools/call
         // hands its exchange to its own worker and returns, so no request holds a thread while a

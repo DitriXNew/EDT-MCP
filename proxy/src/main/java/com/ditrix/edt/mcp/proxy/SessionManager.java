@@ -8,7 +8,9 @@ package com.ditrix.edt.mcp.proxy;
 
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
+import java.util.function.LongSupplier;
+import java.time.Duration;
 
 /**
  * Tracks the proxy's OWN client-facing MCP sessions.
@@ -24,15 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * their own gate - and because several clients can be connected to one proxy at once, the answer
  * must be per session rather than per server.</p>
  *
- * <p>Thread-safe: backed by a concurrent map, so transport threads can create, validate and
- * close sessions concurrently.</p>
- *
- * <p><b>Session cap (issue #253 hardening).</b> {@link #create()} refuses to grow the set past
- * {@value #MAX_SESSIONS} open sessions, returning {@code null} instead - an unbounded set of
- * abandoned sessions (a client that never sends {@code DELETE /mcp}) would otherwise grow
- * forever. This is deliberately a hard cap only, with no idle-eviction sweep: a well-behaved
- * client closes its session, and {@code MAX_SESSIONS} is generous enough that hitting it in
- * practice means sessions are leaking and worth investigating.</p>
+ * <p>Admission and activity updates share a monitor. At capacity, reclaim sessions idle
+ * for an hour before refusing a new connection. No sweep is needed below capacity.</p>
  */
 public final class SessionManager
 {
@@ -40,7 +35,21 @@ public final class SessionManager
     static final int MAX_SESSIONS = 10_000;
 
     /** Session id -> whether that client accepts {@code structuredContent}. */
-    private final Map<String, Boolean> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Session> sessions = new HashMap<>();
+    private final LongSupplier clock;
+    private static final long IDLE = Duration.ofHours(1).toNanos();
+
+    private record Session(boolean structured, long touched) {}
+
+    public SessionManager()
+    {
+        this(System::nanoTime);
+    }
+
+    SessionManager(LongSupplier clock)
+    {
+        this.clock = clock;
+    }
 
     /**
      * Creates a new client session, unless the proxy already holds {@value #MAX_SESSIONS} open
@@ -62,14 +71,19 @@ public final class SessionManager
      * @return the freshly issued random UUID session id, or {@code null} when the session cap
      *         ({@value #MAX_SESSIONS}) has been reached
      */
-    public String create(boolean allowsStructuredContent)
+    public synchronized String create(boolean allowsStructuredContent)
     {
+        long now = clock.getAsLong();
+        if (sessions.size() >= MAX_SESSIONS)
+        {
+            sessions.values().removeIf(session -> now - session.touched() >= IDLE);
+        }
         if (sessions.size() >= MAX_SESSIONS)
         {
             return null;
         }
         String sessionId = UUID.randomUUID().toString();
-        sessions.put(sessionId, Boolean.valueOf(allowsStructuredContent));
+        sessions.put(sessionId, new Session(allowsStructuredContent, now));
         return sessionId;
     }
 
@@ -94,13 +108,15 @@ public final class SessionManager
      * @param sessionId the session id from the {@code Mcp-Session-Id} header (may be {@code null})
      * @return {@code TRUE}/{@code FALSE} for an open session, or {@code null} when the id is unknown
      */
-    public Boolean capabilityOf(String sessionId)
+    public synchronized Boolean capabilityOf(String sessionId)
     {
         if (sessionId == null)
         {
             return null;
         }
-        return sessions.get(sessionId);
+        Session session = sessions.computeIfPresent(sessionId,
+            (key, old) -> new Session(old.structured(), clock.getAsLong()));
+        return session == null ? null : session.structured();
     }
 
     /**
@@ -111,7 +127,7 @@ public final class SessionManager
      */
     public boolean isValid(String sessionId)
     {
-        return sessionId != null && sessions.containsKey(sessionId);
+        return capabilityOf(sessionId) != null;
     }
 
     /**
@@ -119,7 +135,7 @@ public final class SessionManager
      *
      * @param sessionId the session id to close (may be {@code null})
      */
-    public void close(String sessionId)
+    public synchronized void close(String sessionId)
     {
         if (sessionId != null)
         {
@@ -132,7 +148,7 @@ public final class SessionManager
      *
      * @return the open session count
      */
-    public int activeCount()
+    public synchronized int activeCount()
     {
         return sessions.size();
     }

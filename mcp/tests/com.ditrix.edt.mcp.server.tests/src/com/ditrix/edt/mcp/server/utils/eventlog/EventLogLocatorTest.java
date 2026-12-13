@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
@@ -50,6 +52,9 @@ import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
  */
 public class EventLogLocatorTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String LGF = "1Cv8.lgf"; //$NON-NLS-1$
 
     // ==================== FILE resolution ====================
@@ -524,6 +529,19 @@ public class EventLogLocatorTest
         // co-owner check) must see the same raw value, or two servers on "<dir> " stop looking shared.
         IApplication server = serverApp("ServerApplication.Dev", "/data/ib "); //$NON-NLS-1$ //$NON-NLS-2$
 
+        // On Windows a raw trailing space makes the path invalid. Trimming it would
+        // silently select another database, so check the rejected input on that provider.
+        try
+        {
+            Path.of("/data/ib ");
+        }
+        catch (java.nio.file.InvalidPathException unsupported)
+        {
+            var refusal = org.junit.Assert.assertThrows(java.nio.file.InvalidPathException.class,
+                () -> StandaloneServerSupport.servedDatabaseDirOrThrow(server));
+            assertEquals("/data/ib ", refusal.getInput());
+            return;
+        }
         Path dir = StandaloneServerSupport.servedDatabaseDirOrThrow(server);
 
         assertNotNull(dir);
@@ -534,7 +552,22 @@ public class EventLogLocatorTest
     public void testServerApplicationLogDirKeepsTheTrailingBlankOfTheConfiguredPath() throws IOException
     {
         Path base = Files.createTempDirectory("evlog-wst-sp"); //$NON-NLS-1$
-        Path dbDir = base.resolve("ib "); //$NON-NLS-1$
+        Path dbDir;
+        try
+        {
+            dbDir = base.resolve("ib "); //$NON-NLS-1$
+        }
+        catch (java.nio.file.InvalidPathException unsupported)
+        {
+            Path trimmed = base.resolve("ib");
+            Files.createDirectories(trimmed.resolve(EventLogLocator.LOG_DIR_NAME));
+            Resolution failed = EventLogLocator.fromStandaloneServer(
+                serverApp("ServerApplication.Dev", trimmed + " "));
+            assertError(failed);
+            assertContains(failed, "Could not read the database directory");
+            assertContains(failed, "pass logDir");
+            return;
+        }
         Files.createDirectories(dbDir.resolve(EventLogLocator.LOG_DIR_NAME));
 
         Resolution res = EventLogLocator.fromStandaloneServer(serverApp("ServerApplication.Dev", dbDir.toString())); //$NON-NLS-1$

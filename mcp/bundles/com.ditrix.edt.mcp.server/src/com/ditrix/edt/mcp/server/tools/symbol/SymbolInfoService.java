@@ -121,6 +121,10 @@ public class SymbolInfoService
             return Outcome.failure(e.getMessage());
         }
 
+        if (file == null)
+        {
+            return Outcome.failure(BslModuleUtils.missingModule(filePath));
+        }
         if (!file.exists())
         {
             return Outcome.failure("File not found: " + file.getProjectRelativePath().toString() + //$NON-NLS-1$
@@ -920,6 +924,10 @@ public class SymbolInfoService
             // Read original file content to calculate correct offset
             // (readFileLines strips line terminators, so we read raw content instead)
             IFile file = BslModuleUtils.resolveModuleFile(project, filePath);
+            if (file == null)
+            {
+                return null;
+            }
             String content = null;
             try (java.io.InputStream is = file.getContents())
             {

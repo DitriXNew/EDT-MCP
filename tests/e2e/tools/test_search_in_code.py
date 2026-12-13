@@ -777,3 +777,11 @@ def test_search_in_code_invalid_wait_seconds_errors_actionably():
         e = assert_error(r, "waitSeconds=%s" % bad)
         assert_error_quality(e, names=["waitSeconds", str(bad)], suggests=["0 to 25"])
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_oversized_regex_is_rejected_before_scanning():
+    result = call("search_in_code", {"projectName": PROJECT, "query": "a" * 2001, "isRegex": True})
+    error = assert_error(result, "regex length")
+    assert_error_quality(error, names=["2000"], suggests=["isRegex=false"])
+    assert_no_diff("oversized regex must not touch the fixture")

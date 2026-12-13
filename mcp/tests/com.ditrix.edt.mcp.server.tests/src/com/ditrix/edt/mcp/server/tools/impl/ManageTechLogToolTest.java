@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Rule;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -20,6 +22,10 @@ import com.ditrix.edt.mcp.server.utils.techlog.TechLogCapture;
 
 public class ManageTechLogToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
+    @org.junit.Rule public org.junit.rules.TemporaryFolder techLogInputs = new org.junit.rules.TemporaryFolder();
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private ManageTechLogTool tool(ConsentDecision decision, boolean readOnly, AtomicInteger asks)
     {
@@ -120,7 +126,7 @@ public class ManageTechLogToolTest
     @Test public void exportConsentAndNonOverwriteAndBomCsv() throws Exception
     {
         AtomicInteger asks = new AtomicInteger();
-        String input = TechLogTest.root().resolve("tests/fixtures/tech-log/synthetic.log").toString();
+        String input = TechLogTest.syntheticFixture(techLogInputs).toString();
         Path output = temporary.getRoot().toPath().resolve("events.csv");
         Map<String, String> p = Map.of("mode", "export", "path", input, "outputPath", output.toString());
         assertTrue(tool(ConsentDecision.REJECT, false, asks).execute(p).contains("declined")); assertFalse(Files.exists(output));
@@ -134,7 +140,7 @@ public class ManageTechLogToolTest
     }
     @Test public void exportHonoursTheFromToWindow() throws Exception
     {
-        String input = TechLogTest.root().resolve("tests/fixtures/tech-log/synthetic.log").toString();
+        String input = TechLogTest.syntheticFixture(techLogInputs).toString();
         String from = "2026-11-15T23:43:11";
         int expected = com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.read(Path.of(input), 64, 10, from, null).events.size();
         assertTrue("window must drop some of the 15 events: " + expected, expected > 0 && expected < 15);
@@ -157,7 +163,7 @@ public class ManageTechLogToolTest
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(zip)))
         {
             out.putNextEntry(new java.util.zip.ZipEntry("events.log"));
-            out.write(Files.readAllBytes(TechLogTest.root().resolve("tests/fixtures/tech-log/synthetic.log")));
+            out.write(Files.readAllBytes(TechLogTest.syntheticFixture(techLogInputs)));
             out.closeEntry();
             out.putNextEntry(new java.util.zip.ZipEntry("edt-mcp-capture.json"));
             out.write("{\"profile\":\"errors\"}\n".getBytes(StandardCharsets.UTF_8)); out.closeEntry();

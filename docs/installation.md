@@ -31,11 +31,36 @@ After that, EDT will automatically monitor the update site and install available
 
 As well, we can also manually check via **Help → About → Installation Details → Select MCP → Update**
 
-For release operators: after the product release is published, manually run
-the [Deploy Update Site workflow](../.github/workflows/deploy-update-site.yml)
-(`deploy-update-site.yml`, Actions → Run workflow). The product release is
-created with `GITHUB_TOKEN`, whose release event does not start another workflow.
-The dispatch deploys the highest stable product version.
+After publishing a stable release, the [release workflow](../.github/workflows/release.yml)
+automatically runs [Deploy Update Site](../.github/workflows/deploy-update-site.yml).
+It verifies the triggering tag, commit and archive attestation before unpacking the
+ZIP for GitHub Pages. An older version cannot replace a newer stable release.
+
+If deployment fails after the release is available, use **Actions → Deploy Update Site
+→ Run workflow** on `master` to retry the highest stable version. This requires an
+attested archive. The existing site stays online if verification fails.
+
+## Verify release downloads
+
+For a release with a `SHA256SUMS` asset, download the plugin ZIP, proxy JAR and
+checksum file into an empty directory. With GitHub CLI authenticated, set `tag`
+to the release tag you selected and run the following in Bash.
+
+```bash
+set -euo pipefail
+repo=DitriXNew/EDT-MCP
+sha256sum --check --strict SHA256SUMS
+for asset in "MCP-EDT.$tag.zip" "edt-mcp-proxy-$tag.jar"; do
+  gh attestation verify "$asset" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$tag"
+done
+```
+
+Stop if any check fails. The checksums detect damaged downloads. The
+[GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+checks each file against the release workflow and tag. These attestations cover
+the published files. EDT does not run these commands during automatic updates.
 
 ## Required JVM flag for form screenshots
 

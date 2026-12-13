@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import com.ditrix.edt.mcp.server.protocol.EndpointProof;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -705,7 +707,7 @@ public final class Backend
             .build();
         try
         {
-            HttpResponse<InputStream> response = client.send(request, InterruptibleBody.HANDLER);
+            HttpResponse<InputStream> response = client.send(request, InterruptibleBody.bounded(HEALTH_TIMEOUT_SECONDS));
             String text;
             try (InputStream in = response.body())
             {
@@ -1027,10 +1029,11 @@ public final class Backend
             .header(McpWire.HEADER_SESSION_ID, id)
             .DELETE();
         long sequence = authenticationRequestSequence.incrementAndGet();
-        client.sendAsync(BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding())
+        verifyEndpoint(sequence).thenCompose(ignored -> client.sendAsync(
+            BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding()))
             .whenComplete((response, failure) -> {
                 if (response == null && firstAttempt != NO_RETRY && !stopMark.seen(null) && unwrapped(failure) instanceof IOException e
-                    && !(e instanceof java.net.ConnectException))
+                    && !(e instanceof java.net.ConnectException) && !(e instanceof AuthenticationException))
                 {
                     if (millisSince(firstAttempt) < deleteRetryMillis)
                     {
@@ -1081,7 +1084,7 @@ public final class Backend
         HttpRequest initialize = newPostRequest(
             buildJsonRpcRequest(McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), null,
             HANDSHAKE_TIMEOUT_SECONDS);
-        HttpResponse<InputStream> response = sendMcpRequest(initialize, InterruptibleBody.HANDLER);
+        HttpResponse<InputStream> response = sendMcpRequest(initialize, () -> InterruptibleBody.bounded(HANDSHAKE_TIMEOUT_SECONDS));
         if (response.statusCode() != 200)
         {
             closeQuietly(response.body());
@@ -1115,7 +1118,7 @@ public final class Backend
 
             String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
-                HttpResponse.BodyHandlers.discarding());
+                HttpResponse.BodyHandlers::discarding);
             completed = true;
             return issued;
         }
@@ -1354,7 +1357,7 @@ public final class Backend
      */
     void sendNotification(String rawBody, String session) throws IOException, InterruptedException
     {
-        sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers.discarding());
+        sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers::discarding);
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -1401,6 +1404,8 @@ public final class Backend
                 state.invalidateIfCurrent(session);
                 continue;
             }
+            // Proof may block. Do it before marking the operation sent, then recheck the client and stop.
+            long sequence = verifiedSequence();
             if (owner != null)
             {
                 owner.requireOpen(client);
@@ -1411,7 +1416,7 @@ public final class Backend
                 dispatch.sending(session);
             }
             HttpResponse<InputStream> response =
-                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds);
+                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds, sequence);
             if (attempt == 0 && isStaleSession(response, session))
             {
                 closeQuietly(response.body());
@@ -1429,11 +1434,12 @@ public final class Backend
      * Hands the request itself to the backend - the point past which a failure no longer means "nothing ran".
      * A refused authentication and a connection that was never made are still the latter.
      */
-    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds) throws IOException
+    private HttpResponse<InputStream> dispatch(HttpRequest request, int requestTimeoutSeconds, long sequence)
+        throws IOException
     {
         try
         {
-            return sendMcpRequest(request, InterruptibleBody.HANDLER);
+            return sendVerified(request, InterruptibleBody.bounded(requestTimeoutSeconds), sequence);
         }
         catch (AuthenticationException | java.net.ConnectException | java.net.http.HttpConnectTimeoutException e)
         {
@@ -1493,7 +1499,7 @@ public final class Backend
         try
         {
             response = sendMcpRequest(newPostRequest(listingRequest(id), session, workspaceCheckSeconds),
-                InterruptibleBody.HANDLER);
+                () -> InterruptibleBody.bounded(workspaceCheckSeconds));
         }
         catch (java.net.http.HttpTimeoutException | InterruptedException e)
         {
@@ -1577,15 +1583,67 @@ public final class Backend
 
     private String authenticationError(int status)
     {
+        if (status == -1)
+        {
+            return label(port) + " failed endpoint proof. Check the EDT version and backend." + port + ".token";
+        }
         return label(port) + " rejected authentication (HTTP " + status
             + "). Check backend." + port + ".token or backend." + port
             + ".tokenEnv and restart the proxy after changing credentials.";
     }
 
-    private <T> HttpResponse<T> sendMcpRequest(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+    /** Recheck even for an established MCP session. A port can change owners between scans. */
+    private CompletableFuture<Void> verifyEndpoint(long sequence)
+    {
+        if (authToken == null)
+        {
+            return CompletableFuture.completedFuture(null);
+        }
+        String nonce = EndpointProof.challenge();
+        HttpRequest challenge = HttpRequest.newBuilder(healthUri)
+            .timeout(Duration.ofSeconds(HEALTH_TIMEOUT_SECONDS))
+            .header(EndpointProof.CHALLENGE, nonce).build();
+        return client.sendAsync(challenge, InterruptibleBody.HANDLER).thenCompose(reply -> {
+            closeQuietly(reply.body());
+            if (reply.statusCode() == 200 && EndpointProof.matches(authToken, false, port, nonce,
+                reply.headers().firstValue(EndpointProof.PROOF).orElse(null)))
+            {
+                return CompletableFuture.completedFuture(null);
+            }
+            recordAuthentication(sequence, -1);
+            return CompletableFuture.failedFuture(new AuthenticationException(authenticationError(-1)));
+        });
+    }
+
+    private <T> HttpResponse<T> sendMcpRequest(HttpRequest request,
+        java.util.function.Supplier<HttpResponse.BodyHandler<T>> handler)
         throws IOException, InterruptedException
     {
+        long sequence = verifiedSequence();
+        return sendVerified(request, handler.get(), sequence);
+    }
+
+    private long verifiedSequence() throws IOException, InterruptedException
+    {
         long sequence = authenticationRequestSequence.incrementAndGet();
+        try
+        {
+            verifyEndpoint(sequence).get();
+        }
+        catch (java.util.concurrent.ExecutionException e)
+        {
+            if (e.getCause() instanceof IOException failure)
+            {
+                throw failure;
+            }
+            throw new IOException("Cannot verify EDT endpoint", e.getCause());
+        }
+        return sequence;
+    }
+
+    private <T> HttpResponse<T> sendVerified(HttpRequest request, HttpResponse.BodyHandler<T> handler, long sequence)
+        throws IOException, InterruptedException
+    {
         HttpResponse<T> response = client.send(request, handler);
         checkAuthentication(response, sequence);
         return response;

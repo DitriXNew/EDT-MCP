@@ -1,0 +1,33 @@
+name: Set up JaCoCo
+description: Restore and verify the official JaCoCo distribution for unit, e2e and combined coverage.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        {
+          echo "version=0.8.16"
+          echo "sha256=a7b90535b30a7159dab62d8db0b276ed1f7bc73b7c2354d314503cd34b9c00ba"
+          echo "archive=$RUNNER_TEMP/jacoco-distribution.zip"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps.pin.outputs.archive }}
+        key: jacoco-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
+
+    - shell: bash
+      env:
+        VERSION: ${{ steps.pin.outputs.version }}
+        SHA256: ${{ steps.pin.outputs.sha256 }}
+        ARCHIVE: ${{ steps.pin.outputs.archive }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      continue-on-error: true
+      with:
+        path: ${{ steps.pin.outputs.archive }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}

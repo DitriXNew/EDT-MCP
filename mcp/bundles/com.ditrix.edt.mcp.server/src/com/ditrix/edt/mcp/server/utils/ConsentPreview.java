@@ -16,7 +16,7 @@ import java.util.List;
  *
  * <p>Each gated tool builds a {@code ConsentPreview} from data it has ALREADY
  * computed (the reference list for a delete, the change points for a rename, the
- * update plan for a database update, the target name for a project/infobase
+ * direct tool selected for Workmate, the target name for a project/infobase
  * delete), so the preview adds no extra model work. It carries just enough to let
  * a human decide: a short {@link #getTitle() title}, a one-line
  * {@link #getSubtitle() subtitle}, a {@link #getTotalCount() total count} of
@@ -51,13 +51,13 @@ public final class ConsentPreview
 
     /**
      * Creates a preview whose item names are the CALLER'S OWN TEXT rather than identifiers this
-     * server chose - {@code evaluate_expression} is the case: its one "name" is the BSL the
+     * server chose - {@code ask_workmate} is a case: its one "name" is the direct tool name the
      * caller sent.
      * <p>
      * A human approving the operation must still see it, so the dialog is unchanged. What
      * changes is the unattended-bypass AUDIT LINE, which goes to
      * {@code <workspace>/.metadata/.log} - a file that outlives the process, rotates into
-     * {@code .bak_*.log} and is what people attach to bug reports. A short expression can carry
+     * {@code .bak_*.log} and is what people attach to bug reports. A short argument can carry
      * a password, a token or a connection string, and bounding and sanitising it (which the
      * audit already does) does not stop it from being written down. So for such a preview the
      * audit records the SHAPE of what was allowed - how many items, how long - and never the

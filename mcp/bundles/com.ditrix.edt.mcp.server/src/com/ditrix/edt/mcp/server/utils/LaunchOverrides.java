@@ -220,6 +220,12 @@ public final class LaunchOverrides
      */
     public Prepared prepare(String automatedTestingPortInput)
     {
+        if (startupOption != null && (startupOption.indexOf('"') >= 0 || startupOption.indexOf(0) >= 0
+            || startupOption.indexOf('\n') >= 0 || startupOption.indexOf('\r') >= 0))
+        {
+            return new Prepared(this, null, ToolResult.error(
+                "Remove double quotes, NUL and line breaks from startupOption before launching.").toJson()); //$NON-NLS-1$
+        }
         if (isEmpty())
         {
             return new Prepared(this, null, null);

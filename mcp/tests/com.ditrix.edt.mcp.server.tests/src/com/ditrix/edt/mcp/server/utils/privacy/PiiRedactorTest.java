@@ -440,4 +440,23 @@ public class PiiRedactorTest
             return ResponseType.JSON;
         }
     }
+
+    @Test
+    public void interruptedRedactionFailsClosed()
+    {
+        var rules = PiiRuleSet.of(new PiiRule(true, ".+", PiiRuleScope.VALUE, MASK, false));
+        Thread.currentThread().interrupt();
+        try
+        {
+            String result = PiiRedactor.apply("private data", rules, "test");
+            assertTrue(PiiRedactor.isJsonErrorPayload(result));
+            assertTrue(result.contains("PII redaction stopped"));
+            assertFalse(result.contains("private data"));
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
 }

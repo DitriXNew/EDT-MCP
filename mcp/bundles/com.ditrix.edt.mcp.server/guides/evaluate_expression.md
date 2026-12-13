@@ -13,7 +13,7 @@ JSON: `type` (the BSL reference type name) and `value` (string form). Long value
 
 ## Notes & gotchas
 - **This executes arbitrary BSL in the running 1C application** - it can have side effects (writes, calls). Treat it like running code, not a pure read.
-- **Windowed EDT asks first.** Every evaluation uses the destructive-consent gate because arbitrary BSL effects cannot be classified. A human confirms, or the windowed launch uses `EDT_MCP_DESTRUCTIVE_CONSENT=allow`. The explicit headless host always allows, regardless of that variable or preferences. Launch-bypass audit lines record only expression length, never BSL that may contain secrets.
+- **No consent prompt.** Like `set_variable`, evaluation can change a running application without asking the EDT user. Only allow trusted clients to debug.
 - `frameRef`s go stale after every `step`/`resume`; use the latest one or you'll get "call wait_for_break again".
 - Evaluation has a short timeout; a hanging expression returns a timeout error rather than blocking. For just reading existing variables, `get_variables` is cheaper and side-effect-free.
 - Some 1C debug models may not support expression evaluation; the tool says so clearly when no watch-expression delegate is registered.

@@ -588,7 +588,7 @@ public class GitToolCloneTest
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("clone is gated like every write-capable subcommand", //$NON-NLS-1$
             DestructiveConsentGate.consentDeniedMessage(DestructiveConsentGate.ConsentDecision.UNATTENDED,
-                GitTool.NAME),
+                "git:clone"), //$NON-NLS-1$
             result.get("error").getAsString()); //$NON-NLS-1$
         assertFalse("nothing may be created without consent", Files.exists(target, LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
     }

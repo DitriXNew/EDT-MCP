@@ -128,7 +128,7 @@ public final class BreakpointUtils
      * Resolves a "module" parameter — either an EDT module-relative path or an
      * absolute filesystem path — to a workspace {@link IFile}.
      *
-     * @param projectName project name (used when path is module-relative)
+     * @param projectName project name (required for relative paths, enforced whenever supplied)
      * @param module      either {@code "CommonModules/Foo/Module.bsl"} or
      *                    {@code "C:/full/path/to/Module.bsl"}
      * @return resolved IFile (may not exist; caller should check)
@@ -139,17 +139,10 @@ public final class BreakpointUtils
         {
             return null;
         }
-        // Single shared module resolver (BslModuleUtils.resolveModuleFile) handles
-        // BOTH an absolute filesystem path and a src/-relative path. For the
-        // absolute case the project is not needed (resolution is by location); // NOSONAR explanatory comment, not commented-out code
-        // for the src/-relative case resolve the project and pass it through.
+        // A project is optional only for an absolute debugger path.
         IProject project = null;
-        if (!BslModuleUtils.looksLikeAbsolutePath(module))
+        if (projectName != null && !projectName.isEmpty())
         {
-            if (projectName == null || projectName.isEmpty())
-            {
-                return null;
-            }
             project = ProjectContext.of(projectName).project();
             if (project == null || !project.exists())
             {

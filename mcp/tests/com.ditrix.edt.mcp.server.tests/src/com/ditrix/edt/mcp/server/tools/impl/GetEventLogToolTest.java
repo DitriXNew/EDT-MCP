@@ -19,6 +19,8 @@ import java.util.Map;
 
 import org.junit.Rule;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -33,6 +35,9 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  */
 public class GetEventLogToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 

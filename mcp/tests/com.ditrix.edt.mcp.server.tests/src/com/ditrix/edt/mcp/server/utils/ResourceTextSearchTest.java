@@ -269,4 +269,41 @@ public class ResourceTextSearchTest
             java.util.Locale.setDefault(previous);
         }
     }
+
+    @Test
+    public void backtrackingStopsInsideMatcherAndTheWorkerCanContinue() throws Exception
+    {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        RegexBudget budget = new RegexBudget(new BoundedJob.Deadline(1, () -> clock.getAndAdd(600_000)));
+        var matcher = budget.matcher(Pattern.compile("(a+)+$"), "a".repeat(4096) + "!");
+        org.junit.Assert.assertThrows(RegexBudget.Stopped.class, matcher::find);
+        assertTrue(new RegexBudget().matcher(Pattern.compile("ok"), "ok").find());
+    }
+
+    @Test
+    public void scanPropagatesCancellationDuringMatchingInsteadOfSkippingAFile() throws Exception
+    {
+        try
+        {
+            scan(RegexBudget.searchPattern("(a+)+$", true, false), ".bsl", null, null, 1, 0, true,
+                file -> {
+                    Thread.currentThread().interrupt();
+                    return List.of("aaa!");
+                });
+            org.junit.Assert.fail("Expected interrupted regex search");
+        }
+        catch (RegexBudget.Stopped stopped)
+        {
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+    }
+
+    @Test
+    public void onlyRegexPatternsHaveALengthLimit()
+    {
+        String longQuery = "a".repeat(RegexBudget.MAX_PATTERN_LENGTH + 1);
+        org.junit.Assert.assertThrows(java.util.regex.PatternSyntaxException.class,
+            () -> RegexBudget.searchPattern(longQuery, true, true));
+        assertTrue(RegexBudget.searchPattern(longQuery, false, true).matcher(longQuery).find());
+    }
 }

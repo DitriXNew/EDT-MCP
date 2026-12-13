@@ -1,4 +1,4 @@
-Return this server's recorded **MCP call history** — the in-memory ring of request/response exchanges captured at the transport choke point — so an AI client can introspect its OWN traffic: which tools it has called, how long they took, which failed, and (above all) **what has been filling its context window**. Read-only: it takes a snapshot of the ring and reads it; it never mutates the recorder, the history view, or anything else.
+Return this server's recorded **MCP call history** — the in-memory ring of request/response exchanges captured at the transport choke point — so an AI client can inspect traffic from every connected client: which tools it has called, how long they took, which failed, and (above all) **what has been filling its context window**. Read-only: it takes a snapshot of the ring and reads it; it never mutates the recorder, the history view, or anything else.
 
 ## When to use
 - "What have I been calling, and what is eating my context?" — call with `includeStats: true` for the per-tool context-usage totals and the top-3 context-eaters.
@@ -27,6 +27,10 @@ An interrupted call creates exactly one row when its signal response is sent: `i
 ## Bodies vs metadata
 By default records contain metadata: `timestampMs`, `method`, `tool`, `durationMs`, `status` (`ok`/`error`), and full payload sizes `requestChars` / `responseChars`. `includeBodies:true` adds `requestJson` / `responseJson`, each capped at 20000 characters plus a truncation marker. Status is classified from the complete delivered response before capping and preserved on background completion; filters and statistics use that stored classification. Capped bodies may not parse as JSON. Keep bodies off unless needed; they may contain sensitive data.
 
+For `set_infobase_credentials`, `create_infobase`, `git` and `ask_workmate`,
+the recorder replaces both bodies with `{}` before storing them, including for rejected
+calls. The original character counts, status and duration remain available.
+
 ## Statistics (`includeStats: true`)
 Appends a `stats` block aggregated over the **filtered** set (not just the returned page):
 - `summary` — `totalCalls`, `totalOutputChars`, `approxTotalTokens` (+ its tilde-prefixed display), `totalErrors`.
@@ -48,7 +52,7 @@ A JSON result (`structuredContent`):
 (`stats` is present only with `includeStats: true`; `requestJson`/`responseJson` are added to each record only with `includeBodies: true`.)
 
 ## PII note
-With `includeBodies: true` the returned bodies contain **whatever the recorded tools returned**, which can include infobase data / personal data (e.g. a recorded `get_variables`, `evaluate_expression`, or `wait_for_break` response). Treat that output as sensitive. The default (metadata only) carries none of it.
+With `includeBodies: true` other recorded bodies may include infobase data / personal data (e.g. a recorded `get_variables`, `evaluate_expression`, or `wait_for_break` response). Treat that output as sensitive. The default (metadata only) carries none of it.
 
 ## Errors (actionable)
 - Invalid `status` → echoes the bad value and lists `all`, `error`, `ok`.

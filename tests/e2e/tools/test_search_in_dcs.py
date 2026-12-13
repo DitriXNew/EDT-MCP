@@ -358,3 +358,11 @@ def test_missing_query_and_bad_output_mode_are_rejected():
     assert_error_quality(err, names=["outputMode"], suggests=["full", "lines", "count", "files"],
                          ctx="bad outputMode")
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_dcs", kind="read")
+def test_oversized_regex_is_rejected_before_scanning():
+    result = call("search_in_dcs", {"projectName": PROJECT, "query": "a" * 2001, "isRegex": True})
+    error = assert_error(result, "regex length")
+    assert_error_quality(error, names=["2000"], suggests=["isRegex=false"])
+    assert_no_diff("oversized regex must not touch the fixture")

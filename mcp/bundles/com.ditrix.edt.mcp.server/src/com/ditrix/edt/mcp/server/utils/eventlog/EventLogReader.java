@@ -342,7 +342,7 @@ public final class EventLogReader
                 + " (expected an infobase 1Cv8Log directory)");
         }
         Path lgf = logDir.resolve(LGF_NAME);
-        if (!Files.isRegularFile(lgf))
+        if (!Files.isRegularFile(lgf, java.nio.file.LinkOption.NOFOLLOW_LINKS))
         {
             if (hasLgd(logDir))
             {
@@ -561,6 +561,13 @@ public final class EventLogReader
         catch (IOException e)
         {
             throw new EventLogException("Failed to list log directory " + logDir + ": " + e.getMessage(), e);
+        }
+        for (Path partition : all)
+        {
+            if (Files.isSymbolicLink(partition))
+            {
+                throw new EventLogException("Linked log partitions are not supported. Use a directory with regular files.");
+            }
         }
         all.sort(Comparator.comparing(p -> p.getFileName().toString()));
         return all;

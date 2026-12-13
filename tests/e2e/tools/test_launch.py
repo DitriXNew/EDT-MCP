@@ -917,3 +917,13 @@ def test_malformed_automated_testing_port_names_caller_value():
         raw = "true" if port is True else port
         assert "Invalid automatedTestingPort: '%s'." % raw in e, e
         assert_no_diff("a malformed testing port must leave the fixture unchanged")
+
+
+@e2e_test(tool="launch", kind="action")
+def test_quoted_startup_option_refused_before_configuration_lookup():
+    result = call("launch", {"launchConfigurationName": "__missing_security_probe__",
+                             "startupOption": 'one"two'})
+    error = assert_error(result, "quote in startup option")
+    assert_error_quality(error, names=["startupOption"], suggests=["Remove double quotes"],
+                         ctx="reject a malformed startup value before lookup")
+    assert_no_diff("invalid startup option must leave project sources unchanged")

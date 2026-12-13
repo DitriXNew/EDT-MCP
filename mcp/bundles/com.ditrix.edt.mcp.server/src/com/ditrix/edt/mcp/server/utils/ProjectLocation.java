@@ -52,7 +52,7 @@ public final class ProjectLocation
         {
             throw new IllegalArgumentException("location '" + value + "' must be an absolute folder path."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return folder.normalize();
+        return WorkspacePaths.requireAllowed(folder.normalize(), "location"); //$NON-NLS-1$
     }
 
     /** EDT's path-based CLI import uses the last folder as the project name. */

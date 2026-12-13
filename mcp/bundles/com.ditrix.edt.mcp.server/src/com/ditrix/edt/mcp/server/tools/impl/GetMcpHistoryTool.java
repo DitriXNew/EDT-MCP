@@ -28,9 +28,7 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
 
 /**
  * Returns the recorded MCP call history from the in-memory {@link McpCallHistory}
- * ring so an AI client can introspect its OWN traffic — which tools it has been
- * calling, how long they took, which failed, and (above all) what has been filling
- * its context window.
+ * ring. Clients can see exchanges from other clients as well as their own.
  *
  * <p>Read-only: it takes a defensive {@link McpCallHistory#snapshot() snapshot} of
  * the ring and reads it; there is no model access, no transaction, no session, no
@@ -58,14 +56,9 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
  *     renders.</li>
  * </ul>
  *
- * <p><b>PII:</b> when {@code includeBodies} is set the returned bodies can contain
- * whatever the recorded tools returned, including infobase data / personal data
- * (e.g. a recorded {@code get_variables} / {@code evaluate_expression} response).
- * Treat that output as sensitive; the default (metadata only) carries none. When
- * {@code includeBodies} is set this is effectively a {@code returnsInfobaseData}
- * surface for the future PII-redactor (#242); it does NOT redact here, and the
- * redactor must include this {@code includeBodies} path when it wires per-tool
- * flags (it sees the outer tool name, not the nested tools whose bodies it embeds).
+ * <p><b>PII:</b> {@code includeBodies} exposes retained bodies from all clients.
+ * {@link McpCallHistory#sensitive(String)} selects exchanges whose bodies are replaced
+ * during recording. Other responses can still contain personal or infobase data.</p>
  */
 public class GetMcpHistoryTool implements IMcpTool
 {

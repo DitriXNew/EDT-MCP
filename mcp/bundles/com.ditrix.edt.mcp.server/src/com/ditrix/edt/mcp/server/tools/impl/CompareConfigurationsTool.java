@@ -39,6 +39,7 @@ import com._1c.g5.v8.dt.compare.model.ComparisonNodeStatus;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -785,6 +786,11 @@ public class CompareConfigurationsTool implements IMcpTool
         if (relative != null)
         {
             return relative.toJson();
+        }
+        String pathProblem = WorkspacePaths.allowedRootProblem(path, KEY_MERGE_RULES_FILE);
+        if (pathProblem != null)
+        {
+            return ToolResult.error(pathProblem).toJson();
         }
         if (!Files.isReadable(path))
         {

@@ -87,6 +87,13 @@ public final class FakeBackend
 
     /** Whether initialize answers a JSON-RPC error instead of a result - see {@link #setRefusesInitialize}. */
     private volatile boolean refusesInitialize;
+    private volatile String proofToken;
+
+    void setProofToken(String token)
+    {
+        proofToken = token;
+    }
+
     private volatile String authToken;
     private volatile String lastAuthorization;
     private volatile int authFailureStatus = 401;
@@ -182,6 +189,7 @@ public final class FakeBackend
     void setAuthToken(String token)
     {
         authToken = token;
+        proofToken = token;
     }
 
     void setAuthFailureStatus(int status)
@@ -681,6 +689,7 @@ public final class FakeBackend
         try
         {
             holdAt(healthGate);
+            com.ditrix.edt.mcp.server.protocol.EndpointProof.answer(exchange, proofToken, false);
             HealthAnswer other = otherProgram;
             if (other != null)
             {

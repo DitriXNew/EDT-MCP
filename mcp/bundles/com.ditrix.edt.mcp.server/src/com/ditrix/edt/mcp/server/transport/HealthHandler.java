@@ -47,6 +47,8 @@ public class HealthHandler implements HttpHandler
             return;
         }
 
+        com.ditrix.edt.mcp.server.protocol.EndpointProof.answer(exchange,
+            HttpTransport.normalizeToken(HttpTransport.configuredAuthToken()), false);
         Activator activator = Activator.getDefault();
 
         // Liveness: whether the MCP server reports itself running. Null-safe for a

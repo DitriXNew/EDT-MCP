@@ -10,6 +10,7 @@ import static org.junit.Assert.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IProject;
@@ -21,8 +22,21 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.ditrix.edt.mcp.server.tools.impl.BuildExternalObjectsTool;
+import com.ditrix.edt.mcp.server.tools.impl.CompareConfigurationsTool;
+import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.CreateProjectTool;
+import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetEventLogTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetTechLogTool;
+import com.ditrix.edt.mcp.server.tools.impl.ImportExistingProjectTool;
+import com.ditrix.edt.mcp.server.tools.impl.ManageTechLogTool;
+
 public class WorkspacePathsProjectLocationTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();
 
@@ -136,5 +150,106 @@ public class WorkspacePathsProjectLocationTest
         assertFalse(WorkspacePaths.overlap(parent, root.resolve("ParentTwo").resolve("Child"), false));
         assertEquals("case-sensitive mode defers to the platform's Path rule",
             child.startsWith(parent), WorkspacePaths.overlap(parent, child, true));
+    }
+
+    @Test
+    public void defaultsAllowWorkspaceAndSiblingsButNeverEscapeTheirParent() throws Exception
+    {
+        Path parent = temp.newFolder("parent").toPath();
+        Path workspace = Files.createDirectory(parent.resolve("workspace"));
+        assertTrue(WorkspacePaths.isAllowed(workspace.resolve("Project"), workspace, ""));
+        assertTrue(WorkspacePaths.isAllowed(parent.resolve("db/new"), workspace, ""));
+        assertFalse(WorkspacePaths.isAllowed(parent.resolveSibling("elsewhere"), workspace, ""));
+        assertFalse(WorkspacePaths.isAllowed(parent.resolve("db/../../escape"), workspace, ""));
+        assertFalse(WorkspacePaths.isAllowed(parent, null, ""));
+        assertFalse(WorkspacePaths.isAllowed(Path.of("relative"), workspace, ""));
+    }
+
+    @Test
+    public void explicitRootsReplaceDefaultsAndInvalidEntriesNeverBroadenAccess() throws Exception
+    {
+        Path workspace = temp.newFolder("workspace").toPath();
+        Path first = temp.newFolder("first").toPath();
+        Path second = temp.newFolder("second").toPath();
+        String configured = first + "; " + second;
+        assertTrue(WorkspacePaths.isAllowed(first.resolve("new"), workspace, configured));
+        assertTrue(WorkspacePaths.isAllowed(second, null, configured));
+        assertFalse(WorkspacePaths.isAllowed(workspace, workspace, configured));
+        assertFalse(WorkspacePaths.isAllowed(first.resolveSibling("firstOther"), workspace, configured));
+        assertFalse(WorkspacePaths.isAllowed(first, workspace, first + ";relative"));
+    }
+
+    @Test
+    public void linkToUnlistedDirectoryCannotAuthorizeAnExistingOrNewPath() throws Exception
+    {
+        Path root = temp.newFolder("allowed").toPath();
+        Path outside = temp.newFolder("outside").toPath();
+        Path link = root.resolve("link");
+        try
+        {
+            Files.createSymbolicLink(link, outside);
+        }
+        catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable)
+        {
+            org.junit.Assume.assumeNoException(unavailable);
+        }
+        assertFalse(WorkspacePaths.isAllowed(link, null, root.toString()));
+        assertFalse(WorkspacePaths.isAllowed(link.resolve("new"), null, root.toString()));
+    }
+
+    @Test
+    public void existingAndMissingFilesOutsideExplicitRootsHaveIdenticalRefusals() throws Exception
+    {
+        var node = org.eclipse.core.runtime.preferences.InstanceScope.INSTANCE.getNode(
+            com.ditrix.edt.mcp.server.Activator.PLUGIN_ID);
+        String key = com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_ALLOWED_ROOTS;
+        String old = node.get(key, null);
+        try
+        {
+            Path allowed = temp.newFolder("allowed").toPath();
+            node.put(key, allowed.toString());
+            assertNull(WorkspacePaths.allowedRootProblem(allowed.resolve("new"), "location"));
+            Path blocked = temp.newFolder("outside").toPath();
+            String refusal = WorkspacePaths.allowedRootProblem(blocked, "location");
+            assertTrue(refusal, refusal.contains("Allowed roots"));
+            assertEquals(refusal, WorkspacePaths.allowedRootProblem(blocked.resolve("new"), "location"));
+            assertEquals(refusal, assertThrows(IllegalArgumentException.class,
+                () -> ProjectLocation.parse(blocked.toString())).getMessage());
+            assertToolRefusals(blocked.resolve("new"));
+        }
+        finally
+        {
+            if (old == null)
+            {
+                node.remove(key);
+            }
+            else
+            {
+                node.put(key, old);
+            }
+        }
+    }
+
+    private static void assertToolRefusals(Path missing)
+    {
+        String path = missing.toString();
+        String project = "NoSuchPathProbe";
+        for (String result : new String[] {
+            new ImportExistingProjectTool().execute(Map.of("path", path)),
+            new CreateProjectTool().execute(Map.of("projectKind", "configuration", "name", project,
+                "location", path)),
+            new CreateInfobaseTool().execute(Map.of("projectName", project, "infobaseFile", path)),
+            new ExportConfigurationToXmlTool().execute(Map.of("projectName", project, "outputPath", path)),
+            new BuildExternalObjectsTool().execute(Map.of("projectName", project, "outputDir", path)),
+            new CompareConfigurationsTool().execute(Map.of("projectName", project, "otherRevision", "main",
+                "ancestorRevision", "v1.0", "mergeRulesFile", path)),
+            new GetEventLogTool().execute(Map.of("logDir", path)),
+            new GetTechLogTool().execute(Map.of("path", path)),
+            new ManageTechLogTool().execute(Map.of("mode", "preview", "location", path))})
+        {
+            assertTrue(result, result.contains("\"success\":false"));
+            assertTrue(result, result.contains("mcpAllowedRoots"));
+        }
+        assertFalse(Files.exists(missing));
     }
 }

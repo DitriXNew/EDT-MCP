@@ -29,6 +29,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
 import com.ditrix.edt.mcp.server.utils.GuideRenderer;
 
@@ -250,6 +251,18 @@ public class ToolDocsRatchetTest
 
         assertEquals("# normalization_stub\n\nA stub description.\n\n## Parameters\nNo parameters.\n"
             + "\n## Guide\nFirst line.\nSecond line.\nThird line." + FOOTER, pageText(tool));
+    }
+
+    @Test
+    public void securityGuideNamesExactlyTheGatedTools() throws IOException
+    {
+        String guide = normalizeLf(Files.readString(root.resolve("docs/security.md"), StandardCharsets.UTF_8));
+        int start = guide.indexOf("The gated tools are ");
+        int end = guide.indexOf("\n\n", start);
+        String inventory = guide.substring(start, end);
+        Set<String> documented = registeredNames();
+        documented.removeIf(name -> !inventory.contains("`" + name + "`"));
+        assertEquals(DestructiveConsentGate.GATED_TOOLS, documented);
     }
 
     private Set<String> registeredNames()

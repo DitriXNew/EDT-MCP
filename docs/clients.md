@@ -64,7 +64,7 @@ Copy the bundled [stdio configuration](stdio.md) into `claude_desktop_config.jso
   "mcpServers": {
     "EDT MCP Server": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://localhost:8765/mcp"]
+      "args": ["-y", "mcp-remote@0.18.3", "http://localhost:8765/mcp"]
     }
   }
 }

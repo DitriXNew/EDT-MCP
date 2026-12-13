@@ -42,6 +42,15 @@ import com.google.gson.JsonParser;
  */
 public class LaunchOverridesTest
 {
+    @Test public void unsafeStartupOptionIsRejectedBeforeLaunch()
+    {
+        for (String value : new String[]{"one\"two", "one\ntwo", "one\rtwo", "one\0two"})
+        {
+            String error = LaunchOverrides.of(value, null, null).prepare().errorJson;
+            assertTrue(error, error.contains("startupOption"));
+        }
+    }
+
     private static final String STARTUP = "xddRun Loader C:/tests; xddShutdown;"; //$NON-NLS-1$
 
     @Test

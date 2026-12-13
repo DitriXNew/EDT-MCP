@@ -44,6 +44,18 @@ final class InterruptibleBody extends InputStream implements HttpResponse.BodySu
     /** What every body of an EDT's answer is read with. */
     static final HttpResponse.BodyHandler<InputStream> HANDLER = info -> new InterruptibleBody();
 
+    private long deadline;
+
+    static HttpResponse.BodyHandler<InputStream> bounded(int seconds)
+    {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        return info -> {
+            InterruptibleBody body = new InterruptibleBody();
+            body.deadline = end;
+            return body;
+        };
+    }
+
     /** Put after the last part, by the end of the body, its failure or {@link #close}. Compared by identity. */
     private static final List<ByteBuffer> END = new ArrayList<>(0);
 
@@ -134,7 +146,13 @@ final class InterruptibleBody extends InputStream implements HttpResponse.BodySu
             List<ByteBuffer> taken;
             try
             {
-                taken = parts.take();
+                taken = deadline == 0 ? parts.take()
+                    : parts.poll(deadline - System.nanoTime(), java.util.concurrent.TimeUnit.NANOSECONDS);
+                if (taken == null || (deadline != 0 && deadline - System.nanoTime() <= 0))
+                {
+                    close();
+                    throw new java.net.http.HttpTimeoutException("Backend response body timed out");
+                }
             }
             catch (InterruptedException e)
             {

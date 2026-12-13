@@ -149,7 +149,7 @@ public class PiiRuleDialog extends Dialog
         }
         try
         {
-            Pattern.compile(regex);
+            com.ditrix.edt.mcp.server.utils.RegexBudget.piiPattern(regex);
             return null;
         }
         catch (PatternSyntaxException e)

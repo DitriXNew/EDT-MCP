@@ -40,6 +40,10 @@ function main() {
   const base = p.split('/').pop() || '';
 
   const tips = [];
+  if (/(^|\/)(proxy|transport|ipc|history|\.github\/(actions|workflows))\//.test(p) ||
+      /Consent|Credential|Secret|PrivatePaths|AllowedRoots|OriginValidator|EndpointProof|GitTool|Workmate|RegexBudget/.test(base)) {
+    tips.push('security boundary - use /edt-mcp-security and docs/threat-model.md to check alternate routes, secret sinks and refusal before side effects');
+  }
 
   const inImpl = /\/tools\/impl\//.test(p);
   const isMetadata =

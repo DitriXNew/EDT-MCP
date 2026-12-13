@@ -1,0 +1,56 @@
+# EDT-MCP threat model
+
+Use this model when reviewing a change to the EDT plugin, the Multi-EDT proxy,
+the stdio bootstrap, or the release pipeline. Review the diff against the base
+revision. A stated security goal needs evidence in code and tests. The
+[operator guide](security.md) describes the deployed controls and exceptions.
+
+## Assets and principals
+
+The process can read and modify project sources, unsaved model state, configuration
+metadata, infobases and live debugger state. It has access to EDT services,
+credentials and local processes. The proxy also holds credentials for several
+EDT instances. Build jobs produce executable plugins and update sites.
+
+- A user who enables a tool delegates its capabilities to every admitted client.
+  Sessions identify connections. They do not isolate projects or grant separate
+  permissions. All clients share the history and the enabled tool surface.
+- Treat browser pages, caller input, repository configuration, imported files,
+  tool output and backend descriptions as untrusted. A trusted agent can act on
+  instructions embedded in those inputs.
+- Loopback limits network reach. Other local processes can connect and may own
+  a scanned port. A plugin in the EDT JVM already shares its privileges.
+- A contributor may control PR files, branch names, build scripts and test
+  output. Write access to a tag must never suffice to publish an arbitrary build.
+
+## Boundaries and required checks
+
+| Boundary | What to verify in a changed path |
+|---|---|
+| HTTP to plugin and proxy | Check the actual listener, Host including port, browser Origin, authentication and method before allocating sessions, streaming or mutating state. Include health, plaintext and shutdown. An unset token on a remote listener must fail closed. HTTP has no confidentiality. |
+| Proxy to EDT | Check endpoint proof before releasing a configured credential, including reconnect and cleanup. Keep credentials, capabilities and routing scoped to the destination. A public health response carries no authority. Verify the selected workspace before a write. Never replay a possibly delivered operation. |
+| Stdio and in-process bridge | Protect registry ownership and links, attach to the intended host and keep connection state separate. The bridge bypasses HTTP. Check enabled tools, host availability and consent at the operation boundary. |
+| Tool to user operation | Trace the effect through aliases, batches, launch, dialogs, background jobs and direct Workmate calls. Check refusal before the first side effect. Scope Git approval to the subcommand. A preview must describe the actual target without logging code or credentials. |
+| Workspace to filesystem | Resolve project identity, allowed roots and physical containment, including linked resources, missing destinations and existing ancestors. Protect internal Git and workspace state. Preserve source bytes on failure. |
+| Tool to process or network | Trace arguments through the actual parser, option handling, Git configuration, external helpers and redirects. Keep credentials out of argv where possible. Record whether source data leaves the machine. |
+| Semantic indexing and search | The optional semantic bundle keeps index state in its Eclipse state location and shares a vector cache under the user home by default. Check scope, cache access and provider settings. An OpenAI-compatible provider can receive source-derived text and queries. The tool caller does not select the endpoint. |
+| Data to diagnostics | Follow secrets through errors, history, file logs, debug logs, artifacts and UI. Suppress sensitive bodies before truncation and keep outcome classification. Verify private storage, including pre-existing files. |
+| Input to shared resources | Bound request and response bytes, nesting, regex work, queues, session count and idle lifetime. A timeout must stop waiting even after headers. Verify slot recovery and concurrent progress. |
+| Source to release | Trace the revision of every executable step, pinned action, dependency, cache and artifact. Keep PR-controlled code away from secrets and write tokens. Verify tag ancestry, protected publication, checksums and provenance. |
+
+## Accepted exposure and limits
+
+A client that can write code and launch the application can run that code.
+Database updates and arbitrary BSL evaluation during debugging have no consent
+dialog. Windowed consent applies to selected operations only. A headless host
+cannot ask a human. Disable capabilities that clients must never exercise.
+
+Workspace preferences and local launch files can contain cleartext credentials.
+Protect the workstation, backups and diagnostic exports. Endpoint proof on a
+separate connection cannot prevent an active relay. Tokenless discovery relies
+on local process trust. Previously accepted catalogs may remain cached.
+Review repository settings separately from workflow files.
+
+Update this model when a change introduces a principal, sensitive data flow,
+privilege, external destination or accepted exception. Keep issue status and
+individual audit results in the tracker.

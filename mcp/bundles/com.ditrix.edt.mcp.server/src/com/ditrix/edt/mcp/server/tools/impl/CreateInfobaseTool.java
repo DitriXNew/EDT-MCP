@@ -33,6 +33,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseReferences;
 import com._1c.g5.v8.dt.platform.services.core.operations.IInfobaseCreationOperation;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ModelFactory;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -453,6 +454,11 @@ public class CreateInfobaseTool implements IMcpTool
         {
             return ToolResult.error("infobaseFile is not a valid path: '" + infobaseFileStr //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
+        }
+        String pathProblem = WorkspacePaths.allowedRootProblem(infobaseDir, KEY_INFOBASE_FILE);
+        if (pathProblem != null)
+        {
+            return ToolResult.error(pathProblem).toJson();
         }
 
         // Standalone server + mode='register': the served infobase must ALREADY exist on disk. Validate
@@ -1262,7 +1268,7 @@ public class CreateInfobaseTool implements IMcpTool
     private static String validateRegisterPath(Path infobaseDir)
     {
         if (!Files.isDirectory(infobaseDir)
-            || !Files.isRegularFile(infobaseDir.resolve("1Cv8.1CD"))) //$NON-NLS-1$
+            || !Files.isRegularFile(infobaseDir.resolve("1Cv8.1CD"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) //$NON-NLS-1$
         {
             return ToolResult.error("No file infobase found at '" + infobaseDir //$NON-NLS-1$
                 + "' (expected a 1Cv8.1CD file). For mode='register' the path must point to an " //$NON-NLS-1$

@@ -32,7 +32,7 @@ Treating every Designer session as a blocker would refuse every normal EDT updat
 - `sessionId` — for `terminate`, either the full UUID or numeric session number returned by `list`. A Designer session requires its exact full UUID.
 - `all` — for `terminate`, `true` selects every non-agent session. Use exactly one of `sessionId` or `all=true`. A bulk terminate is bounded overall, not just per command, so it can stop before reaching the whole selection. Its verdict comes from the list re-read afterwards, not from the selection taken before it ran: `outstandingCount` and `outstandingSessionIds` report every non-agent session that list still shows, whether the budget never reached it or it connected while the call was running, and a session that left on its own is not reported at all. A non-empty result is an error, and the continuation is to terminate those ids individually - re-running `all=true` re-selects any session that survived a terminate, which could spend the next budget on it again and never reach the rest.
 - `confirm` — must be `true` for `terminate`.
-- `message` — optional text passed to `ibcmd --error-message` and shown to the terminated user. It must not contain a NUL character (U+0000): the platform refuses such an argument, so the call is rejected up front rather than failing with an unknown outcome.
+- `message` — optional text passed to `ibcmd --error-message` and shown to the terminated user. It must not start with a dash, even after leading whitespace. It must not contain a NUL character (U+0000): the platform refuses such an argument, so the call is rejected up front rather than failing with an unknown outcome.
 
 ## Examples
 

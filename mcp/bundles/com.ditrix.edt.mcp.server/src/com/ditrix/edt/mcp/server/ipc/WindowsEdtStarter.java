@@ -402,7 +402,21 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         }
     }
 
-    static String literal(String value) { return "'" + value.replace("'", "''") + "'"; }
+    static String literal(String value)
+    {
+        // PowerShell treats smart quotes as delimiters even inside a single-quoted literal.
+        StringBuilder out = new StringBuilder("'");
+        for (char c : value.toCharArray())
+        {
+            if (c == '\'' || (c >= '\u2018' && c <= '\u201B'))
+            {
+                out.append(c);
+            }
+            out.append(c);
+        }
+        return out.append('\'').toString();
+    }
+
     public static String quote(String value)
     {
         // Windows CommandLineToArgvW quoting, including trailing backslashes and quotes.

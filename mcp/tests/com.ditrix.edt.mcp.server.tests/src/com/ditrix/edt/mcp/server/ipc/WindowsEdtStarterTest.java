@@ -43,6 +43,15 @@ public class WindowsEdtStarterTest
     private Path install;
     private EndpointRegistry registry;
 
+    @Test public void singleQuotedPathsEscapeAllPowerShellDelimiters()
+    {
+        for (String quote : List.of("'", "\u2018", "\u2019", "\u201a", "\u201b"))
+        {
+            assertEquals("'C:\\Dev" + quote + quote + "s EDT'",
+                WindowsEdtStarter.literal("C:\\Dev" + quote + "s EDT"));
+        }
+    }
+
     @Before public void prepare() throws Exception
     {
         install = temporary.newFolder("install").toPath(); //$NON-NLS-1$

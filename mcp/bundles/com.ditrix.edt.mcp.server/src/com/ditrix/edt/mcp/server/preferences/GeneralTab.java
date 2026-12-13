@@ -62,6 +62,7 @@ public class GeneralTab
     private Label stdioLaunchNote;
     private Spinner portSpinner;
     private Button autoStartCheck;
+    private Text allowedRootsText;
     private Text checksFolderText;
     private Button allowRemoteCheck;
     private Text authTokenText;
@@ -253,6 +254,13 @@ public class GeneralTab
         GridData navigationGd = new GridData(SWT.LEFT, SWT.CENTER, false, false);
         navigationGd.horizontalSpan = 3;
         allowUiNavigationCheck.setLayoutData(navigationGd);
+
+        createLabel(Messages.GeneralTab_AllowedRoots);
+        allowedRootsText = new Text(composite, SWT.BORDER);
+        allowedRootsText.setText(store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
+        allowedRootsText.setMessage(Messages.GeneralTab_AllowedRoots_Hint);
+        allowedRootsText.setToolTipText(Messages.GeneralTab_AllowedRoots_Hint);
+        allowedRootsText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
 
         // Checks folder
         createLabel(Messages.GeneralTab_ChecksFolder);
@@ -794,6 +802,7 @@ public class GeneralTab
         store.setValue(PreferenceConstants.PREF_HTTP_ENABLED, httpEnabledCheck.getSelection());
         store.setValue(PreferenceConstants.PREF_PORT, portSpinner.getSelection());
         store.setValue(PreferenceConstants.PREF_AUTO_START, autoStartCheck.getSelection());
+        store.setValue(PreferenceConstants.PREF_ALLOWED_ROOTS, allowedRootsText.getText());
         store.setValue(PreferenceConstants.PREF_CHECKS_FOLDER, checksFolderText.getText());
         store.setValue(PreferenceConstants.PREF_PLAIN_TEXT_MODE, plainTextCheck.getSelection());
         store.setValue(PreferenceConstants.PREF_ALLOW_UI_NAVIGATION, allowUiNavigationCheck.getSelection());
@@ -840,6 +849,7 @@ public class GeneralTab
         updateHttpVisibility();
         portSpinner.setSelection(PreferenceConstants.DEFAULT_PORT);
         autoStartCheck.setSelection(PreferenceConstants.DEFAULT_AUTO_START);
+        allowedRootsText.setText(PreferenceConstants.DEFAULT_ALLOWED_ROOTS);
         checksFolderText.setText(PreferenceConstants.DEFAULT_CHECKS_FOLDER);
         plainTextCheck.setSelection(PreferenceConstants.DEFAULT_PLAIN_TEXT_MODE);
         allowUiNavigationCheck.setSelection(PreferenceConstants.DEFAULT_ALLOW_UI_NAVIGATION);

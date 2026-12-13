@@ -69,7 +69,7 @@ import com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog;
  *       opens directly and a pre-scheduled {@link Display#timerExec} closer fires
  *       inside {@code open()}'s nested event loop to auto-close it on timeout
  *       ({@link #promptOnUiThread}). Otherwise (an MCP worker thread —
- *       {@code delete_project} / {@code delete_infobase} / {@code update_database} /
+ *       {@code delete_project} / {@code delete_infobase} / {@code ask_workmate} /
  *       {@code infobase_sessions} / {@code merge_rules} call the gate straight from the worker)
  *       the dialog is opened via
  *       {@code display.asyncExec} (NOT {@code syncExec}, so the UI thread is never
@@ -134,27 +134,9 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     public static final int ALLOW_FOR_SESSION_ID = 1024;
 
     /**
-     * The frozen set of destructive tool NAMEs the gate protects: the six
-     * always-destructive tools plus the conditionally destructive ones —
-     * {@code modify_metadata} and {@code dcs} (gated only for a destructive retype),
-     * {@code git} (gated per write-capable subcommand), {@code merge_rules} (gated only
-     * for the same-path rewrite) and {@code evaluate_expression} (gated always, because
-     * arbitrary BSL cannot be classified), {@code business_process_route_map} (gated for
-     * replace/remove), plus {@code project_checks} (gated only for
-     * set/switch that change something and create/copy/delete profile writes), and
-     * {@code write_module_source} (only to delete a blank module file).
-     * Each tool decides when to call, the gate does not.
-     *
-     * <p>Related to but deliberately NOT equal to
-     * {@code ToolAnnotationClassifier.DESTRUCTIVE_TOOLS}: that MCP-hint list carries
-     * {@code delete_launch_config} (which is cheap/recoverable and NOT gated) and
-     * omits gated tools such as {@code modify_metadata}, {@code dcs}, {@code git},
-     * {@code evaluate_expression}, {@code project_checks}, and {@code write_module_source}. {@code modify_metadata} and
-     * {@code evaluate_expression} fall to the classifier's non-destructive-write default because
-     * their typical call destroys nothing. {@code dcs}, {@code git} and {@code project_checks}
-     * override {@code getAnnotations} with {@code destructiveHint:true} because one action can
-     * discard data. The exact relationship is asserted by
-     * {@code DestructiveConsentGateTest} so the two lists never silently drift.
+     * Tools with at least one operation that asks for consent. Each tool selects its own
+     * confirm point. This differs from the client-facing destructive hint, which describes
+     * the tool as a whole. DestructiveConsentGateTest pins both inventories.
      */
     public static final Set<String> GATED_TOOLS = Set.of(
         // Profiling exchange has its own write permission; the read tool never asks.
@@ -166,7 +148,6 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         "rename_metadata_object", //$NON-NLS-1$
         "delete_project", //$NON-NLS-1$
         "delete_infobase", //$NON-NLS-1$
-        "update_database", //$NON-NLS-1$
         "infobase_sessions",
         "infobase_extensions", //$NON-NLS-1$
         // Asks for stop/restart of a running server only; status, start and an already-stopped
@@ -188,13 +169,8 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         // Gated for the same-path rewrite only: the one write that replaces a file; a write to a
         // free path asks nothing — see MergeRulesTool#writeUnderMutex.
         "merge_rules", //$NON-NLS-1$
-        // Arbitrary BSL in the running application: its own description says so ("executes
-        // arbitrary code in the running application - it can change state, not just read it"),
-        // and unlike every other entry here the damage is unbounded and undeclarable - the
-        // expression can call anything the 1C session can, so no preview can enumerate what it
-        // will touch. set_variable is deliberately NOT gated beside it: it assigns one named
-        // variable in one suspended frame, which IS bounded and IS shown to the caller.
-        "evaluate_expression" //$NON-NLS-1$
+        // Direct tool calls only. Workmate chat follows its own interaction model.
+        "ask_workmate" //$NON-NLS-1$
     );
 
     /**
@@ -357,7 +333,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         // Steps 3-5 — pure decision from the resolved sources.
         ConsentSettingsService settings = ConsentSettingsService.getInstance();
         Outcome outcome = decide(sessionAllow.contains(toolName), settings.getLevel(),
-            settings.isToolAllowed(toolName));
+            settings.isToolAllowed(preferenceName(toolName)));
         if (outcome == Outcome.ALLOW)
         {
             return ConsentDecision.ALLOW;
@@ -365,6 +341,12 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
 
         // Step 6 — prompt on a live UI session (the SWT seam).
         return promptForConsent(toolName, preview, display, shell);
+    }
+
+    /** Persistent preferences apply to the entire tool. Session grants use the exact operation key. */
+    static String preferenceName(String operation)
+    {
+        return operation.startsWith("git:") ? "git" : operation; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void auditAllow(String toolName, ConsentPreview preview, String reason)
@@ -437,7 +419,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * got to open because EDT's UI thread stayed busy for the whole wait.
      *
      * <p>What a repeat does depends on the tool's "Allow for session" allowance, which belongs to the
-     * TOOL, not to a prompt: any dialog of that tool may have granted it - another request's, before
+     * operation (Git subcommand or tool). Any dialog for that operation may have granted it - another request's, before
      * this prompt's cutoff, as well as this one's, after it (#277 keeps a late press). So the text says
      * only whether the tool is allowed for the session NOW, never when or in which dialog that
      * happened; and while it is not, the promise of another dialog carries that exception.</p>
@@ -460,7 +442,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
                 + "session' in any of its dialogs): then it runs without one, so repeat only if the " //$NON-NLS-1$
                 + "operation is still wanted. "; //$NON-NLS-1$
         return head + repeat + WAYS_ON_HEAD
-            + toolName + "' per tool), or " + ENV_DESTRUCTIVE_CONSENT //$NON-NLS-1$
+            + preferenceName(toolName) + "' per tool), or " + ENV_DESTRUCTIVE_CONSENT //$NON-NLS-1$
             + "=allow on the EDT process at launch. The wait itself is " //$NON-NLS-1$
             + "'Confirmation wait' on the same page; keep it below your MCP client's request timeout."; //$NON-NLS-1$
     }
@@ -535,7 +517,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      *       against, so {@link #promptOnUiThread} bounds it with a
      *       {@link Display#timerExec} closer instead;</li>
      *   <li><b>a worker thread</b> — {@code delete_project} / {@code delete_infobase}
-     *       / {@code update_database} / {@code merge_rules} call the gate straight from the MCP
+     *       / {@code ask_workmate} / {@code merge_rules} call the gate straight from the MCP
      *       worker — bounded by {@link #promptWithTimeout}'s latch await.</li>
      * </ul>
      */
@@ -935,7 +917,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * </p>
      * <p>
      * Sanitising is not enough when the names are the caller's own TEXT rather than identifiers
-     * this server chose - {@code evaluate_expression} sends BSL that may carry a password or a
+     * this server chose - {@code ask_workmate} sends caller text that may carry a password or a
      * token, and a bounded, single-line secret is still a secret written to disk. Such a preview
      * says so ({@link ConsentPreview#areNamesLoggable()}), and then the line records how many
      * characters were allowed to run instead of any part of them.

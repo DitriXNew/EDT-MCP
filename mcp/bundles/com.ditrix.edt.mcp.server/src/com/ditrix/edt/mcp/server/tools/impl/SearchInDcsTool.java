@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.RegexBudget;
 import com.ditrix.edt.mcp.server.utils.ResourceTextSearch;
 import com.ditrix.edt.mcp.server.utils.SearchResultFormatter;
 import com.ditrix.edt.mcp.server.utils.XmlEntityDecoder;
@@ -191,6 +192,10 @@ public class SearchInDcsTool implements IMcpTool
             }
             srcFolder.accept(search);
         }
+        catch (RegexBudget.Stopped stopped)
+        {
+            return ToolResult.error(stopped.getMessage() + " Use isRegex=false for literal search.").toJson(); //$NON-NLS-1$
+        }
         catch (CoreException e)
         {
             return ToolResult.error("Failed to search project " + projectName + ": " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
@@ -228,12 +233,7 @@ public class SearchInDcsTool implements IMcpTool
      */
     static Pattern compile(String query, boolean isRegex, boolean caseSensitive)
     {
-        int flags = Pattern.UNICODE_CHARACTER_CLASS;
-        if (!caseSensitive)
-        {
-            flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
-        }
-        return Pattern.compile(isRegex ? query : Pattern.quote(query), flags);
+        return RegexBudget.searchPattern(query, isRegex, caseSensitive);
     }
 
     /**

@@ -24,6 +24,27 @@ import org.junit.Test;
 public class SessionManagerTest
 {
     @Test
+    public void admissionReclaimsOnlyIdleSessions()
+    {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        SessionManager sessions = new SessionManager(clock::get);
+        String active = sessions.create(false);
+        String idle = sessions.create();
+        for (int i = 2; i < SessionManager.MAX_SESSIONS; i++)
+        {
+            org.junit.Assert.assertNotNull(sessions.create());
+        }
+        org.junit.Assert.assertNull(sessions.create());
+        clock.set(java.time.Duration.ofMinutes(59).toNanos());
+        org.junit.Assert.assertEquals(Boolean.FALSE, sessions.capabilityOf(active));
+        clock.set(java.time.Duration.ofHours(1).toNanos());
+        org.junit.Assert.assertNotNull(sessions.create());
+        org.junit.Assert.assertNull(sessions.capabilityOf(idle));
+        org.junit.Assert.assertEquals(Boolean.FALSE, sessions.capabilityOf(active));
+        org.junit.Assert.assertEquals(2, sessions.activeCount());
+    }
+
+    @Test
     public void testCreateIssuesAValidSession()
     {
         SessionManager sessions = new SessionManager();

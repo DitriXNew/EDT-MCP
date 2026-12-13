@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 import org.junit.runners.Parameterized.Parameters;
@@ -27,6 +29,9 @@ import com.google.gson.JsonParser;
 @RunWith(Parameterized.class)
 public class ExportConfigurationToXmlOutcomeTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Parameters(name = "{0}/{1}") //$NON-NLS-1$
     public static Collection<Object[]> cases()
     {

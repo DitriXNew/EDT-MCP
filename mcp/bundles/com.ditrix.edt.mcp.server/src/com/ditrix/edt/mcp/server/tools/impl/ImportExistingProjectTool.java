@@ -142,6 +142,11 @@ public class ImportExistingProjectTool implements IMcpTool
                 + ". Pass the full path of the project folder.").toJson(); //$NON-NLS-1$
         }
         folder = folder.normalize();
+        String pathProblem = WorkspacePaths.allowedRootProblem(folder, KEY_PATH);
+        if (pathProblem != null)
+        {
+            return ToolResult.error(pathProblem).toJson();
+        }
         boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(folder);
         if (outsideWorkspace)
         {

@@ -28,6 +28,10 @@ public final class PreferenceConstants
     public static final String PREF_HTTP_ENABLED = "mcpServerHttpEnabled"; //$NON-NLS-1$
     public static final String PREF_AUTO_START = "mcpServerAutoStart"; //$NON-NLS-1$
     
+    /** Semicolon-separated absolute directories. Empty selects the workspace and its parent. */
+    public static final String PREF_ALLOWED_ROOTS = "mcpAllowedRoots"; //$NON-NLS-1$
+    public static final String DEFAULT_ALLOWED_ROOTS = ""; //$NON-NLS-1$
+
     /** Path to check descriptions folder */
     public static final String PREF_CHECKS_FOLDER = "mcpChecksFolder"; //$NON-NLS-1$
     

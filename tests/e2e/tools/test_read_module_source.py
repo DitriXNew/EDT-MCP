@@ -211,3 +211,13 @@ def test_windowed_formatter_contract():
     from read_host_contracts import contract_read_module_source
     contract_read_module_source(call, "WINDOWED")
     assert_no_diff("pinned formatter reads must not change fixture files")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_rejects_non_modules_traversal_and_unmapped_absolute_paths():
+    for path in ("../src/" + ERROR_MODULE, "../.project", "Configuration.mdo",
+                 "/missing-edt-mcp-module/Module.bsl"):
+        result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
+        error = assert_error(result, path)
+        assert_contains(error, "list_modules", "rejection must offer a valid module lookup")
+    assert_no_diff("rejected reads must leave the fixture unchanged")

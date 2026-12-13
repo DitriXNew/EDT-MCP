@@ -117,6 +117,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     private final Pattern pattern;
+    private RegexBudget budget;
     private final String extension;
     private final PathMask fileMask;
     private final String folderPrefix;
@@ -231,6 +232,11 @@ public final class ResourceTextSearch implements IResourceVisitor
     @Override
     public boolean visit(IResource resource) throws CoreException
     {
+        // Creation may precede background queueing. Start the scan budget only on the worker.
+        if (budget == null && (pattern.flags() & Pattern.LITERAL) == 0)
+        {
+            budget = new RegexBudget();
+        }
         if (Thread.currentThread().isInterrupted())
         {
             interrupted = true;
@@ -274,6 +280,10 @@ public final class ResourceTextSearch implements IResourceVisitor
             }
             searchInFile((IFile)resource, displayPath, template);
         }
+        catch (RegexBudget.Stopped stopped)
+        {
+            throw stopped;
+        }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
         {
             Activator.logWarning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -294,8 +304,18 @@ public final class ResourceTextSearch implements IResourceVisitor
 
         for (int i = 0; i < lines.size(); i++)
         {
-            Matcher matcher = pattern.matcher(matchLineTransform.apply(lines.get(i)));
-            if (matcher.find())
+            String line = matchLineTransform.apply(lines.get(i));
+            Matcher matcher = budget == null ? pattern.matcher(line) : budget.matcher(pattern, line);
+            boolean found;
+            try
+            {
+                found = matcher.find();
+            }
+            catch (StackOverflowError tooDeep)
+            {
+                throw new RegexBudget.Stopped();
+            }
+            if (found)
             {
                 totalMatches++;
                 fileMatches++;
