@@ -99,9 +99,7 @@ public final class InOrderPool
      * Should a pool thread leave an item without any outcome, the caller fails with {@link IllegalStateException}
      * instead of waiting for it.</li>
      * <li>However it ends, the call returns only once every pool thread has finished: an item already running is
-     * waited for. Work that ignores interrupts (a runaway regex in {@code Matcher.find()}) therefore keeps holding
-     * its caller, as it did when the caller ran it itself, so a bounded number of callers keeps the number of such
-     * stuck items bounded instead of leaving orphan threads behind each one.</li>
+     * waited for, so no pool thread outlives the call.</li>
      * </ul>
      *
      * @param items the items in visit order
@@ -139,10 +137,7 @@ public final class InOrderPool
         /** Set by a failing item, or by the caller when it gives up: no item starts after it. */
         private volatile boolean abort;
 
-        /**
-         * Set by the caller before it interrupts the pool threads to stop them: what an item throws after it is the
-         * stop's doing, not a failure of the work.
-         */
+        /** Set by the caller before it interrupts the pool threads to stop them. */
         private volatile boolean stopping;
 
         /** How many batches the caller has handed to the pool. */
@@ -306,8 +301,7 @@ public final class InOrderPool
             {
                 if (stopping)
                 {
-                    // The stop's interrupt broke this item. Checked before abort is set, so a failure that sets
-                    // abort is always recorded and found by the caller.
+                    // Checked before abort is set, so a failure that sets abort is always recorded.
                     return ABORTED;
                 }
                 abort = true;
